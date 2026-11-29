@@ -650,7 +650,7 @@ void W3DSmudgeManager::render(RenderInfoClass& rinfo)
 
 	DX8Wrapper::Set_Index_Buffer(m_indexBuffer, 0);
 
-	DX8Wrapper::Set_Shader(ShaderClass::_PresetAlphaShader);
+	Renderer::Set_Shader(ShaderClass::_PresetAlphaShader);
 #ifdef USE_COPY_RECTS
 	DX8Wrapper::Set_Texture(0, m_backgroundTexture);
 #else
@@ -663,9 +663,9 @@ void W3DSmudgeManager::render(RenderInfoClass& rinfo)
 	DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
 #endif
 	VertexMaterialClass* vmat = VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
-	DX8Wrapper::Set_Material(vmat);
+	Renderer::Set_Material(vmat);
 	REF_PTR_RELEASE(vmat);
-	DX8Wrapper::Apply_Render_State_Changes();
+	Renderer::Apply_Render_State_Changes();
 
 	LPDIRECT3DDEVICE8 pDev = DX8Wrapper::_Get_D3D_Device8();
 

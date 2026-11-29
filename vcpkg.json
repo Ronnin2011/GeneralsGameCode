@@ -4,6 +4,7 @@
   "dependencies": [
     "dxsdk-d3dx",
     "zlib",
+    { "name": "icu", "platform": "!windows" },
     "stb",
     "genonline-plugin-sdk",
     "protobuf",
@@ -33,6 +34,10 @@
     "openal-audio": {
       "description": "Trimmed static FFmpeg and OpenAL Soft for the OpenAL audio backend",
       "dependencies": [ "ffmpeg", "openal-soft" ]
+    },
+    "tests": {
+      "description": "Link ICU into the unit tests to compare it with IcuLoader",
+      "dependencies": [ "icu" ]
     }
   }
 }

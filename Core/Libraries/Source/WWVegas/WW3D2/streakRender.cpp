@@ -1318,7 +1318,7 @@ void StreakRendererClass::RenderStreak
 
 		VertexMaterialClass *mat;
 		mat=VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
-		DX8Wrapper::Set_Material(mat);
+		Renderer::Set_Material(mat);
 		REF_PTR_RELEASE(mat);
 
 		// If Texture is non-null enable texturing in shader - otherwise disable.
@@ -1374,7 +1374,7 @@ void StreakRendererClass::RenderStreak
 
 
 		DX8Wrapper::Set_Index_Buffer(ib_access,0, "StreakRendererClass::RenderStreak");
-		DX8Wrapper::Set_Vertex_Buffer(Verts);
+		Renderer::Set_Vertex_Buffer(Verts);
 
 		// Ronin @bugfix 20/11/2025: Ensure clean fixed-function pipeline for streak rendering
 		// Streak lines use FVF-based rendering and must clear any active shader state
@@ -1382,8 +1382,8 @@ void StreakRendererClass::RenderStreak
 		// Ronin @bugfix 02/02/2026: Updated to get FVF straight from VB
 		DX8Wrapper::BindLayoutFVF(Verts.FVF_Info().Get_FVF(),"StreakRendererClass:RenderStreak");
 
-		DX8Wrapper::Set_Texture(0,Texture);
-		DX8Wrapper::Set_Shader(shader);
+		Renderer::Set_Texture(0,Texture);
+		Renderer::Set_Shader(shader);
 
 		if (sorting)
 		{
@@ -1391,7 +1391,7 @@ void StreakRendererClass::RenderStreak
 		}
 		else
 		{
-			DX8Wrapper::Draw_Triangles(0,triangleIndex,0,vnum);
+			Renderer::Draw_Triangles(0,triangleIndex,0,vnum);
 		}
 
 	}

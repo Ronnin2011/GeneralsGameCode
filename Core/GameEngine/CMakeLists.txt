@@ -1222,6 +1222,7 @@ target_link_libraries(corei_gameengine_public INTERFACE
     core_compression
     core_minidumper
     #core_wwvegas
+    deps_icu
     d3d9
     deps_dbghelp
     gamespy::gamespy

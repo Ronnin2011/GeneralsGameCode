@@ -258,13 +258,13 @@ void W3DTerrainParticles::flushBatch()
 
 		// Ronin @bugfix 24/10/2026 DX9: its own layout - the wrapper keeps the last draw's on a buffer change
 		DX8Wrapper::BindLayoutFVF(vertexAccess.FVF_Info().Get_FVF(), "W3DTerrainParticles:flushBatch");
-		DX8Wrapper::Set_Index_Buffer(indexAccess, 0);
-		DX8Wrapper::Set_Vertex_Buffer(vertexAccess);
+		Renderer::Set_Index_Buffer(indexAccess, 0);
+		Renderer::Set_Vertex_Buffer(vertexAccess);
 		DX8_RECORD_TERRAIN_PARTICLE_BATCH(m_numIndices / 3);
-		DX8Wrapper::Draw_Triangles(0,
-		                           m_numIndices / 3,
-		                           0,
-		                           m_numVertices);
+		Renderer::Draw_Triangles(0,
+		                         m_numIndices / 3,
+		                         0,
+		                         m_numVertices);
 	}
 
 	m_numVertices = 0;
@@ -324,14 +324,14 @@ void W3DTerrainParticles::updateSettings()
 	Renderer::Set_World_Identity();
 	RefCountPtr<VertexMaterialClass> material;
 	material.Assign_No_Add_Ref(VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE));
-	DX8Wrapper::Set_Material(material.Peek());
-	DX8Wrapper::Set_Shader(m_shader);
-	DX8Wrapper::Set_Texture(0, m_texture.Peek());
+	Renderer::Set_Material(material.Peek());
+	Renderer::Set_Shader(m_shader);
+	Renderer::Set_Texture(0, m_texture.Peek());
 
 	// To prevent visual glitches on overdraw, we clamp the texture to a transparent black pixel.
 	if (m_texture)
 	{
-		DX8Wrapper::Apply_Render_State_Changes();
+		Renderer::Apply_Render_State_Changes();
 		// Ronin @build 24/10/2026 DX9: address modes and the border colour are sampler states in DX9
 		DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_ADDRESSU, D3DTADDRESS_BORDER);
 		DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_ADDRESSV, D3DTADDRESS_BORDER);
