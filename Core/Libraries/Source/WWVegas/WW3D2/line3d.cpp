@@ -200,13 +200,13 @@ void Line3DClass::Render(RenderInfoClass & rinfo)
 			mem[i]=Indices[i];
 	}
 
-	DX8Wrapper::Set_Vertex_Buffer(vb);
+	Renderer::Set_Vertex_Buffer(vb);
 	DX8Wrapper::Set_Index_Buffer(ib,0, "Line3DClass:Render");
 
 	//const FVFInfoClass& fvfinfo = vb.FVF_Info();
 	DX8Wrapper::BindLayoutFVF(vb.FVF_Info().Get_FVF(), "Line3DClass:Render");
 
-	DX8Wrapper::Draw_Triangles(0,36/3,0,8);
+	Renderer::Draw_Triangles(0,36/3,0,8);
 }
 
 void Line3DClass::Scale(float scale)

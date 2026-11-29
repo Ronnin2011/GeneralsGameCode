@@ -2463,12 +2463,12 @@ void BaseHeightMapRenderObjClass::renderShoreLines(CameraClass *pCamera)
 
 		if (indexCount > 0 && vertexCount > 0)
 		{
-			DX8Wrapper::Set_Index_Buffer(ib_access,0);
-			DX8Wrapper::Set_Vertex_Buffer(vb_access);
+			Renderer::Set_Index_Buffer(ib_access,0);
+			Renderer::Set_Vertex_Buffer(vb_access);
 			// Ronin @bugfix 19/09/2026 DX9: bind our own layout — Apply_Render_State_Changes keeps the LAST bound FVF
 			// (dx8wrapper.cpp:3403), so the shoreline drew with whatever the previous draw left.
 			DX8Wrapper::BindLayoutFVF(vb_access.FVF_Info().Get_FVF(), "BaseHeightMapRenderObjClass::drawShoreLine");
-			DX8Wrapper::Draw_Triangles(	0,indexCount/3, 0,	vertexCount);	//draw a quad, 2 triangles, 4 verts
+			Renderer::Draw_Triangles(	0,indexCount/3, 0,	vertexCount);	//draw a quad, 2 triangles, 4 verts
 			m_numVisibleShoreLineTiles += indexCount/6;
 		}
 
@@ -2809,12 +2809,12 @@ flushVertexBuffer1:
 
 		if (indexCount > 0 && vertexCount > 0)
 		{
-			DX8Wrapper::Set_Index_Buffer(ib_access,0);
-			DX8Wrapper::Set_Vertex_Buffer(vb_access);
+			Renderer::Set_Index_Buffer(ib_access,0);
+			Renderer::Set_Vertex_Buffer(vb_access);
 			// Ronin @bugfix 19/09/2026 DX9: bind our own layout — Apply_Render_State_Changes keeps the LAST bound FVF
 			// (dx8wrapper.cpp:3403), so the shoreline drew with whatever the previous draw left.
 			DX8Wrapper::BindLayoutFVF(vb_access.FVF_Info().Get_FVF(), "BaseHeightMapRenderObjClass::drawShoreLine");
-			DX8Wrapper::Draw_Triangles(	0,indexCount/3, 0,	vertexCount);	//draw a quad, 2 triangles, 4 verts
+			Renderer::Draw_Triangles(	0,indexCount/3, 0,	vertexCount);	//draw a quad, 2 triangles, 4 verts
 			m_numVisibleShoreLineTiles += indexCount/6;
 		}
 

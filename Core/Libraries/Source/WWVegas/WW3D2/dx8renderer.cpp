@@ -1136,7 +1136,7 @@ void DX8RigidFVFCategoryContainer::Render_Delayed_Procedural_Material_Passes()
 	if (!Any_Delayed_Passes_To_Render()) return;
 	AnyDelayedPassesToRender=false;
 
-	DX8Wrapper::Set_Vertex_Buffer(vertex_buffer);
+	Renderer::Set_Vertex_Buffer(vertex_buffer);
 	DX8Wrapper::Set_Index_Buffer(index_buffer, 0, "DX8RigidFVFCategoryContainer::Render_Delayed_Procedural_Material_Passes");
 
 	SNAPSHOT_SAY(("DX8RigidFVFCategoryContainer::Render_Delayed_Procedural_Material_Passes()"));
@@ -1594,7 +1594,7 @@ void DX8RigidFVFCategoryContainer::Render()
 	// end — one programmable pipeline setup, and the flush merges same-geometry runs into instanced draws.
 	TheDX8InstanceManager.Reset_Single_Rigid_Collection();
 
-	DX8Wrapper::Set_Vertex_Buffer(vertex_buffer);
+	Renderer::Set_Vertex_Buffer(vertex_buffer);
 
 
 	DX8Wrapper::Set_Index_Buffer(index_buffer,0, "DX8RigidFVFCategoryContainer::Render");
@@ -2107,7 +2107,7 @@ void DX8SkinFVFCategoryContainer::Render()
 	}
 	AnythingToRender=false;
 
-	DX8Wrapper::Set_Vertex_Buffer(nullptr);	// Free up the reference to the current vertex buffer
+	Renderer::Set_Vertex_Buffer(nullptr);	// Free up the reference to the current vertex buffer
 														// (in case it is the dynamic, which may have to be resized)
 
 	//'Generals' customization to allow more than 65535 vertices
@@ -2215,7 +2215,7 @@ void DX8SkinFVFCategoryContainer::Render()
 
 		SNAPSHOT_SAY(("Set vb: %x ib: %x",&vb.FVF_Info(),index_buffer));
 
-		DX8Wrapper::Set_Vertex_Buffer(vb);
+		Renderer::Set_Vertex_Buffer(vb);
 		DX8Wrapper::Set_Index_Buffer(index_buffer,0, "DX8SkinFVFCategoryContainer::Render");
 
 		// Ronin @bugfix 09/01/2026 DX9: Force stream0 binding
@@ -3281,7 +3281,7 @@ void DX8MeshRendererClass::Flush()
 		Render_FVF_Category_Container_List_Delayed_Passes(*texture_category_container_lists_rigid[i]);
 	}
 
-	DX8Wrapper::Set_Vertex_Buffer(nullptr);
+	Renderer::Set_Vertex_Buffer(nullptr);
 	DX8Wrapper::Set_Index_Buffer(nullptr,0, "DX8MeshRendererClass::Flush (cleanup)");
 }
 

@@ -136,7 +136,7 @@ void W3DBridge::renderBridge(Bool wireframe)
 	if (m_visible && m_numPolygons && m_numVertex) {
 		if (!wireframe) Renderer::Set_Texture(0,m_bridgeTexture);
 		// Draw all the bridges.
-		DX8Wrapper::Draw_Triangles(	m_firstIndex, m_numPolygons, m_firstVertex,	m_numVertex);
+		Renderer::Draw_Triangles(	m_firstIndex, m_numPolygons, m_firstVertex,	m_numVertex);
 	}
 }
 
@@ -1165,8 +1165,8 @@ void W3DBridgeBuffer::drawBridges(CameraClass * camera, Bool wireframe, TextureC
 
 	Renderer::Set_Material(m_vertexMaterial);
 	// Setup the vertex buffer, shader & texture.
-	DX8Wrapper::Set_Index_Buffer(m_indexBridge,0);
-	DX8Wrapper::Set_Vertex_Buffer(m_vertexBridge);
+	Renderer::Set_Index_Buffer(m_indexBridge,0);
+	Renderer::Set_Vertex_Buffer(m_vertexBridge);
 	// Ronin @bugfix 19/09/2026 DX9: bind our own layout — Apply_Render_State_Changes keeps the LAST bound FVF
 	// (dx8wrapper.cpp:3403), so the bridges drew with whatever the previous draw left. Same defect as the terrain tracks.
 	DX8Wrapper::BindLayoutFVF(m_vertexBridge->FVF_Info().Get_FVF(), "W3DBridgeBuffer::drawBridges");
@@ -1201,8 +1201,8 @@ void W3DBridgeBuffer::drawBridges(CameraClass * camera, Bool wireframe, TextureC
 		Renderer::Invalidate_Cached_Render_States();
 		Renderer::Set_Shader(ShaderClass::_PresetOpaqueShader);
 		Renderer::Set_Material(m_vertexMaterial);
-		DX8Wrapper::Set_Index_Buffer(m_indexBridge,0);
-		DX8Wrapper::Set_Vertex_Buffer(m_vertexBridge);
+		Renderer::Set_Index_Buffer(m_indexBridge,0);
+		Renderer::Set_Vertex_Buffer(m_vertexBridge);
 	// Ronin @bugfix 19/09/2026 DX9: bind our own layout — Apply_Render_State_Changes keeps the LAST bound FVF
 	// (dx8wrapper.cpp:3403), so the bridges drew with whatever the previous draw left.
 	DX8Wrapper::BindLayoutFVF(m_vertexBridge->FVF_Info().Get_FVF(), "W3DBridgeBuffer::drawBridges");

@@ -676,7 +676,7 @@ void Render2DClass::Render(void)
 	}
 
 	// Bind buffers through wrapper
-	DX8Wrapper::Set_Vertex_Buffer(vb);
+	Renderer::Set_Vertex_Buffer(vb);
 	DX8Wrapper::Set_Index_Buffer(ib, 0);
 
 // Ronin @bugfix 26/02/2026 DX9: Force ShaderClass to fully re-apply all texture stage

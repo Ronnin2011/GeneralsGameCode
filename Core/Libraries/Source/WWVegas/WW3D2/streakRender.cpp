@@ -1374,7 +1374,7 @@ void StreakRendererClass::RenderStreak
 
 
 		DX8Wrapper::Set_Index_Buffer(ib_access,0, "StreakRendererClass::RenderStreak");
-		DX8Wrapper::Set_Vertex_Buffer(Verts);
+		Renderer::Set_Vertex_Buffer(Verts);
 
 		// Ronin @bugfix 20/11/2025: Ensure clean fixed-function pipeline for streak rendering
 		// Streak lines use FVF-based rendering and must clear any active shader state
@@ -1391,7 +1391,7 @@ void StreakRendererClass::RenderStreak
 		}
 		else
 		{
-			DX8Wrapper::Draw_Triangles(0,triangleIndex,0,vnum);
+			Renderer::Draw_Triangles(0,triangleIndex,0,vnum);
 		}
 
 	}
