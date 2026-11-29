@@ -9,6 +9,7 @@
 #include "GameClient/InGameUI.h"
 #include "GameLogic/GameLogic.h"
 #include "GameNetwork/GenOnline/GenOnlineLobbyInterface.h"
+#include "GameNetwork/NetworkDefs.h"
 
 #include <algorithm>
 
@@ -151,7 +152,8 @@ Bool AdaptiveQuality::shouldSkipRender()
 void AdaptiveQuality::frameEnd()
 {
 	const Bool enabled = GenOnlineServicesManager::Settings.Graphics_AdaptiveQuality();
-	const Bool inMatch = enabled && TheGameLogic != nullptr && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame() && !TheGameLogic->isInReplayGame() && TheGameLogic->getFrame() > 0;
+	// Ronin @bugfix 29/11/2026 DX9: multiplayer matches only - in skirmish, campaign and challenge no other player waits on a slow frame.
+	const Bool inMatch = enabled && TheNetwork != nullptr && TheGameLogic != nullptr && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame() && !TheGameLogic->isInReplayGame() && TheGameLogic->getFrame() > 0;
 	if (inMatch != m_inMatch)
 	{
 		if (inMatch)
