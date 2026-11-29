@@ -1382,7 +1382,7 @@ void StreakRendererClass::RenderStreak
 		// Ronin @bugfix 02/02/2026: Updated to get FVF straight from VB
 		DX8Wrapper::BindLayoutFVF(Verts.FVF_Info().Get_FVF(),"StreakRendererClass:RenderStreak");
 
-		DX8Wrapper::Set_Texture(0,Texture);
+		Renderer::Set_Texture(0,Texture);
 		Renderer::Set_Shader(shader);
 
 		if (sorting)

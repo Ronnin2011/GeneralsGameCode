@@ -961,7 +961,7 @@ Try improving the fit to vertical surfaces like cliffs.
 		{
 			if (mod->m_drawnEdgeCount >= 2)	// Ronin @feature 09/11/2026 DX9: the edges the fill above wrote (rounded turns add some)
 			{
-				DX8Wrapper::Set_Texture(0,mod->m_stageZeroTexture);
+				Renderer::Set_Texture(0,mod->m_stageZeroTexture);
 				DX8Wrapper::Set_Base_Vertex_Index(trackStartIndex); 	// Ronin @bugfix 07/01/2026 DX9: Update terrain tracks to use Set_Base_Vertex_Index isntead of Set_Index_Buffer_Index_Offset.
 				DX8Wrapper::Draw_Triangles(	0,(mod->m_drawnEdgeCount-1)*2, 0, mod->m_drawnEdgeCount*2);
 
