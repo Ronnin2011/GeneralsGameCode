@@ -1833,7 +1833,7 @@ void WaterRenderObjClass::renderMirror(CameraClass *cam)
 
 
 	// Ronin @bugfix 07/10/2026 DX9: with its own depth - the screen's is multisampled under MSAA and cannot pair with this.
-	DX8Wrapper::Set_Render_Target_With_Z((TextureClass*)m_pReflectionTexture, m_pReflectionDepth);
+	Renderer::Set_Render_Target_With_Z((TextureClass*)m_pReflectionTexture, m_pReflectionDepth);
 
 	// Clear the backbuffer
 	if (WW3D::Begin_Render(false,true,Vector3(0.0f,0.0f,0.0f)) == WW3D_ERROR_OK)	//clearing only z-buffer since background always filled with clouds
@@ -1884,7 +1884,7 @@ void WaterRenderObjClass::renderMirror(CameraClass *cam)
 	}
 
 	// Change the rendertarget back to the main backbuffer
-	DX8Wrapper::Set_Render_Target((IDirect3DSurface8 *)nullptr);
+	Renderer::Set_Default_Render_Target();
 }
 
 //-------------------------------------------------------------------------------------------------
