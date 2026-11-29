@@ -2603,7 +2603,12 @@ void Drawable::draw()
 			// TheSuperHackers @tweak The stealth opacity fade time step is now decoupled from the render update.
 			static_assert(MATERIAL_PASS_OPACITY_FADE_SCALAR > 0.0f && MATERIAL_PASS_OPACITY_FADE_SCALAR < 1.0f, "MATERIAL_PASS_OPACITY_FADE_SCALAR must be between 0 and 1");
 
+#if defined(GENONLINE)
+			// Ronin @bugfix 29/11/2026 DX9: the fade scalar is per 30 Hz base frame; at GO's 60 Hz logic it faded twice as fast.
+			const Real timeScale = ConvertFramesToBaseFramesReal(TheFramePacer->getActualLogicTimeScaleOverFpsRatio());
+#else
 			const Real timeScale = TheFramePacer->getActualLogicTimeScaleOverFpsRatio();
+#endif
 			const Real fadeScalar = 1.0f - (1.0f - MATERIAL_PASS_OPACITY_FADE_SCALAR) * timeScale;
 			m_secondMaterialPassOpacity *= fadeScalar;
 		}
@@ -5508,7 +5513,12 @@ void TintEnvelope::setDecayFrames( UnsignedInt frames )
 void TintEnvelope::update()
 {
 	// TheSuperHackers @tweak The tint time step is now decoupled from the render update.
+#if defined(GENONLINE)
+	// Ronin @bugfix 29/11/2026 DX9: tint frame counts are 30 Hz base frames; at GO's 60 Hz logic flashes faded twice as fast.
+	const Real timeScale = ConvertFramesToBaseFramesReal(TheFramePacer->getActualLogicTimeScaleOverFpsRatio());
+#else
 	const Real timeScale = TheFramePacer->getActualLogicTimeScaleOverFpsRatio();
+#endif
 
 	switch ( m_envState )
 	{

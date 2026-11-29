@@ -6453,7 +6453,12 @@ void ScriptEngine::setSway( ScriptAction *pAction )
 	m_breezeInfo.m_directionVec.y = Cos(m_breezeInfo.m_direction);
 	m_breezeInfo.m_intensity = pAction->getParameter(1)->getReal();
 	m_breezeInfo.m_lean = pAction->getParameter(2)->getReal();
+#if defined(GENONLINE)
+	// Ronin @bugfix 29/11/2026 DX9: maps give the sway period in 30 Hz base frames; at GO's 60 Hz logic trees swayed twice as fast.
+	m_breezeInfo.m_breezePeriod = ConvertBaseFramesToFrames(pAction->getParameter(3)->getInt());
+#else
 	m_breezeInfo.m_breezePeriod = pAction->getParameter(3)->getInt();
+#endif
 	if (m_breezeInfo.m_breezePeriod<1)
 		m_breezeInfo.m_breezePeriod = 1;
 	m_breezeInfo.m_randomness = pAction->getParameter(4)->getReal();

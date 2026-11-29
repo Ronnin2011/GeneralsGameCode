@@ -104,7 +104,12 @@ void W3DPoliceCarDraw::doDrawModule(const Matrix3D* transformMtx)
 	const Real floatAmt = 8.0f;
 
 	// TheSuperHackers @tweak bobtista 24/06/2026 The police car light animation time step is now decoupled from the render update.
+#if defined(GENONLINE)
+	// Ronin @bugfix 29/11/2026 DX9: 0.25 animation frames per 30 Hz base frame; at GO's 60 Hz logic the lights flashed twice as fast.
+	const Real animAmt = 0.25f * ConvertFramesToBaseFramesReal(TheFramePacer->getActualLogicTimeScaleOverFpsRatio());
+#else
 	const Real animAmt = 0.25f * TheFramePacer->getActualLogicTimeScaleOverFpsRatio();
+#endif
 
 	// get pointers to our render objects that we'll need
 	RenderObjClass* policeCarRenderObj = getRenderObject();

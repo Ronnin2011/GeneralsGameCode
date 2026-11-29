@@ -1473,7 +1473,12 @@ void WaterRenderObjClass::update()
 		TheWritableGlobalData->m_showSoftWaterEdge = TRUE;
 
 	// TheSuperHackers @tweak The water movement time step is now decoupled from the render update.
+#if defined(GENONLINE)
+	// Ronin @bugfix 29/11/2026 DX9: the steps below are per 30 Hz base frame; at GO's 60 Hz logic the water ran twice as fast.
+	const Real timeScale = ConvertFramesToBaseFramesReal(TheFramePacer->getActualLogicTimeScaleOverFpsRatio());
+#else
 	const Real timeScale = TheFramePacer->getActualLogicTimeScaleOverFpsRatio();
+#endif
 
 	{
 		constexpr const Real MagicOffset = 0.0125f * 33 / 5000; ///< the work of top Munkees; do not question it
