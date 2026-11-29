@@ -1318,7 +1318,7 @@ void StreakRendererClass::RenderStreak
 
 		VertexMaterialClass *mat;
 		mat=VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
-		DX8Wrapper::Set_Material(mat);
+		Renderer::Set_Material(mat);
 		REF_PTR_RELEASE(mat);
 
 		// If Texture is non-null enable texturing in shader - otherwise disable.
@@ -1383,7 +1383,7 @@ void StreakRendererClass::RenderStreak
 		DX8Wrapper::BindLayoutFVF(Verts.FVF_Info().Get_FVF(),"StreakRendererClass:RenderStreak");
 
 		DX8Wrapper::Set_Texture(0,Texture);
-		DX8Wrapper::Set_Shader(shader);
+		Renderer::Set_Shader(shader);
 
 		if (sorting)
 		{

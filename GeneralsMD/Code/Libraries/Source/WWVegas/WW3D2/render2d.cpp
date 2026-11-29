@@ -642,7 +642,7 @@ void Render2DClass::Render(void)
 	DX8Wrapper::Set_Texture(0, Texture);
 
 	VertexMaterialClass* vm = VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
-	DX8Wrapper::Set_Material(vm);
+	Renderer::Set_Material(vm);
 	REF_PTR_RELEASE(vm);
 
 	// Set identity transforms for 2D rendering
@@ -693,7 +693,7 @@ void Render2DClass::Render(void)
 	if (IsGrayScale)
 	{
 		// Special case added to draw grayscale non-alpha blended images
-		DX8Wrapper::Set_Shader(ShaderClass::_PresetOpaqueShader);
+		Renderer::Set_Shader(ShaderClass::_PresetOpaqueShader);
 		DX8Wrapper::Apply_Render_State_Changes();
 
 		if (DX8Wrapper::Get_Current_Caps()->Support_Dot3())
