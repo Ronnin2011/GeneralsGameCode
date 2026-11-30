@@ -3562,6 +3562,23 @@ body.modal.over-game
 	border: 2dp #5A6B90;
 }
 
+/* Ronin @feature 30/11/2026 DX9: the local presence on the pill's dot (GO's dock colours): idle amber, do not disturb red,
+   invisible an empty ring; the live pill opens the status menu (RmlGOPresenceMenu). */
+.hq-dot.idle { background-color: #FFC20F; }
+.hq-dot.dnd { background-color: #FF6A4A; }
+.hq-dot.invisible { box-sizing: border-box; background-color: transparent; border: 2dp #8FA9D6; }
+
+.hq-pill.hq-live
+{
+	cursor: pointer;
+}
+
+.hq-pill.hq-live:hover
+{
+	border-color: #D8EAFF;
+	background-color: #0B1D45CC;
+}
+
 /* Ronin @feature 11/11/2026 DX9: a 1dp border, not a 1dp fill, which can miss every pixel column. */
 .hq-sep
 {

@@ -49,6 +49,7 @@
 #include "W3DDevice/GameClient/RmlUi/RmlGOGamePopup.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOGameSetup.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOMapSelect.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOPresenceMenu.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOSignInBox.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOToast.h"
 #include "W3DDevice/GameClient/RmlUi/RmlInGamePopupScreen.h"
@@ -555,6 +556,14 @@ void RmlUiManager::registerScreens()
 	goMapSelect.isVisible = [] { return RmlGOMapSelect::instance().isVisible(); };
 	goMapSelect.back = [] { RmlGOMapSelect::instance().back(); };
 	RmlUiScreenRegistry::registerScreen("Menus/GenOnlineMapSelectMenu.wnd", goMapSelect);
+
+	// Ronin @feature 30/11/2026 DX9: the presence menu under the header pill (RmlHqStatus's presence_menu opens it); Escape closes it.
+	RmlUiScreenHooks presenceMenu;
+	presenceMenu.open = [] { RmlGOPresenceMenu::instance().open(); };
+	presenceMenu.close = [] { RmlGOPresenceMenu::instance().close(); };
+	presenceMenu.isVisible = [] { return RmlGOPresenceMenu::instance().isVisible(); };
+	presenceMenu.back = [] { RmlGOPresenceMenu::instance().close(); };
+	RmlUiScreenRegistry::registerScreen("RmlUi/GOPresenceMenu", presenceMenu);
 }
 
 Rml::ElementDocument *RmlUiManager::loadScreen(const char *path)
@@ -629,6 +638,7 @@ void RmlUiManager::shutdown()
 	RmlGOGamePopup::instance().releaseRml();
 	RmlGOGameSetup::instance().releaseRml();
 	RmlGOMapSelect::instance().releaseRml();
+	RmlGOPresenceMenu::instance().releaseRml();
 	RmlGOCommunicator::instance().releaseRml();
 	RmlGOContextMenu::instance().releaseRml();
 	RmlGOToast::instance().releaseRml();
