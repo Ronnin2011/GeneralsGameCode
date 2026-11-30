@@ -3573,6 +3573,7 @@ body.modal.over-game
 }
 
 /* Ronin @bugfix 11/11/2026 DX9: a player's name keeps Noto Sans, which has every script the pill can hold. */
+/* Ronin @bugfix 30/11/2026 DX9: Noto Sans 18's baseline sits 1.85dp under Share Tech Mono 16's in the pill: lifted onto the count's. */
 .hq-name
 {
 	font-family: "Noto Sans";
@@ -3580,6 +3581,8 @@ body.modal.over-game
 	letter-spacing: 1dp;
 	text-transform: none;
 	font-size: 18dp;
+	position: relative;
+	top: -2dp;
 }
 
 .hq-clock
