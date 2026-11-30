@@ -212,8 +212,16 @@ static uint16_t SlotStateFromWire(const std::string& state)
 }
 
 // The map path the map cache knows, from the path a lobby carries.
-static std::string GameMapPath(const std::string& mapPath, bool bOfficial)
+static std::string GameMapPath(std::string mapPath, bool bOfficial)
 {
+	// Ronin @bugfix 30/11/2026 DX9: the lobby carries the map's file name; a map sits in a folder of that name (tintinhamans'
+	// eef740052, lost in 22db302a2).
+	if (!mapPath.empty() && mapPath.find_first_of("\\/") == std::string::npos)
+	{
+		const size_t dot = mapPath.find_last_of('.');
+		mapPath = std::format("{}\\{}", mapPath.substr(0, dot), mapPath);
+	}
+
 	// correct map path
 	if (bOfficial)
 	{
