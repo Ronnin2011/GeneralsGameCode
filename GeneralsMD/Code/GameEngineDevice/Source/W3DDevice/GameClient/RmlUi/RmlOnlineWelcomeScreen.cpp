@@ -980,6 +980,11 @@ void RmlOnlineWelcomeScreen::fillHonors(const PSPlayerStats &stats)
 
 void RmlOnlineWelcomeScreen::onCustomMatch(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
 {
+	openCustomMatch();
+}
+
+void RmlOnlineWelcomeScreen::openCustomMatch()
+{
 	if (m_qmState == QM_MATCH_FOUND)
 		return;
 	if (qmBusy())

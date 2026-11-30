@@ -1,7 +1,7 @@
 <rml>
 <!-- Ronin @feature 22/11/2026 DX9: Generals Online's Communicator (GenOnlineBuddyOverlay.wnd) as a movable window over the RmlUi hub
-     (RmlGOCommunicator): the chat on the left, the buddies (or the blocked players) on the right. GO's code fills its .wnd lists;
-     this shows them, and its clicks reach GO as the .wnd's own (right-click opens GO's menus). -->
+     (RmlGOCommunicator): the conversation on the left, friends / requests / blocked players on the right. GO's code fills its .wnd;
+     this shows it, and its clicks reach GO as the .wnd's own (right-click opens GO's menus). 29/11: GO's 24/11 tabs and header. -->
 <head>
 	<title>Communicator</title>
 	<link type="text/rcss" href="common.rcss"/>
@@ -14,22 +14,33 @@
 		<div class="cm-title">Communicator</div>
 		<div class="cm-tabs">
 			<button class="cm-tab" data-class-current="tab == 'buddies'" data-event-click="tab_buddies"><gametext key="GUI:BuddiesTab"/></button>
+			<button class="cm-tab" data-class-current="tab == 'requests'" data-event-click="tab_requests">{{requests_label}}</button>
 			<button class="cm-tab" data-class-current="tab == 'blocked'" data-event-click="tab_blocked">Blocked</button>
 		</div>
 		<button class="cm-close" data-event-click="close" data-tooltip-text="Close (Esc)">&#215;</button>
 	</handle>
 
 	<div class="cm-body">
-		<!-- The conversation with the selected buddy. -->
+		<!-- The conversation: GO's header (who, their status, what can be done with them), the lines, the line to send. -->
 		<div class="cm-chat">
 			<div class="cm-chat-head">
-				<!-- GO's own chat line already says to pick a friend: with nobody picked the head is only its label. -->
-				<div class="cm-chat-label" data-if="chat_with == ''">Conversation</div>
-				<div class="cm-chat-name" data-if="chat_with != ''">{{chat_with}}</div>
-				<div class="cm-chat-status" data-if="chat_status != ''">{{chat_status}}</div>
+				<span class="cm-dot cm-head-dot" data-if="peer_shown" data-class-on="peer_dot == 'on'" data-class-off="peer_dot == 'off'"></span>
+				<div class="cm-head-text">
+					<div class="cm-chat-name" data-class-idle="!peer_shown" data-style-color="peer_shown ? peer_color : '#8FA9D6'">{{peer_name}}</div>
+					<div class="cm-chat-status" data-if="peer_status != ''">{{peer_status}}</div>
+				</div>
+				<div class="cm-head-buttons">
+					<button class="cm-small btn-cta" data-if="show_add" data-event-click="peer_add">{{add_text}}</button>
+					<button class="cm-small" data-if="show_invite" data-event-click="peer_invite">Invite</button>
+					<button class="cm-small" data-if="show_profile" data-event-click="peer_profile">Profile</button>
+					<button class="cm-small cm-more" data-if="show_more" data-event-click="peer_more" data-tooltip-text="More">&#8230;</button>
+				</div>
 			</div>
 			<scrolllog class="cm-lines">
-				<div data-for="line : chat"><div class="cm-line" data-if="line.used" data-style-color="line.color == '' ? '#D7DCF0' : line.color" data-event-mousedown="chat_press(line.index)">{{line.text}}</div></div>
+				<div data-for="line : chat"><div class="cm-line" data-if="line.used" data-event-mousedown="chat_press(line.index)">
+					<span class="cm-line-text" data-style-color="line.color == '' ? '#D7DCF0' : line.color">{{line.text}}</span>
+					<button class="cm-small cm-join" data-if="line.join" data-event-click="chat_join(line.index)">Join</button>
+				</div></div>
 			</scrolllog>
 			<div class="chat-entry send-row cm-entry">
 				<input type="text" class="chat-input" data-value="chat_text" data-event-change="chat_committed"/>
@@ -37,25 +48,52 @@
 			</div>
 		</div>
 
-		<!-- The buddies: online first, a dot for online and offline, the unread count, the status under the name. -->
 		<div class="cm-side">
-			<div class="cm-side-head">{{tab == 'blocked' ? 'Blocked players' : 'Buddies'}}</div>
-			<div class="scroll-container cm-list" data-if="tab == 'buddies'">
-				<div data-for="b : buddies"><div class="cm-buddy" data-if="b.used" data-class-selected="b.selected" data-event-mousedown="buddy_press(b.index)">
-					<span class="cm-dot" data-class-on="b.dot == 'on'" data-class-off="b.dot == 'off'"></span>
-					<div class="cm-buddy-text">
-						<div class="cm-buddy-name" data-style-color="b.name_color">{{b.name}}</div>
-						<div class="cm-buddy-status" data-if="b.status != ''">{{b.status}}</div>
-					</div>
-					<span class="cm-unread" data-if="b.unread > 0">{{b.unread}}</span>
-				</div></div>
+			<!-- Friends: GO's find field (filters as it is typed, Enter looks the player up), its Online / Offline groups. -->
+			<div class="cm-side-body" data-if="tab == 'buddies'">
+				<input type="text" class="text-input cm-search" placeholder="Find a player" data-value="search_text" data-event-change="search_changed"/>
+				<div class="scroll-container cm-list">
+					<div data-for="b : buddies"><div data-if="b.used">
+						<div class="cm-heading" data-if="b.heading"><span class="cm-heading-label">{{b.name}}</span><span class="cm-heading-count">{{b.unread}}</span></div>
+						<div class="cm-buddy" data-if="!b.heading" data-class-selected="b.selected" data-event-mousedown="buddy_press(b.index)">
+							<span class="cm-dot" data-class-on="b.dot == 'on'" data-class-off="b.dot == 'off'"></span>
+							<div class="cm-buddy-text">
+								<div class="cm-buddy-name" data-style-color="b.name_color">{{b.name}}</div>
+								<div class="cm-buddy-status" data-if="b.status != ''">{{b.status}}</div>
+							</div>
+							<span class="cm-unread" data-if="b.unread > 0">{{b.unread}}</span>
+						</div>
+					</div></div>
+				</div>
 			</div>
-			<div class="scroll-container cm-list" data-if="tab == 'blocked'">
-				<div data-for="p : blocked"><div class="cm-buddy" data-if="p.used" data-class-selected="p.selected" data-event-mousedown="blocked_press(p.index)">
-					<span class="cm-dot"></span>
-					<div class="cm-buddy-text"><div class="cm-buddy-name">{{p.name}}</div></div>
-				</div></div>
-				<div class="cm-empty" data-if="blocked_count == 0">Nobody is blocked.</div>
+
+			<!-- Requests: GO's Incoming (Accept / Ignore) and Sent (Waiting / Cancel) groups. -->
+			<div class="cm-side-body" data-if="tab == 'requests'">
+				<div class="cm-side-head">Friend requests</div>
+				<div class="scroll-container cm-list">
+					<div data-for="r : requests"><div data-if="r.used">
+						<div class="cm-heading" data-if="r.kind == 0"><span class="cm-heading-label">{{r.name}}</span></div>
+						<div class="cm-request" data-if="r.kind != 0">
+							<div class="cm-buddy-name cm-request-name">{{r.name}}</div>
+							<button class="cm-small btn-cta" data-if="r.kind == 1" data-event-click="request_accept(r.index)">Accept</button>
+							<button class="cm-small" data-if="r.kind == 1" data-event-click="request_ignore(r.index)">Ignore</button>
+							<span class="cm-waiting" data-if="r.kind == 2">Waiting</span>
+							<button class="cm-small" data-if="r.kind == 2" data-event-click="request_cancel(r.index)">Cancel</button>
+						</div>
+					</div></div>
+				</div>
+			</div>
+
+			<!-- Blocked players: GO's Unblock cell. -->
+			<div class="cm-side-body" data-if="tab == 'blocked'">
+				<div class="cm-side-head">Blocked players</div>
+				<div class="scroll-container cm-list">
+					<div data-for="p : blocked"><div class="cm-request" data-if="p.used" data-event-mousedown="blocked_press(p.index)">
+						<div class="cm-buddy-name cm-request-name">{{p.name}}</div>
+						<button class="cm-small" data-if="p.unblock" data-event-click="unblock(p.index)">Unblock</button>
+					</div></div>
+					<div class="cm-empty" data-if="blocked_count == 0">Nobody is blocked.</div>
+				</div>
 			</div>
 			<div class="cm-hint">Right-click a name for more</div>
 		</div>

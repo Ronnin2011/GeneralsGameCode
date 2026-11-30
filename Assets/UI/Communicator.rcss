@@ -1,8 +1,8 @@
 /* Ronin @feature 22/11/2026 DX9: the Communicator window (Communicator.rml), in the Ice Console's rules.
 
-	  bar     the title (Exo 2 Light, ice tick), Buddies / Blocked, close; dragging it moves the window
-	  chat    the left, most of the window: who, the conversation, the line to send
-	  side    the right: the buddies (dot, name, status, unread) or the blocked players; right-click opens GO's menu
+	  bar     the title (Exo 2 Light, ice tick), Buddies / Requests / Blocked, close; dragging it moves the window
+	  chat    the left, most of the window: GO's peer header and its buttons, the conversation, the line to send
+	  side    the right: find + the friends in GO's groups, the requests, or the blocked players; right-click opens GO's menu
 */
 
 /* A window, not a screen: it floats over the hub where it was last left. */
@@ -131,49 +131,94 @@ body.screen.cm-window
 	padding: 18dp 22dp 20dp 24dp;
 }
 
+/* Ronin @feature 29/11/2026 DX9: GO's conversation header (24/11) - the peer's dot, name and status, and its buttons for that peer. */
 .cm-chat-head
 {
 	display: flex;
 	flex-direction: row;
-	align-items: baseline;
+	align-items: center;
 	flex: 0 0 auto;
+	min-height: 52dp;
 	padding-bottom: 10dp;
 	border-bottom: 1dp #4F86FF30;
 }
 
-.cm-chat-label
+.cm-dot.cm-head-dot
 {
-	flex: 0 0 auto;
-	font-family: "Exo 2";
-	font-size: 15dp;
-	line-height: 30dp;
-	letter-spacing: 3dp;
-	text-transform: uppercase;
-	color: #8FA9D6;
+	width: 12dp;
+	height: 12dp;
+	border-radius: 6dp;
+	margin-right: 14dp;
+}
+
+.cm-head-text
+{
+	display: block;
+	flex: 1 1 0%;
+	min-width: 0;
 }
 
 .cm-chat-name
 {
-	flex: 0 1 auto;
-	min-width: 0;
+	display: block;
 	font-family: "Noto Sans";
 	font-size: 22dp;
-	line-height: 30dp;
+	line-height: 28dp;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	color: #EEF3FF;
 }
 
+.cm-chat-name.idle
+{
+	font-family: "Exo 2";
+	font-size: 15dp;
+	letter-spacing: 3dp;
+	text-transform: uppercase;
+}
+
 .cm-chat-status
 {
-	flex: 0 0 auto;
-	margin-left: 14dp;
+	display: block;
 	font-family: "Share Tech Mono";
 	font-size: 13dp;
+	line-height: 18dp;
 	letter-spacing: 1dp;
 	text-transform: uppercase;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	color: #8FA9D6;
+}
+
+.cm-head-buttons
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex: 0 0 auto;
+	margin-left: 12dp;
+}
+
+/* The small buttons of the header, the invite lines and the request rows: the shared Ice button, compact. */
+.screen button.cm-small
+{
+	height: 32dp;
+	line-height: 30dp;
+	min-width: 0;
+	padding: 0 14dp;
+	margin-left: 8dp;
+	font-size: 14dp;
+	letter-spacing: 1dp;
+}
+
+.screen button.cm-small.cm-more
+{
+	width: 36dp;
+	padding: 0;
+	font-size: 20dp;
+	text-align: center;
 }
 
 .cm-lines
@@ -187,11 +232,27 @@ body.screen.cm-window
 
 .cm-line
 {
-	display: block;
+	display: flex;
+	flex-direction: row;
+	align-items: flex-start;
 	padding: 3dp 0;
 	font-size: 18dp;
 	line-height: 25dp;
+}
+
+.cm-line-text
+{
+	display: block;
+	flex: 1 1 0%;
+	min-width: 0;
 	white-space: pre-wrap;
+}
+
+/* An invite line's Join (GO's gold band is the line's own colour). */
+.screen button.cm-small.cm-join
+{
+	flex: 0 0 auto;
+	margin-left: 12dp;
 }
 
 .cm-entry
@@ -339,4 +400,73 @@ body.screen.cm-window
 	flex: 0 0 auto;
 	padding-bottom: 0;
 	border-top: 1dp #4F86FF20;
+}
+
+/* ---- Ronin @feature 29/11/2026 DX9: the side's three tabs (GO 24/11): find + groups, requests, blocked ---------------------- */
+.cm-side-body
+{
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 0%;
+	min-height: 0;
+}
+
+.cm-search
+{
+	flex: 0 0 auto;
+	height: 36dp;
+	margin: 0 0 6dp 0;
+}
+
+/* GO's group rows: "Online 3", "INCOMING  1". */
+.cm-heading
+{
+	display: flex;
+	flex-direction: row;
+	padding: 12dp 8dp 4dp 8dp;
+	font-family: "Share Tech Mono";
+	font-size: 12dp;
+	letter-spacing: 2dp;
+	text-transform: uppercase;
+	color: #8FA9D6;
+	border-bottom: 1dp #4F86FF20;
+}
+
+.cm-heading-label
+{
+	display: block;
+	flex: 1 1 0%;
+}
+
+.cm-heading-count
+{
+	display: block;
+	flex: 0 0 auto;
+	color: #56627F;
+}
+
+.cm-request
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	padding: 8dp 4dp 8dp 8dp;
+}
+
+.cm-buddy-name.cm-request-name
+{
+	flex: 1 1 0%;
+	min-width: 0;
+}
+
+.cm-waiting
+{
+	display: block;
+	flex: 0 0 auto;
+	margin-left: 8dp;
+	font-family: "Share Tech Mono";
+	font-size: 12dp;
+	letter-spacing: 1dp;
+	text-transform: uppercase;
+	color: #56627F;
 }

@@ -43,6 +43,7 @@ public:
 	bool isVisible() const;
 	void onBack();		// the way back: a silent logout, back to the main menu; asks first while a search runs
 	void update();		// GenOnlineWelcomeMenuUpdate() and GenOnlineQuickMatchMenuUpdate(): teardown, buddies, the search's timers
+	void openCustomMatch();	// the Custom Match tab's way (asks first while a search runs); the Communicator's invite Join
 
 private:
 	RmlOnlineWelcomeScreen()
