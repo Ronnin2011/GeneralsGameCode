@@ -657,6 +657,7 @@ void RmlUiManager::update()
 	RmlDisconnectScreen::tick();
 	RmlDownloadScreen::tick();
 	RmlGOSignInBox::tick();			// Ronin @feature 22/11/2026 DX9: follows GO's sign-in dialog window
+	RmlOnlineWelcomeScreen::lobbyTick();	// Ronin @feature 29/11/2026 DX9: and GO's lobby menu, as the hub's Custom Match tab
 	RmlGOCommunicator::tick();		// and GO's Communicator over the hub
 	RmlGOContextMenu::tick();		// and its right-click menus
 	RmlGOToast::tick();				// and GO's buddy notification card

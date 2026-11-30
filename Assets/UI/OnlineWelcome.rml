@@ -28,11 +28,12 @@
 	</div></div>
 
 	<div class="screen-frame">
-		<!-- The tabs: Home and Quick Match are this screen (a search runs on while either is open); Custom Match is GO's lobby. -->
+		<!-- The tabs: Home and Quick Match are this screen (a search runs on while either is open); Custom Match is GO's lobby menu,
+		     hidden under this page (29/11). -->
 		<div class="wc-tabs">
 			<button class="wc-tab hq-brackets" data-class-current="tab == 'home'" data-event-click="home" data-attrif-disabled="qm_locked"><div class="wc-tab-label">Home</div><div class="wc-tab-desc">News, rank and record</div><span class="hq-scan"></span><span class="hq-br hq-br-tl"></span><span class="hq-br hq-br-tr"></span><span class="hq-br hq-br-bl"></span><span class="hq-br hq-br-br"></span></button>
 			<button class="wc-tab hq-brackets" data-class-current="tab == 'qm'" data-event-click="quick_match" data-tooltip="TOOLTIP:Quickmatch"><div class="wc-tab-label"><gametext key="GUI:QuickMatch"/><span class="wc-tab-live" data-if="qm_searching"></span></div><div class="wc-tab-desc">{{qm_searching ? 'Searching' : 'Find an opponent automatically'}}</div><span class="hq-scan"></span><span class="hq-br hq-br-tl"></span><span class="hq-br hq-br-tr"></span><span class="hq-br hq-br-bl"></span><span class="hq-br hq-br-br"></span></button>
-			<button class="wc-tab hq-brackets" data-event-click="custom_match" data-attrif-disabled="qm_locked" data-tooltip="TOOLTIP:CustomMatch"><div class="wc-tab-label"><gametext key="GUI:CustomMatch"/></div><div class="wc-tab-desc">Lobbies, chat and hosted games</div><span class="hq-scan"></span><span class="hq-br hq-br-tl"></span><span class="hq-br hq-br-tr"></span><span class="hq-br hq-br-bl"></span><span class="hq-br hq-br-br"></span></button>
+			<button class="wc-tab hq-brackets" data-class-current="tab == 'custom'" data-event-click="custom_match" data-attrif-disabled="qm_locked" data-tooltip="TOOLTIP:CustomMatch"><div class="wc-tab-label"><gametext key="GUI:CustomMatch"/></div><div class="wc-tab-desc">Lobbies, chat and hosted games</div><span class="hq-scan"></span><span class="hq-br hq-br-tl"></span><span class="hq-br hq-br-tr"></span><span class="hq-br hq-br-bl"></span><span class="hq-br hq-br-br"></span></button>
 		</div>
 
 		<div class="screen-body">
@@ -121,6 +122,82 @@
 					</div></div>
 				</div>
 
+				<!-- Custom Match (29/11, tintinhamans' OnlineLobby rows): GO's games over the room's chat and players. Its presses are
+				     GO's own buttons; a click selects, a double click joins, a right click on a line or a player opens GO's menu. -->
+				<div class="lb-panel" data-class-wc-off="tab != 'custom'">
+					<div class="surface games">
+						<div class="toolbar">
+							<input type="text" class="text-input lb-search" placeholder="Search games" data-value="lobby_search" data-event-change="lobby_search_changed" data-attrif-disabled="lobby_busy"/>
+							<select class="lb-select lb-filter" data-attr-value="lobby_filter" data-event-change="lobby_filter_changed" data-attrif-disabled="lobby_busy">
+								<option data-for="f : lobby_filters" data-attr-value="f.value">{{f.label}}</option>
+							</select>
+							<button class="wc-link lb-refresh" data-event-click="lobby_refresh" data-attrif-disabled="lobby_busy">Refresh</button>
+							<div class="spacer"></div>
+							<button class="lb-create" data-event-click="lobby_create" data-attrif-disabled="lobby_busy">Create Game</button>
+						</div>
+						<div class="list-head">
+							<div class="game-lock"></div>
+							<div class="game-text overline"><span>Game</span></div>
+							<button class="lb-sort game-map" data-class-on="lobby_sort == 'map'" data-event-click="lobby_sort_by('map')"><span>Map</span><span class="lb-arrow" data-if="lobby_sort == 'map'" data-class-desc="lobby_sort_desc">&#8250;</span></button>
+							<div class="game-flags"></div>
+							<button class="lb-sort game-players" data-class-on="lobby_sort == 'players'" data-event-click="lobby_sort_by('players')"><span>Players</span><span class="lb-arrow" data-if="lobby_sort == 'players'" data-class-desc="lobby_sort_desc">&#8250;</span></button>
+							<button class="lb-sort signal-head" data-class-on="lobby_sort == 'ping'" data-event-click="lobby_sort_by('ping')"><span>Ping</span><span class="lb-arrow" data-if="lobby_sort == 'ping'" data-class-desc="lobby_sort_desc">&#8250;</span></button>
+						</div>
+						<div class="scroll-container game-list">
+							<div data-for="game : lobby_games"><div class="row-item game-row" data-if="game.used" data-class-selected="game.selected"
+								data-event-click="lobby_game_press(game.index)" data-event-dblclick="lobby_game_activate(game.index)">
+								<div class="game-lock"><mappedimage data-if="game.locked" data-attr-name="lobby_icon_lock"/></div>
+								<div class="game-text">
+									<div class="game-name" data-style-color="game.name_color != '' ? game.name_color : (game.selected ? '#FFFFFF' : '#D7DCF0')">{{game.name}}</div>
+									<div class="game-host" data-if="game.host != ''">{{game.host}}</div>
+								</div>
+								<div class="game-map">{{game.map}}</div>
+								<div class="game-flags">
+									<mappedimage class="flag-observers" data-if="game.observers" data-attr-name="lobby_icon_observer"/>
+									<mappedimage class="flag-stats" data-if="game.stats" data-attr-name="lobby_icon_stats"/>
+									<mappedimage class="flag-eac" data-if="game.eac_image != ''" data-attr-name="game.eac_image"/>
+								</div>
+								<div class="game-players" data-style-color="game.players_color == '' ? '#EEF1FA' : game.players_color">{{game.players}}</div>
+								<div class="signal" data-class-good="game.ping_class == 'good'" data-class-ok="game.ping_class == 'ok'" data-class-bad="game.ping_class == 'bad'">
+									<div class="bar b1" data-class-lit="game.ping_bars >= 1"></div><div class="bar b2" data-class-lit="game.ping_bars >= 2"></div><div class="bar b3" data-class-lit="game.ping_bars >= 3"></div><div class="bar b4" data-class-lit="game.ping_bars >= 4"></div><div class="bar b5" data-class-lit="game.ping_bars >= 5"></div>
+								</div>
+							</div></div>
+							<div class="empty-state" data-if="lobby_game_count == 0">{{lobby_notice != '' ? lobby_notice : 'No lobbies were found'}}</div>
+						</div>
+					</div>
+
+					<!-- The room: GO's room list over its chat, the players in the room beside it. -->
+					<div class="surface room">
+						<div class="chat-col">
+							<div class="room-head">
+								<div class="overline">Room</div>
+								<select class="lb-select lb-room" data-attr-value="lobby_room" data-event-change="lobby_room_changed" data-attrif-disabled="lobby_busy">
+									<option data-for="r : lobby_rooms" data-attr-value="r.value">{{r.label}}</option>
+								</select>
+							</div>
+							<scrolllog class="chat-lines">
+								<div data-for="line : lobby_chat"><div class="chat-row" data-if="line.used" data-style-color="line.color == '' ? '#D7DCF0' : line.color" data-event-mousedown="lobby_chat_press(line.index)">{{line.text}}</div></div>
+							</scrolllog>
+							<div class="chat-entry send-row">
+								<input type="text" class="chat-input" data-value="lobby_chat_text" data-event-change="lobby_chat_committed" data-attrif-disabled="lobby_busy"/>
+								<button class="chat-send" data-event-click="lobby_send" data-attrif-disabled="lobby_busy"><span class="send-arrow"></span></button>
+							</div>
+						</div>
+						<div class="roster">
+							<div class="roster-head">
+								<div class="overline">In room</div>
+								<div class="roster-count">{{lobby_player_count}}</div>
+							</div>
+							<div class="scroll-container roster-list">
+								<div data-for="p : lobby_players"><div class="roster-row" data-if="p.used" data-class-selected="p.selected" data-event-mousedown="lobby_player_press(p.index)">
+									<mappedimage class="roster-rank" data-if="p.rank != ''" data-attr-name="p.rank"/>
+									<span class="roster-name" data-style-color="p.color == '' ? '#D7DCF0' : p.color">{{p.name}}</span>
+								</div></div>
+							</div>
+						</div>
+					</div>
+				</div>
+
 				<!-- The message of the day: the opening lines, then the server's ===== sections in two columns. -->
 				<div class="surface wc-news" data-class-wc-off="tab != 'home'">
 					<div class="overline"><gametext key="GUI:MOTD"/></div>
@@ -140,9 +217,34 @@
 				</div>
 			</div>
 
-			<!-- The player card: who, the rank, the record, today's army win rates, and the two ways to people. -->
+			<!-- The player card: who, the rank, the record, today's army win rates, and the two ways to people. Ronin @feature 29/11/2026
+			     DX9: under Custom Match a selected game's card takes its place (tintinhamans' OnlineLobby details). -->
 			<div class="col col-side">
-				<div class="surface wc-player">
+				<div class="surface lb-details" data-class-wc-off="!lobby_details">
+					<div class="overline">Selected game</div>
+					<div class="detail-name">{{lobby_detail_name}}</div>
+					<div class="detail-host"><span>Host {{lobby_detail_host}}</span><span class="dot" data-class-ok="lobby_detail_ping_class == 'ok'" data-class-bad="lobby_detail_ping_class == 'bad'"></span><span>{{lobby_detail_ping}}</span></div>
+					<div class="detail-head">
+						<div class="map-frame detail-map"><mappreview class="map-image" sites="12" data-attr-map="lobby_detail_map_file"/></div>
+						<div class="facts">
+							<div class="fact"><div class="stat-label"><gametext key="GUI:Players"/></div><div class="fact-value">{{lobby_detail_players}}</div></div>
+							<div class="fact"><div class="stat-label">Starting cash</div><div class="fact-value">{{lobby_detail_cash}}</div></div>
+							<div class="fact"><div class="stat-label">Superweapons</div><div class="fact-value">{{lobby_detail_superweapons}}</div></div>
+						</div>
+					</div>
+					<div class="detail-map-name">{{lobby_detail_map}}</div>
+					<div class="facts-row">
+						<div class="fact"><div class="stat-label">Observers</div><div class="fact-value">{{lobby_detail_observers}}</div></div>
+						<div class="fact"><div class="stat-label">Stats</div><div class="fact-value">{{lobby_detail_stats}}</div></div>
+						<div class="fact"><div class="stat-label">Anti-cheat</div><div class="fact-value">{{lobby_detail_anticheat}}</div></div>
+					</div>
+					<div class="scroll-container members">
+						<div data-for="m : lobby_members"><div class="member" data-if="m.used" data-class-host="m.host" data-class-ai="!m.human">{{m.name}}</div></div>
+					</div>
+					<button class="btn-cta lb-join" data-event-click="lobby_join" data-attrif-disabled="!lobby_join_enabled || lobby_busy">Join Game</button>
+				</div>
+
+				<div class="surface wc-player" data-class-wc-off="lobby_details">
 					<div class="wc-greeting">Welcome to Generals Online,</div>
 					<div class="wc-name">{{player_name}}</div>
 

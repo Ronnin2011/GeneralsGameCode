@@ -26,7 +26,11 @@
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/Types.h>
 
-namespace Rml { class Context; class ElementDocument; class Event; }
+#include <cstddef>
+#include <cstdint>
+
+namespace Rml { class Context; class DataModelConstructor; class ElementDocument; class Event; }
+class GameWindow;
 class PSPlayerStats;
 
 //-------------------------------------------------------------------------------------------------
@@ -35,7 +39,7 @@ class RmlOnlineWelcomeScreen
 public:
 	static RmlOnlineWelcomeScreen &instance();
 	// RmlUiManager::shutdown(): Rml::Shutdown() frees the document and context, and this outlives them.
-	void releaseRml() { m_document = nullptr; m_context = nullptr; m_modelHandle = Rml::DataModelHandle(); }
+	void releaseRml() { m_document = nullptr; m_context = nullptr; m_modelHandle = Rml::DataModelHandle(); m_lobbyMode = false; }
 
 	void load(Rml::Context *context);
 	void show();
@@ -45,12 +49,56 @@ public:
 	void update();		// GenOnlineWelcomeMenuUpdate() and GenOnlineQuickMatchMenuUpdate(): teardown, buddies, the search's timers
 	void openCustomMatch();	// the Custom Match tab's way (asks first while a search runs); the Communicator's invite Join
 
+	// Ronin @feature 29/11/2026 DX9: Custom Match as this hub's tab over GO's lobby menu, which runs hidden (RmlOnlineWelcomeLobby.cpp).
+	static void lobbyTick();	// RmlUiManager::update(): follows GO's lobby menu while it is the shell's top
+	bool inLobby() const { return m_lobbyMode; }
+
 private:
 	RmlOnlineWelcomeScreen()
 		: m_motdIntroRows(m_model.motdIntro), m_motdLeftRows(m_model.motdLeft), m_motdRightRows(m_model.motdRight),
 		m_factionRows(m_model.factionStats), m_playlistRows(m_model.qmPlaylists), m_sideRows(m_model.qmSides),
 		m_colorRows(m_model.qmColors), m_disconnectRows(m_model.qmDisconnects), m_mapRows(m_model.qmMaps),
-		m_honorRows(m_model.honors) {}
+		m_honorRows(m_model.honors), m_lobbyGameRows(m_model.lobbyGames), m_lobbyMemberRows(m_model.lobbyMembers),
+		m_lobbyFilterRows(m_model.lobbyFilters), m_lobbyRoomRows(m_model.lobbyRooms), m_lobbyChatRows(m_model.lobbyChat),
+		m_lobbyPlayerRows(m_model.lobbyPlayers) {}
+
+	// Ronin @feature 29/11/2026 DX9: the Custom Match tab. GO's lobby .wnd stays up, hidden; this reads its gadgets each frame and
+	// sends its presses to them, so GO's searches, filters, sorts, joins and popups stay its own.
+	void lobbyBind(Rml::DataModelConstructor &constructor);
+	void enterLobby();
+	void leaveLobby();
+	void lobbyRead(GameWindow *root);
+	void lobbyReadGames(GameWindow *listbox);
+	void lobbyFillDetails(int64_t lobbyID, const Rml::String &mapName);	// -1: nothing selected
+	void lobbyReadCombo(GameWindow *combo, bool rooms);
+	void lobbyReadChat(GameWindow *listbox);
+	void lobbyReadPlayers(GameWindow *listbox);
+	void lobbyPress(const char *buttonName);
+	void lobbyListPress(const char *listboxName, int row, Rml::Event &ev);
+	void lobbyExit(const char *tab);	// GO's Back, then this tab once the hub is the welcome menu again
+	void lobbySendLine(Rml::Event &ev);
+
+	void onLobbyRefresh(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyCreate(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyJoin(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyGamePress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyGameActivate(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbySort(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbySearchChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyFilterChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyRoomChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyChatCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbySend(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyChatPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyPlayerPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+
+	bool m_lobbyMode = false;			// the page stands for GO's lobby menu
+	Rml::String m_lobbyExitTab;			// the tab a way out of the lobby asked for
+	size_t m_lobbyGamesSignature = 0;	// each list is rebuilt only when what GO shows changed
+	size_t m_lobbyFiltersSignature = 0;
+	size_t m_lobbyRoomsSignature = 0;
+	size_t m_lobbyChatSignature = 0;
+	size_t m_lobbyPlayersSignature = 0;
 
 	void fillMotd();
 	void fillFactionStats();
@@ -174,11 +222,58 @@ private:
 		bool used = true;
 	};
 
+	// Ronin @feature 29/11/2026 DX9: Custom Match rows - a game of GO's list (its row, its lobby's flags and ping), a member of the
+	// selected game, a room chat line, a player in the room.
+	struct LobbyGameModel
+	{
+		Rml::String name;
+		Rml::String host;
+		Rml::String map;
+		Rml::String players;		// GO's "2/4"
+		Rml::String nameColor;		// GO's row colour where it means something (a friend's game, another version); else empty
+		Rml::String playersColor;	// GO's full / almost full colours
+		Rml::String eacImage;		// GO's shield for an Easy Anti-Cheat game, dimmed without it here
+		bool locked = false;
+		bool observers = false;
+		bool stats = false;
+		int pingBars = 0;			// GO's five bars
+		Rml::String pingClass;		// good, ok, bad
+		bool selected = false;
+		int index = 0;				// GO's list row
+		bool used = true;
+	};
+
+	struct LobbyMemberModel
+	{
+		Rml::String name;
+		bool host = false;
+		bool human = true;
+		bool used = true;
+	};
+
+	struct LobbyLineModel
+	{
+		Rml::String text;
+		Rml::String color;
+		int index = 0;
+		bool used = true;
+	};
+
+	struct LobbyPlayerModel
+	{
+		Rml::String name;
+		Rml::String color;
+		Rml::String rank;			// GO's rank icon in the row
+		bool selected = false;
+		int index = 0;
+		bool used = true;
+	};
+
 	// Ronin @feature 22/11/2026 DX9: the hub's model - the MOTD in three lists, the record as separate numbers, the badge count,
 	// the open tab and the Quick Match panel.
 	struct Model
 	{
-		Rml::String tab = "home";			// home, qm, or persona (My Persona's panel)
+		Rml::String tab = "home";			// home, qm, persona (My Persona's panel), or custom (GO's lobby menu, hidden)
 		int buddiesCount = 0;
 		Rml::Vector<HonorModel> honors;
 		Rml::String honorsText;
@@ -227,6 +322,42 @@ private:
 		bool qmWidenEnabled = false;
 		bool qmSetupEnabled = true;
 		bool qmLocked = false;			// a match is being set up: no way out until it starts, requeues or times out
+
+		// Ronin @feature 29/11/2026 DX9: Custom Match - GO's games list, its search, filter and sort, the selected game's card,
+		// the room's chat and players. lobbyBusy: GO's lobby menu is closing, its presses are spent.
+		Rml::Vector<LobbyGameModel> lobbyGames;
+		int lobbyGameCount = 0;
+		Rml::String lobbyNotice;		// GO's notice row ("Searching for public lobbies...")
+		Rml::String lobbySearch;
+		Rml::Vector<QmOptionModel> lobbyFilters;
+		int lobbyFilter = 0;
+		Rml::Vector<QmOptionModel> lobbyRooms;
+		int lobbyRoom = 0;
+		Rml::String lobbySort;			// map, players, ping, or empty for GO's newest first
+		bool lobbySortDesc = false;
+		bool lobbyBusy = false;
+		bool lobbyJoinEnabled = false;
+		Rml::String lobbyIconLock;
+		Rml::String lobbyIconObserver;
+		Rml::String lobbyIconStats;
+		bool lobbyDetails = false;		// a game is selected: its card in the player card's place
+		Rml::String lobbyDetailName;
+		Rml::String lobbyDetailHost;
+		Rml::String lobbyDetailPing;
+		Rml::String lobbyDetailPingClass;
+		Rml::String lobbyDetailMap;
+		Rml::String lobbyDetailMapFile;
+		Rml::String lobbyDetailPlayers;
+		Rml::String lobbyDetailCash;
+		Rml::String lobbyDetailSuperweapons;
+		Rml::String lobbyDetailObservers;
+		Rml::String lobbyDetailStats;
+		Rml::String lobbyDetailAnticheat;
+		Rml::Vector<LobbyMemberModel> lobbyMembers;
+		Rml::Vector<LobbyLineModel> lobbyChat;
+		Rml::String lobbyChatText;
+		Rml::Vector<LobbyPlayerModel> lobbyPlayers;
+		int lobbyPlayerCount = 0;
 	} m_model;
 
 	RmlGrowOnlyList<MotdLineModel> m_motdIntroRows;
@@ -239,6 +370,12 @@ private:
 	RmlGrowOnlyList<QmOptionModel> m_disconnectRows;
 	RmlGrowOnlyList<QmMapModel> m_mapRows;
 	RmlGrowOnlyList<HonorModel> m_honorRows;
+	RmlGrowOnlyList<LobbyGameModel> m_lobbyGameRows;
+	RmlGrowOnlyList<LobbyMemberModel> m_lobbyMemberRows;
+	RmlGrowOnlyList<QmOptionModel> m_lobbyFilterRows;
+	RmlGrowOnlyList<QmOptionModel> m_lobbyRoomRows;
+	RmlGrowOnlyList<LobbyLineModel> m_lobbyChatRows;
+	RmlGrowOnlyList<LobbyPlayerModel> m_lobbyPlayerRows;
 };
 
 // Registry entry point (see RmlUiManager::registerScreens()).

@@ -7,7 +7,9 @@
 	             line, brackets and the streak on the open one and on hover.
 	  main       Home: the message of the day, its opening lines, then the server's ===== sections in two columns.
 	             Quick Match (22/11): the playlist and maps beside the progress log, Start/Cancel and Widen under it.
-	  side       the player card: name, rank, record, today's army win rates (a row per side), My Persona and Social.
+	             Custom Match (29/11): GO's games list over the room's chat and players (GO's lobby menu, hidden).
+	  side       the player card: name, rank, record, today's army win rates (a row per side), My Persona and Social;
+	             under Custom Match, the selected game's card in its place.
 	  bottom     the band stays empty: the frame never moves for a screen.
 
 	Ice rules: deep navy plates, 1dp line-blue edges, ice text with a blue glow when lit; no #8080FF, no #141A3E. */
@@ -235,14 +237,14 @@ body.wc-hub
 /* ---- Quick Match: setup beside the progress log ------------------------------------------------ */
 /* Ronin @bugfix 22/11/2026 DX9: the closed tab's panel goes out of the layout (data-visible only hid it, and both shared the
    column's height). */
-.wc-news.wc-off, .wc-qm.wc-off, .wc-persona.wc-off
+.wc-news.wc-off, .wc-qm.wc-off, .wc-persona.wc-off, .lb-panel.wc-off, .lb-details.wc-off, .wc-player.wc-off
 {
 	display: none;
 }
 
 /* Ronin @bugfix 22/11/2026 DX9: the three panels share the column one at a time; ShellCommon's .surface + .surface gap would
    push the second and third down by 20dp, a hidden sibling counting too. */
-.wc-hub .col-main > .surface
+.wc-hub .col-main > .surface, .wc-hub .col-side > .surface
 {
 	margin-top: 0;
 }
@@ -1036,4 +1038,588 @@ body.wc-hub
 	color: #D8EAFF;
 	border-color: #D8EAFF;
 	decorator: horizontal-gradient(#4F86FF30 #4F86FF08);
+}
+
+/* ---- Custom Match (29/11): GO's games over the room, tintinhamans' OnlineLobby.rcss in the Ice rules ---------------------
+   Rows keep GO's colour language: its friend and other-version colours on the name, full / almost full on the count; the
+   signal is GO's five bars, green, amber or red. */
+.lb-panel
+{
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 0%;
+	min-height: 0;
+}
+
+.lb-panel .games
+{
+	display: flex;
+	flex-direction: column;
+	flex: 3 1 0%;
+	min-height: 0;
+	padding: 18dp 24dp 10dp 24dp;
+}
+
+.toolbar
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex: 0 0 auto;
+	margin-bottom: 10dp;
+}
+
+.screen .lb-search
+{
+	width: 330dp;
+	height: 40dp;
+	line-height: 38dp;
+	font-size: 18dp;
+}
+
+/* GO's two combos as the Quick Match setup's dropdowns. */
+.screen select.lb-select, .screen select.lb-select:hover
+{
+	height: 40dp;
+	font-size: 17dp;
+	background-color: #040A1CB8;
+	border: 1dp #4F86FF73;
+}
+
+.screen select.lb-select selectvalue
+{
+	height: 38dp;
+	line-height: 38dp;
+}
+
+.screen select.lb-select[disabled], .screen select.lb-select[disabled]:hover
+{
+	color: #56627F;
+	background-color: #040A1C80;
+	border-color: #4F86FF26;
+}
+
+.lb-filter
+{
+	width: 230dp;
+	margin-left: 12dp;
+}
+
+.screen button.lb-refresh
+{
+	margin-left: 10dp;
+}
+
+.screen button.lb-create
+{
+	height: 44dp;
+	line-height: 42dp;
+	font-family: "Exo 2";
+	font-size: 17dp;
+	font-weight: normal;
+	letter-spacing: 3dp;
+	text-transform: uppercase;
+}
+
+/* The header's sort cells: quiet caps, lit while they sort; the chevron points up for ascending, down for descending. */
+.screen button.lb-sort, .screen button.lb-sort:hover, .screen button.lb-sort:active
+{
+	display: block;
+	height: 38dp;
+	line-height: 38dp;
+	padding: 0;
+	font-family: "Exo 2";
+	font-size: 15dp;
+	font-weight: normal;
+	letter-spacing: 3dp;
+	text-transform: uppercase;
+	text-align: left;
+	color: #8FA9D6;
+	background-color: transparent;
+	border-width: 0;
+	decorator: none;
+	font-effect: none;
+}
+
+.screen button.lb-sort:hover, .screen button.lb-sort.on
+{
+	color: #D8EAFF;
+}
+
+.lb-arrow
+{
+	display: inline-block;
+	margin-left: 8dp;
+	font-size: 18dp;
+	transform: rotate(-90deg);
+}
+
+.lb-arrow.desc
+{
+	transform: rotate(90deg);
+}
+
+.game-list
+{
+	min-height: 0;
+}
+
+.game-row
+{
+	height: 54dp;
+	cursor: pointer;
+}
+
+.game-lock
+{
+	flex: 0 0 24dp;
+	height: 20dp;
+	margin-right: 10dp;
+}
+
+.game-lock mappedimage
+{
+	display: block;
+	width: 20dp;
+	height: 20dp;
+}
+
+/* The name gets three parts of the row to the map's two; the host under it. */
+.game-text
+{
+	display: block;
+	flex: 3 1 0%;
+	min-width: 0;
+}
+
+.game-name
+{
+	display: block;
+	font-size: 18dp;
+	line-height: 23dp;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.game-row.selected .game-name
+{
+	font-weight: bold;
+}
+
+.game-host
+{
+	display: block;
+	font-family: "Share Tech Mono";
+	font-size: 12dp;
+	line-height: 16dp;
+	letter-spacing: 1dp;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: #8FA9D6;
+}
+
+.game-map
+{
+	display: block;
+	flex: 2 1 0%;
+	min-width: 0;
+	max-width: 320dp;
+	margin-left: 15dp;
+	font-size: 17dp;
+	color: #A9B1CF;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.game-flags
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex: 0 0 84dp;
+	margin-left: 10dp;
+}
+
+.flag-observers
+{
+	width: 28dp;
+	height: 19dp;
+	margin-right: 6dp;
+}
+
+.flag-stats
+{
+	width: 15dp;
+	height: 15dp;
+	margin-right: 6dp;
+}
+
+.flag-eac
+{
+	width: 18dp;
+	height: 18dp;
+}
+
+.game-row mappedimage img, .roster-row mappedimage img
+{
+	display: block;
+}
+
+.game-players
+{
+	display: block;
+	flex: 0 0 74dp;
+	font-size: 17dp;
+	font-weight: bold;
+	text-align: right;
+}
+
+.screen button.lb-sort.game-players
+{
+	text-align: right;
+}
+
+/* drawGameListPing()'s bars: five, rising; lit in the latency's colour. */
+.signal, .signal-head
+{
+	flex: 0 0 64dp;
+	margin-left: 18dp;
+}
+
+.signal
+{
+	display: flex;
+	flex-direction: row;
+	align-items: flex-end;
+	height: 18dp;
+}
+
+.bar
+{
+	width: 4dp;
+	margin-right: 2dp;
+	background-color: #343958;
+}
+
+.b1 { height: 6dp; }
+.b2 { height: 9dp; }
+.b3 { height: 12dp; }
+.b4 { height: 15dp; }
+.b5 { height: 18dp; }
+
+.signal.good .bar.lit { background-color: #38E07A; }
+.signal.ok .bar.lit { background-color: #FFC20F; }
+.signal.bad .bar.lit { background-color: #FF6A4A; }
+
+/* ---- The room: GO's room list over the chat, the players beside it ---- */
+/* Ronin @tweak 29/11/2026 DX9: flush under the games list (a hairline between), for one more chat line. */
+.lb-panel .surface.room
+{
+	display: flex;
+	flex-direction: row;
+	flex: 2 1 0%;
+	min-height: 230dp;
+	margin-top: 0;
+	padding: 16dp 24dp 18dp 24dp;
+	border-top: 1dp #4F86FF30;
+}
+
+.chat-col
+{
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 0%;
+	min-width: 0;
+	min-height: 0;
+}
+
+.room-head
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex: 0 0 auto;
+	margin-bottom: 10dp;
+}
+
+.lb-room
+{
+	flex: 0 1 380dp;
+	min-width: 0;
+	margin-left: 16dp;
+}
+
+.chat-lines
+{
+	flex: 1 1 0%;
+	min-height: 0;
+	padding: 6dp 12dp;
+	background-color: #040A1C80;
+	border: 1dp #4F86FF30;
+}
+
+.chat-row
+{
+	display: block;
+	padding: 2dp 0;
+	font-size: 17dp;
+	line-height: 24dp;
+	white-space: pre-wrap;
+}
+
+.lb-panel .chat-entry
+{
+	margin-top: 10dp;
+}
+
+/* The search field's height (the shared chat entry is 50dp); the send button stretches with it. */
+.screen .lb-panel .chat-input
+{
+	height: 40dp;
+	line-height: 38dp;
+	font-size: 18dp;
+}
+
+.roster
+{
+	display: flex;
+	flex-direction: column;
+	flex: 0 0 300dp;
+	min-height: 0;
+	margin-left: 20dp;
+	padding-left: 20dp;
+	border-left: 1dp #4F86FF28;
+}
+
+.roster-head
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex: 0 0 auto;
+	height: 40dp;
+	margin-bottom: 10dp;
+}
+
+.roster-count
+{
+	display: block;
+	margin-left: auto;
+	font-family: "Share Tech Mono";
+	font-size: 15dp;
+	color: #8FA9D6;
+}
+
+.roster-list
+{
+	min-height: 0;
+}
+
+.roster-row
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 34dp;
+	padding-left: 6dp;
+	border-left: 2dp transparent;
+	cursor: pointer;
+}
+
+.roster-row:hover
+{
+	decorator: horizontal-gradient(#4F86FF30 #4F86FF08);
+}
+
+.roster-row.selected
+{
+	border-left-color: #D8EAFF;
+	decorator: horizontal-gradient(#4F86FF40 #4F86FF10);
+}
+
+.roster-rank
+{
+	display: block;
+	flex: 0 0 auto;
+	width: 24dp;
+	height: 24dp;
+	margin-right: 10dp;
+}
+
+.roster-name
+{
+	display: block;
+	flex: 1 1 0%;
+	min-width: 0;
+	font-family: "Noto Sans";
+	font-size: 16dp;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* ---- The selected game's card, in the player card's place ---- */
+.lb-details
+{
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 0%;
+	min-height: 0;
+	padding: 24dp 30dp;
+}
+
+.detail-name
+{
+	display: block;
+	flex: 0 0 auto;
+	margin-top: 8dp;
+	font-family: "Noto Sans";
+	font-size: 26dp;
+	line-height: 32dp;
+	font-weight: bold;
+	color: #F2F6FF;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.detail-host
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex: 0 0 auto;
+	margin-top: 4dp;
+	font-family: "Share Tech Mono";
+	font-size: 14dp;
+	letter-spacing: 1dp;
+	color: #8FA9D6;
+}
+
+.detail-host .dot
+{
+	display: block;
+	margin: 0 8dp 0 14dp;
+	background-color: #38E07A;
+}
+
+.detail-host .dot.ok { background-color: #FFC20F; }
+.detail-host .dot.bad { background-color: #FF6A4A; }
+
+.detail-head
+{
+	display: flex;
+	flex-direction: row;
+	flex: 0 0 auto;
+	margin-top: 16dp;
+}
+
+.map-frame.detail-map
+{
+	width: 220dp;
+	height: 220dp;
+	border: 1dp #4F86FF50;
+}
+
+.facts
+{
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 0%;
+	min-width: 0;
+	margin-left: 20dp;
+}
+
+.lb-details .fact
+{
+	margin-bottom: 14dp;
+}
+
+.detail-map-name
+{
+	display: block;
+	flex: 0 0 auto;
+	margin-top: 8dp;
+	font-size: 17dp;
+	color: #A9B1CF;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.facts-row
+{
+	display: flex;
+	flex-direction: row;
+	flex: 0 0 auto;
+	margin-top: 14dp;
+	padding-top: 12dp;
+	border-top: 1dp #4F86FF30;
+}
+
+.facts-row .fact
+{
+	flex: 1 1 0%;
+	margin-bottom: 0;
+}
+
+.facts-row .fact-value
+{
+	font-size: 17dp;
+}
+
+.members
+{
+	margin-top: 14dp;
+	padding-top: 10dp;
+	border-top: 1dp #4F86FF30;
+}
+
+.member
+{
+	display: block;
+	height: 32dp;
+	line-height: 32dp;
+	margin-bottom: 2dp;
+	padding-left: 12dp;
+	border-left: 2dp #4F86FF46;
+	font-family: "Noto Sans";
+	font-size: 16dp;
+	color: #D7DCF0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.member.host
+{
+	border-left-color: #D8EAFF;
+	font-weight: bold;
+	color: #FFFFFF;
+}
+
+.member.ai
+{
+	color: #8FA9D6;
+}
+
+.screen button.lb-join
+{
+	flex: 0 0 auto;
+	min-width: 0;
+	margin-top: 14dp;
+}
+
+/* ---- 5:4 and 4:3 ---- */
+@media (max-aspect-ratio: 3/2)
+{
+	.screen .lb-search { width: 220dp; }
+	.lb-filter { width: 180dp; }
+	.game-map { max-width: 200dp; }
+	.game-flags { display: none; }
+	.roster { flex-basis: 220dp; }
+	.map-frame.detail-map { width: 150dp; height: 150dp; }
 }

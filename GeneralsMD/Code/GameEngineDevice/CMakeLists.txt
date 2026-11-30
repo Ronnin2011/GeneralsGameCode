@@ -255,6 +255,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/RmlUi/RmlNetworkDirectConnectScreen.cpp
     # Ronin @feature 21/11/2026 DX9: the Generals Online screens on RmlUi
     Source/W3DDevice/GameClient/RmlUi/RmlOnlineWelcomeScreen.cpp
+    Source/W3DDevice/GameClient/RmlUi/RmlOnlineWelcomeLobby.cpp
     Source/W3DDevice/GameClient/RmlUi/RmlGOSignInBox.cpp
     Source/W3DDevice/GameClient/RmlUi/RmlGOCommunicator.cpp
     Source/W3DDevice/GameClient/RmlUi/RmlGOContextMenu.cpp

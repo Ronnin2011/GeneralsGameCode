@@ -20,6 +20,7 @@
 // manager's lone window; this reads that window's shown buttons and presses the picked one (GBM_SELECTED to its owner).
 #include "W3DDevice/GameClient/RmlUi/RmlGOContextMenu.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOCommunicator.h"
+#include "W3DDevice/GameClient/RmlUi/RmlOnlineWelcomeScreen.h"
 
 #include "Common/UnicodeString.h"
 #include "Common/UnicodeUtf8.h"
@@ -66,7 +67,9 @@ RmlGOContextMenu &RmlGOContextMenu::instance()
 void RmlGOContextMenu::tick()
 {
 	RmlGOContextMenu &menu = instance();
-	GameWindow *window = RmlGOCommunicator::instance().isVisible() ? goMenu() : nullptr;
+	// Ronin @feature 29/11/2026 DX9: the Custom Match tab's chat and players open GO's menus too.
+	const bool overMirror = RmlGOCommunicator::instance().isVisible() || RmlOnlineWelcomeScreen::instance().inLobby();
+	GameWindow *window = overMirror ? goMenu() : nullptr;
 	if (window == nullptr)
 	{
 		if (menu.isVisible())

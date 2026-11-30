@@ -365,6 +365,7 @@ void RmlOnlineWelcomeScreen::load(Rml::Context *context)
 		constructor.BindEventCallback("qm_map_toggle", &RmlOnlineWelcomeScreen::onQmMapToggle, this);
 		constructor.BindEventCallback("qm_all_maps", &RmlOnlineWelcomeScreen::onQmAllMaps, this);
 		constructor.BindEventCallback("qm_no_maps", &RmlOnlineWelcomeScreen::onQmNoMaps, this);
+		lobbyBind(constructor);	// Ronin @feature 29/11/2026 DX9: the Custom Match tab
 
 		m_modelHandle = constructor.GetModelHandle();
 	}
@@ -413,6 +414,13 @@ void RmlOnlineWelcomeScreen::show()
 	if (TheGenOnlineGame == nullptr || !TheGenOnlineGame->isGameInProgress())
 		qmReset();
 
+	// Ronin @feature 29/11/2026 DX9: back from GO's lobby menu: the tab its way out asked for, Home when none did.
+	if (m_lobbyMode || m_model.tab == "custom")
+		m_model.tab = m_lobbyExitTab.empty() ? Rml::String("home") : m_lobbyExitTab;
+	m_lobbyMode = false;
+	m_lobbyExitTab.clear();
+	m_model.lobbyDetails = false;
+
 	if (m_modelHandle)
 		m_modelHandle.DirtyAllVariables();
 
@@ -456,6 +464,14 @@ bool RmlOnlineWelcomeScreen::isVisible() const
 // The way back: while a search runs it asks first; while a match is being set up there is no way out (the .wnd disables Back).
 void RmlOnlineWelcomeScreen::onBack()
 {
+	// Ronin @feature 29/11/2026 DX9: from Custom Match, GO's own way out of its lobby menu: the silent teardown its update takes.
+	if (m_lobbyMode)
+	{
+		GenOnlineServicesManager *services = GenOnlineServicesManager::GetInstance();
+		if (services != nullptr && !m_model.lobbyBusy)
+			services->SetPendingFullTeardown(EGOTearDownReason::USER_REQUESTED_SILENT);
+		return;
+	}
 	if (m_qmState == QM_MATCH_FOUND)
 		return;
 	if (qmBusy())
@@ -827,6 +843,11 @@ void RmlOnlineWelcomeScreen::onBackPressed(Rml::DataModelHandle, Rml::Event &, c
 // nextScreen + pop, which comes back here the same way), and asks to cancel a running search first.
 void RmlOnlineWelcomeScreen::onHome(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
 {
+	if (m_lobbyMode)
+	{
+		lobbyExit("home");	// Ronin @feature 29/11/2026 DX9: out of GO's lobby menu, as its Back
+		return;
+	}
 	if (m_model.tab == "home")
 		return;
 	m_model.tab = "home";
@@ -836,6 +857,11 @@ void RmlOnlineWelcomeScreen::onHome(Rml::DataModelHandle, Rml::Event &, const Rm
 
 void RmlOnlineWelcomeScreen::onQuickMatch(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
 {
+	if (m_lobbyMode)
+	{
+		lobbyExit("qm");
+		return;
+	}
 	if (m_model.tab == "qm")
 		return;
 	m_model.tab = "qm";
@@ -847,6 +873,11 @@ void RmlOnlineWelcomeScreen::onQuickMatch(Rml::DataModelHandle, Rml::Event &, co
 // Ronin @feature 22/11/2026 DX9: My Persona opens its panel on the left in place of GO's popup; again, back to Home.
 void RmlOnlineWelcomeScreen::onMyInfo(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
 {
+	if (m_lobbyMode)
+	{
+		lobbyExit("persona");
+		return;
+	}
 	m_model.tab = m_model.tab == "persona" ? "home" : "persona";
 	if (m_modelHandle)
 		m_modelHandle.DirtyVariable("tab");
@@ -985,7 +1016,7 @@ void RmlOnlineWelcomeScreen::onCustomMatch(Rml::DataModelHandle, Rml::Event &, c
 
 void RmlOnlineWelcomeScreen::openCustomMatch()
 {
-	if (m_qmState == QM_MATCH_FOUND)
+	if (m_lobbyMode || m_qmState == QM_MATCH_FOUND)
 		return;
 	if (qmBusy())
 	{
@@ -1598,8 +1629,8 @@ void OpenRmlOnlineWelcomeScreen()
 	if (!TheRmlUiManager)
 		return;
 	RmlOnlineWelcomeScreen &screen = RmlOnlineWelcomeScreen::instance();
-	if (screen.isVisible())
-		return;	// the shell's bringForward() after its runInit()
+	if (screen.isVisible() && !screen.inLobby())
+		return;	// the shell's bringForward() after its runInit(); up for GO's lobby menu, it opens as the welcome again
 	screen.load(TheRmlUiManager->getContext());
 	screen.show();
 }
