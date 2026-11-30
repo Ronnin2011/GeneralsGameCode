@@ -112,6 +112,8 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/RmlUi/RmlOnlineWelcomeScreen.h
     Include/W3DDevice/GameClient/RmlUi/RmlGOSignInBox.h
     Include/W3DDevice/GameClient/RmlUi/RmlGOGamePopup.h
+    Include/W3DDevice/GameClient/RmlUi/RmlGOGameSetup.h
+    Include/W3DDevice/GameClient/RmlUi/RmlGOMapSelect.h
     Include/W3DDevice/GameClient/RmlUi/RmlGOCommunicator.h
     Include/W3DDevice/GameClient/RmlUi/RmlGOContextMenu.h
     Include/W3DDevice/GameClient/RmlUi/RmlGOToast.h
@@ -259,6 +261,8 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/RmlUi/RmlOnlineWelcomeLobby.cpp
     Source/W3DDevice/GameClient/RmlUi/RmlGOSignInBox.cpp
     Source/W3DDevice/GameClient/RmlUi/RmlGOGamePopup.cpp
+    Source/W3DDevice/GameClient/RmlUi/RmlGOGameSetup.cpp
+    Source/W3DDevice/GameClient/RmlUi/RmlGOMapSelect.cpp
     Source/W3DDevice/GameClient/RmlUi/RmlGOCommunicator.cpp
     Source/W3DDevice/GameClient/RmlUi/RmlGOContextMenu.cpp
     Source/W3DDevice/GameClient/RmlUi/RmlGOToast.cpp

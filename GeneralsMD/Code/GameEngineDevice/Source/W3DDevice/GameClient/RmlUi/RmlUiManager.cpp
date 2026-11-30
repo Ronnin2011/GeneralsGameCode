@@ -47,6 +47,8 @@
 #include "W3DDevice/GameClient/RmlUi/RmlGOCommunicator.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOContextMenu.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOGamePopup.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOGameSetup.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOMapSelect.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOSignInBox.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOToast.h"
 #include "W3DDevice/GameClient/RmlUi/RmlInGamePopupScreen.h"
@@ -537,6 +539,22 @@ void RmlUiManager::registerScreens()
 	gamePopup.isVisible = [] { return RmlGOGamePopup::instance().isVisible(); };
 	gamePopup.back = [] { RmlGOGamePopup::instance().back(); };
 	RmlUiScreenRegistry::registerScreen("RmlUi/GOGamePopup", gamePopup);
+
+	// Ronin @feature 30/11/2026 DX9: GO's game setup (RmlGOGameSetup::tick() follows GenOnlineGameOptionsMenu.wnd as the shell's top).
+	RmlUiScreenHooks gameSetup;
+	gameSetup.open = [] { RmlGOGameSetup::instance().open(); };
+	gameSetup.close = [] { RmlGOGameSetup::instance().close(); };
+	gameSetup.isVisible = [] { return RmlGOGameSetup::instance().isVisible(); };
+	gameSetup.back = [] { RmlGOGameSetup::instance().back(); };
+	RmlUiScreenRegistry::registerScreen("RmlUi/GOGameSetup", gameSetup);
+
+	// Ronin @feature 30/11/2026 DX9: GO's map select, routed: its Select Map creates this layout (GenOnlineMapSelectLayout).
+	RmlUiScreenHooks goMapSelect;
+	goMapSelect.open = [] { RmlGOMapSelect::instance().open(); };
+	goMapSelect.close = [] { RmlGOMapSelect::instance().close(); };
+	goMapSelect.isVisible = [] { return RmlGOMapSelect::instance().isVisible(); };
+	goMapSelect.back = [] { RmlGOMapSelect::instance().back(); };
+	RmlUiScreenRegistry::registerScreen("Menus/GenOnlineMapSelectMenu.wnd", goMapSelect);
 }
 
 Rml::ElementDocument *RmlUiManager::loadScreen(const char *path)
@@ -609,6 +627,8 @@ void RmlUiManager::shutdown()
 	RmlOnlineWelcomeScreen::instance().releaseRml();	// Ronin @feature 21/11/2026 DX9: the Generals Online screens, likewise
 	RmlGOSignInBox::instance().releaseRml();
 	RmlGOGamePopup::instance().releaseRml();
+	RmlGOGameSetup::instance().releaseRml();
+	RmlGOMapSelect::instance().releaseRml();
 	RmlGOCommunicator::instance().releaseRml();
 	RmlGOContextMenu::instance().releaseRml();
 	RmlGOToast::instance().releaseRml();
@@ -668,6 +688,7 @@ void RmlUiManager::update()
 	RmlDownloadScreen::tick();
 	RmlGOSignInBox::tick();			// Ronin @feature 22/11/2026 DX9: follows GO's sign-in dialog window
 	RmlOnlineWelcomeScreen::lobbyTick();	// Ronin @feature 29/11/2026 DX9: and GO's lobby menu, as the hub's Custom Match tab
+	RmlGOGameSetup::tick();			// Ronin @feature 30/11/2026 DX9: and its game setup
 	RmlGOGamePopup::tick();			// Ronin @feature 30/11/2026 DX9: and its Create Game and password popups
 	RmlGOCommunicator::tick();		// and GO's Communicator over the hub
 	RmlGOContextMenu::tick();		// and its right-click menus

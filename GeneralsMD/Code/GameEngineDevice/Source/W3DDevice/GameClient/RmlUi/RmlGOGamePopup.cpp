@@ -20,6 +20,7 @@
 // GenOnlinePopupJoinGame.cpp keep building and answering their .wnd; this hides it (which also lifts its modal hold), shows its
 // fields each frame, writes what is typed into its entries and sends its buttons' presses to the popup's root.
 #include "W3DDevice/GameClient/RmlUi/RmlGOGamePopup.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOGameSetup.h"
 
 #include "Common/NameKeyGenerator.h"
 #include "Common/UnicodeString.h"
@@ -128,7 +129,7 @@ RmlGOGamePopup &RmlGOGamePopup::instance()
 	return s_popup;
 }
 
-// Over the hub only: GO's game setup opens the host popup to edit its lobby, and there the .wnd screen stays GO's own.
+// Over the hub, and (Ronin @feature 30/11/2026 DX9) over the RmlUi game setup, whose Edit Lobby opens the host popup.
 void RmlGOGamePopup::tick()
 {
 	RmlGOGamePopup &popup = instance();
@@ -137,9 +138,9 @@ void RmlGOGamePopup::tick()
 	GameWindow *root = nullptr;
 	if (rootName != nullptr && TheWindowManager != nullptr && RmlUiScreenRegistry::isRegistered(AsciiString("Menus/MainMenu.wnd")))
 		root = child(nullptr, rootName);
-	const bool overHub = RmlUiScreenRegistry::isOpen(AsciiString("Menus/GenOnlineWelcomeMenu.wnd"));
+	const bool overPage = RmlUiScreenRegistry::isOpen(AsciiString("Menus/GenOnlineWelcomeMenu.wnd")) || RmlGOGameSetup::instance().isVisible();
 
-	if (root == nullptr || !overHub)
+	if (root == nullptr || !overPage)
 	{
 		if (popup.isVisible())
 			RmlUiScreenRegistry::close(AsciiString(kGamePopupKey));
