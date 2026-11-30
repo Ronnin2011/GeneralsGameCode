@@ -1,0 +1,84 @@
+<rml>
+<head>
+	<title>GamePopup</title>
+	<link type="text/rcss" href="common.rcss"/>
+	<link type="text/rcss" href="ShellCommon.rcss"/>
+	<style>
+		/* Ronin @feature 30/11/2026 DX9: Generals Online's Create Game and password popups in the message box's card
+		   (RmlGOGamePopup): GO's fields, its checkboxes as GO allows them, its buttons. */
+		.gp-off { display: none; }
+		.gp-card { width: 720dp; }
+		.gp-row { display: flex; flex-direction: row; margin-top: 20dp; }
+		.gp-row .field { flex: 1 1 0%; min-width: 0; }
+		.gp-row .field + .field { margin-top: 0; margin-left: 20dp; }
+		.field .text-input { height: 50dp; line-height: 48dp; font-size: 19dp; }
+		.field select { display: block; width: 100%; height: 50dp; }
+		.field select selectvalue { height: 48dp; line-height: 48dp; }
+		/* GO's four boxes, two to a row. */
+		.gp-checks { display: flex; flex-direction: row; flex-wrap: wrap; margin-top: 24dp; }
+		.gp-check-cell { display: block; width: 50%; }
+		.gp-checks label.check { height: 40dp; }
+		.gp-game { display: block; font-family: "Noto Sans"; font-size: 24dp; line-height: 32dp; color: #EEF3FF;
+			white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+		.gp-game-field { margin-bottom: 20dp; }
+	</style>
+</head>
+<body class="screen modal" data-model="gamepopup">
+	<!-- Create Game (or Edit Game for the host's own lobby): name, password, who may join, GO's four boxes. -->
+	<div class="modal-card gp-card" data-class-gp-off="kind != 'host'">
+		<div class="modal-head">
+			<div class="modal-heading"><div class="modal-title">{{title}}</div></div>
+		</div>
+		<div class="modal-body">
+			<div class="field">
+				<div class="overline">{{name_label}}</div>
+				<input type="text" id="gp_name" class="text-input" data-value="name" data-attr-maxlength="name_max" data-event-change="name_changed"/>
+			</div>
+			<div class="gp-row">
+				<div class="field">
+					<div class="overline">{{password_label}}</div>
+					<input type="password" class="text-input" data-value="password" data-attr-maxlength="password_max" data-event-change="password_changed"/>
+				</div>
+				<div class="field" data-if="access_shown">
+					<div class="overline">{{access_label}}</div>
+					<select data-attr-value="access" data-event-change="access_changed">
+						<option data-for="o : access_options" data-attr-value="o.value">{{o.label}}</option>
+					</select>
+				</div>
+			</div>
+			<div class="gp-checks">
+				<div class="gp-check-cell" data-for="c : checks"><label class="check" data-if="c.used &amp;&amp; c.shown" data-attr-data-tooltip-text="c.tooltip">
+					<input type="checkbox" class="checkbox" data-attrif-checked="c.checked" data-attrif-disabled="!c.enabled" data-event-change="check_toggled(c.index)"/><span>{{c.label}}</span>
+				</label></div>
+			</div>
+		</div>
+		<div class="modal-actions">
+			<button class="btn-back" data-event-click="cancel"><span class="chevron">&#8249;</span><span>{{cancel_label}}</span></button>
+			<div class="spacer"></div>
+			<button class="btn-cta" data-event-click="create">{{create_label}}</button>
+		</div>
+	</div>
+
+	<!-- The password for a locked game: Enter or Join sends it, as Enter in GO's popup. -->
+	<div class="modal-card gp-card" data-class-gp-off="kind != 'join'">
+		<div class="modal-head">
+			<div class="modal-heading"><div class="modal-title">{{join_title}}</div></div>
+		</div>
+		<div class="modal-body">
+			<div class="field gp-game-field">
+				<div class="overline">{{name_label}}</div>
+				<div class="gp-game">{{game_name}}</div>
+			</div>
+			<div class="field">
+				<div class="overline">{{password_label}}</div>
+				<input type="password" id="gp_join_password" class="text-input" data-value="join_password" data-attr-maxlength="password_max" data-event-change="join_password_changed"/>
+			</div>
+		</div>
+		<div class="modal-actions">
+			<button class="btn-back" data-event-click="cancel"><span class="chevron">&#8249;</span><span>{{cancel_label}}</span></button>
+			<div class="spacer"></div>
+			<button class="btn-cta" data-event-click="join" data-attrif-disabled="join_password == ''">{{join_label}}</button>
+		</div>
+	</div>
+</body>
+</rml>

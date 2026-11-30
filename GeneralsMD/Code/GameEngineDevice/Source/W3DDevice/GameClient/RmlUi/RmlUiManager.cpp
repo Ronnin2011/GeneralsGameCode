@@ -46,6 +46,7 @@
 #include "W3DDevice/GameClient/RmlUi/RmlEndGameOverlayScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOCommunicator.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOContextMenu.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOGamePopup.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOSignInBox.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOToast.h"
 #include "W3DDevice/GameClient/RmlUi/RmlInGamePopupScreen.h"
@@ -528,6 +529,14 @@ void RmlUiManager::registerScreens()
 	contextMenu.isVisible = [] { return RmlGOContextMenu::instance().isVisible(); };
 	contextMenu.back = [] { RmlGOContextMenu::instance().back(); };
 	RmlUiScreenRegistry::registerScreen("RmlUi/GOContextMenu", contextMenu);
+
+	// Ronin @feature 30/11/2026 DX9: GO's Create Game and password popups over the hub (RmlGOGamePopup::tick() follows the overlays).
+	RmlUiScreenHooks gamePopup;
+	gamePopup.open = [] { RmlGOGamePopup::instance().open(); };
+	gamePopup.close = [] { RmlGOGamePopup::instance().close(); };
+	gamePopup.isVisible = [] { return RmlGOGamePopup::instance().isVisible(); };
+	gamePopup.back = [] { RmlGOGamePopup::instance().back(); };
+	RmlUiScreenRegistry::registerScreen("RmlUi/GOGamePopup", gamePopup);
 }
 
 Rml::ElementDocument *RmlUiManager::loadScreen(const char *path)
@@ -599,6 +608,7 @@ void RmlUiManager::shutdown()
 	RmlLanMapSelectScreen::instance().releaseRml();
 	RmlOnlineWelcomeScreen::instance().releaseRml();	// Ronin @feature 21/11/2026 DX9: the Generals Online screens, likewise
 	RmlGOSignInBox::instance().releaseRml();
+	RmlGOGamePopup::instance().releaseRml();
 	RmlGOCommunicator::instance().releaseRml();
 	RmlGOContextMenu::instance().releaseRml();
 	RmlGOToast::instance().releaseRml();
@@ -658,6 +668,7 @@ void RmlUiManager::update()
 	RmlDownloadScreen::tick();
 	RmlGOSignInBox::tick();			// Ronin @feature 22/11/2026 DX9: follows GO's sign-in dialog window
 	RmlOnlineWelcomeScreen::lobbyTick();	// Ronin @feature 29/11/2026 DX9: and GO's lobby menu, as the hub's Custom Match tab
+	RmlGOGamePopup::tick();			// Ronin @feature 30/11/2026 DX9: and its Create Game and password popups
 	RmlGOCommunicator::tick();		// and GO's Communicator over the hub
 	RmlGOContextMenu::tick();		// and its right-click menus
 	RmlGOToast::tick();				// and GO's buddy notification card
