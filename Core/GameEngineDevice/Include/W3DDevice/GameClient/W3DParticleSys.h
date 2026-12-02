@@ -31,10 +31,10 @@
 #include "WW3D2/pointgr.h"
 #include "WW3D2/streak.h"
 #include "WW3D2/rinfo.h"
-#include "WW3D2/textureatlas.h"
 #include "WWLib/bittype.h"
 
 class W3DTerrainParticles;
+class TextureAtlasClass;
 
 //=============================================================================
 /** W3D implementation of the game display which is responsible for creating
@@ -51,7 +51,6 @@ public:
 	virtual void queueParticleRender() override;
 	///< returns the number of particles shown on screen per frame
 	virtual Int getOnScreenParticleCount() override { return m_onScreenParticleCount; }
-
 	virtual void reset() override;
 
 private:
@@ -69,8 +68,8 @@ private:
 	ShareBufferClass<Vector4> *m_RGBABuffer;		///< array of particle color and alpha
 	ShareBufferClass<float> *m_sizeBuffer;			///< array of particle sizes
 	ShareBufferClass<uint8> *m_angleBuffer;			///< array of particle orientations
-	TextureAtlasClass m_atlas;						///< pages shared by particles with different textures
-	Vector4 m_uvRects[MAX_POINTS_PER_GROUP];		///< array of particle texture rectangles, for atlas pages
+	TextureAtlasClass *m_textureAtlas;						///< the texture atlas that contains textures of particles
+	RectClass m_uvRects[MAX_POINTS_PER_GROUP];		///< array of particle UV texture coordinates
 	AABoxClass m_currentBoundingBox;
 
 	ShaderClass m_batchShader;									///< the shader used for batched particle draws

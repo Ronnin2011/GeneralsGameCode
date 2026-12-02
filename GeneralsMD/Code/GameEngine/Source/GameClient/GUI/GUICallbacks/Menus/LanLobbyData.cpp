@@ -39,12 +39,11 @@
 static UnicodeString mapDisplayName( LANGameInfo *game )
 {
 	UnicodeString name;
-	AsciiString asciiMap = game->getMap();
-	asciiMap.toLower();
-	std::map<AsciiString, MapMetaData>::iterator it = TheMapCache->find(asciiMap);
-	if ( it != TheMapCache->end() )
+	// Ronin @bugfix 02/12/2026 DX9: findMap(), as upstream's GameInfoWindow.cpp now (#3109) - either path separator.
+	const MapMetaData *mapData = TheMapCache->findMap(game->getMap());
+	if ( mapData != nullptr )
 	{
-		name = it->second.m_displayName;
+		name = mapData->m_displayName;
 	}
 	else
 	{

@@ -37,6 +37,7 @@
 #include "W3DDevice/GameClient/W3DTerrainParticles.h"
 #include "W3DDevice/GameClient/R3DWaterFloat.h"	// Ronin @feature 03/10/2026 DX9: phase 5 - R3DWater_OwnsWake
 #include "WW3D2/camera.h"
+#include "WW3D2/textureatlas.h"
 
 
 //------------------------------------------------------------------------------ Performance Timers
@@ -98,14 +99,14 @@ namespace
 }
 
 // Ronin @perf 06/11/2026 DX9: streaks too - they draw between the sprites, and on a texture of their own they cut every merged draw.
-static Bool supportsAtlasing(const ParticleSystem& system)
+static Bool canUseTextureAtlas(const ParticleSystem& system)
 {
 	return (system.isUsingParticles() || system.isUsingStreak()) && system.getParticleAlignment() != ParticleSystemInfo::PARTICLE_ALIGNMENT_CONFORMING;
 }
 
-static Bool usesSharedBlend(ParticleSystemInfo::ParticleShaderType shaderType, Bool atlased)
+static Bool usesSharedBlendMode(ParticleSystemInfo::ParticleShaderType shaderType, Bool useTextureAtlas)
 {
-	return atlased && (shaderType == ParticleSystemInfo::ALPHA || shaderType == ParticleSystemInfo::ADDITIVE);
+	return useTextureAtlas && (shaderType == ParticleSystemInfo::ALPHA || shaderType == ParticleSystemInfo::ADDITIVE);
 }
 
 static ShaderClass getParticleShader(ParticleSystemInfo::ParticleShaderType shaderType, Bool sharedBlend)
@@ -132,18 +133,22 @@ static ShaderClass getParticleShader(ParticleSystemInfo::ParticleShaderType shad
 	}
 }
 
-// With the shared blend, additive sprites get zero alpha so they add, and alpha sprites a premultiplied color.
-// The color is clamped first, as the fixed-function pipeline clamps it before the blend weighs it by alpha.
-static Vector4 getVertexColor(const RGBColor& color, Real alpha, ParticleSystemInfo::ParticleShaderType shaderType, Bool sharedBlend)
+static Vector4 getVertexColor(const RGBColor& color, Real alpha, ParticleSystemInfo::ParticleShaderType shaderType, Bool sharedBlendMode)
 {
-	if (!sharedBlend)
-		return Vector4(color.red, color.green, color.blue, alpha);
+	if (sharedBlendMode)
+	{
+		if (shaderType == ParticleSystemInfo::ADDITIVE)
+		{
+			return Vector4(color.red, color.green, color.blue, 0.0f);
+		}
+		if (shaderType == ParticleSystemInfo::ALPHA)
+		{
+			alpha = clamp(0.0f, alpha, 1.0f);
+			return Vector4(clamp(0.0f, color.red, 1.0f) * alpha, clamp(0.0f, color.green, 1.0f) * alpha, clamp(0.0f, color.blue, 1.0f) * alpha, alpha);
+		}
+	}
 
-	if (shaderType == ParticleSystemInfo::ADDITIVE)
-		return Vector4(color.red, color.green, color.blue, 0.0f);
-
-	alpha = clamp(0.0f, alpha, 1.0f);
-	return Vector4(clamp(0.0f, color.red, 1.0f) * alpha, clamp(0.0f, color.green, 1.0f) * alpha, clamp(0.0f, color.blue, 1.0f) * alpha, alpha);
+	return Vector4(color.red, color.green, color.blue, alpha);
 }
 
 W3DParticleSystemManager::W3DParticleSystemManager()
@@ -165,6 +170,7 @@ W3DParticleSystemManager::W3DParticleSystemManager()
 	//m_streakLine = nullptr;
 	m_streakLine = NEW StreakLineClass();
 	m_terrainParticles = NEW W3DTerrainParticles();
+	m_textureAtlas = NEW TextureAtlasClass();
 
 	m_posBuffer = NEW_REF( ShareBufferClass<Vector3>, (MAX_POINTS_PER_GROUP, "W3DParticleSystemManager::m_posBuffer") );
 	m_RGBABuffer = NEW_REF( ShareBufferClass<Vector4>, (MAX_POINTS_PER_GROUP, "W3DParticleSystemManager::m_RGBABuffer") );
@@ -185,6 +191,8 @@ W3DParticleSystemManager::~W3DParticleSystemManager()
 
 	delete m_terrainParticles;
 	m_terrainParticles = nullptr;
+	delete m_textureAtlas;
+	m_textureAtlas = nullptr;
 
 	REF_PTR_RELEASE(m_posBuffer);
 	REF_PTR_RELEASE(m_RGBABuffer);
@@ -195,7 +203,7 @@ W3DParticleSystemManager::~W3DParticleSystemManager()
 void W3DParticleSystemManager::reset()
 {
 	ParticleSystemManager::reset();
-	m_atlas.Reset();
+	m_textureAtlas->Reset();
 }
 
 /**
@@ -334,32 +342,33 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		else
 			texture.Assign_No_Add_Ref(W3DDisplay::m_assetManager->Get_Texture(sys->getParticleTypeName().str()));
 
-		// TheSuperHackers @performance stephanmeesters 18/10/2026 Draw sprites from a shared atlas page where possible,
-		// so particles with different textures, and alpha and additive particles, can join the same batch.
+		// TheSuperHackers @performance stephanmeesters 21/11/2026 Find or insert the texture into a common texture atlas
+		// so that particles with different textures can join the same batch. Secondly, a shared blend mode is used such that
+		// both additive and alpha particles can join the same batch. To this end, alpha particles must use a premultiplied alpha texture.
 		const ParticleSystemInfo::ParticleShaderType shaderType = sys->getShaderType();
-		Vector4 uvRect(0.0f, 0.0f, 1.0f, 1.0f);
-		Bool atlased = FALSE;
-		// Ronin @refactor 27/11/2026 DX9: upstream's atlas takes a reference (#3562), so a missing texture stays off it here.
-		if (supportsAtlasing(*sys) && texture.Peek() != nullptr)
+		RectClass uvRect(0.0f, 0.0f, 1.0f, 1.0f);
+		Bool useTextureAtlas = FALSE;
+		if (canUseTextureAtlas(*sys) && texture.Peek() != nullptr)
 		{
 			// Ronin @perf 07/11/2026 DX9: the atlas answers the same for a texture all through one call; asked once.
 			const Int premultiplied = (shaderType == ParticleSystemInfo::ALPHA) ? 1 : 0;
 			if (lookup != nullptr && !lookup->located[premultiplied])
 			{
-				lookup->location[premultiplied] = m_atlas.Find_Or_Insert(*texture.Peek(), premultiplied != 0);
+				lookup->location[premultiplied] = m_textureAtlas->Find_Or_Insert(*texture.Peek(), premultiplied != 0);
 				lookup->located[premultiplied] = TRUE;
 			}
 			const TextureAtlasClass::TextureLocation location = (lookup != nullptr) ? lookup->location[premultiplied] :
-				m_atlas.Find_Or_Insert(*texture.Peek(), premultiplied != 0);
+				m_textureAtlas->Find_Or_Insert(*texture.Peek(), premultiplied != 0);
 			if (location.page != nullptr)
 			{
 				texture = location.page;
 				uvRect = location.uvRect;
-				atlased = TRUE;
+				useTextureAtlas = TRUE;
 			}
 		}
-		const Bool sharedBlend = usesSharedBlend(shaderType, atlased);
-		const ShaderClass shader = getParticleShader(shaderType, sharedBlend);
+
+		const Bool useSharedBlendMode = usesSharedBlendMode(shaderType, useTextureAtlas);
+		const ShaderClass shader = getParticleShader(shaderType, useSharedBlendMode);
 
 		// Ronin @bugfix 24/10/2026 DX9: a volume system at depth 1 is a plain one - it took no branch below, and its points were left
 		// in the buffer with no texture set.
@@ -385,7 +394,6 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		Vector4 *RGBAArray = m_RGBABuffer->Get_Array();
 		uint8 *angleArray = m_angleBuffer->Get_Array();
 		const Coord3D *pos;
-		const RGBColor *color;
 		Real psize;
 
 
@@ -410,8 +418,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 			sizeArray[pointCount] = psize;
 
-			color = p->getColor();
-			RGBAArray[pointCount] = getVertexColor(*color, p->getAlpha(), shaderType, sharedBlend);
+			RGBAArray[pointCount] = getVertexColor(*p->getColor(), p->getAlpha(), shaderType, useSharedBlendMode);
 
 			m_uvRects[pointCount] = uvRect;
 			angleArray[pointCount] = (uint8)(p->getAngle() * 255.0f / (2.0f * PI));
@@ -446,8 +453,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 			// Ronin @perf 06/11/2026 DX9: the page, cell and blend chosen above, as the sprites get; off the atlas, the same presets as before.
 			m_streakLine->Set_Texture( texture.Peek() );
-			m_streakLine->Set_Shader( shader );
-			m_streakLine->Set_Texture_UV_Rect( uvRect );
+			m_streakLine->Set_Shader(shader);
+			// Ronin @perf 02/12/2026 DX9: the streak's cell on the atlas page; the streak keeps it as left, top, right, bottom.
+			m_streakLine->Set_Texture_UV_Rect(Vector4(uvRect.Left, uvRect.Top, uvRect.Right, uvRect.Bottom));
 
 			//UPDATE THE STREAK'S ARRAYS
 			m_streakLine->Set_LocsWidthsColors(
@@ -488,22 +496,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		{
 			m_pointGroup->Set_Texture( texture.Peek() );
 			m_pointGroup->Set_Flag( PointGroupClass::TRANSFORM, true );	// transform to screen space
-
-			switch( sys->getShaderType() )
-			{
-				case ParticleSystemInfo::ADDITIVE:
-					m_pointGroup->Set_Shader( ShaderClass::_PresetAdditiveSpriteShader );
-					break;
-				case ParticleSystemInfo::ALPHA:
-					m_pointGroup->Set_Shader( ShaderClass::_PresetAlphaSpriteShader );
-					break;
-				case ParticleSystemInfo::ALPHA_TEST:
-					m_pointGroup->Set_Shader( ShaderClass::_PresetATestSpriteShader );
-					break;
-				case ParticleSystemInfo::MULTIPLY:
-					m_pointGroup->Set_Shader( ShaderClass::_PresetMultiplicativeSpriteShader );
-					break;
-			}
+			m_pointGroup->Set_Shader(shader);
 
 			/// @todo Use both QUADS and TRIS for particles
 			m_pointGroup->Set_Point_Mode( PointGroupClass::QUADS );
