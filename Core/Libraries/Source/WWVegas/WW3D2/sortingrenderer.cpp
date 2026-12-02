@@ -815,8 +815,6 @@ void SortingRendererClass::Flush_Sorting_Pool()
 				}
 			}
 
-			state->min_vertex_index=vertex_array_offset;
-
 			polygon_array_offset+=state->polygon_count;
 			vertex_array_offset+=state->vertex_count;
 		}

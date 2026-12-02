@@ -211,6 +211,11 @@ void PointGroupClass::Set_Arrays(
 	VPYMax = vpymax;
 }
 
+void PointGroupClass::Set_Texture_UV_Rects(const RectClass* rects)
+{
+	TextureUVRects = rects;
+}
+
 // WARNING: This size is ignored if a size array is present.
 void PointGroupClass::Set_Point_Size(float size)
 {
@@ -520,13 +525,19 @@ void PointGroupClass::Render(RenderInfoClass &rinfo)
 	Update_Arrays(current_loc, current_diffuse, current_size, current_orient, current_frame,
 		PointCount, PointLoc->Get_Count(), vnum, pnum);
 
-	// Map each point's frame UVs into its rectangle; Update_Arrays refills VertexUV every render.
-	if (TextureUVRects) {
+	// TheSuperHackers @performance stephanmeesters 21/11/2026 Add support for texture atlas rendering.
+	// Each point's UV rect marks where its texture sits in the atlas.
+	if (TextureUVRects)
+	{
+		WWASSERT(APT == nullptr);
 		const int verts_per_point = (PointMode == QUADS) ? 4 : 3;
-		for (int point = 0, vert = 0; point < PointCount; ++point) {
-			const Vector4& rect = TextureUVRects[point];
-			for (const int end = vert + verts_per_point; vert < end; ++vert) {
-				VertexUV[vert].Set(rect.X + VertexUV[vert].X * (rect.Z - rect.X), rect.Y + VertexUV[vert].Y * (rect.W - rect.Y));
+		for (int point = 0, vert = 0; point < PointCount; ++point)
+		{
+			const RectClass& rect = TextureUVRects[point];
+			for (const int end = vert + verts_per_point; vert < end; ++vert)
+			{
+				VertexUV[vert].Set(rect.Left + VertexUV[vert].X * rect.Width(),
+				                   rect.Top + VertexUV[vert].Y * rect.Height());
 			}
 		}
 	}
