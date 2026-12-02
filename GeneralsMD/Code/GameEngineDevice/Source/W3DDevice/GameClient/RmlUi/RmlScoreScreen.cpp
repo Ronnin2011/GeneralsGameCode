@@ -37,6 +37,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 
 #include <cstdio>
+#include <string>
 #include <windows.h>
 
 namespace
@@ -142,6 +143,7 @@ void RmlScoreScreen::load(Rml::Context *context)
 		constructor.Bind("continue_button_caption", &m_model.continueButtonCaption);
 		constructor.Bind("show_academy_panel", &m_model.showAcademyPanel);
 		constructor.Bind("academy_advice", &m_model.academyAdvice);
+		constructor.Bind("match_id", &m_model.matchId);
 		constructor.Bind("show_challenge_splash", &m_model.showChallengeSplash);
 		constructor.Bind("challenge_portrait_image", &m_model.challengePortraitImage);
 		constructor.Bind("challenge_header_text", &m_model.challengeHeaderText);
@@ -255,6 +257,23 @@ void RmlScoreScreen::refreshFromGameState()
 	m_model.continueButtonCaption = m_model.showDefaultContinueLabel ? Rml::String() : unicodeToUtf8(layout.m_continueButtonCaption);
 	m_model.showAcademyPanel = layout.m_touchAcademyPanel == TRUE && layout.m_showAcademyPanel == TRUE;
 
+	m_model.matchId.clear();
+#if defined(GENONLINE)
+	// Ronin @feature 01/12/2026 DX9: initInternetMultiPlayer()'s GO part: Continue opens the match's page.
+	if (m_mode == SCORESCREENMODE_INTERNET)
+	{
+		UnicodeString note;
+		const uint64_t matchID = ScoreScreenActions::goScoreScreenShown(note);
+		if (matchID != 0)
+			m_model.matchId = std::to_string(matchID);
+		if (!note.isEmpty())
+			m_model.academyAdvice.insert(m_model.academyAdvice.begin(), unicodeToUtf8(note));
+		m_model.showContinueButton = matchID != 0;
+		m_model.showDefaultContinueLabel = false;
+		m_model.continueButtonCaption = "View match online";
+	}
+#endif
+
 	m_model.showChallengeSplash = false;
 	m_model.challengePortraitImage.clear();
 	m_model.challengeHeaderText.clear();
@@ -279,6 +298,11 @@ void RmlScoreScreen::show()
 		return;
 
 	refreshFromGameState();
+#if defined(GENONLINE)
+	// Ronin @feature 01/12/2026 DX9: GO leaves its lobby on the first update, and takes its screenshot a second in.
+	m_goFirstUpdate = true;
+	m_goScreenshotAt = m_mode == SCORESCREENMODE_INTERNET ? ::GetTickCount64() + 1000 : 0;
+#endif
 	m_hq.refresh(m_modelHandle, true);
 	m_document->Show();
 
@@ -393,6 +417,19 @@ void RmlScoreScreen::update()
 {
 	m_hq.refresh(m_modelHandle);
 	finishSinglePlayerIfNeeded();
+#if defined(GENONLINE)
+	// Ronin @feature 01/12/2026 DX9: ScoreScreenUpdate()'s GO part.
+	if (m_goFirstUpdate)
+	{
+		m_goFirstUpdate = false;
+		ScoreScreenActions::goScoreScreenFirstUpdate();
+	}
+	if (m_goScreenshotAt != 0 && ::GetTickCount64() >= m_goScreenshotAt)
+	{
+		m_goScreenshotAt = 0;
+		ScoreScreenActions::goScoreScreenScreenshot();
+	}
+#endif
 }
 
 // Moved from ScoreScreen.cpp's finishSinglePlayerInit(), see ScoreScreenActions::finishSinglePlayer().

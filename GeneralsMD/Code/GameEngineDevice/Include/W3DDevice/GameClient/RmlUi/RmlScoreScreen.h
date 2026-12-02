@@ -99,6 +99,9 @@ private:
 	bool m_needsFinishSinglePlayer = false;
 	// ScoreScreenActions::pressContinue()'s buttonIsFinishCampaign, set by finishSinglePlayerIfNeeded().
 	bool m_buttonIsFinishCampaign = false;
+	// Ronin @feature 01/12/2026 DX9: GO's first-update duties pending, and when its screenshot is due (GetTickCount64, 0: none).
+	bool m_goFirstUpdate = false;
+	unsigned long long m_goScreenshotAt = 0;
 
 	// One row's worth of fields for the data-for-bound player table (data-for/RegisterStruct/
 	// RegisterArray -- see load()). Field names/types mirror ScoreScreenPlayerRow.
@@ -170,6 +173,8 @@ private:
 		Rml::String continueButtonCaption;
 		bool showAcademyPanel = false;
 		Rml::Vector<Rml::String> academyAdvice;
+		// Ronin @feature 01/12/2026 DX9: GO's match id (empty: no page).
+		Rml::String matchId;
 
 		// Single player campaign finish (see finishSinglePlayerIfNeeded()). showChallengeSplash
 		// mirrors ScoreScreen.cpp's displayChallengeWinLoss(): when true, the table/academy/chat

@@ -49,10 +49,28 @@
 #include "GameLogic/FPUControl.h"
 #include "GameNetwork/GameSpyOverlay.h"
 #include "GameNetwork/LANAPICallbacks.h"
-// Ronin @feature 31/10/2026 DX9: Generals Online kept for that merge, off without GENERALS_ONLINE
-#if defined(GENERALS_ONLINE)
-#include "GameNetwork/GeneralsOnline/NGMP_interfaces.h"
-#include "GameNetwork/GeneralsOnline/OnlineServices_Init.h"
+// Ronin @feature 01/12/2026 DX9: Generals Online's score screen calls, with ScoreScreen.cpp's headers
+#if defined(GENONLINE)
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include "GameLogic/VictoryConditions.h"
+#include "../GenOnlineInterfaces.h"
+#include "../GenOnlineInit.h"
+#include "../GenOnlineStatsInterface.h"
+
+#include <cinttypes>
+#include <string>
+
+namespace
+{
+	// ScoreScreen.cpp's matchPageAddress(): matches of the test services are on the staging leaderboards.
+	const char *matchPageAddress()
+	{
+		return GenOnlineServicesManager::GetEnvironment() == GenOnlineServicesManager::EEnvironment::TEST
+			? "https://stage-leaderboards.gamereplays.org/zh/match/"
+			: "https://strata.gamereplays.org/zh/match/";
+	}
+}
 #endif
 
 namespace ScoreScreenActions
@@ -99,10 +117,10 @@ Bool pressContinue(ScoreScreenModeType mode, Bool buttonIsFinishCampaign)
 
 			}
 		}
-#if defined(GENERALS_ONLINE)	// Ronin @feature 31/10/2026 DX9: Generals Online only; 2003 has no internet Continue
+#if defined(GENONLINE)	// Ronin @feature 01/12/2026 DX9: GO's Continue opens the match's page (ScoreScreen.cpp); 2003 has none
 		else if (mode == SCORESCREENMODE_INTERNET)
 		{
-			NGMP_OnlineServices_LobbyInterface* pLobbyInterface = NGMP_OnlineServicesManager::GetInterface<NGMP_OnlineServices_LobbyInterface>();
+			GenOnlineLobbyInterface* pLobbyInterface = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
 			if (pLobbyInterface != nullptr)
 			{
 				uint64_t currentMatchID = pLobbyInterface->GetCurrentMatchID();
@@ -110,11 +128,7 @@ Bool pressContinue(ScoreScreenModeType mode, Bool buttonIsFinishCampaign)
 				if (currentMatchID != 0)
 				{
 					AsciiString strMatchURL;
-#if defined(USE_TEST_ENV)
-					strMatchURL.format("https://www.playgenerals.online/viewmatch?match=%" PRIu64 "&env=test", currentMatchID);
-#else
-					strMatchURL.format("https://strata.gamereplays.org/zh/match/%" PRIu64, currentMatchID);
-#endif
+					strMatchURL.format("%s%" PRIu64, matchPageAddress(), currentMatchID);
 					ShellExecuteA(NULL, "open", strMatchURL.str(), NULL, NULL, SW_SHOWNORMAL);
 				}
 			}
@@ -362,5 +376,53 @@ void playCampaignCompletionMovie(const AsciiString &movieName)
 	blankLayout->destroyWindows();
 	deleteInstance(blankLayout);
 }
+
+#if defined(GENONLINE)
+//-------------------------------------------------------------------------------------------------
+// Ronin @feature 01/12/2026 DX9: initInternetMultiPlayer()'s GO part: the outcome if GO's lobby has not sent it, then the match.
+uint64_t goScoreScreenShown(UnicodeString &note)
+{
+	GenOnlineStatsInterface* pStatsInterface = GenOnlineServicesManager::GetInterface<GenOnlineStatsInterface>();
+	Player* localPlayer = ThePlayerList != nullptr ? ThePlayerList->getLocalPlayer() : nullptr;
+	if (pStatsInterface != nullptr && TheGenOnlineGame != nullptr && localPlayer != nullptr && !TheGenOnlineGame->HasCommittedOutcome())
+	{
+		TheGenOnlineGame->SetHasCommittedOutcome();
+		pStatsInterface->CommitMyOutcome(localPlayer->getScoreKeeper(), TheVictoryConditions->isLocalAlliedVictory());
+	}
+
+	GenOnlineLobbyInterface* pLobbyInterface = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+	if (pLobbyInterface == nullptr)
+		return 0;
+	if (!pLobbyInterface->IsInLobby())
+		return pLobbyInterface->GetCurrentMatchID();
+
+	const uint64_t matchID = pLobbyInterface->GetCurrentLobby().match_id;
+	if (matchID == 0)
+		note = UnicodeString(L"Match data is not available online because the match had AI present or less than 2 human players.");
+	return matchID;
+}
+
+//-------------------------------------------------------------------------------------------------
+// Ronin @feature 01/12/2026 DX9: ScoreScreenUpdate()'s first-update GO part, after clearGameData().
+void goScoreScreenFirstUpdate()
+{
+	GenOnlineLobbyInterface* pLobbyInterface = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+	if (pLobbyInterface == nullptr || !pLobbyInterface->IsInLobby())
+		return;
+
+	GenOnlineSocialInterface* pSocialInterface = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
+	if (pSocialInterface != nullptr)
+		pSocialInterface->CommitLobbyPlayerListToRecentlyPlayedWithList();
+	pLobbyInterface->LeaveCurrentLobby();
+}
+
+//-------------------------------------------------------------------------------------------------
+// Ronin @feature 01/12/2026 DX9: ScoreScreenUpdate()'s probe shot; no URI yet, the server sends one.
+void goScoreScreenScreenshot()
+{
+	if (GenOnlineServicesManager::GetInstance() != nullptr)
+		GenOnlineServicesManager::CaptureScreenshotForProbe(EScreenshotType::SCREENSHOT_TYPE_SCORESCREEN, std::string());
+}
+#endif
 
 }

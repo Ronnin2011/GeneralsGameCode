@@ -29,6 +29,8 @@
 
 #include "GameClient/GUI/GUICallbacks/Menus/ScoreScreenData.h" // ScoreScreenModeType
 
+#include <cstdint>
+
 class UnicodeString;
 
 namespace ScoreScreenActions
@@ -61,4 +63,14 @@ namespace ScoreScreenActions
 	// its own transient full-screen canvas window instead of ScoreScreen.cpp's own s_blankLayout,
 	// so a non-.wnd front end can call it too. No-op if movieName is empty.
 	void playCampaignCompletionMovie(const AsciiString &movieName);
+
+#if defined(GENONLINE)
+	// Ronin @feature 01/12/2026 DX9: Generals Online's score screen duties (ScoreScreen.cpp), which never run for the RmlUi one.
+	// On show: the outcome GO's lobby has not sent yet; the match id (0: no page, note says why when GO knows).
+	uint64_t goScoreScreenShown(UnicodeString &note);
+	// The first update: the lobby's players into "recently played with", then the lobby left.
+	void goScoreScreenFirstUpdate();
+	// A second after the screen showed: GO's anti-cheat end-of-game screenshot.
+	void goScoreScreenScreenshot();
+#endif
 }

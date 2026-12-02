@@ -23,6 +23,10 @@
 					<div class="overline">Game Time</div>
 					<div class="ss-fact-value">{{game_time}}</div>
 				</div>
+				<div class="ss-fact" data-if="match_id != ''">
+					<div class="overline">Match</div>
+					<div class="ss-fact-value">{{match_id}}</div>
+				</div>
 			</div>
 			<div class="hq-status">
 				<div class="hq-pill hq-live" data-if="logged_in" data-event-click="presence_menu" data-tooltip-text="Your status"><span class="hq-dot" data-class-idle="presence == 'idle'" data-class-dnd="presence == 'do_not_disturb'" data-class-invisible="presence == 'invisible'"></span><span class="hq-count" data-if="online_count_text != ''">{{online_count_text}}</span><span class="hq-sep" data-if="online_count_text != '' &amp;&amp; player_name != ''"></span><span class="hq-name" data-if="player_name != ''">{{player_name}}</span></div>
