@@ -212,7 +212,8 @@ void RmlGOGameSetup::tick()
 	RmlGOGameSetup &setup = instance();
 	GameWindow *root = nullptr;
 	WindowLayout *top = TheShell != nullptr ? TheShell->top() : nullptr;
-	if (TheWindowManager != nullptr && top != nullptr && top->getFilename().compareNoCase(kSetupLayout) == 0
+	// Ronin @bugfix 01/12/2026 DX9: the match start's hideShell() keeps GO's setup on top of the stack; an inactive shell is gone.
+	if (TheWindowManager != nullptr && top != nullptr && TheShell->isShellActive() && top->getFilename().compareNoCase(kSetupLayout) == 0
 		&& RmlUiScreenRegistry::isRegistered(AsciiString("Menus/MainMenu.wnd")))
 		root = child(nullptr, kSetupRoot);
 	if (root == nullptr)
