@@ -253,16 +253,22 @@ struct Member : WireObject
 {
 	int64_t id = 0;
 	std::string name;
+	// Four digits such as "0042" that make Name#tag unique where the name alone is not, left out of friend list entries.
+	std::optional<std::string> tag;
 	std::vector<std::string> badges;
 	// "game", "launcher" or "chat". Member lists carry it, chat messages leave it out.
 	std::optional<std::string> client;
+	// "online", "idle" or "do_not_disturb". Friend entries and room member lists carry it, an older service leaves it out.
+	std::optional<std::string> status;
 
 	template <class V> void Fields(V& v)
 	{
 		v("id", id);
 		v("name", name);
+		v("tag", tag);
 		v("badges", badges);
 		v("client", client);
+		v("status", status);
 	}
 };
 
@@ -405,6 +411,18 @@ struct LobbySettings : LobbySummarySettings
 	}
 };
 
+// The lobby list entry carries the camera height too. An older service leaves it out.
+struct LobbyListSettings : LobbySummarySettings
+{
+	std::optional<int> max_camera_height;
+
+	template <class V> void Fields(V& v)
+	{
+		LobbySummarySettings::Fields(v);
+		v("max_camera_height", max_camera_height);
+	}
+};
+
 struct BuildIdentity : WireObject
 {
 	uint32_t exe_crc = 0;
@@ -427,13 +445,19 @@ struct LobbySummary : WireObject
 	LobbySummaryMap map;
 	int players = 0;
 	int max_players = 0;
+	// "public" or "friends". An older service leaves it out.
+	std::optional<std::string> visibility;
 	bool has_password = false;
 	std::string region;
 	int latency_ms = 0;
+	// "beacon" when every member pair was measured against the region beacons, else "geo", and an older service leaves it out.
+	std::optional<std::string> latency_source;
 	// "none", "go_integrated" or "easy_anticheat".
 	std::string anticheat;
-	LobbySummarySettings settings;
+	LobbyListSettings settings;
 	BuildIdentity build;
+	// The game of the host client, "generals" or "zerohour". An older service leaves it out.
+	std::optional<std::string> game;
 	std::string created_at;
 
 	template <class V> void Fields(V& v)
@@ -445,12 +469,15 @@ struct LobbySummary : WireObject
 		v("map", map);
 		v("players", players);
 		v("max_players", max_players);
+		v("visibility", visibility);
 		v("has_password", has_password);
 		v("region", region);
 		v("latency_ms", latency_ms);
+		v("latency_source", latency_source);
 		v("anticheat", anticheat);
 		v("settings", settings);
 		v("build", build);
+		v("game", game);
 		v("created_at", created_at);
 	}
 };
@@ -468,6 +495,9 @@ struct LobbySlot : WireObject
 	int color = -1;
 	Nullable<int> team;
 	int start_position = -1;
+	// UTC ISO 8601 end of a moderator chat mute, absent when the player is not muted.
+	std::optional<std::string> muted_until;
+	std::optional<MapReference> map_vote;
 
 	template <class V> void Fields(V& v)
 	{
@@ -480,6 +510,8 @@ struct LobbySlot : WireObject
 		v("color", color);
 		v("team", team);
 		v("start_position", start_position);
+		v("muted_until", muted_until);
+		v("map_vote", map_vote);
 	}
 };
 
@@ -517,6 +549,8 @@ struct LobbyState : WireObject
 	Nullable<int64_t> match_id;
 	// Null until the game starts.
 	Nullable<LobbyStart> start;
+	// The game of the host client, "generals" or "zerohour". An older service leaves it out.
+	std::optional<std::string> game;
 	std::string created_at;
 	std::vector<LobbySlot> slots;
 
@@ -535,6 +569,7 @@ struct LobbyState : WireObject
 		v("settings", settings);
 		v("match_id", match_id);
 		v("start", start);
+		v("game", game);
 		v("created_at", created_at);
 		v("slots", slots);
 	}
@@ -824,12 +859,16 @@ struct UpdateLobbySettings : WireObject
 {
 	std::optional<int> starting_cash;
 	std::optional<bool> limit_superweapons;
+	std::optional<bool> vanilla_teams;
+	std::optional<bool> allow_observers;
 	std::optional<int> max_camera_height;
 
 	template <class V> void Fields(V& v)
 	{
 		v("starting_cash", starting_cash);
 		v("limit_superweapons", limit_superweapons);
+		v("vanilla_teams", vanilla_teams);
+		v("allow_observers", allow_observers);
 		v("max_camera_height", max_camera_height);
 	}
 };
@@ -901,6 +940,32 @@ struct SetHasMapRequest : WireObject
 	}
 };
 
+struct RegionLatency : WireObject
+{
+	std::string region;
+	int rtt_ms = 0;
+
+	template <class V> void Fields(V& v)
+	{
+		v("region", region);
+		v("rtt_ms", rtt_ms);
+	}
+};
+
+// The measured round trip per beacon region. The service keeps it in the session only.
+struct ReportRegionLatencyRequest : WireObject
+{
+	static constexpr const char* METHOD = "ReportRegionLatency";
+	static constexpr bool EXPECTS_RESULT = true;
+
+	std::vector<RegionLatency> regions;
+
+	template <class V> void Fields(V& v)
+	{
+		v("regions", regions);
+	}
+};
+
 struct SetReadyRequest : WireObject
 {
 	static constexpr const char* METHOD = "SetReady";
@@ -911,6 +976,20 @@ struct SetReadyRequest : WireObject
 	template <class V> void Fields(V& v)
 	{
 		v("ready", ready);
+	}
+};
+
+// A null map clears the vote.
+struct VoteMapRequest : WireObject
+{
+	static constexpr const char* METHOD = "VoteMap";
+	static constexpr bool EXPECTS_RESULT = true;
+
+	Nullable<MapReference> map;
+
+	template <class V> void Fields(V& v)
+	{
+		v("map", map);
 	}
 };
 
@@ -1001,6 +1080,20 @@ struct StartGameRequest : EmptyObject
 	static constexpr bool EXPECTS_RESULT = true;
 };
 
+// The service starts the gameplay checks of a match once every member has finished loading its map.
+struct MatchLoadedRequest : WireObject
+{
+	static constexpr const char* METHOD = "MatchLoaded";
+	static constexpr bool EXPECTS_RESULT = true;
+
+	std::string match_id;
+
+	template <class V> void Fields(V& v)
+	{
+		v("match_id", match_id);
+	}
+};
+
 struct MatchStats : WireObject
 {
 	int buildings_built = 0;
@@ -1065,6 +1158,22 @@ struct RequestSignallingRequest : WireObject
 	{
 		v("target_user_id", target_user_id);
 		v("failed_attempt", failed_attempt);
+	}
+};
+
+// The transport the link of the caller to the target won on, the next race of the pair lists it first.
+struct ReportPeerTransportRequest : WireObject
+{
+	static constexpr const char* METHOD = "ReportPeerTransport";
+	static constexpr bool EXPECTS_RESULT = false;
+
+	int64_t target_user_id = 0;
+	std::string transport;
+
+	template <class V> void Fields(V& v)
+	{
+		v("target_user_id", target_user_id);
+		v("transport", transport);
 	}
 };
 
@@ -1328,6 +1437,21 @@ struct SessionLimits : WireObject
 	}
 };
 
+// A UDP echo beacon of a region that the client measures its round trip to.
+struct PingBeacon : WireObject
+{
+	std::string region;
+	std::string host;
+	int port = 0;
+
+	template <class V> void Fields(V& v)
+	{
+		v("region", region);
+		v("host", host);
+		v("port", port);
+	}
+};
+
 // Always the first event of a connection.
 struct ReadyEvent : WireObject
 {
@@ -1340,6 +1464,10 @@ struct ReadyEvent : WireObject
 	std::vector<std::string> permissions;
 	// The client features switched on for this player, for example stats_exporter and observer.
 	std::optional<std::vector<std::string> > features;
+	// The revision of the chat filter list, GET /api/v1/chat/filter.
+	std::optional<std::string> chat_filter_revision;
+	// The beacons the client pings. An empty list or an older service that leaves it out means no measurement.
+	std::optional<std::vector<PingBeacon> > ping_beacons;
 	BadgeMap badges;
 	std::vector<ChannelInfo> channels;
 	SessionLimits limits;
@@ -1351,9 +1479,24 @@ struct ReadyEvent : WireObject
 		v("user", user);
 		v("permissions", permissions);
 		v("features", features);
+		v("chat_filter_revision", chat_filter_revision);
+		v("ping_beacons", ping_beacons);
 		v("badges", badges);
 		v("channels", channels);
 		v("limits", limits);
+	}
+};
+
+// The chat filter list changed. A client that holds another revision fetches it again past any HTTP cache.
+struct ChatFilterUpdateEvent : WireObject
+{
+	static constexpr const char* EVENT = "ChatFilterUpdate";
+
+	std::string revision;
+
+	template <class V> void Fields(V& v)
+	{
+		v("revision", revision);
 	}
 };
 
@@ -1383,12 +1526,52 @@ struct FeaturesUpdateEvent : WireObject
 	}
 };
 
+// Carries the full permission list whenever a role change alters it, Ready only sends it at sign-in.
+struct PermissionsUpdateEvent : WireObject
+{
+	static constexpr const char* EVENT = "PermissionsUpdate";
+
+	std::vector<std::string> permissions;
+
+	template <class V> void Fields(V& v)
+	{
+		v("permissions", permissions);
+	}
+};
+
+// Staff changed the message of the day. The text is formatted as GET /api/v1/config serves it, absent for an empty message.
+struct MotdUpdateEvent : WireObject
+{
+	static constexpr const char* EVENT = "MotdUpdate";
+
+	std::optional<std::string> motd;
+
+	template <class V> void Fields(V& v)
+	{
+		v("motd", motd);
+	}
+};
+
+// Staff changed the rooms. The list and its order are those of Ready.
+// A session in a disabled room then gets ChannelMembers of its new room without ChannelHistory.
+struct ChannelsUpdateEvent : WireObject
+{
+	static constexpr const char* EVENT = "ChannelsUpdate";
+
+	std::vector<ChannelInfo> channels;
+
+	template <class V> void Fields(V& v)
+	{
+		v("channels", channels);
+	}
+};
+
 // A close record follows for kick and ban.
 struct ModerationNoticeEvent : WireObject
 {
 	static constexpr const char* EVENT = "ModerationNotice";
 
-	// "kick", "ban" or "mute".
+	// "kick", "ban", "mute" or "unmute". An unmute lifts a mute early, a natural expiry sends nothing.
 	std::string action;
 	// Absent when staff gave no reason.
 	std::optional<std::string> reason;
@@ -1642,6 +1825,24 @@ struct LobbyLeftEvent : WireObject
 	}
 };
 
+// A moderator muted or unmuted a member of the lobby, also during its match.
+struct LobbyMemberMuteEvent : WireObject
+{
+	static constexpr const char* EVENT = "LobbyMemberMute";
+
+	int64_t lobby_id = 0;
+	int64_t user_id = 0;
+	// Absent when the member is not muted.
+	std::optional<std::string> muted_until;
+
+	template <class V> void Fields(V& v)
+	{
+		v("lobby_id", lobby_id);
+		v("user_id", user_id);
+		v("muted_until", muted_until);
+	}
+};
+
 struct CountdownStartedEvent : WireObject
 {
 	static constexpr const char* EVENT = "CountdownStarted";
@@ -1771,16 +1972,14 @@ struct FriendEntry : Member
 	bool online = false;
 	std::string activity;
 	Nullable<int64_t> channel_id;
-	// "online", "idle" or "do_not_disturb" for an online friend. An older service leaves it out, which reads as online.
-	std::optional<std::string> status;
 
+	// The status of an online friend comes in Member::status, a missing one reads as online.
 	template <class V> void Fields(V& v)
 	{
 		Member::Fields(v);
 		v("online", online);
 		v("activity", activity);
 		v("channel_id", channel_id);
-		v("status", status);
 	}
 };
 
@@ -1900,6 +2099,19 @@ struct SetPresenceStatusRequest : WireObject
 };
 
 
+// One link a pair races in a step of the connection order.
+struct SignallingCandidate : WireObject
+{
+	std::string transport;
+	bool relay = false;
+
+	template <class V> void Fields(V& v)
+	{
+		v("transport", transport);
+		v("relay", relay);
+	}
+};
+
 struct StartSignallingEvent : WireObject
 {
 	static constexpr const char* EVENT = "StartSignalling";
@@ -1916,6 +2128,8 @@ struct StartSignallingEvent : WireObject
 	bool relay = false;
 	// Seconds the client tries the step before it reports the attempt failed, 0 for no limit.
 	int timeout_s = 0;
+	// The links of a race step in the order the pair tries them, the first one repeats transport and relay. Absent for a single link.
+	std::optional<std::vector<SignallingCandidate>> candidates;
 
 	template <class V> void Fields(V& v)
 	{
@@ -1927,6 +2141,7 @@ struct StartSignallingEvent : WireObject
 		v("transport", transport);
 		v("relay", relay);
 		v("timeout_s", timeout_s);
+		v("candidates", candidates);
 	}
 };
 
@@ -1939,6 +2154,8 @@ struct ConnectionStep
 	std::string transport;
 	bool relay = false;
 	int timeoutS = 0;
+	// Every link of the step, the first one is transport and relay.
+	std::vector<SignallingCandidate> candidates;
 
 	bool IsValid() const
 	{
@@ -1951,7 +2168,7 @@ struct ConnectionStep
 	}
 };
 
-// A StartSignalling with an attempt below 1 or a transport that is neither gns nor a plugin transport name gives an invalid step.
+// A StartSignalling with an attempt below 1 or a transport or candidate that is neither gns nor a plugin transport name gives an invalid step.
 inline ConnectionStep ConnectionStepOf(const StartSignallingEvent& event)
 {
 	ConnectionStep step;
@@ -1963,6 +2180,22 @@ inline ConnectionStep ConnectionStepOf(const StartSignallingEvent& event)
 	step.transport = event.transport;
 	step.relay = event.relay;
 	step.timeoutS = event.timeout_s > 0 ? event.timeout_s : 0;
+	if (!event.candidates.has_value() || event.candidates->empty())
+	{
+		SignallingCandidate only;
+		only.transport = event.transport;
+		only.relay = event.relay;
+		step.candidates.push_back(only);
+		return step;
+	}
+	for (const SignallingCandidate& candidate : *event.candidates)
+	{
+		if (candidate.transport != GNS_TRANSPORT && !IsPluginTransportName(candidate.transport))
+		{
+			return ConnectionStep();
+		}
+	}
+	step.candidates = *event.candidates;
 	return step;
 }
 

@@ -10,10 +10,34 @@
 #include "GameClient/InGameUI.h"
 #include "GameLogic/VictoryConditions.h"
 #include <atomic>
+#include <cwctype>
 #include <optional>
 #include <set>
+#include <string>
 
 extern GenOnlineGame* TheGenOnlineGame;
+
+// Every path that sends a lobby password trims it first, so a typed space never makes a password differ between create, join and edit.
+inline std::wstring GenOnlineTrimLobbyPassword(const std::wstring& text)
+{
+	size_t first = 0;
+	size_t last = text.size();
+	while (first < last && iswspace(text[first]))
+	{
+		++first;
+	}
+	while (last > first && iswspace(text[last - 1]))
+	{
+		--last;
+	}
+	return text.substr(first, last - first);
+}
+
+// The service compares the UTF-8 bytes of the wide text, so create, join and edit all send this encoding.
+inline std::string GenOnlineLobbyPasswordWire(const std::wstring& text)
+{
+	return to_utf8(GenOnlineTrimLobbyPassword(text));
+}
 
 struct LobbyMemberEntry : public NetworkMemberBase
 {
@@ -26,6 +50,9 @@ struct LobbyMemberEntry : public NetworkMemberBase
 	int team = -1;
 	int startpos = -1;
 	bool has_map = false;
+	// The map this player votes for in the form of the map cache path, empty without a vote.
+	std::string map_vote_name;
+	std::string map_vote_path;
 
 	// marks a member the service sent without a usable slot
 	static constexpr uint16_t NO_SLOT_INDEX = UINT16_MAX;
@@ -75,6 +102,8 @@ struct LobbyEntry
 
 	uint32_t exe_crc = 0;
 	uint32_t ini_crc = 0;
+	// The game of the host client, "generals" or "zerohour", empty from an older service.
+	std::string game;
 
 	uint64_t match_id = 0;
 
@@ -90,6 +119,8 @@ struct LobbyEntry
 
 	std::string region;
 	int latency = 0;
+	// The service measured the latency against the region beacons instead of estimating it from the location.
+	bool latency_measured = false;
 };
 
 enum class EJoinLobbyResult
@@ -104,6 +135,10 @@ enum class EJoinLobbyResult
 };
 
 std::string GenOnlineLastCreateLobbyError();
+// The player text of the last refused create, empty after a transport failure or a success.
+std::wstring GenOnlineLastCreateLobbyFailureText();
+// The player text of the last refused join, cleared by the read so a later failure never shows it again.
+std::wstring GenOnlineTakeJoinLobbyFailureText();
 
 struct LobbyMemberEntry;
 struct LobbyEntry;
@@ -255,6 +290,7 @@ public:
 	void UpdateCurrentLobby_StartingCash(UnsignedInt startingCashValue);
 
 	void UpdateCurrentLobby_HasMap();
+	void VoteForMap(UnicodeString strMap, AsciiString strMapPath, bool bIsOfficial);
 
 	void UpdateCurrentLobby_MySide(int side, int updatedStartPos);
 	void UpdateCurrentLobby_MyColor(int side);
@@ -271,6 +307,7 @@ public:
 
 	// A null value keeps that setting, both go in one lobby update.
 	void UpdateCurrentLobbyNameAndAccess(const UnicodeString *newName, const bool *friendsOnly);
+	void UpdateCurrentLobbyObserversAndArmies(const bool *allowObservers, const bool *limitArmies); ///< null leaves a setting unchanged
 
 	void UpdateCurrentLobby_KickUser(int64_t userID, UnicodeString name);
 	void UpdateCurrentLobby_BanUser(int64_t userID, UnicodeString name);
@@ -426,6 +463,8 @@ public:
 
 	// Only the host of a custom game changes the map, the starting cash and the superweapon limit. Quick match settings are fixed.
 	bool CanChangeLobbySettings();
+	// A player of a custom lobby other than the host browses the maps and votes for one.
+	bool CanVoteForMap();
 
 	// Shows the lobby the service last sent again on the next tick, so a refused local change does not stay on screen.
 	void RequestRestoreFromCurrentLobby();
@@ -610,9 +649,10 @@ public:
 	void OnRealtimeLobbyHistory(const GenOnlineRealtime::ChannelHistoryEvent& event);
 	void OnRealtimeLobbyMessageDelete(const GenOnlineRealtime::MessageDeleteEvent& event);
 	void OnRealtimeStartGameOutcome(const GenOnlineRealtime::InvokeOutcome& outcome);
-	void ShowRealtimeLobbyFailure(const GenOnlineRealtime::InvokeOutcome& outcome);
+	// szRateLimitedText replaces the text of a rate_limited answer and is followed by the wait time.
+	void ShowRealtimeLobbyFailure(const GenOnlineRealtime::InvokeOutcome& outcome, const wchar_t* szRateLimitedText = nullptr);
 
-	void HandleMatchFound(int64_t lobbyID, const std::string& mapPath);
+	void HandleMatchFound(int64_t lobbyID, const std::string& mapPath, bool bMapOfficial);
 	void HandleMatchSetupProgress(int64_t timeoutMs, int64_t countdownMs);
 	void OnRealtimeMatchmakingStatus(const GenOnlineRealtime::MatchmakingStatusEvent& event);
 	void OnRealtimeMatchStart(const GenOnlineRealtime::MatchStartEvent& event);
@@ -668,6 +708,7 @@ private:
 	// The latest LobbyState of the hub and the refreshes that wait for the state of the current lobby.
 	std::optional<GenOnlineRealtime::LobbyState> m_hubLobbyState;
 	std::vector<std::function<void(bool)>> m_hubLobbyStateWaiters;
+	std::chrono::steady_clock::time_point m_hubLobbyStateWaitDeadline;
 	// The quick match lobby of the latest MatchStart and GameStart, -1 while it has not arrived.
 	int64_t m_hubMatchStartLobbyID = -1;
 	int64_t m_hubGameStartLobbyID = -1;

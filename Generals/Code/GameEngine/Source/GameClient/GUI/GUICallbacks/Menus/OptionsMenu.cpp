@@ -223,7 +223,10 @@ static void setDefaults()
 
 	//-------------------------------------------------------------------------------------------------
 	// language filter
+	// GenOnline @tweak arcticdolphin 28/11/2026 The chat filter selector of settings.client.json replaces the language filter check box.
+#if !defined(GENONLINE)
 	GadgetCheckBoxSetChecked( checkLanguageFilter, TRUE );
+#endif
 
 	if constexpr (ModifyDisplaySettings)
 	{
@@ -372,6 +375,8 @@ static void saveOptions()
 	//
 	//-------------------------------------------------------------------------------------------------
 	// language filter
+	// GenOnline @tweak arcticdolphin 28/11/2026 The chat filter selector of settings.client.json replaces the language filter check box.
+#if !defined(GENONLINE)
 	if( GadgetCheckBoxIsChecked( checkLanguageFilter ) )
 	{
 			//GadgetCheckBoxSetChecked( checkLanguageFilter, true);
@@ -384,6 +389,7 @@ static void saveOptions()
 			TheWritableGlobalData->m_languageFilterPref = false;
 			(*pref)["LanguageFilter"] = "false";
 	}
+#endif
 
 	//-------------------------------------------------------------------------------------------------
 	// Custom game detail settings.
@@ -773,6 +779,10 @@ static void saveOptions()
 
 	//-------------------------------------------------------------------------------------------------
 	// Set User Font Scaling Percentage
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 01/12/2026 Remembers the text scale so a change rebuilds the screens at the end.
+	const Real oldFontAdjustment = TheGlobalLanguageData->m_userResolutionFontSizeAdjustment;
+#endif
 	val = pref->getResolutionFontAdjustment() * 100.0f; // TheSuperHackers @todo replace with options input when applicable
 	if (val >= 0 || val == -100)
 	{
@@ -820,6 +830,11 @@ static void saveOptions()
 	// Options Menu and therefore prevent any further ui gadget interactions afterwards.
 
 	GadgetComboBoxGetSelectedPos( comboBoxResolution, &index );
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 01/12/2026 The resolution list is filtered by aspect ratio, so each entry carries its display mode index.
+	if (comboBoxResolution && index >= 0)
+		index = static_cast<Int>(reinterpret_cast<intptr_t>(GadgetComboBoxGetItemData( comboBoxResolution, index )));
+#endif
 	Int xres, yres, bitDepth;
 
 	oldDispSettings.xRes = TheDisplay->getWidth();
@@ -855,10 +870,23 @@ static void saveOptions()
 
 				TheInGameUI->recreateControlBar();
 				TheInGameUI->refreshCustomUiResources();
+				TheInGameUI->calcUnitInfoScaleFactor();
 			}
 		}
 	}
 
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 01/12/2026 A new text scale rebuilds the screens like a resolution change, so it applies while running.
+	if (TheGlobalLanguageData->m_userResolutionFontSizeAdjustment != oldFontAdjustment)
+	{
+		TheShell->recreateWindowLayouts();
+
+		TheInGameUI->recreateControlBar();
+		TheInGameUI->refreshCustomUiResources();
+		TheInGameUI->calcUnitInfoScaleFactor();
+	}
+
+#endif
 	// MUST NEVER ADD ANOTHER OPTION HERE AT THE END !
 }
 
@@ -873,10 +901,6 @@ static void DestroyOptionsLayout() {
 static void showAdvancedOptions()
 {
 	WinAdvancedDisplay->winHide(FALSE);
-#if defined(GENONLINE)
-	// GenOnline @bugfix arcticdolphin 22/11/2026 An opened combo box raises its panel, so the dialog raises itself to draw above it.
-	WinAdvancedDisplay->winBringToTop();
-#endif
 }
 
 static void acceptAdvancedOptions()
@@ -1263,6 +1287,8 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 	GadgetSliderSetPosition( sliderParticleCap, TheGlobalData->m_maxParticleCount );
 
 	//set language filter
+	// GenOnline @tweak arcticdolphin 28/11/2026 The chat filter selector of settings.client.json replaces the language filter check box.
+#if !defined(GENONLINE)
 	AsciiString languageFilter = (*pref)["LanguageFilter"];
 	if (languageFilter == "true" )
 	{
@@ -1274,6 +1300,7 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 		GadgetCheckBoxSetChecked( checkLanguageFilter, false);
 		TheWritableGlobalData->m_languageFilterPref = false;
 	}
+#endif
 
 	//set replay camera
 	if (pref->saveCameraInReplays())
@@ -1404,7 +1431,7 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 
 
 #if defined(GENONLINE)
-	GetOnlineGameHooks()->onOptionsMenuInit((TheGameLogic->isInGame() && TheGameLogic->getGameMode() != GAME_SHELL) || GetOnlineGameHooks()->isLoggedIn());
+	GetOnlineGameHooks()->onOptionsMenuInit((TheGameLogic->isInGame() && TheGameLogic->getGameMode() != GAME_SHELL) || GetOnlineGameHooks()->isLoggedIn(), *pref);
 #endif
 	TheWindowManager->winSetModal(parent);
 	ignoreSelected = FALSE;
@@ -1553,6 +1580,10 @@ WindowMsgHandledType OptionsMenuSystem( GameWindow *window, UnsignedInt msg,
 
 				if (controlID == comboBoxDetailID)
 				{
+#if defined(GENONLINE)
+					// GenOnline @feature arcticdolphin 01/12/2026 A preset is shown in the graphics controls.
+					GetOnlineGameHooks()->onOptionsMenuComboSelected(control);
+#endif
 					Int index;
 					GadgetComboBoxGetSelectedPos( comboBoxDetail, &index );
 					if(index != STATIC_GAME_LOD_CUSTOM)
@@ -1569,6 +1600,18 @@ WindowMsgHandledType OptionsMenuSystem( GameWindow *window, UnsignedInt msg,
 			break;
 		}
 
+#if defined(GENONLINE)
+		//---------------------------------------------------------------------------------------------
+		// GenOnline @feature arcticdolphin 01/12/2026 A graphics slider moved, so the detail level becomes Custom.
+		case GSM_SLIDER_TRACK:
+		{
+			if(ignoreSelected)
+				break;
+			GetOnlineGameHooks()->onOptionsMenuSliderMoved((GameWindow *)mData1);
+			break;
+		}
+
+#endif
 		//---------------------------------------------------------------------------------------------
 		case GBM_SELECTED:
 		{
@@ -1600,7 +1643,7 @@ WindowMsgHandledType OptionsMenuSystem( GameWindow *window, UnsignedInt msg,
 			{
 #if defined(GENONLINE)
 				// Changed connection settings are tested first so a rejected address keeps the menu open.
-				if (!GetOnlineGameHooks()->onOptionsMenuAccept())
+				if (!GetOnlineGameHooks()->onOptionsMenuAccept(*pref))
 					break;
 #endif
 				saveOptions();

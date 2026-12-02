@@ -53,7 +53,7 @@
 #include "Common/XferCRC.h"
 #include "Common/PerfTimer.h"
 #if defined(GENONLINE)
-#include "Common/StatsExporter.h"
+#include "Common/MatchEvents.h"
 #include "Common/LocalApiLive.h"
 #endif
 
@@ -3038,7 +3038,7 @@ void Object::scoreTheKill( const Object *victim )
 	{
 		victimController->getScoreKeeper()->addObjectLost(victim);
 #if defined(GENONLINE)
-		LocalApiLiveLoss(victimController->getPlayerIndex(), victim, this);
+		MatchEvents::objectLost(victimController->getPlayerIndex(), victim, this);
 #endif
 	}
 
@@ -3059,9 +3059,8 @@ void Object::scoreTheKill( const Object *victim )
 		controller->doBountyForKill(this, victim);
 #if defined(GENONLINE)
 
-		// one entry point feeds the live pipe and the JSON export, each under its own gate
-		const DamageInfo *damageInfo = (StatsExporterIsActive() && victim->getBodyModule()) ? victim->getBodyModule()->getLastDamageInfo() : nullptr;
-		StatsExporterRecordKill(this, victim, damageInfo);
+		// GenOnline @feature arcticdolphin 26/11/2026 One event feeds the live pipe and the JSON export, each under its own gate
+		MatchEvents::objectKilled(this, victim);
 #endif
 	}
 
@@ -3515,7 +3514,7 @@ Bool Object::getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth)
 	if( isKindOf( KINDOF_STRUCTURE ) )
 	{
 		//enforce healthBoxHeightMinimum/Maximum
-		healthBoxHeight = min(3.0f, max(5.0f, maxHP/50));
+		healthBoxHeight = min(defaultHealthBoxHeight, max(5.0f, maxHP/50));
 		//enforce healthBoxWidthMinimum/Maximum
 		healthBoxWidth = min(150.0f, max(100.0f, maxHP/10));
 		return true;
@@ -3523,7 +3522,7 @@ Bool Object::getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth)
 	else if ( isKindOf(KINDOF_MOB_NEXUS) )
 	{
 		//enforce healthBoxHeightMinimum/Maximum
-		healthBoxHeight = min(3.0f, max(5.0f, maxHP/50));
+		healthBoxHeight = min(defaultHealthBoxHeight, max(5.0f, maxHP/50));
 		//enforce healthBoxWidthMinimum/Maximum
 		healthBoxWidth = min(100.0f, max(66.0f, maxHP/10));
 		return true;
@@ -3537,7 +3536,7 @@ Bool Object::getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth)
 	else
 	{
 		//enforce healthBoxHeightMinimum/Maximum
-		healthBoxHeight = min(3.0f, max(5.0f, maxHP/50));
+		healthBoxHeight = min(defaultHealthBoxHeight, max(5.0f, maxHP/50));
 		//enforce healthBoxWidthMinimum/Maximum
 		healthBoxWidth = min(150.0f, max(35.0f, maxHP/10));
 		return true;
@@ -3553,7 +3552,7 @@ Bool Object::getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth)
 
 	//just add the major and minor axes
 	Real size = MAX(20.0f, MIN(150.0f, (getGeometryInfo().getMajorRadius() + getGeometryInfo().getMinorRadius())) );
-	healthBoxHeight = 3.0f;
+	healthBoxHeight = defaultHealthBoxHeight;
 	healthBoxWidth = MAX(20.0f, size * 2.0f);
 	return TRUE;
 
@@ -4717,8 +4716,7 @@ void Object::onCapture( Player *oldOwner, Player *newOwner )
 	newOwner->getScoreKeeper()->addObjectCaptured(this);
 
 #if defined(GENONLINE)
-	StatsExporterRecordCapture(this, oldOwner, newOwner);
-	LocalApiLiveCapture(this, oldOwner, newOwner);
+	MatchEvents::objectCaptured(this, oldOwner, newOwner);
 
 #endif
 	// rip through the behavior modules and call the onCapture for any modules that care

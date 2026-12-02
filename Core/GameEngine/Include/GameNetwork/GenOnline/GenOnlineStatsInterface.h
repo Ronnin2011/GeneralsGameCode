@@ -15,6 +15,11 @@ struct GlobalStats
 {
 	PerGeneralMap wins;
 	PerGeneralMap matches;
+	Int playersOnline = -1;	///< -1 when the request failed
+	Int lobbies = -1;
+	Int playersInMatch = -1;	///< -1 also when the service is older than the field
+	Int matchesToday = -1;
+	Int quickmatchQueue = -1;
 };
 
 enum class EStatsRequestPolicy
@@ -67,8 +72,12 @@ public:
 	void CommitMyOutcome(ScoreKeeper* pScoreKeeper, bool bWon);
 	/// Sends the last match result again, for fresh upload URLs after the first ones expired.
 	void RetryMatchResult(uint64_t matchID);
+	/// The body of the last match result when it belongs to the match, else empty.
+	std::string GetMatchResultBody(uint64_t matchID) const;
+	/// Sends a result kept on disk again after a restart, for fresh upload URLs.
+	void ResendStoredMatchResult(uint64_t matchID, const std::string& body);
 	/// Tells the service how the upload of one file of a match ended. A null failureReason means it was stored.
-	void ReportUpload(uint64_t matchID, const std::string& key, const char* failureReason, int httpStatus);
+	void ReportUpload(uint64_t matchID, const std::string& key, const char* failureReason, int httpStatus, const char* detail = nullptr);
 
 private:
 	struct PlayerStatsCacheEntry

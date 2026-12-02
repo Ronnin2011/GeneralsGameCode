@@ -51,6 +51,9 @@ namespace GenOnlineClientFile
 	// %LOCALAPPDATA%\genonline without a trailing separator, empty when the folder cannot be resolved.
 	std::wstring RootFolder();
 
+	// Replaces RootFolder() for this process, so the unit tests never write into the profile of the player. Empty restores the default.
+	void SetRootFolderOverride(const std::wstring& folder);
+
 	// RootFolder()\settings.client.json, empty when the folder cannot be resolved.
 	std::wstring DefaultPath();
 
@@ -59,6 +62,10 @@ namespace GenOnlineClientFile
 
 	// Objects merge key by key with the overlay winning, any other value, an array included, replaces the base value.
 	nlohmann::json MergeOverlay(const nlohmann::json& base, const nlohmann::json& overlay);
+	// Removes from settings every key the overlay sets, so a save never writes an overlay value into the file.
+	void RemoveOverlayKeys(nlohmann::json& settings, const nlohmann::json& overlay);
+	// Puts the value the file holds back on every key the overlay sets, or removes the key the file never had, after a save rebuilt its sections.
+	void RestoreOverlayKeys(nlohmann::json& updated, const nlohmann::json& file, const nlohmann::json& overlay);
 
 	// Reads one -settings value, inline JSON when it starts with an opening brace and a file path otherwise.
 	// Returns FALSE with a reason and leaves overlay untouched when the value is not a JSON object.
@@ -83,6 +90,10 @@ namespace GenOnlineClientFile
 	// The network.environment of settings.client.json: "live" or "test". Empty when the file cannot be used, the key is missing, has another
 	// type or holds another value. The client never writes this key, it only keeps it.
 	std::string EnvironmentOverride(const ReadResult& file);
+
+	// The data.game_folders entry of the game, "zerohour" or "generals", in UTF-8. Empty when the section or the key is missing or not a string.
+	// The launcher writes these folders, the client only reads them.
+	std::string GameFolder(const nlohmann::json& document, const char* game);
 
 	// Reads the file at path for EnvironmentOverride only, so a wrong type of another key does not matter. Never creates the file.
 	std::string ReadEnvironmentOverride(const std::wstring& path);

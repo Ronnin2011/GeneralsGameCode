@@ -6,6 +6,7 @@
 #include "GameNetwork/GenOnline/Realtime/RealtimeHubSession.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeRest.h"
 #include "MeshConnectionTimeoutPolicy.h"
+#include "MeshReconnectPolicy.h"
 #include "GameNetwork/PeerTransport/PeerSignalChannel.h"
 
 #include <algorithm>
@@ -50,6 +51,7 @@ struct S3ScreenshotEntry
 	std::chrono::system_clock::time_point expiresAt; // when the signed URL stops working, the epoch when unknown
 	UploadFormFields formFields;
 	uint64_t matchID = 0;
+	int attempts = 0; // retries of the same URL after a storage or network failure
 
     bool operator==(const S3ScreenshotEntry& other) const
 	{
@@ -64,6 +66,7 @@ struct S3ScreenshotEntry
 #include <sentry.h>
 #include <chrono>
 #include "GenOnlineSettings.h"
+#include "GenOnlineMatchUploads.h"
 #include "GameClient/DisplayStringManager.h"
 #include "Common/GameEngine.h"
 
@@ -141,11 +144,17 @@ public:
 		return m_bConnected;
 	}
 
+	bool IsHubReady() const
+	{
+		return m_bConnected && m_pHubSession != nullptr && m_pHubSession->GetState() == GenOnlineRealtime::HubSession::State::Ready;
+	}
+
 	std::function<void(void)> m_fnWebsocketConnectedCallback = nullptr;
 
 	void Shutdown();
 
-	void SendData_ChangeName(UnicodeString& strNewName);
+	// A refusal goes to onFailure when one is given, else it shows as a room notice.
+	void SendData_ChangeName(UnicodeString& strNewName, std::function<void(std::wstring)> onFailure = nullptr);
 	void SendData_RoomChatMessage(UnicodeString& msg, bool bIsAction);
 	void SendData_FriendMessage(UnicodeString& msg, int64_t target_user_id);
 	void SendData_LobbyChatMessage(UnicodeString& msg, bool bIsAction, bool bIsAnnouncement, bool bShowAnnouncementToHost);
@@ -156,6 +165,7 @@ public:
 	void SendData_RequestSignalling(int64_t targetUserID);
 	// Reports the attempt of the pair as failed, which moves the pair to the next step of its connection order.
 	void SendData_RequestSignalling(int64_t targetUserID, int failedAttempt);
+	void SendData_ReportPeerTransport(int64_t targetUserID, const std::string& transport);
 	void SendData_Signalling(int64_t targetUserID, std::vector<uint8_t> vecPayload);
 	void SendData_StartGame();
 
@@ -179,10 +189,11 @@ public:
 		m_pendingSignals.Push(senderUserID, std::move(payload));
 	}
 
-	// Drops queued signals so they never reach the next lobby.
+	// Drops queued signals and signalling requests so they never reach the next lobby.
 	void ClearPendingSignals()
 	{
 		m_pendingSignals.Clear();
+		m_pendingSignallingRequests.Clear();
 	}
 
 	std::deque<PendingSignal> DrainPendingSignals()
@@ -202,6 +213,8 @@ private:
 	// Tells the hub which plugin transports this client can use for peers, after every Ready and whenever the answer changes.
 	void SendPeerTransports(bool bForce);
 	void DisconnectPeer(int64_t lobbyID, int64_t userID);
+	// Queues the request while the hub is not ready, OnHubReady sends it.
+	void FireRequestSignalling(int64_t targetUserID, std::optional<int> failedAttempt);
 	void CollectMeshConnectivity(std::vector<int64_t>& connected, std::vector<int64_t>& connecting);
 	void RegisterPeerHandlers();
 
@@ -216,6 +229,8 @@ private:
 	// Hub calls that got a standby Result. Touched on the main thread only.
 	GenOnlineRealtime::StandbyHubCalls m_standbyHubCalls;
 	mutable GenOnlineRealtime::ReconnectPolicy m_hubReconnectPolicy;
+	// Touched on the main thread only.
+	MeshReconnectPolicy::PendingSignallingRequests m_pendingSignallingRequests;
 	bool m_bHubReadyOnce = false;
 	// One token refresh and session registration per connection that never reached Ready.
 	bool m_bHubSessionRecoveryTried = false;
@@ -238,6 +253,14 @@ private:
 	bool m_bConnected = false;
 
 	const int64_t m_reconnectAttemptTimeout = 15000;
+	// The first connection of a login that is not Ready by then fails the login instead of retrying for ever.
+	const int64_t m_firstReadyTimeout = 20000;
+	// A reconnect that has not reached Ready by then signs out with a lost connection, so the menus stop waiting.
+	const int64_t m_reconnectGiveUpTimeout = 120000;
+	// Set while the first connection of a login runs, cleared while the proxy login prompt waits for the player.
+	int64_t m_firstConnectStarted = -1;
+	// When the connection that was Ready got lost, kept across reconnect attempts until the hub is Ready again.
+	int64_t m_firstLostAt = -1;
 
 	bool m_bReconnecting = false;
 	int m_numReconnectAttempts = 0;
@@ -631,6 +654,8 @@ public:
 
 	static void CaptureScreenshot(bool bResizeForTransmit, std::function<void(std::vector<unsigned char>)> cbOnDataAvailable);
 	static void CaptureScreenshotForProbe(EScreenshotType screenshotType, std::string strURI);
+	/// Takes the pending score screen capture when the screen allows it. TRUE when the capture is taken or given up, so the caller clears it.
+	static bool UpdateScoreScreenCapture(bool pending, bool drawn, bool settled, bool closing);
 
 	// the network overlay: 0 off, 1 player view (F10), 2 dev view (Shift+F10)
 	static int g_networkOverlayMode;
@@ -645,6 +670,7 @@ public:
 
 	void ProcessMOTD(const char* szMOTD)
 	{
+		++m_MOTDRevision;
 		m_strMOTD = std::string(szMOTD);
 		// the welcome screen shows which custom server this is, ahead of anything the server says
 		const ServiceConnectionSettings settings = Settings.Network_GetConnectionSettings();
@@ -655,6 +681,8 @@ public:
 	}
 
 	std::string& GetMOTD() { return m_strMOTD; }
+	// Changes with every MOTD, so a screen that shows it knows to redraw.
+	int GetMOTDRevision() const { return m_MOTDRevision; }
 
 	void SetPendingFullTeardown(EGOTearDownReason reason)
 	{
@@ -704,15 +732,30 @@ public:
 	ServiceConfig& GetServiceConfig() { return m_ServiceConfig; }
 
 public:
-	void CacheScreenshotBytes_StartMatch(std::vector<uint8_t> vecData)
+	void CacheScreenshotBytes_StartMatch(uint64_t matchID, std::vector<uint8_t> vecData)
 	{
 		std::scoped_lock<std::mutex> ssLock(m_ScreenshotMutex);
         m_vecCachedScreenshotBytes_MatchStart = std::move(vecData);
+		m_loadScreenMatchID = matchID;
 	}
+
+	/// A load screen or score screen capture that cannot upload, told to the service as a failed file once its URL is known.
+	void NoteCaptureFailed(EScreenshotType screenshotType, uint64_t matchID, const char* reason, const char* detail);
 
 	void CacheScreenshotBytes_EndMatch(uint64_t matchID, std::vector<uint8_t> data);
 	void CacheReplayBytes(uint64_t matchID, std::vector<uint8_t> data);
 	void CacheStatsBytes(uint64_t matchID, std::vector<uint8_t> data);
+    // A new match drops the load screen capture and URL of the last one, so an image never uploads against another match.
+    void ResetScreenshot_StartMatch()
+    {
+        std::scoped_lock<std::mutex> ssLock(m_ScreenshotMutex);
+        m_vecCachedScreenshotBytes_MatchStart.clear();
+        m_strCachedScreenshot_MatchStart_S3URI.clear();
+        m_loadScreenMatchID = 0;
+        m_loadScreenFailure = {};
+        m_cachedLoadScreenUpload = {};
+    }
+
     void SetScreenshotS3URI_StartMatch(const char* szURI)
     {
         std::scoped_lock<std::mutex> ssLock(m_ScreenshotMutex);
@@ -724,10 +767,29 @@ public:
 	void SetStatsS3URI(uint64_t matchID, std::string uri);
 	void SetResultUploadExpiry(uint64_t matchID, std::chrono::system_clock::time_point expiresAt);
 	void SetResultUploadForms(uint64_t matchID, UploadFormFields screenshot, UploadFormFields replay, UploadFormFields stats);
+	/// The load screen target of a result answer, used only by a load screen whose start URL failed.
+	void SetLoadScreenUploadTarget(uint64_t matchID, std::string uri, UploadFormFields fields, std::chrono::system_clock::time_point expiresAt);
 
-	/// An upload timed out or was refused, so the result is asked for again to get fresh URLs. FALSE when it already tried enough.
-	bool RequestFreshUploadURLs(uint64_t matchID);
-	void NoteUploadURLsAnswered() { m_uploadRetryInFlight = false; }
+	void NoteResultSent() { m_resultAnswerPending = true; }
+	void NoteUploadURLsAnswered()
+	{
+		m_uploadRetryInFlight = false;
+		m_resultAnswerPending = false;
+	}
+
+	/// TRUE while a result answer, a score screen screenshot, a replay or a stats file of a match still has to go out.
+	bool HasPendingMatchUploads();
+
+	/// Sends the newest pending upload record of the signed in player again, once per sign-in, and deletes the expired ones.
+	void ResumePendingUploads();
+	/// The result answer of the match has no stats URL, so its stats file is not waited for.
+	void NoteNoStatsURL(uint64_t matchID);
+	/// The result answer of the match has no replay URL, so its replay is not waited for.
+	void NoteNoReplayURL(uint64_t matchID);
+	/// TRUE when a stats file of the match is uploaded, so the result asks the service for its URL.
+	bool HasStatsFile(uint64_t matchID);
+	/// The match tells the service once that its map is loaded, at the first tick after the load.
+	void NoteMatchStarted(uint64_t matchID) { m_matchLoadedPendingID = matchID; }
 
 private:
 	// NOTE: Accessed from multiple threads, dont access directly, use helpers above to lock
@@ -735,6 +797,17 @@ private:
 
     // screenshots / replays that require caching
     std::vector<uint8_t> m_vecCachedScreenshotBytes_MatchStart;
+	uint64_t m_loadScreenMatchID = 0;
+
+	// The reason and detail are string literals.
+	struct CaptureFailure
+	{
+		uint64_t matchID = 0;
+		const char* reason = nullptr;
+		const char* detail = nullptr;
+	};
+	CaptureFailure m_loadScreenFailure;
+	CaptureFailure m_scoreScreenFailure;
 
 	struct CachedMatchUpload
 	{
@@ -744,12 +817,36 @@ private:
 		std::string signedURI;
 		std::chrono::system_clock::time_point expiresAt;	// when the signed URL stops working, the epoch when unknown
 		UploadFormFields formFields;
+		int attempts = 0;	// retries of the same URL after a storage or network failure
+		std::chrono::steady_clock::time_point notBefore;	// a retry waits until this time
 	};
 
-	void StartResultUpload(CachedMatchUpload& upload, const char* label, const char* contentType);
+	// Puts the bytes back with the same URL, to be sent again after the backoff of the given attempt.
+	void RequeueResultUpload(CachedMatchUpload& upload, uint64_t matchID, std::vector<uint8_t> bytes, std::string uri, UploadFormFields fields, std::chrono::system_clock::time_point expiresAt, int attempts);
+
+	/// An upload timed out or was refused, so the result is asked for again to get fresh URLs. FALSE when the file already used its refreshes.
+	bool RequestFreshUploadURLs(uint64_t matchID, GenOnlineMatchUploads::RefreshBudget& budget);
+
+	void StartResultUpload(CachedMatchUpload& upload, GenOnlineMatchUploads::RefreshBudget& budget, const char* label, const char* contentType);
 	uint64_t m_uploadRetryMatchID = 0;
-	int m_uploadRetries = 0;
 	bool m_uploadRetryInFlight = false;
+	bool m_resultAnswerPending = false;
+
+	// The match whose pending upload record is on disk, and which of its files still have to upload.
+	void WritePendingUploadRecord(uint64_t matchID, const std::string& replayPath, const std::string& statsPath);
+	void NotePendingUploadDone(uint64_t matchID, bool bReplay);
+	uint64_t m_pendingRecordMatchID = 0;
+	bool m_pendingRecordReplay = false;
+	bool m_pendingRecordStats = false;
+	uint64_t m_noStatsURLMatchID = 0;
+	uint64_t m_noReplayURLMatchID = 0;
+	bool m_bResumedPendingUploads = false;
+	uint64_t m_matchLoadedPendingID = 0;
+	int m_uploadsInFlight = 0;	// score screen, replay and stats uploads sent and not yet answered
+	GenOnlineMatchUploads::RefreshBudget m_screenshotRefresh;
+	GenOnlineMatchUploads::RefreshBudget m_replayRefresh;
+	GenOnlineMatchUploads::RefreshBudget m_statsRefresh;
+	GenOnlineMatchUploads::RefreshBudget m_loadScreenRefresh;
 
 	void CacheMatchUploadBytes(CachedMatchUpload& upload, uint64_t matchID, std::vector<uint8_t> data);
 	void CacheMatchUploadURI(CachedMatchUpload& upload, uint64_t matchID, std::string uri);
@@ -758,6 +855,7 @@ private:
 	// prevents a late response from being paired with media from another match.
 	CachedMatchUpload m_cachedMatchEndUpload;
 	CachedMatchUpload m_cachedReplayUpload;
+	CachedMatchUpload m_cachedLoadScreenUpload;
 	CachedMatchUpload m_cachedStatsUpload;
 
 	// main thread SS Upload
@@ -791,6 +889,7 @@ private:
 	std::shared_ptr<WebSocket> m_pWebSocket;
 
 	std::string m_strMOTD;
+	int m_MOTDRevision = 0;
 
 	EGOTearDownReason m_teardownReason = EGOTearDownReason::UNKNOWN;
 	bool m_bPendingFullTeardown = false;

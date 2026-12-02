@@ -2,12 +2,17 @@
 #include "GameNetwork/GenOnline/json.hpp"
 #include "GameNetwork/GenOnline/HTTP/HTTPManager.h"
 #include "GameNetwork/GenOnline/GenOnlineInit.h"
+#include "GameNetwork/GenOnline/GenOnlineModeration.h"
 #include "GameClient/MapUtil.h"
+#include "GameClient/GameText.h"
 #include "GameLogic/GameLogic.h"
 #include "GameNetwork/GenOnline/LobbyConnectionPolicy.h"
 #include "Lib/PathUtil.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeMatchmaking.h"
+#include "GameNetwork/GenOnline/GenOnlineRealtimeBridge.h"
+#include "GameNetwork/GenOnline/Realtime/RealtimeBadges.h"
 #include "Common/LocalApiLive.h"
+#include "GameClient/GenOnlineChatWrap.h"
 
 #include <algorithm>
 
@@ -42,9 +47,20 @@ static void InvokeLobbyHub(const R& request, std::function<void(const GenOnlineR
 	InvokeRealtimeHub(request, callback);
 }
 
+// The player text of the last join the service refused, empty after a transport failure or a success.
+static std::wstring s_lastJoinLobbyFailureText;
+
+std::wstring GenOnlineTakeJoinLobbyFailureText()
+{
+	std::wstring text;
+	text.swap(s_lastJoinLobbyFailureText);
+	return text;
+}
+
 static void JoinResponseFromOutcome(const GenOnlineRealtime::InvokeOutcome& outcome, int& statusCode, std::string& strBody)
 {
 	strBody.clear();
+	s_lastJoinLobbyFailureText.clear();
 	if (outcome.Succeeded())
 	{
 		GenOnlineRealtime::JoinLobbyResult result;
@@ -60,6 +76,10 @@ static void JoinResponseFromOutcome(const GenOnlineRealtime::InvokeOutcome& outc
 
 	const std::string code = outcome.Code();
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "[Realtime] JoinLobby failed: %s", outcome.delivered ? code.c_str() : outcome.transportError.c_str());
+	if (outcome.delivered)
+	{
+		s_lastJoinLobbyFailureText = GenOnlineRealtimeBridge::FailureText(outcome);
+	}
 	if (!outcome.delivered)
 	{
 		statusCode = 0;
@@ -96,15 +116,22 @@ static void JoinResponseFromOutcome(const GenOnlineRealtime::InvokeOutcome& outc
 
 // The refusal code of the last failed lobby create, empty after a transport failure or a success.
 static std::string s_lastCreateLobbyError;
+static std::wstring s_lastCreateLobbyFailureText;
 
 std::string GenOnlineLastCreateLobbyError()
 {
 	return s_lastCreateLobbyError;
 }
 
+std::wstring GenOnlineLastCreateLobbyFailureText()
+{
+	return s_lastCreateLobbyFailureText;
+}
+
 static std::string CreateResponseFromOutcome(const GenOnlineRealtime::InvokeOutcome& outcome)
 {
 	s_lastCreateLobbyError.clear();
+	s_lastCreateLobbyFailureText.clear();
 	nlohmann::json j;
 	j["result"] = 0;
 	j["lobby_id"] = -1;
@@ -125,6 +152,7 @@ static std::string CreateResponseFromOutcome(const GenOnlineRealtime::InvokeOutc
 		if (outcome.delivered)
 		{
 			s_lastCreateLobbyError = outcome.Code();
+			s_lastCreateLobbyFailureText = GenOnlineRealtimeBridge::FailureText(outcome);
 		}
 	}
 	return j.dump();
@@ -212,8 +240,15 @@ static uint16_t SlotStateFromWire(const std::string& state)
 }
 
 // The map path the map cache knows, from the path a lobby carries.
-static std::string GameMapPath(const std::string& mapPath, bool bOfficial)
+static std::string GameMapPath(std::string mapPath, bool bOfficial)
 {
+	// The lobby carries the map file name the host sent, and a map sits in a folder of the same name.
+	if (!mapPath.empty() && mapPath.find_first_of("\\/") == std::string::npos)
+	{
+		const size_t dot = mapPath.find_last_of('.');
+		mapPath = std::format("{}\\{}", mapPath.substr(0, dot), mapPath);
+	}
+
 	// correct map path
 	if (bOfficial)
 	{
@@ -233,7 +268,7 @@ static LobbyEntry LobbyEntryFromSummary(const GenOnlineRealtime::LobbySummary& s
 	LobbyEntry lobbyEntry;
 	lobbyEntry.lobbyID = summary.id;
 	lobbyEntry.owner = summary.host.id;
-	lobbyEntry.name = summary.name;
+	lobbyEntry.name = FilterInboundText(summary.name, summary.host.id);
 	lobbyEntry.map_name = summary.map.name;
 	// The list has no map path. The lobby state carries it after the join.
 	// A service that lists the path lets the join say whether this client has the map.
@@ -252,11 +287,15 @@ static LobbyEntry LobbyEntryFromSummary(const GenOnlineRealtime::LobbySummary& s
 	lobbyEntry.anticheat = summary.anticheat;
 	lobbyEntry.exe_crc = summary.build.exe_crc;
 	lobbyEntry.ini_crc = summary.build.ini_crc;
+	lobbyEntry.game = summary.game.value_or("");
 	// The list only contains custom lobbies.
 	lobbyEntry.lobby_type = ELobbyType::CustomGame;
 	lobbyEntry.passworded = summary.has_password;
+	lobbyEntry.friends_only = summary.visibility.value_or("public") == "friends";
+	lobbyEntry.max_cam_height = (uint16_t)(std::clamp)(summary.settings.max_camera_height.value_or(0), 0, 65535);
 	lobbyEntry.region = summary.region;
 	lobbyEntry.latency = summary.latency_ms;
+	lobbyEntry.latency_measured = summary.latency_source.value_or("geo") == "beacon";
 
 	LobbyMemberEntry host;
 	host.user_id = summary.host.id;
@@ -277,7 +316,7 @@ static void LobbyEntryFromState(const GenOnlineRealtime::LobbyState& lobby, Lobb
 {
 	lobbyEntry.lobbyID = lobby.id;
 	lobbyEntry.owner = lobby.host_id;
-	lobbyEntry.name = lobby.name;
+	lobbyEntry.name = FilterInboundText(lobby.name, lobby.host_id);
 	lobbyEntry.map_name = lobby.map.name;
 	lobbyEntry.map_path = utf8_to_local(lobby.map.path); // local file path from here on
 	lobbyEntry.map_official = lobby.map.official;
@@ -291,6 +330,7 @@ static void LobbyEntryFromState(const GenOnlineRealtime::LobbyState& lobby, Lobb
 	// The service only lets sessions of the same build into a lobby.
 	lobbyEntry.exe_crc = TheGlobalData->m_exeCRC;
 	lobbyEntry.ini_crc = TheGlobalData->m_iniCRC;
+	lobbyEntry.game = lobby.game.value_or("");
 	lobbyEntry.match_id = lobby.match_id.isNull ? 0 : (uint64_t)lobby.match_id.value;
 	lobbyEntry.lobby_type = lobby.type == "quick_match" ? ELobbyType::QuickMatch : ELobbyType::CustomGame;
 	lobbyEntry.passworded = lobby.has_password;
@@ -311,7 +351,13 @@ static void LobbyEntryFromState(const GenOnlineRealtime::LobbyState& lobby, Lobb
 		{
 			memberEntry.user_id = slot.member->id;
 			memberEntry.display_name = slot.member->name;
+			GenOnlineRealtimeBridge::RememberMember(*slot.member);
 			memberEntry.has_map = slot.has_map;
+			if (slot.map_vote.has_value() && !slot.map_vote->path.empty())
+			{
+				memberEntry.map_vote_name = FilterInboundText(slot.map_vote->name, slot.member->id);
+				memberEntry.map_vote_path = GameMapPath(utf8_to_local(slot.map_vote->path), slot.map_vote->official);
+			}
 		}
 		else
 		{
@@ -398,6 +444,26 @@ void GenOnlineLobbyInterface::UpdateCurrentLobby_HasMap()
 	InvokeLobbyUpdate(request);
 }
 
+void GenOnlineLobbyInterface::VoteForMap(UnicodeString strMap, AsciiString strMapPath, bool bIsOfficial)
+{
+	// The vote names the map the way the host names the lobby map, so GameMapPath finds it on every client.
+	GenOnlineRealtime::MapReference map;
+	map.name = to_utf8(strMap.str());
+	map.path = local_to_utf8(getFileName(strMapPath.str()));
+	map.official = bIsOfficial;
+
+	GenOnlineRealtime::VoteMapRequest request;
+	request.map = GenOnlineRealtime::Nullable<GenOnlineRealtime::MapReference>(map);
+	InvokeLobbyHub(request, [](const GenOnlineRealtime::InvokeOutcome& outcome)
+		{
+			GenOnlineLobbyInterface* pLobbyInterface = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+			if (!outcome.Succeeded() && pLobbyInterface != nullptr)
+			{
+				pLobbyInterface->ShowRealtimeLobbyFailure(outcome, L"You can vote again shortly. ");
+			}
+		});
+}
+
 // start AI
 void GenOnlineLobbyInterface::UpdateCurrentLobby_AISide(int slot, int side, int updatedStartPos)
 {
@@ -405,7 +471,7 @@ void GenOnlineLobbyInterface::UpdateCurrentLobby_AISide(int slot, int side, int 
 	update.index = slot;
 	update.side = side;
 	update.start_position = updatedStartPos;
-	InvokeLobbyUpdate(SingleSlotUpdate(update));
+	InvokeLobbyUpdate(SingleSlotUpdate(update), true);
 }
 
 void GenOnlineLobbyInterface::UpdateCurrentLobby_AITeam(int slot, int team)
@@ -436,9 +502,29 @@ void GenOnlineLobbyInterface::UpdateCurrentLobbyMaxCameraHeight(uint16_t maxCame
 }
 
 
+void GenOnlineLobbyInterface::UpdateCurrentLobbyObserversAndArmies(const bool *allowObservers, const bool *limitArmies)
+{
+	if (!CanChangeLobbySettings() || (allowObservers == nullptr && limitArmies == nullptr))
+	{
+		return;
+	}
+
+	GenOnlineRealtime::UpdateLobbyRequest request;
+	request.settings = GenOnlineRealtime::UpdateLobbySettings();
+	if (allowObservers != nullptr)
+	{
+		request.settings->allow_observers = *allowObservers;
+	}
+	if (limitArmies != nullptr)
+	{
+		request.settings->vanilla_teams = *limitArmies;
+	}
+	InvokeLobbyUpdate(request, true);
+}
+
 void GenOnlineLobbyInterface::UpdateCurrentLobbyNameAndAccess(const UnicodeString *newName, const bool *friendsOnly)
 {
-	if (!IsHost() || (newName == nullptr && friendsOnly == nullptr))
+	if (!CanChangeLobbySettings() || (newName == nullptr && friendsOnly == nullptr))
 	{
 		return;
 	}
@@ -466,14 +552,16 @@ void GenOnlineLobbyInterface::UpdateCurrentLobby_AIColor(int slot, int color)
 
 void GenOnlineLobbyInterface::UpdateCurrentLobby_MySide(int side, int updatedStartPos)
 {
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "[LOBBY] Requesting army %d and start position %d for the local slot", side, updatedStartPos);
 	GenOnlineRealtime::UpdateMySlotRequest request;
 	request.side = side;
 	request.start_position = updatedStartPos;
-	InvokeLobbyUpdate(request);
+	InvokeLobbyUpdate(request, true);
 }
 
 void GenOnlineLobbyInterface::UpdateCurrentLobby_MyColor(int color)
 {
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "[LOBBY] Requesting colour %d for the local slot", color);
 	GenOnlineRealtime::UpdateMySlotRequest request;
 	request.color = color;
 	InvokeLobbyUpdate(request);
@@ -642,6 +730,15 @@ bool GenOnlineLobbyInterface::CanChangeLobbySettings()
 	return TheGenOnlineGame == nullptr || !TheGenOnlineGame->isQMGame();
 }
 
+bool GenOnlineLobbyInterface::CanVoteForMap()
+{
+	if (IsHost() || m_CurrentLobby.lobby_type == ELobbyType::QuickMatch)
+	{
+		return false;
+	}
+	return TheGenOnlineGame == nullptr || !TheGenOnlineGame->isQMGame();
+}
+
 void GenOnlineLobbyInterface::RequestRestoreFromCurrentLobby()
 {
 	m_bRestorePending = true;
@@ -679,6 +776,23 @@ void GenOnlineLobbyInterface::Tick()
 	{
 		m_bRestorePending = false;
 		RestoreGameFromCurrentLobby();
+	}
+
+	// A join or create whose lobby state never arrives fails and leaves the lobby instead of waiting forever.
+	// The wait does not count while the hub reconnects, because its snapshot restores the lobby state.
+	std::shared_ptr<WebSocket> pLobbyStateWS = GenOnlineServicesManager::GetWebSocket();
+	if (!m_hubLobbyStateWaiters.empty() && (pLobbyStateWS == nullptr || !pLobbyStateWS->IsHubReady()))
+	{
+		m_hubLobbyStateWaitDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	}
+	else if (!m_hubLobbyStateWaiters.empty() && std::chrono::steady_clock::now() >= m_hubLobbyStateWaitDeadline)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[Realtime] No lobby state for lobby %lld within 10 seconds, leaving it", m_CurrentLobby.lobbyID);
+		FlushLobbyStateWaiters(false);
+		if (IsInLobby())
+		{
+			LeaveCurrentLobby();
+		}
 	}
 
 	// The held history of a join shows once the lobby menu takes chat lines, or at the deadline.
@@ -914,6 +1028,8 @@ void GenOnlineLobbyInterface::ApplyLobbyUpdate(LobbyEntry lobbyEntry, const std:
 			// TODO_GENONLINE: handle failure to connect to some users
 
 			bool bMapOwnershipStateChanged = true;
+			// A member seen in the previous state announces a new vote, so a join does not replay every vote.
+			bool bMapVoteChanged = false;
 			for (LobbyMemberEntry& currentMember : m_CurrentLobby.members)
 			{
 				if (memberEntry.IsHuman())
@@ -931,10 +1047,18 @@ void GenOnlineLobbyInterface::ApplyLobbyUpdate(LobbyEntry lobbyEntry, const std:
 						{
 							bMapOwnershipStateChanged = false;
 						}
+						bMapVoteChanged = !memberEntry.map_vote_path.empty() && memberEntry.map_vote_path != currentMember.map_vote_path;
 
 						break;
 					}
 				}
+			}
+
+			if (bMapVoteChanged && m_OnChatCallback != nullptr)
+			{
+				UnicodeString text;
+				text.format(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineMapVote", L"%ls votes for %ls."), from_utf8(memberEntry.display_name).c_str(), from_utf8(memberEntry.map_vote_name).c_str());
+				m_OnChatCallback(text, DetermineSystemNoticeColor(false, false));
 			}
 
 			if (bMapOwnershipStateChanged)
@@ -1030,9 +1154,8 @@ bool GenOnlineLobbyInterface::JoinLobby(LobbyEntry lobbyInfo, std::string strPas
 
 			NetworkLog(ELogVerbosity::LOG_RELEASE, "[GenOnline] Joining lobby with id %d", lobbyInfo.lobbyID);
 
-			// A custom lobby from the list carries the path the host sent, a quick match carries its playlist path as is.
-			const bool bListedPath = lobbyInfo.lobby_type != ELobbyType::QuickMatch && !lobbyInfo.map_path.empty();
-			const std::string strJoinMapPath = bListedPath ? GameMapPath(lobbyInfo.map_path, lobbyInfo.map_official) : lobbyInfo.map_path;
+			// A lobby from the list and a found quick match both carry the map file name the host or the service sent.
+			const std::string strJoinMapPath = lobbyInfo.map_path.empty() ? lobbyInfo.map_path : GameMapPath(lobbyInfo.map_path, lobbyInfo.map_official);
 			bool bHasMap = TheMapCache->findMap(AsciiString(strJoinMapPath.c_str()));
 
 			// create our mesh
@@ -1214,11 +1337,17 @@ bool GenOnlineLobbyInterface::JoinLobby(LobbyEntry lobbyInfo, std::string strPas
 			request.lobby_id = lobbyInfo.lobbyID;
 			if (!strPassword.empty())
 			{
-				request.password = local_to_utf8(strPassword);
+				request.password = strPassword;
 			}
 			request.has_map = bHasMap;
 			InvokeLobbyHub(request, [onJoinResponse](const GenOnlineRealtime::InvokeOutcome& outcome)
 				{
+					// A join the hub may still complete leaves again, so the service never keeps a member the client gave up on.
+					GenOnlineLobbyInterface* pTimedOut = outcome.transportError == "timeout" ? GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>() : nullptr;
+					if (pTimedOut != nullptr)
+					{
+						pTimedOut->LeaveLobbyOnService(-1);
+					}
 					int statusCode = 0;
 					std::string strBody;
 					JoinResponseFromOutcome(outcome, statusCode, strBody);
@@ -1590,7 +1719,7 @@ void GenOnlineLobbyInterface::CreateLobby(UnicodeString strLobbyName, UnicodeStr
 			request.visibility = bFriendsOnly ? "friends" : "public";
 			if (bPassworded)
 			{
-				request.password = local_to_utf8(strPassword);
+				request.password = strPassword;
 			}
 			request.preferred_port = 0;
 			request.settings.starting_cash = (int)startingCash;
@@ -1601,6 +1730,12 @@ void GenOnlineLobbyInterface::CreateLobby(UnicodeString strLobbyName, UnicodeStr
 			request.require_anticheat = bRequireEac;
 			InvokeLobbyHub(request, [onCreateResponse](const GenOnlineRealtime::InvokeOutcome& outcome)
 				{
+					// A create the hub may still complete leaves again, so the service never keeps a lobby the client gave up on.
+					GenOnlineLobbyInterface* pTimedOut = outcome.transportError == "timeout" ? GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>() : nullptr;
+					if (pTimedOut != nullptr)
+					{
+						pTimedOut->LeaveLobbyOnService(-1);
+					}
 					onCreateResponse(outcome.delivered, outcome.Succeeded() ? 200 : 400, CreateResponseFromOutcome(outcome), nullptr);
 				});
 		});
@@ -1671,12 +1806,14 @@ void GenOnlineLobbyInterface::SearchForLobbiesRealtime()
 		return;
 	}
 
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "[Realtime] WatchLobbyList sent");
 	InvokeLobbyHub(GenOnlineRealtime::WatchLobbyListRequest(), [this](const GenOnlineRealtime::InvokeOutcome& outcome)
 		{
 			GenOnlineRealtime::WatchLobbyListResult result;
 			const bool bWatching = outcome.Data(result);
 			if (bWatching)
 			{
+				NetworkLog(ELogVerbosity::LOG_RELEASE, "[Realtime] WatchLobbyList succeeded with %zu lobbies", result.lobbies.size());
 				m_hubLobbyList = result.lobbies;
 				m_bWatchingLobbyList = true;
 			}
@@ -1793,6 +1930,10 @@ void GenOnlineLobbyInterface::UpdateRoomDataCacheRealtime(std::function<void(boo
 
 	if (fnCallback != nullptr)
 	{
+		if (m_hubLobbyStateWaiters.empty())
+		{
+			m_hubLobbyStateWaitDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		}
 		m_hubLobbyStateWaiters.push_back(fnCallback);
 	}
 }
@@ -1802,9 +1943,16 @@ void GenOnlineLobbyInterface::ApplyRealtimeLobbyState(const GenOnlineRealtime::L
 	LobbyEntry lobbyEntry;
 	std::vector<LobbyMemberEntry> members;
 	LobbyEntryFromState(lobby, lobbyEntry, members);
+	for (const GenOnlineRealtime::LobbySlot& slot : lobby.slots)
+	{
+		if (slot.member.has_value())
+		{
+			SetMemberChatMute(slot.member->id, slot.muted_until);
+		}
+	}
 
 	// The service never sends the password, and the seed arrives with the game start.
-	lobbyEntry.password = m_CurrentLobby.password;
+	lobbyEntry.password = lobbyEntry.passworded ? m_CurrentLobby.password : std::string();
 	lobbyEntry.rng_seed = m_CurrentLobby.rng_seed;
 
 	ApplyLobbyUpdate(lobbyEntry, members, ++m_LobbyUpdateRequestSeq);
@@ -1957,7 +2105,10 @@ void GenOnlineLobbyInterface::StartMatchFromService(const GenOnlineRealtime::Gam
 	m_CurrentMatchID = m_CurrentLobby.match_id;
 	TheGenOnlineGame->SyncWithLobby(m_CurrentLobby);
 
-	if (!event.screenshot_url.isNull)
+	GenOnlineServicesManager::GetInstance()->ResetScreenshot_StartMatch();
+	GenOnlineServicesManager::GetInstance()->NoteMatchStarted(m_CurrentMatchID);
+	// A game without a match has no match to file the screenshot and its upload report under.
+	if (!event.screenshot_url.isNull && m_CurrentMatchID != 0)
 	{
 		GenOnlineServicesManager::GetInstance()->SetScreenshotS3URI_StartMatch(event.screenshot_url.value.c_str());
 	}
@@ -1978,7 +2129,7 @@ void GenOnlineLobbyInterface::StartMatchFromService(const GenOnlineRealtime::Gam
 	}
 }
 
-void GenOnlineLobbyInterface::HandleMatchFound(int64_t lobbyID, const std::string& mapPath)
+void GenOnlineLobbyInterface::HandleMatchFound(int64_t lobbyID, const std::string& mapPath, bool bMapOfficial)
 {
 	InvokeMatchmakingMatchFoundCallback();
 
@@ -1989,6 +2140,7 @@ void GenOnlineLobbyInterface::HandleMatchFound(int64_t lobbyID, const std::strin
 	LobbyEntry lobbyEntry;
 	lobbyEntry.lobbyID = lobbyID;
 	lobbyEntry.map_path = mapPath;
+	lobbyEntry.map_official = bMapOfficial;
 	// A found match always joins a quick match lobby, so the lobby type is known before the first lobby state.
 	lobbyEntry.lobby_type = ELobbyType::QuickMatch;
 
@@ -2169,19 +2321,29 @@ void GenOnlineLobbyInterface::ShowLobbyChatLine(const GenOnlineRealtime::Channel
 		}
 	}
 
+	GenOnlineAuthInterface* pAuthInterface = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
+	const bool bIsLocal = pAuthInterface != nullptr && pAuthInterface->GetUserID() == message.author.id;
+	// An action keeps the slot emote colour for the name and the message.
+	Color color = GOUIColor(GOUICOLOR_TEXT, GameMakeColor(255, 255, 255, 255));
 	UnicodeString unicodeStr;
 	if (bAnnouncement)
 	{
 		unicodeStr = UnicodeString(from_utf8(message.content).c_str());
+		color = DetermineSystemNoticeColor(false, false);
 	}
 	else
 	{
-		unicodeStr.format(bAction ? L"%s %s" : L"%s: %s", from_utf8(message.author.name).c_str(), from_utf8(message.content).c_str());
+		GenOnlineChatLineParts parts;
+		GenOnlineRealtimeBridge::FillChatAuthor(parts, message.author, bIsLocal);
+		parts.action = bAction;
+		parts.message = UnicodeString(from_utf8(FilterInboundText(message.content, message.author.id)).c_str());
+		if (bAction)
+		{
+			color = DetermineColorForChatMessage(EChatMessageType::CHAT_MESSAGE_TYPE_LOBBY, true, bAction, false, false, lobbySlot);
+			parts.nameColor = color;
+		}
+		unicodeStr = GenOnlineChatLine(parts);
 	}
-
-	Color color = bAnnouncement
-		? DetermineSystemNoticeColor(false, false)
-		: DetermineColorForChatMessage(EChatMessageType::CHAT_MESSAGE_TYPE_LOBBY, true, bAction, false, false, lobbySlot);
 	// A mention of the local player colours the whole line. Only a live mention plays the sound.
 	const bool bMention = GenOnlineMentionsLocalUser(message);
 	if (bMention)
@@ -2192,8 +2354,6 @@ void GenOnlineLobbyInterface::ShowLobbyChatLine(const GenOnlineRealtime::Channel
 	// Only live chat goes to the stats exporter, so a replayed history line is not exported again.
 	if (line.live)
 	{
-		GenOnlineAuthInterface* pAuthInterface = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
-		const bool bIsLocal = pAuthInterface != nullptr && pAuthInterface->GetUserID() == message.author.id;
 		LocalApiLiveChatOnline(LOCAL_API_CHAT_GAME_LOBBY, message.author.id, message.author.name.c_str(), message.content.c_str(), bAction, bAnnouncement, bIsLocal);
 	}
 	if (m_OnChatMessageCallback != nullptr)

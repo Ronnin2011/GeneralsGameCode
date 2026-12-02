@@ -47,11 +47,17 @@
 #include "GameClient/KeyDefs.h"
 #include "GameClient/View.h"
 #include "GameClient/Drawable.h"
+#if defined(GENONLINE)
+#include "GameClient/GenOnlineCameraMenu.h"
+#endif
 #include "GameClient/LookAtXlat.h"
 #include "GameLogic/Module/UpdateModule.h"
 #include "GameLogic/GameLogic.h"
 
 #include "Common/GlobalData.h"			// for camera pitch angle only
+#if defined(GENONLINE)
+#include "GameClient/GenOnlineScrollScale.h"
+#endif
 
 LookAtTranslator *TheLookAtTranslator = nullptr;
 
@@ -320,9 +326,15 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 			if (!didMove && elapsedMsec < CLICK_DURATION_MSEC)
 			{
 				TheTacticalView->userResetPivotToGround();
-				TheTacticalView->userSetAngleToDefault();
-				TheTacticalView->userSetPitchToDefault();
-				TheTacticalView->userSetZoomToDefault();
+#if defined(GENONLINE)
+				// GenOnline @feature arcticdolphin 01/12/2026 The home view is the one saved in the camera menu when there is one.
+				if (!GenOnlineCameraMenuApplyDefaultView())
+#endif
+				{
+					TheTacticalView->userSetAngleToDefault();
+					TheTacticalView->userSetPitchToDefault();
+					TheTacticalView->userSetZoomToDefault();
+				}
 			}
 
 			break;
@@ -578,19 +590,14 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 
 #if defined(GENONLINE)
 				// GenOnline @tweak arcticdolphin 18/11/2026 Scrolling now moves the same share of the view at any zoom.
-				// The speed scales with the camera height over the default camera height of GameData.ini, so the retail speed
-				// holds at the default height, a higher camera scrolls faster and a lower camera scrolls slower. This also
-				// covers the higher camera that wide screens allow.
+				// The speed scales with the camera height, so a higher camera scrolls faster and a lower camera scrolls slower.
+				// This also covers the higher camera that wide screens allow.
 				// GenOnline @bugfix arcticdolphin 22/11/2026 The scale uses the zoom height the player chose, because the measured
 				// height above the terrain changes every frame over hills and at the map border and made the speed uneven.
-				if (TheGlobalData->m_cameraHeight > 0.0f)
+				// GenOnline @tweak arcticdolphin 28/11/2026 The scale is relative to the start height of the view, so the
+				// ScrollFactor speed at the start zoom does not depend on the aspect ratio or the map.
 				{
-					Real height = TheTacticalView->getHeightAboveGround();
-					if (height < 1.0f)
-					{
-						height = 1.0f;
-					}
-					const Real heightScale = height / TheGlobalData->m_cameraHeight;
+					const Real heightScale = GenOnlineScrollScale::HeightScale(TheTacticalView->getHeightAboveGround(), TheTacticalView->getScrollStartHeight());
 					offset.x *= heightScale;
 					offset.y *= heightScale;
 				}

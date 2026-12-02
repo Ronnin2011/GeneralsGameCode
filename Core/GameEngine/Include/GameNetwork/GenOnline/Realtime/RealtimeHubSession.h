@@ -29,6 +29,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -38,7 +39,6 @@ namespace GenOnlineRealtime
 enum class DisconnectAction
 {
 	Reconnect,
-	ReconnectAfterKick,
 	// Reconnect once after SwitchReconnectDelayMs, without backoff and without a reconnect screen.
 	ReconnectAfterSwitch,
 	// Reconnect after StandbyRefusalDelayMs, without backoff and without a reconnect screen.
@@ -52,8 +52,6 @@ enum class DisconnectAction
 	StopSignedInElsewhere,
 	ReturnToLogin,
 };
-
-constexpr int64_t KICK_RECONNECT_DELAY_MS = 10000;
 
 inline DisconnectAction ActionForCloseCode(const std::string& code, bool allowReconnect)
 {
@@ -73,13 +71,11 @@ inline DisconnectAction ActionForCloseCode(const std::string& code, bool allowRe
 	{
 		return DisconnectAction::ReconnectAfterStandby;
 	}
-	if (code == "moderation.kicked")
-		return DisconnectAction::ReconnectAfterKick;
 	if (code == "server.switching" && allowReconnect)
 	{
 		return DisconnectAction::ReconnectAfterSwitch;
 	}
-	if (code == "moderation.banned" || code == "protocol.error")
+	if (code == "moderation.banned" || code == "moderation.kicked" || code == "protocol.error")
 		return DisconnectAction::ReturnToLogin;
 	return allowReconnect ? DisconnectAction::Reconnect : DisconnectAction::ReturnToLogin;
 }
@@ -235,6 +231,69 @@ struct InvokeOutcome
 	}
 };
 
+// The names of the incoming events for the log, never their payloads. Repeats of one name within EVENT_LOG_WINDOW_MS collapse into
+// one count line, written when the name comes again after the window or at Flush.
+inline constexpr int64_t EVENT_LOG_WINDOW_MS = 1000;
+
+class EventNameLog
+{
+public:
+	std::vector<std::string> Note(const std::string& name, int64_t nowMs)
+	{
+		std::vector<std::string> lines;
+		Window& window = m_windows[name];
+		if (window.started && nowMs - window.startMs < EVENT_LOG_WINDOW_MS)
+		{
+			++window.repeats;
+			return lines;
+		}
+		AppendRepeats(name, window, lines);
+		window.started = true;
+		window.startMs = nowMs;
+		lines.push_back("Event " + name);
+		return lines;
+	}
+
+	std::vector<std::string> Flush()
+	{
+		std::vector<std::string> lines;
+		for (auto& entry : m_windows)
+		{
+			AppendRepeats(entry.first, entry.second, lines);
+		}
+		return lines;
+	}
+
+	std::optional<std::string> NoHandler(const std::string& name)
+	{
+		if (!m_unhandled.insert(name).second)
+		{
+			return std::nullopt;
+		}
+		return "Event " + name + " has no handler";
+	}
+
+private:
+	struct Window
+	{
+		bool started = false;
+		int64_t startMs = 0;
+		int repeats = 0;
+	};
+
+	static void AppendRepeats(const std::string& name, Window& window, std::vector<std::string>& lines)
+	{
+		if (window.repeats > 0)
+		{
+			lines.push_back("Event " + name + " repeated " + std::to_string(window.repeats) + " more times");
+		}
+		window.repeats = 0;
+	}
+
+	std::map<std::string, Window> m_windows;
+	std::set<std::string> m_unhandled;
+};
+
 class HubSession
 {
 public:
@@ -336,6 +395,12 @@ public:
 			SendRaw(SerializePing(), nowMs);
 	}
 
+	// Fails the calls past their deadline. Runs after the received records, so a stalled frame does not fail answered calls.
+	void ExpireInvocations(int64_t nowMs)
+	{
+		m_tracker.ExpireDue(nowMs);
+	}
+
 	// Calls a hub method that answers with a Result. The callback runs exactly once.
 	template <class R>
 	void Invoke(const R& request, std::function<void(const InvokeOutcome&)> callback, int64_t nowMs)
@@ -378,7 +443,7 @@ public:
 			}
 			if (callback)
 				callback(outcome);
-		});
+		}, nowMs + INVOCATION_TIMEOUT_MS);
 		SendRaw(SerializeInvocation(method, request, id), nowMs);
 	}
 
@@ -446,6 +511,8 @@ private:
 
 	void HandleInvocation(const Record& record)
 	{
+		for (const std::string& line : m_eventLog.Note(record.target, m_lastReceiveMs))
+			Log(line);
 		if (m_state == State::WaitingForReady)
 		{
 			// A refusal event comes before the close record of a refused connection, which never gets Ready.
@@ -492,7 +559,11 @@ private:
 
 		auto it = m_handlers.find(record.target);
 		if (it == m_handlers.end())
+		{
+			if (const std::optional<std::string> line = m_eventLog.NoHandler(record.target))
+				Log(*line);
 			return;
+		}
 		it->second(record.argument);
 	}
 
@@ -527,6 +598,8 @@ private:
 			return;
 		m_state = State::Closed;
 		m_splitter.Reset();
+		for (const std::string& line : m_eventLog.Flush())
+			Log(line);
 		Log("realtime: connection ended: " + reason);
 		m_tracker.FailAll("connection lost");
 		if (closeTransport && m_callbacks.closeTransport)
@@ -549,6 +622,7 @@ private:
 	State m_state = State::Idle;
 	RecordSplitter m_splitter;
 	InvocationTracker m_tracker;
+	EventNameLog m_eventLog;
 	std::map<std::string, std::function<void(const nlohmann::json&)> > m_handlers;
 	int64_t m_lastReceiveMs = 0;
 	int64_t m_lastSendMs = 0;

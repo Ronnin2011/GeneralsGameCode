@@ -143,8 +143,24 @@ bool ShouldSave(ReadStatus status, const nlohmann::json& onDisk, const nlohmann:
 	return status == ReadStatus::Ok && onDisk != toWrite;
 }
 
+// A function local, so a static object of another file can set it before main.
+static std::wstring& RootFolderOverride()
+{
+	static std::wstring folder;
+	return folder;
+}
+
+void SetRootFolderOverride(const std::wstring& folder)
+{
+	RootFolderOverride() = folder;
+}
+
 std::wstring RootFolder()
 {
+	if (!RootFolderOverride().empty())
+	{
+		return RootFolderOverride();
+	}
 	PWSTR folder = nullptr;
 	std::wstring path;
 	if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &folder)) && folder != nullptr && folder[0] != L'\0')
@@ -192,6 +208,41 @@ nlohmann::json MergeOverlay(const nlohmann::json& base, const nlohmann::json& ov
 		merged[it.key()] = found == base.end() ? it.value() : MergeOverlay(*found, it.value());
 	}
 	return merged;
+}
+
+void RemoveOverlayKeys(nlohmann::json& settings, const nlohmann::json& overlay)
+{
+	if (!settings.is_object() || !overlay.is_object())
+		return;
+
+	for (auto it = overlay.begin(); it != overlay.end(); ++it)
+	{
+		const auto found = settings.find(it.key());
+		if (found == settings.end())
+			continue;
+		if (it.value().is_object() && found->is_object())
+			RemoveOverlayKeys(*found, it.value());
+		else
+			settings.erase(found);
+	}
+}
+
+void RestoreOverlayKeys(nlohmann::json& updated, const nlohmann::json& file, const nlohmann::json& overlay)
+{
+	if (!updated.is_object() || !overlay.is_object())
+		return;
+
+	for (auto it = overlay.begin(); it != overlay.end(); ++it)
+	{
+		const bool bFileHas = file.is_object() && file.contains(it.key());
+		const auto found = updated.find(it.key());
+		if (it.value().is_object() && found != updated.end() && found->is_object() && (!bFileHas || file[it.key()].is_object()))
+			RestoreOverlayKeys(*found, bFileHas ? file[it.key()] : nlohmann::json::object(), it.value());
+		else if (bFileHas)
+			updated[it.key()] = file[it.key()];
+		else if (found != updated.end())
+			updated.erase(found);
+	}
 }
 
 bool ParseOverlay(const std::string& value, nlohmann::json& overlay, std::string& reason)
@@ -334,6 +385,26 @@ std::string EnvironmentOverride(const ReadResult& file)
 	}
 	const std::string environment = value->get<std::string>();
 	return environment == "live" || environment == "test" ? environment : std::string();
+}
+
+std::string GameFolder(const nlohmann::json& document, const char* game)
+{
+	if (!document.is_object() || game == nullptr)
+	{
+		return std::string();
+	}
+	const auto data = document.find("data");
+	if (data == document.end() || !data->is_object())
+	{
+		return std::string();
+	}
+	const auto folders = data->find("game_folders");
+	if (folders == data->end() || !folders->is_object())
+	{
+		return std::string();
+	}
+	const auto value = folders->find(game);
+	return value != folders->end() && value->is_string() ? value->get<std::string>() : std::string();
 }
 
 std::string ReadEnvironmentOverride(const std::wstring& path)

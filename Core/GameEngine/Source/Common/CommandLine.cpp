@@ -37,6 +37,7 @@
 #include "GameNetwork/NetworkDefs.h"
 #if defined(GENONLINE)
 #include "GameNetwork/GenOnline/GenOnlineClientDescription.h"
+#include "GameNetwork/GenOnline/GenOnlineGameFolder.h"
 #include "GameNetwork/Online/OnlineProviderFactory.h"
 #endif
 
@@ -1258,7 +1259,7 @@ static CommandLineParam paramsForStartup[] =
 	// GenOnline @feature arcticdolphin 11/11/2026 Select the online service provider by name. The default is GenOnline in GenOnline builds and GameSpy otherwise.
 	{ "-onlineProvider", parseOnlineProvider },
 
-	// GenOnline @feature arcticdolphin 21/11/2026 A settings overlay on settings.client.json, a file path or inline JSON, repeatable. A launch with an overlay never saves settings.client.json.
+	// GenOnline @feature arcticdolphin 21/11/2026 A settings overlay on settings.client.json, a file path or inline JSON, repeatable. A save leaves the overlay keys out of settings.client.json.
 	{ "-settings", parseSettings },
 #endif
 };
@@ -1534,7 +1535,24 @@ void CommandLine::parseCommandLineForStartup()
 		TheWritableGlobalData->m_commandLineData.m_parsedArguments);
 
 	if (!rts::WorkingDirectory::hasSetWorkingDirectory())
+	{
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 01/12/2026 The client lives outside the game folder, so a start without -setCwd finds the game folder itself.
+		if (GenOnlineGameFolder::ChooseWorkingDirectory() != nullptr)
+			return;
+		if (!TheGlobalData->m_headless)
+		{
+#if RTS_ZEROHOUR
+			const wchar_t* message = L"Generals Online cannot find the Zero Hour game folder.\n\nStart the game from the Generals Online launcher, or choose the game folder there.";
+#else
+			const wchar_t* message = L"Generals Online cannot find the Generals game folder.\n\nStart the game from the Generals Online launcher, or choose the game folder there.";
+#endif
+			MessageBoxW(nullptr, message, L"Generals Online", MB_OK | MB_ICONERROR);
+			_exit(1);
+		}
+#endif
 		rts::WorkingDirectory::setExecutableWorkingDirectory();
+	}
 }
 
 #if defined(GENONLINE)

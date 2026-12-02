@@ -5,10 +5,10 @@ PALETTE holds the colours of the Generals Online launcher (ui/theme.slint in the
 the base GO logo INI, the retail GeneralsLogo definition with the KEEP_ASPECT image status, so the logo keeps its aspect
 in menus stretched to a wide screen, and the load screen logo: the launcher logo (ui/assets/generals-online-horizontal.svg)
 rasterized large enough for a 2160 line screen under its own image name, GOLoadLogo, cropped to the logo, which takes the
-place of the Zero Hour logo on the first shell load screen. The Retail style leaves it out and keeps the retail title art.
+place of the Zero Hour logo on the first shell load screen.
 
 Usage:
-    python GenOnline/tools/genonline_themes.py                 write the load logo (rasterized with Inkscape) and the logo INIs
+    python GenOnline/tools/genonline_themes.py --svg <svg>     write the load logo (rasterized with Inkscape) and the logo INIs
     python GenOnline/tools/genonline_themes.py --no-inkscape   write the logo INIs only, the load logo INI is cropped from the
                                                 committed load logo texture
     python GenOnline/tools/genonline_themes.py --check         exit 1 when the base logo INI or the load logo INI is stale, the load
@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "GenOnline" / "data" / "zerohour"
 LOGO_DATA = ROOT / "GenOnline" / "data" / "core"  # the load logo is brand art that both games show on the intro
 
-# launcher colour tokens (ui/theme.slint); "pushed" is the only derived one, a bronze-tinted dark for pressed fills
+# launcher colour tokens (ui/theme.slint), "pushed" is the only derived one, a bronze-tinted dark for pressed fills
 PALETTE = {
     "ground": "#0B1114",
     "panel": "#141C1F",
@@ -56,16 +56,15 @@ PALETTE = {
     "fill-hover": "#161D21",
 }
 
-# the launcher's horizontal logo
-LOGO_SVG = Path("D:/Projects/Launcher.worktrees/burn-installer/prototypes/rust-launcher/ui/assets/generals-online-horizontal.svg")
-INKSCAPE = Path("C:/Program Files/Inkscape/bin/inkscape.exe")
 LOGO_IMAGE = "GeneralsLogo"
 LOGO_RETAIL_INI = "Data/INI/MappedImages/TextureSize_512/SCSmShellUserInterface512.INI"
 # base GO copy of the retail logo with KEEP_ASPECT, which sorts after the retail file
 BASE_LOGO_INI = "Data/INI/MappedImages/TextureSize_512/ZZ_GenOnline_Logo.INI"
 KEEP_ASPECT = "KEEP_ASPECT"  # image status (Core Image.h): window images fit their window at the image's own aspect
-# load screen logo (ShellGameLoadScreen): the Retail style leaves it out (ArchiveFileSystem.cpp
-# isNotGenOnlineInterfaceFile) and keeps the retail title art
+# the wordmark covers texture columns 25 to 328 and the trademark sign 330 to 343, so equal margins around the wordmark
+# centre it in its window with the trademark sign outside the centring
+LOGO_COORDS = "Left:9 Top:1 Right:344 Bottom:121"
+# load screen logo (ShellGameLoadScreen)
 LOAD_LOGO_TEXTURE = "GenOnline_LoadLogo.tga"
 LOAD_LOGO_TGA = f"Art/Textures/{LOAD_LOGO_TEXTURE}"
 LOAD_LOGO_INI = "Data/INI/MappedImages/TextureSize_512/ZZ_GenOnline_LoadLogo.INI"
@@ -124,7 +123,8 @@ def base_logo_ini_text(retail):
         "",
         f"MappedImage {LOGO_IMAGE}",
     ]
-    lines += [f"  {key} = {KEEP_ASPECT if key == 'Status' else value}" for key, value in retail.items()]
+    fields = {**retail, "Coords": LOGO_COORDS}
+    lines += [f"  {key} = {KEEP_ASPECT if key == 'Status' else value}" for key, value in fields.items()]
     lines += ["End", ""]
     return "\r\n".join(lines)
 
@@ -179,7 +179,7 @@ def read_png(data):
     return width, height, rows
 
 
-def build_load_logo(svg=LOGO_SVG, inkscape=INKSCAPE):
+def build_load_logo(svg, inkscape):
     """Rasterize the logo SVG page LOAD_LOGO_RASTER_HEIGHT texels tall, centred, and return the load logo texture as TGA bytes."""
     import genonline_ui_kit  # imported here: genonline_ui_kit imports this module for the kit palette
 
@@ -284,8 +284,8 @@ def check(retail_dir=RETAIL_DIR):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="fail when the logo files are out of date")
-    parser.add_argument("--svg", type=Path, default=LOGO_SVG, help="the launcher's generals-online-horizontal.svg")
-    parser.add_argument("--inkscape", type=Path, default=Path(shutil.which("inkscape") or INKSCAPE), help="inkscape executable")
+    parser.add_argument("--svg", type=Path, help="the launcher's generals-online-horizontal.svg, required unless --no-inkscape")
+    parser.add_argument("--inkscape", type=Path, default=shutil.which("inkscape"), help="inkscape executable, found on PATH by default")
     parser.add_argument("--retail", type=Path, default=RETAIL_DIR, help="the Zero Hour folder holding INIZH.big")
     parser.add_argument("--no-inkscape", "--ruler", action="store_true", dest="no_inkscape",
                         help="write every file but the load logo texture, without Inkscape")
@@ -300,6 +300,10 @@ def main():
         raise SystemExit(f"retail archives not found in {args.retail}: {', '.join(missing)} (pass --retail)")
     outputs = [(DATA / BASE_LOGO_INI, build_base_logo(args.retail).encode("ascii"))]
     if not args.no_inkscape:
+        if args.svg is None:
+            raise SystemExit("pass --svg with the launcher's generals-online-horizontal.svg, or --no-inkscape")
+        if args.inkscape is None:
+            raise SystemExit("inkscape not found on PATH (pass --inkscape or --no-inkscape)")
         outputs.insert(0, (LOGO_DATA / LOAD_LOGO_TGA, build_load_logo(args.svg, args.inkscape)))
     for path, data in outputs:
         path.parent.mkdir(parents=True, exist_ok=True)

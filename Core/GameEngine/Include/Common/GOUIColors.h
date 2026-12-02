@@ -20,8 +20,8 @@
 
 #include "GameClient/Color.h"
 
-// The GO UI colour table: one colour per interface role, read from Data\INI\GOUIColors.ini. The Retail style leaves that
-// file out, so a role the table does not set keeps the own colour of each site.
+// The GO UI colour table: one colour per interface role, read from Data\INI\GOUIColors.ini. A role the table
+// does not set keeps the own colour of each site.
 
 enum GOUIColorRole CPP_11(: Int)
 {
@@ -51,10 +51,13 @@ enum GOUIColorRole CPP_11(: Int)
 	GOUICOLOR_LOBBY_ROW,			///< OnlineChatColors Game
 	GOUICOLOR_BUDDY,					///< OnlineChatColors PlayerBuddy
 	GOUICOLOR_MENTION,				///< chat lines that mention the local player
-	GOUICOLOR_LINE_HILITE,		///< kit line of a hovered or selected frame, the hilite blue of the layouts
+	GOUICOLOR_LINE_HILITE,		///< edge of a control at rest, the control edge colour of the layouts
+	GOUICOLOR_CHAT_TIME,			///< time and colon of a chat line
+	GOUICOLOR_CHAT_NAME,			///< name of a player without a role in a chat line
+	GOUICOLOR_CHAT_NAME_SELF,	///< name of the local player in a chat line
 
 	GOUICOLOR_COUNT
 };
 
-Bool GOUIColorFind( GOUIColorRole role, Color *color );	///< TRUE when the table sets the role; color gets its colour
+Bool GOUIColorFind( GOUIColorRole role, Color *color );	///< TRUE when the table sets the role, color gets its colour
 Color GOUIColor( GOUIColorRole role, Color fallback );	///< The role's colour, or fallback when the table does not set it

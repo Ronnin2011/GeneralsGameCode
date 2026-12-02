@@ -319,8 +319,9 @@ Bool GameWindowManager::isHandCursorWindow(GameWindow* window, Int mouseX, Int m
 		if (list == NULL || list->listData == NULL || list->endPos <= 0)
 			return FALSE;
 
-		// chat lists only show text, all of them have Chat in their window name
-		if (strstr(window->winGetInstanceData()->m_decoratedNameString.str(), "Chat") != NULL)
+		// chat and info lists only show text, all of them have Chat or Info in their window name
+		const char* name = window->winGetInstanceData()->m_decoratedNameString.str();
+		if (strstr(name, "Chat") != NULL || strstr(name, "Info") != NULL)
 			return FALSE;
 
 		Int row = -1;
@@ -1833,7 +1834,7 @@ GameWindow *GameWindowManager::gogoMessageBox(Int x, Int y, Int width, Int heigh
 #if defined(GENONLINE)
 	if (useLogo)
 	{
-		// GenOnline @feature arcticdolphin 09/11/2026 The shell opens the GO copy of the quit box, and the match, the Retail style and a missing copy open the retail one.
+		// GenOnline @feature arcticdolphin 09/11/2026 The shell opens the GO copy of the quit box, and the match and a missing copy open the retail one.
 		if (TheShell && TheShell->isShellActive())
 			trueParent = winCreateFromScript("Menus/GOShellQuitMessageBox.wnd");
 		if (trueParent == nullptr)
@@ -3002,6 +3003,7 @@ GameWindow *GameWindowManager::gogoGadgetTextEntry( GameWindow *parent,
 	data->constructText = TheDisplayStringManager->newDisplayString();
 #if defined(GENONLINE)
 	data->completionHint = TheDisplayStringManager->newDisplayString();
+	data->prefixImage = nullptr;
 	data->completionEnabled = FALSE;
 #endif
 

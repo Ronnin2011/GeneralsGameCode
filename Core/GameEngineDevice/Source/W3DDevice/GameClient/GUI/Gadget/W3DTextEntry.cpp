@@ -52,6 +52,7 @@
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GadgetComboBox.h"
 #include "GameClient/GadgetListBox.h"
+#include "GameClient/Image.h"
 #endif
 #include "GameClient/GadgetTextEntry.h"
 #include "GameClient/IMEManager.h"
@@ -72,6 +73,17 @@
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS //////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
+
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 01/12/2026 A prefix icon sits before the text at the height of the text.
+static Int drawPrefixImage( const EntryData *e, Int x, Int y, Int fontHeight )
+{
+	if( e->prefixImage == nullptr )
+		return x;
+	TheDisplay->drawImage( e->prefixImage, x, y, x + fontHeight, y + fontHeight );
+	return x + fontHeight + GameWindowManager::winScaleLayoutSize( 3 );
+}
+#endif
 
 // drawTextEntryText ==========================================================
 //=============================================================================
@@ -157,6 +169,9 @@ static void drawTextEntryText( GameWindow *window, WinInstanceData *instData,
 #if defined(GENONLINE)
 		// GenOnline @tweak arcticdolphin 08/11/2026 The text margins scale with the screen height.
 		x+= GameWindowManager::winScaleLayoutSize( 2 );
+		const Int textX = drawPrefixImage( e, x, y, fontHeight );
+		width -= textX - x;
+		x = textX;
 #else
 		x+= 2;
 #endif
@@ -192,6 +207,7 @@ static void drawTextEntryText( GameWindow *window, WinInstanceData *instData,
 
 #if defined(GENONLINE)
 		x+= GameWindowManager::winScaleLayoutSize( 5 );
+		x = drawPrefixImage( e, x, y, fontHeight );
 #else
 		x+= 5;
 #endif
@@ -433,11 +449,23 @@ void W3DGadgetTextEntryImageDraw( GameWindow *window, WinInstanceData *instData 
 		smallCenterImage	= GadgetTextEntryGetHiliteImageSmallCenter( window );
 
 #if defined(GENONLINE)
-		// GenOnline @tweak arcticdolphin 08/11/2026 A lit kit combo field keeps its enabled text colours, only its outline lights.
-		if( kitField )
+		// GenOnline @tweak arcticdolphin 27/11/2026 A kit combo that is only clicked takes the filled ComboFieldHilite art under the mouse like a button, one that is typed in keeps its text colours like a text field.
+		if( kitField && BitIsSet( window->winGetStatus(), WIN_STATUS_NO_INPUT ) == FALSE )
 		{
 			textColor				= window->winGetEnabledTextColor();
 			textBorder			= window->winGetEnabledTextBorderColor();
+		}
+		else if( kitField )
+		{
+			const Image *fieldLeft = TheMappedImageCollection->findImageByName( "ComboFieldHiliteLeftEnd" );
+			const Image *fieldCenter = TheMappedImageCollection->findImageByName( "ComboFieldHiliteRepeatingCenter" );
+			const Image *fieldSmallCenter = TheMappedImageCollection->findImageByName( "ComboFieldHiliteSmallRepeatingCenter" );
+			if( fieldLeft != nullptr && fieldCenter != nullptr && fieldSmallCenter != nullptr )
+			{
+				leftImage = fieldLeft;
+				centerImage = fieldCenter;
+				smallCenterImage = fieldSmallCenter;
+			}
 		}
 
 #endif
@@ -457,6 +485,24 @@ void W3DGadgetTextEntryImageDraw( GameWindow *window, WinInstanceData *instData 
 	}
 
 #if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 01/12/2026 A text field that has the typing focus takes the TextEntryFocus art, a white edge over a tinted fill.
+	const Bool comboFocused = combo != nullptr && BitIsSet( combo->winGetStyle(), GWS_COMBO_BOX ) && combo == TheWindowManager->winGetFocus();
+	if( BitIsSet( window->winGetStatus(), WIN_STATUS_ENABLED ) && ( window == TheWindowManager->winGetFocus() || comboFocused )
+			&& ( !kitField || BitIsSet( window->winGetStatus(), WIN_STATUS_NO_INPUT ) == FALSE ) )
+	{
+		const Image *focusLeft = TheMappedImageCollection->findImageByName( "TextEntryFocusLeftEnd" );
+		const Image *focusRight = TheMappedImageCollection->findImageByName( "TextEntryFocusRightEnd" );
+		const Image *focusCenter = TheMappedImageCollection->findImageByName( "TextEntryFocusRepeatingCenter" );
+		const Image *focusSmallCenter = TheMappedImageCollection->findImageByName( "TextEntryFocusSmallRepeatingCenter" );
+		if( focusLeft != nullptr && focusRight != nullptr && focusCenter != nullptr && focusSmallCenter != nullptr )
+		{
+			leftImage = focusLeft;
+			rightImage = focusRight;
+			centerImage = focusCenter;
+			smallCenterImage = focusSmallCenter;
+		}
+	}
+
 	if( kitField )
 		rightImage = smallCenterImage != nullptr ? smallCenterImage : centerImage;
 #else

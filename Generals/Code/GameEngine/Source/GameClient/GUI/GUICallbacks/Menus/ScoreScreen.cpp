@@ -104,6 +104,7 @@
 #if defined(GENONLINE)
 #include "GameNetwork/GenOnline/GenOnlineInterfaces.h"
 #include "GameClient/GenOnlineUserSection.h"
+#include "GameClient/GenOnlineScoreScreenActions.h"
 #endif
 
 
@@ -224,8 +225,28 @@ Bool ReplayWasPressed = FALSE;
 #if defined(GENONLINE)
 // GenOnline @feature arcticdolphin 21/11/2026 The end of game probe screenshot and the lobby leave each run once from the update.
 Bool g_bNeedToTakeDoneEOGScreenshot = FALSE;
-int64_t g_TimeEnterState = -1;
+// GenOnline @bugfix arcticdolphin 28/11/2026 The score screen capture waits for a draw after the show transition instead of a second, so a player who leaves quickly still sends a whole screen.
+static Bool s_scoreScreenDrawn = FALSE;
+static Bool s_scoreScreenSettled = FALSE;
 static Bool s_needToLeaveLobby = FALSE;
+#endif
+#if defined(GENONLINE)
+// GenOnline @bugfix arcticdolphin 27/11/2026 The world of the finished match still draws behind the score screen, so the screen gets a black fill under its frame.
+static GameWinDrawFunc s_parentImageDraw = nullptr;
+static void scoreScreenParentDraw( GameWindow *window, WinInstanceData *instData )
+{
+	TheWindowManager->winFillRect( GameMakeColor( 0, 0, 0, 255 ), 1.0f, 0, 0, TheDisplay->getWidth(), TheDisplay->getHeight() );
+	// The first draw can still see the finished transition group of the screen before, so only a later draw counts as settled.
+	if (s_scoreScreenDrawn && TheTransitionHandler->isFinished())
+	{
+		s_scoreScreenSettled = TRUE;
+	}
+	s_scoreScreenDrawn = TRUE;
+	if (s_parentImageDraw != nullptr)
+	{
+		s_parentImageDraw( window, instData );
+	}
+}
 #endif
 /** Initialize the ScoreScreen */
 //-------------------------------------------------------------------------------------------------
@@ -257,6 +278,17 @@ void ScoreScreenInit( WindowLayout *layout, void *userData )
 	buttonSaveReplayID = TheNameKeyGenerator->nameToKey( "ScoreScreen.wnd:ButtonSaveReplay" );
 
 	parent = TheWindowManager->winGetWindowFromId( nullptr, parentID );
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 28/11/2026 The Report and Block buttons of the player rows stay hidden until an online match fills its rows.
+	GenOnlineScoreActionsReset(parent);
+#endif
+#if defined(GENONLINE)
+	if (parent != nullptr && parent->winGetDrawFunc() != scoreScreenParentDraw)
+	{
+		s_parentImageDraw = parent->winGetDrawFunc();
+		parent->winSetDrawFunc( scoreScreenParentDraw );
+	}
+#endif
 	buttonOk = TheWindowManager->winGetWindowFromId( parent, buttonOkID );
 	textEntryChat = TheWindowManager->winGetWindowFromId( parent, textEntryChatID );
 	buttonChat = TheWindowManager->winGetWindowFromId( parent,buttonChatID  );
@@ -386,6 +418,16 @@ void ScoreScreenShutdown( WindowLayout *layout, void *userData )
 {
 	DontShowMainMenu = FALSE; //KRIS
 #if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 28/11/2026 The back buffer still holds the last drawn score screen, so a capture that is still pending is taken before the windows go.
+	if (GenOnlineServicesManager::UpdateScoreScreenCapture(g_bNeedToTakeDoneEOGScreenshot, s_scoreScreenDrawn, s_scoreScreenSettled, true))
+	{
+		g_bNeedToTakeDoneEOGScreenshot = FALSE;
+	}
+
+#endif
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 28/11/2026 The row buttons forget their players with the score screen.
+	GenOnlineScoreActionsReset(nullptr);
 
 #endif
 #if defined(GENONLINE)
@@ -402,12 +444,22 @@ void ScoreScreenShutdown( WindowLayout *layout, void *userData )
 
 	// our shutdown is complete
 	TheShell->shutdownComplete( layout );
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 28/11/2026 A later LAN or skirmish score screen never takes a capture under the match id of this one.
+	g_bNeedToTakeDoneEOGScreenshot = FALSE;
+	s_scoreScreenDrawn = FALSE;
+	s_scoreScreenSettled = FALSE;
+#endif
 }
 
 /** Update the ScoreScreen */
 //-------------------------------------------------------------------------------------------------
 void ScoreScreenUpdate( WindowLayout * layout, void *userData)
 {
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 28/11/2026 The Block labels and the Report buttons follow the block list and the reports sent from the screen.
+	GenOnlineScoreActionsUpdate();
+#endif
 	WindowLayout *popupReplayLayout = TheShell->getPopupReplayLayout();
 	if (popupReplayLayout != nullptr) {
 		if (popupReplayLayout->isHidden() == FALSE) {
@@ -416,16 +468,10 @@ void ScoreScreenUpdate( WindowLayout * layout, void *userData)
 	}
 
 #if defined(GENONLINE)
-	// GenOnline @feature arcticdolphin 21/11/2026 The probe screenshot waits a second after entry and the lobby is left after the game data is cleared.
-	if (GenOnlineServicesManager::GetInstance() != nullptr && g_bNeedToTakeDoneEOGScreenshot)
+	// GenOnline @feature arcticdolphin 21/11/2026 The probe screenshot waits for a draw after the show transition of the screen and the lobby is left after the game data is cleared.
+	if (GenOnlineServicesManager::UpdateScoreScreenCapture(g_bNeedToTakeDoneEOGScreenshot, s_scoreScreenDrawn, s_scoreScreenSettled, false))
 	{
-		int64_t currTime = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::utc_clock::now().time_since_epoch()).count();
-		if (currTime - g_TimeEnterState >= 1000)
-		{
-			g_bNeedToTakeDoneEOGScreenshot = FALSE;
-
-			GenOnlineServicesManager::GetInstance()->CaptureScreenshotForProbe(EScreenshotType::SCREENSHOT_TYPE_SCORESCREEN, std::string());
-		}
+		g_bNeedToTakeDoneEOGScreenshot = FALSE;
 	}
 #endif
 #if defined(GENONLINE)
@@ -545,6 +591,11 @@ WindowMsgHandledType ScoreScreenSystem( GameWindow *window, UnsignedInt msg,
 		// --------------------------------------------------------------------------------------------
 		case GBM_SELECTED:
 		{
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 28/11/2026 A row button acts on its player and leaves the screen as it is.
+			if (GenOnlineScoreActionsSelected((GameWindow *)mData1))
+				break;
+#endif
 			TheTransitionHandler->remove("ScoreScreenShow", TRUE);
 			ReplayWasPressed = FALSE;
 
@@ -1007,12 +1058,18 @@ void initInternetMultiPlayer()
 			}
 		}
 	}
+	// GenOnline @bugfix arcticdolphin 28/11/2026 Close the replay while the lobby still holds the match ID, so the replay and the stats file are cached for the upload.
+	if (TheRecorder && TheRecorder->getMode() == RECORDERMODETYPE_RECORD)
+	{
+		TheRecorder->stopRecording();
+	}
 
 	// GenOnline @feature arcticdolphin 22/11/2026 The user section in the ruler strip replaces the communicator button.
 	GenOnlineUserSectionShow(parent);
 
 	g_bNeedToTakeDoneEOGScreenshot = TRUE;
-	g_TimeEnterState = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::utc_clock::now().time_since_epoch()).count();
+	s_scoreScreenDrawn = FALSE;
+	s_scoreScreenSettled = FALSE;
 #else
 	if(TheGameSpyInfo && TheGameSpyInfo->getLocalProfileID() ==0)
 		buttonBuddies->winHide(TRUE);
@@ -1958,6 +2015,10 @@ void grabMultiPlayerInfo()
 			setObserverWindows( p, count );
 		else
 			populatePlayerInfo( p, count);
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 28/11/2026 Each row keeps its user before the match data is cleared.
+		GenOnlineScoreActionsSetRow(count, p, screenType == SCORESCREEN_INTERNET);
+#endif
 		count ++;
 	}
 

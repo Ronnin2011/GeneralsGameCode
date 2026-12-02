@@ -22,7 +22,13 @@
 
 #include "GameClient/GameWindow.h"
 
+#include <functional>
+#include <string>
+
+namespace GenOnlineRealtime { struct StaffMenu; }
+
 class WindowLayout;
+class OptionPreferences;
 class PSPlayerStats;
 class Image;
 struct StatsLobbyScreen;
@@ -84,6 +90,14 @@ extern WindowMsgHandledType GenOnlineMessageRCMenuSystem( GameWindow *window, Un
 /// Selects the row of a chat message and opens its context menu at the mouse. Nothing opens for a line without a stored message.
 extern void GenOnlineOpenMessageMenu( GameWindow *listbox, Int row, Int mouseX, Int mouseY, const char *messageID, int64_t authorID, const char *authorName );
 extern void GenOnlineCloseRightClickMenus();
+/// Opens the report category menu for the player in slot at x, y. Nothing opens when the player cannot be reported.
+extern void GenOnlineOpenMatchReportMenu( Int slot, const UnicodeString &playerName, Int x, Int y );
+/// Opens the report menu for a user the caller checked, with the staff rows of staff. notify shows the result.
+extern void GenOnlineOpenPlayerReportMenu( int64_t userID, Bool report, const GenOnlineRealtime::StaffMenu &staff, const UnicodeString &playerName, Int x, Int y,
+	std::function<void(const std::wstring &)> notify );
+extern void GenOnlineCloseMatchReportMenu();
+/// Updates the Report controls of the diplomacy menu while it shows.
+extern void GenOnlineRefreshDiplomacyReport();
 
 extern void GenOnlinePlayerInfoOverlayInit( WindowLayout *layout, void *userData );
 extern void GenOnlinePlayerInfoOverlayShutdown( WindowLayout *layout, void *userData );
@@ -118,10 +132,11 @@ extern void GOSignInDialogBeginSignIn( void );
 extern void GOSignInDialogUpdate( void );
 extern void GOSignInDialogDestroy( void );
 
-extern void GenOnlineOptionsMenuInit( Bool locked );
+extern void GenOnlineOptionsMenuInit( Bool locked, OptionPreferences &pref );
 extern Bool GenOnlineOptionsMenuComboSelected( GameWindow *control );
+extern void GenOnlineOptionsMenuSliderMoved( GameWindow *control );
 extern Bool GenOnlineOptionsMenuButtonSelected( GameWindow *control );
-extern Bool GenOnlineOptionsMenuAccept();
+extern Bool GenOnlineOptionsMenuAccept( OptionPreferences &pref );
 extern void GenOnlineOptionsMenuDefaults();
 
 extern void GenOnlineMapSelectMenuApplyMap( const AsciiString& map );
@@ -130,24 +145,42 @@ extern void GenOnlineSetLookAtPlayer( int64_t id, UnicodeString nick );
 extern void GenOnlinePopulatePlayerInfoWindows( AsciiString parentWindowName );
 extern Int GenOnlineCalculateRank( const PSPlayerStats& stats );
 extern Int GenOnlineGetFavoriteSide( const PSPlayerStats& stats );
+// The persona of the welcome screen: the rank image by army and rank, the general image over it or NULL, and the rank name.
+extern void GenOnlineGetPersona( const PSPlayerStats& stats, const Image **rankImage, const Image **generalImage, UnicodeString *rankName );
 extern void GenOnlineHandleBuddyResponses();
 extern void GenOnlineUpdateBuddyInfo( bool bIsAutoRefresh = false, bool bUseCache = false );
 extern void GenOnlineRefreshIgnoreList();
-// The tabs of the communicator. The peer is the friend whose conversation opens, -1 opens none.
-enum GenOnlineCommunicatorTab { GENONLINE_COMMUNICATOR_FRIENDS, GENONLINE_COMMUNICATOR_REQUESTS, GENONLINE_COMMUNICATOR_BLOCKED };
+// The tabs of the communicator. A peer opens the dock conversation with that player instead, -1 opens the communicator on the tab.
+enum GenOnlineCommunicatorTab { GENONLINE_COMMUNICATOR_FRIENDS, GENONLINE_COMMUNICATOR_REQUESTS, GENONLINE_COMMUNICATOR_RECENT, GENONLINE_COMMUNICATOR_BLOCKED, GENONLINE_COMMUNICATOR_TABS };
 extern void GenOnlineOpenCommunicator( Int tab, int64_t peerUserID );
 extern void GenOnlineGetConversationPeer( int64_t userID, UnicodeString &name, std::string &dot, UnicodeString &status );
 extern Bool GenOnlineSendConversationLine( int64_t peerID, UnicodeString text, UnicodeString *failure );
 // Draws the presence dot of the user section: online, idle, do_not_disturb, invisible or offline.
 extern void GenOnlineDrawPresenceDot( const char *status, Int x, Int y, Int size );
+// Draws that dot inside a dark ring on the bottom right corner of an image whose corner is at imageRight, imageBottom.
+extern void GenOnlineDrawPresenceBadge( const char *status, Int imageRight, Int imageBottom, Int size );
+// The colour of that presence dot.
+extern Color GenOnlinePresenceColor( const char *status );
+/// The name tag of a user as "#0042", which views draw dimmed after the name, empty when the service sent none.
+extern UnicodeString GenOnlineTagText( int64_t userID );
+/// The role prefix of a user as "[GM] ", formatted like room chat, empty without a role tag.
+extern UnicodeString GenOnlineRolePrefix( int64_t userID );
+/// The colour of the first badge of a user, false without a badge colour.
+extern Bool GenOnlineRoleColor( int64_t userID, Color *color );
+// Draws a dock icon of the UI kit, GODockChat, GODockClose, GODockChevronDown or GODockChevronRight, lit when hovered.
+extern void GenOnlineDrawDockIcon( const char *name, Bool lit, Int left, Int top, Int size );
 extern Bool GenOnlineLobbyMenuIsActive();
+extern void GenOnlineSetGameListEmptyText( const UnicodeString &text ); ///< the reason an empty lobby list shows, empty for none
 // Joins the game of a lobby invite once the game list shows it, without its password.
 extern void GenOnlineLobbyMenuJoinInvite( int64_t lobbyID );
 extern Bool GenOnlineWelcomeMenuOpenLobby();
 extern void GenOnlineRaiseNotificationBox();
 extern void GenOnlineDeleteNotificationBox();
-extern void GenOnlineInitBuddyControls( Int type );
-extern WindowMsgHandledType GenOnlineBuddyControlSystem( GameWindow *window, UnsignedInt msg, WindowMsgData mData1, WindowMsgData mData2 );
+// Joins the lobby of an invite from the welcome screen or the game list. FALSE sets the reason to show.
+extern Bool GenOnlineJoinInvitedLobby( int64_t lobbyID, UnicodeString *failure );
+// Opens the player menu of a friend, a request or any other player at the mouse.
+extern void GenOnlineOpenPlayerMenu( int64_t userID, const UnicodeString& name, Int mouseX, Int mouseY );
+extern void GenOnlineRequestBuddyAdd( Int profileID, AsciiString nick );
 extern void GenOnlinePopBackToLobby();
 extern void GenOnlinePositionStartSpots();
 extern void GenOnlineDisplayGameOptions();
