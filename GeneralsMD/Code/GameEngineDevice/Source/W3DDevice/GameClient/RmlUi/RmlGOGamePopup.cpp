@@ -54,13 +54,15 @@ namespace
 	const char *const kHostRoot = "PopupHostGame.wnd:ParentHostPopUp";
 	const char *const kJoinRoot = "PopupJoinGame.wnd:ParentJoinPopUp";
 
-	// GenOnlinePopupHostGameInit()'s checkboxes, in the order the card lays them out.
+	// GenOnlinePopupHostGameInit()'s checkboxes, in the order the card lays them out (GO's layout, row by row).
+	// Ronin @bugfix 02/12/2026 DX9: GO's 01/12 popup - Friends Only replaces the access list; observers and Limit Armies moved
+	// to the game setup; Remove Password shows when GO edits a lobby that has one.
 	const char *const kHostChecks[] =
 	{
-		"PopupHostGame.wnd:CheckBoxAllowObservers",
-		"PopupHostGame.wnd:CheckBoxUseStats",
-		"PopupHostGame.wnd:CheckBoxLimitArmies",
+		"PopupHostGame.wnd:CheckBoxFriendsOnly",
 		"PopupHostGame.wnd:CheckBoxRequireEac",
+		"PopupHostGame.wnd:CheckBoxUseStats",
+		"PopupHostGame.wnd:CheckBoxRemovePassword",
 	};
 	const int kHostCheckCount = (int)(sizeof(kHostChecks) / sizeof(kHostChecks[0]));
 
@@ -197,15 +199,6 @@ void RmlGOGamePopup::load()
 	Rml::DataModelConstructor constructor = TheRmlUiManager->getContext()->CreateDataModel("gamepopup");
 	if (constructor)
 	{
-		Rml::StructHandle<OptionModel> optionHandle = constructor.RegisterStruct<OptionModel>();
-		if (optionHandle)
-		{
-			optionHandle.RegisterMember("label", &OptionModel::label);
-			optionHandle.RegisterMember("value", &OptionModel::value);
-			optionHandle.RegisterMember("used", &OptionModel::used);
-		}
-		constructor.RegisterArray<Rml::Vector<OptionModel>>();
-
 		Rml::StructHandle<CheckModel> checkHandle = constructor.RegisterStruct<CheckModel>();
 		if (checkHandle)
 		{
@@ -229,10 +222,6 @@ void RmlGOGamePopup::load()
 		constructor.Bind("password_label", &m_model.passwordLabel);
 		constructor.Bind("password", &m_model.password);
 		constructor.Bind("password_max", &m_model.passwordMax);
-		constructor.Bind("access_shown", &m_model.accessShown);
-		constructor.Bind("access_label", &m_model.accessLabel);
-		constructor.Bind("access_options", &m_model.accessOptions);
-		constructor.Bind("access", &m_model.access);
 		constructor.Bind("checks", &m_model.checks);
 		constructor.Bind("join_title", &m_model.joinTitle);
 		constructor.Bind("game_name", &m_model.gameName);
@@ -241,7 +230,6 @@ void RmlGOGamePopup::load()
 
 		constructor.BindEventCallback("name_changed", &RmlGOGamePopup::onNameChanged, this);
 		constructor.BindEventCallback("password_changed", &RmlGOGamePopup::onPasswordChanged, this);
-		constructor.BindEventCallback("access_changed", &RmlGOGamePopup::onAccessChanged, this);
 		constructor.BindEventCallback("check_toggled", &RmlGOGamePopup::onCheckToggled, this);
 		constructor.BindEventCallback("create", &RmlGOGamePopup::onCreate, this);
 		constructor.BindEventCallback("cancel", &RmlGOGamePopup::onCancel, this);
@@ -291,48 +279,18 @@ void RmlGOGamePopup::read(GameWindow *root)
 }
 
 // GenOnlinePopupHostGameInit() and its update: the title and button (Create Game, or Edit Game / Save for the host's own lobby),
-// the access list, and each checkbox's text, tooltip, state and whether GO lets it change (stats games limit no armies).
+// and each checkbox's text, tooltip, state and whether GO lets it change and shows it.
 void RmlGOGamePopup::readHost(GameWindow *root)
 {
 	GameWindow *title = child(root, "PopupHostGame.wnd:TitleLabel");
 	GameWindow *create = child(root, "PopupHostGame.wnd:ButtonCreateGame");
 	GameWindow *name = child(root, "PopupHostGame.wnd:TextEntryGameName");
 	GameWindow *password = child(root, "PopupHostGame.wnd:TextEntryGamePassword");
-	GameWindow *accessLabel = child(root, "PopupHostGame.wnd:LobbyAccessLabel");
-	GameWindow *access = child(root, "PopupHostGame.wnd:ComboBoxLobbyAccess");
 
 	set(m_modelHandle, "title", m_model.title, title ? unicodeToUtf8(GadgetStaticTextGetText(title)) : Rml::String());
 	set(m_modelHandle, "create_label", m_model.createLabel, create ? unicodeToUtf8(create->winGetText()) : Rml::String());
 	set(m_modelHandle, "name_max", m_model.nameMax, entryMax(name));
 	set(m_modelHandle, "password_max", m_model.passwordMax, entryMax(password));
-	set(m_modelHandle, "access_shown", m_model.accessShown, shown(access));
-	set(m_modelHandle, "access_label", m_model.accessLabel, accessLabel ? unicodeToUtf8(GadgetStaticTextGetText(accessLabel)) : Rml::String());
-
-	if (GameWindow *list = access != nullptr ? GadgetComboBoxGetListBox(access) : nullptr)
-	{
-		const Int count = GadgetListBoxGetNumEntries(list);
-		bool changed = count != (Int)m_model.accessOptions.size();
-		for (Int row = 0; row < count && !changed; ++row)
-			changed = m_model.accessOptions[row].label != unicodeToUtf8(GadgetListBoxGetText(list, row, 0));
-		if (changed)
-		{
-			// GO fills it once, at Init: the list is rebuilt whole, never shrinking under a shown <option>.
-			m_model.accessOptions.clear();
-			for (Int row = 0; row < count; ++row)
-			{
-				OptionModel option;
-				option.label = unicodeToUtf8(GadgetListBoxGetText(list, row, 0));
-				option.value = row;
-				m_model.accessOptions.push_back(option);
-			}
-			if (m_modelHandle)
-				m_modelHandle.DirtyVariable("access_options");
-		}
-		Int selected = 0;
-		GadgetComboBoxGetSelectedPos(access, &selected);
-		set(m_modelHandle, "access", m_model.access, selected >= 0 ? (int)selected : 0);
-	}
-
 	if ((int)m_model.checks.size() != kHostCheckCount)
 	{
 		m_model.checks.resize(kHostCheckCount);
@@ -419,17 +377,7 @@ void RmlGOGamePopup::onPasswordChanged(Rml::DataModelHandle, Rml::Event &ev, con
 	GadgetTextEntrySetText(entry, utf8ToUnicode(m_model.password));
 }
 
-// The combo's own selection (its GCM_SELECTED reaches GO's handler, which has nothing to do for access).
-void RmlGOGamePopup::onAccessChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
-{
-	GameWindow *combo = m_root != nullptr && m_kind == KIND_HOST ? child(m_root, "PopupHostGame.wnd:ComboBoxLobbyAccess") : nullptr;
-	const Rml::String value = ev.GetParameter<Rml::String>("value", "");
-	if (combo == nullptr || value.empty())
-		return;
-	GadgetComboBoxSetSelectedPos(combo, atoi(value.c_str()));
-}
-
-// GO's box takes the state the card's box now has; its update then applies its rule (stats on: armies unlimited).
+// GO's box takes the state the card's box now has; GO's update then applies its own rules to it.
 // Ronin @bugfix 30/11/2026 DX9: RmlUi sends "change" for every checked change, the card's own copy of GO's state too: a toggle
 // here flipped GO's box each frame. Only a state GO's box lacks is set.
 void RmlGOGamePopup::onCheckToggled(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)

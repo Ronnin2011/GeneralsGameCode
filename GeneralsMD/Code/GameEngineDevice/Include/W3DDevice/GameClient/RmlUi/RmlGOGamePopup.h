@@ -53,7 +53,6 @@ private:
 
 	void onNameChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onPasswordChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onAccessChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onCheckToggled(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onCreate(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onCancel(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
@@ -66,14 +65,7 @@ private:
 	GameWindow *m_root = nullptr;		// GO's popup this hid; a new one fills the fields again
 	int m_focusFrames = 0;				// the first field takes the keyboard once the card is laid out
 
-	struct OptionModel
-	{
-		Rml::String label;
-		int value = 0;
-		bool used = true;
-	};
-
-	// One of GO's checkboxes: observers, limit armies, stats, Easy Anti-Cheat.
+	// One of GO's checkboxes: friends only, Easy Anti-Cheat, stats, remove password (an edit of a lobby with one).
 	struct CheckModel
 	{
 		Rml::String label;
@@ -97,10 +89,6 @@ private:
 		Rml::String passwordLabel;
 		Rml::String password;
 		int passwordMax = 0;
-		bool accessShown = false;
-		Rml::String accessLabel;
-		Rml::Vector<OptionModel> accessOptions;
-		int access = 0;
 		Rml::Vector<CheckModel> checks;
 		Rml::String joinTitle;
 		Rml::String gameName;			// the game the password is for

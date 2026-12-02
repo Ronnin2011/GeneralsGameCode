@@ -39,12 +39,6 @@
 					<div class="overline">{{password_label}}</div>
 					<input type="password" class="text-input" data-value="password" data-attr-maxlength="password_max" data-event-change="password_changed"/>
 				</div>
-				<div class="field" data-if="access_shown">
-					<div class="overline">{{access_label}}</div>
-					<select data-attr-value="access" data-event-change="access_changed">
-						<option data-for="o : access_options" data-attr-value="o.value">{{o.label}}</option>
-					</select>
-				</div>
 			</div>
 			<div class="gp-checks">
 				<div class="gp-check-cell" data-for="c : checks"><label class="check" data-if="c.used &amp;&amp; c.shown" data-attr-data-tooltip-text="c.tooltip">
