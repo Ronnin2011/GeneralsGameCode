@@ -432,6 +432,12 @@ void runInternetStatsSideEffect(Player *player)
 {
 	DEBUG_LOG(("populatePlayerInfo() - SCORESCREEN_INTERNET\n"));
 
+#if defined(GENONLINE)
+	// Ronin @bugfix 01/12/2026 DX9: GO keeps no stats here (its service takes the match result); the GameSpy path below read
+	// TheGameSpyInfo, which a GO session never creates.
+	return;
+#endif
+
 #if defined(GENERALS_ONLINE)
 	if (TheNGMPGame == nullptr)
 		return;
