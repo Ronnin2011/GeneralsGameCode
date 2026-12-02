@@ -1,6 +1,6 @@
 <rml>
 <!-- Ronin @feature 22/11/2026 DX9: the Generals Online hub, the "Generals Online Hub" concept over tintinhamans' page:
-     tabs for the two ways into a game, the way back beside the trail, the army win rates and Social in the player card. -->
+     tabs for the two ways into a game, the way back beside the trail, the army win rates in the player card, Social in the bottom band. -->
 <head>
 	<title>OnlineWelcome</title>
 	<link type="text/rcss" href="common.rcss"/>
@@ -291,10 +291,15 @@
 					<div class="wc-spacer"></div>
 					<div class="wc-actions">
 						<button class="wc-btn" data-class-current="tab == 'persona'" data-event-click="my_info" data-tooltip="TOOLTIP:MyInfo"><gametext key="GUI:MyInfo"/></button>
-						<button class="wc-btn" data-event-click="buddies"><span class="wc-social-icon"></span><span>Social</span><span class="wc-count" data-if="buddies_count > 0">{{buddies_count}}</span></button>
 					</div>
 				</div>
 			</div>
+		</div>
+
+		<!-- Ronin @tweak 01/12/2026 DX9: Social in the bottom band's left, as on the setup page and score screen: one place on every
+		     online page, kept while a game's card replaces the player card. -->
+		<div class="action-bar">
+			<button class="social-btn" data-event-click="buddies" data-tooltip-text="Friends, messages and invites"><span class="social-icon"></span><span>Social</span><span class="social-count" data-if="buddies_count &gt; 0">{{buddies_count}}</span></button>
 		</div>
 	</div>
 </body>

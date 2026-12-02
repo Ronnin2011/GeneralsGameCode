@@ -28,6 +28,8 @@
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/RmlUiScreenRegistry.h"
 #include "GameClient/WindowLayout.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOGameSetup.h"
+#include "W3DDevice/GameClient/RmlUi/RmlScoreScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 
 #include <RmlUi/Core/Context.h>
@@ -62,8 +64,10 @@ void RmlGOToast::tick()
 		root = root->winGetParent();
 	WindowLayout *layout = root ? root->winGetLayout() : nullptr;
 	const bool goShowing = layout != nullptr && !layout->isHidden();
+	// Ronin @feature 01/12/2026 DX9: the game setup page and the score screen are RmlUi too.
 	const bool rmlShell = RmlUiScreenRegistry::isOpen(AsciiString("Menus/GenOnlineWelcomeMenu.wnd"))
-		|| RmlUiScreenRegistry::isOpen(AsciiString("Menus/MainMenu.wnd"));
+		|| RmlUiScreenRegistry::isOpen(AsciiString("Menus/MainMenu.wnd"))
+		|| RmlGOGameSetup::instance().isVisible() || RmlScoreScreen::instance().isVisible();
 
 	if (!goShowing || !rmlShell)
 	{

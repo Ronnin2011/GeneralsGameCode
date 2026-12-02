@@ -117,7 +117,7 @@
 		<!-- Replay and communicator on the left; exit and continue on the right, the campaign's continue (the next mission) as the primary. -->
 		<div class="action-bar">
 			<button data-event-click="save_replay" data-attrif-disabled="!can_save_replay"><gametext key="GUI:SaveReplay"/></button>
-			<button data-if="show_buddies_button" data-event-click="buddies"><gametext key="GUI:Buddies"/></button>
+			<button class="social-btn" data-if="show_buddies_button" data-event-click="buddies" data-tooltip-text="Friends, messages and invites"><span class="social-icon"></span><span>Social</span><span class="social-count" data-if="social_count &gt; 0">{{social_count}}</span></button>
 			<div class="ss-saved" data-if="show_save_game_text"><span class="dot"></span><gametext key="GUI:GameSaved"/></div>
 			<div class="spacer"></div>
 			<button data-if="mode == 0" data-event-click="ok"><gametext key="GUI:MainMenu"/></button>

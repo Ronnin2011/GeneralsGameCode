@@ -173,8 +173,9 @@ private:
 		Rml::String continueButtonCaption;
 		bool showAcademyPanel = false;
 		Rml::Vector<Rml::String> academyAdvice;
-		// Ronin @feature 01/12/2026 DX9: GO's match id (empty: no page).
+		// Ronin @feature 01/12/2026 DX9: GO's match id (empty: no page) and Social's unread count.
 		Rml::String matchId;
+		int socialCount = 0;
 
 		// Single player campaign finish (see finishSinglePlayerIfNeeded()). showChallengeSplash
 		// mirrors ScoreScreen.cpp's displayChallengeWinLoss(): when true, the table/academy/chat

@@ -36,6 +36,7 @@ class RmlGOCommunicator
 public:
 	static RmlGOCommunicator &instance();
 	static void tick();		// RmlUiManager::update(): follows GO's buddy overlay over the hub
+	static int notificationCount();	// Ronin @feature 01/12/2026 DX9: Social's badge on the setup page and score screen
 	void releaseRml() { m_document = nullptr; m_modelHandle = Rml::DataModelHandle(); }
 
 	void open();

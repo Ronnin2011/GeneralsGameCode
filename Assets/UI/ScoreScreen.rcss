@@ -13,6 +13,7 @@
 body.ss
 {
 	background-color: #05070F;
+	z-index: 0;	/* Ronin @bugfix 01/12/2026 DX9: a click on the screen must not lift it over the Communicator (as the hub) */
 }
 
 /* ---- Art: the 4:3 score screen art covering the screen, cropped top and bottom ----------------- */

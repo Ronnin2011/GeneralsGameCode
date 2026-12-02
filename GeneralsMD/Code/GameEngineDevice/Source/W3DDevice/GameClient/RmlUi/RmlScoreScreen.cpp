@@ -31,6 +31,9 @@
 #include "GameLogic/GameLogic.h"
 #include "GameNetwork/LANAPICallbacks.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
+#if defined(GENONLINE)
+#include "W3DDevice/GameClient/RmlUi/RmlGOCommunicator.h"
+#endif
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/DataModelHandle.h>
@@ -144,6 +147,7 @@ void RmlScoreScreen::load(Rml::Context *context)
 		constructor.Bind("show_academy_panel", &m_model.showAcademyPanel);
 		constructor.Bind("academy_advice", &m_model.academyAdvice);
 		constructor.Bind("match_id", &m_model.matchId);
+		constructor.Bind("social_count", &m_model.socialCount);
 		constructor.Bind("show_challenge_splash", &m_model.showChallengeSplash);
 		constructor.Bind("challenge_portrait_image", &m_model.challengePortraitImage);
 		constructor.Bind("challenge_header_text", &m_model.challengeHeaderText);
@@ -259,7 +263,7 @@ void RmlScoreScreen::refreshFromGameState()
 
 	m_model.matchId.clear();
 #if defined(GENONLINE)
-	// Ronin @feature 01/12/2026 DX9: initInternetMultiPlayer()'s GO part: Continue opens the match's page.
+	// Ronin @feature 01/12/2026 DX9: initInternetMultiPlayer()'s GO part: Continue opens the match's page; Social for Buddies.
 	if (m_mode == SCORESCREENMODE_INTERNET)
 	{
 		UnicodeString note;
@@ -271,6 +275,8 @@ void RmlScoreScreen::refreshFromGameState()
 		m_model.showContinueButton = matchID != 0;
 		m_model.showDefaultContinueLabel = false;
 		m_model.continueButtonCaption = "View match online";
+		m_model.showBuddiesButton = true;
+		m_model.socialCount = RmlGOCommunicator::notificationCount();
 	}
 #endif
 
@@ -418,7 +424,7 @@ void RmlScoreScreen::update()
 	m_hq.refresh(m_modelHandle);
 	finishSinglePlayerIfNeeded();
 #if defined(GENONLINE)
-	// Ronin @feature 01/12/2026 DX9: ScoreScreenUpdate()'s GO part.
+	// Ronin @feature 01/12/2026 DX9: ScoreScreenUpdate()'s GO part; Social's count follows GO's notifications.
 	if (m_goFirstUpdate)
 	{
 		m_goFirstUpdate = false;
@@ -428,6 +434,13 @@ void RmlScoreScreen::update()
 	{
 		m_goScreenshotAt = 0;
 		ScoreScreenActions::goScoreScreenScreenshot();
+	}
+	const int socialCount = m_model.showBuddiesButton ? RmlGOCommunicator::notificationCount() : 0;
+	if (socialCount != m_model.socialCount)
+	{
+		m_model.socialCount = socialCount;
+		if (m_modelHandle)
+			m_modelHandle.DirtyVariable("social_count");
 	}
 #endif
 }

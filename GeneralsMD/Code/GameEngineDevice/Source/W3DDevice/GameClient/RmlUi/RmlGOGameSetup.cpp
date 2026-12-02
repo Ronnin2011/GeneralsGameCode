@@ -54,7 +54,9 @@
 #include "GameClient/WindowLayout.h"
 #include "GameNetwork/GameInfo.h"
 #include "GameNetwork/GameSpy/PeerDefs.h"
+#include "GameNetwork/GameSpyOverlay.h"
 #include "W3DDevice/GameClient/RmlUi/RmlChatInput.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOCommunicator.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 
 #include <RmlUi/Core/Context.h>
@@ -378,6 +380,8 @@ void RmlGOGameSetup::load()
 		constructor.Bind("select_map_enabled", &m_model.selectMapEnabled);
 		constructor.Bind("edit_lobby_shown", &m_model.editLobbyShown);
 		constructor.Bind("edit_lobby_enabled", &m_model.editLobbyEnabled);
+		constructor.Bind("social_enabled", &m_model.socialEnabled);
+		constructor.Bind("social_count", &m_model.socialCount);
 		constructor.Bind("countdown", &m_model.countdown);
 		constructor.Bind("chat_lines", &m_model.chatLines);
 		constructor.Bind("chat_text", &m_model.chatText);
@@ -398,6 +402,7 @@ void RmlGOGameSetup::load()
 		constructor.BindEventCallback("superweapons_changed", &RmlGOGameSetup::onSuperweaponsChanged, this);
 		constructor.BindEventCallback("select_map", &RmlGOGameSetup::onSelectMap, this);
 		constructor.BindEventCallback("edit_lobby", &RmlGOGameSetup::onEditLobby, this);
+		constructor.BindEventCallback("social", &RmlGOGameSetup::onSocial, this);
 		constructor.BindEventCallback("start", &RmlGOGameSetup::onStart, this);
 		constructor.BindEventCallback("back", &RmlGOGameSetup::onBackPressed, this);
 		constructor.BindEventCallback("chat_committed", &RmlGOGameSetup::onChatCommitted, this);
@@ -721,6 +726,10 @@ void RmlGOGameSetup::readControls(const StatsLobbyScreen &screen, GameWindow *ro
 	set(m_modelHandle, "select_map_enabled", m_model.selectMapEnabled, usable(screen.buttonSelectMap) && !locked);
 	set(m_modelHandle, "edit_lobby_shown", m_model.editLobbyShown, shown(editLobby));
 	set(m_modelHandle, "edit_lobby_enabled", m_model.editLobbyEnabled, usable(editLobby) && !locked);
+	// Ronin @feature 01/12/2026 DX9: Social as GO's Communicator button (GO hides it for its dock, so its enable state only).
+	GameWindow *communicator = child(root, "GameSpyGameOptionsMenu.wnd:ButtonCommunicator");
+	set(m_modelHandle, "social_enabled", m_model.socialEnabled, (communicator == nullptr || communicator->winGetEnabled()) && !locked);
+	set(m_modelHandle, "social_count", m_model.socialCount, RmlGOCommunicator::notificationCount());
 
 	int countdown = -1;
 	if (TheGenOnlineGame != nullptr && TheGenOnlineGame->GetStartPhase() == EStartPhase::Countdown)
@@ -1032,6 +1041,13 @@ void RmlGOGameSetup::onSelectMap(Rml::DataModelHandle, Rml::Event &, const Rml::
 void RmlGOGameSetup::onEditLobby(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
 {
 	pressNamed("GameSpyGameOptionsMenu.wnd:ButtonEditLobby");
+}
+
+// Ronin @feature 01/12/2026 DX9: GO's Communicator, as the hub's Social; RmlGOCommunicator shows it over this page.
+void RmlGOGameSetup::onSocial(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	if (m_model.socialEnabled)
+		GameSpyToggleOverlay(GSOVERLAY_BUDDY);
 }
 
 void RmlGOGameSetup::onStart(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)

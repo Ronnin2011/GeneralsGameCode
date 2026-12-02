@@ -42,6 +42,8 @@
 		.su-info-row { display: flex; flex-direction: row; height: 26dp; line-height: 26dp; }
 		.su-info-label { display: block; flex: 1 1 auto; font-family: "Share Tech Mono"; font-size: 13dp; letter-spacing: 1dp; text-transform: uppercase; color: #8FA9D6; }
 		.su-info-value { display: block; flex: 0 0 auto; font-size: 16dp; color: #EEF1FA; }
+		/* Ronin @bugfix 01/12/2026 DX9: a set z-index keeps a click on the page from lifting it over the Communicator (as the hub). */
+		body { z-index: 0; }
 	</style>
 </head>
 <body class="screen hq" data-model="gogamesetup">
@@ -229,6 +231,7 @@
 
 		<div class="action-bar">
 			<button class="btn-back" data-attrif-disabled="!back_enabled" data-event-click="back"><span class="chevron">&#8249;</span><gametext key="GUI:Back"/></button>
+			<button class="social-btn" data-attrif-disabled="!social_enabled" data-event-click="social" data-tooltip-text="Friends, messages and invites"><span class="social-icon"></span><span>Social</span><span class="social-count" data-if="social_count &gt; 0">{{social_count}}</span></button>
 			<!-- Where the start stands: GO's match start countdown, or a client that accepted and waits on the host. -->
 			<div class="ns-state countdown" data-if="countdown &gt;= 0">
 				<div class="overline">Starting in</div>

@@ -1376,6 +1376,57 @@ body.screen
 	margin-left: 0;
 }
 
+/* Ronin @feature 01/12/2026 DX9: Social (GO's Communicator) in the online pages' bottom band (hub, setup, score screen): icon, label, count.
+   Art/Social.png is white: image-color tints it steel, ice when lit, dim when off. */
+.screen button.social-btn
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+}
+
+.social-icon
+{
+	display: block;
+	flex: 0 0 auto;
+	width: 24dp;
+	height: 24dp;
+	margin-right: 10dp;
+	decorator: image(Art/Social.png);
+	image-color: #8FA9D6;
+}
+
+.social-btn:hover .social-icon, .social-btn:focus-visible .social-icon
+{
+	image-color: #D8EAFF;
+}
+
+.social-btn[disabled] .social-icon
+{
+	image-color: #3E475C;
+}
+
+.social-count
+{
+	display: block;
+	flex: 0 0 auto;
+	min-width: 22dp;
+	height: 22dp;
+	line-height: 22dp;
+	margin-left: 10dp;
+	padding: 0 6dp;
+	box-sizing: border-box;
+	border-radius: 11dp;
+	font-family: "Share Tech Mono";
+	font-size: 14dp;
+	font-weight: normal;
+	letter-spacing: 0;
+	text-align: center;
+	color: #040A1C;
+	background-color: #D8EAFF;
+	font-effect: none;
+}
+
 /* ---- Buttons ------------------------------------------------------------------------------ */
 .screen button, .screen .button
 {

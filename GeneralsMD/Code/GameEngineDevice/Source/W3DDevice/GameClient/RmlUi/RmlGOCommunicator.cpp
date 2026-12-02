@@ -40,7 +40,9 @@
 #include "GameClient/RmlUiScreenRegistry.h"
 #include "GameNetwork/GameSpyOverlay.h"
 #include "W3DDevice/GameClient/RmlUi/RmlChatInput.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOGameSetup.h"
 #include "W3DDevice/GameClient/RmlUi/RmlOnlineWelcomeScreen.h"
+#include "W3DDevice/GameClient/RmlUi/RmlScoreScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 
 #include <RmlUi/Core/Context.h>
@@ -100,7 +102,7 @@ RmlGOCommunicator &RmlGOCommunicator::instance()
 	return s_communicator;
 }
 
-// GO's overlay is open and the hub is the screen: the RmlUi window. Anywhere else GO's own window, shown again if this hid it.
+// GO's overlay is open over an RmlUi online page: the RmlUi window. Anywhere else GO's own window, shown again if this hid it.
 void RmlGOCommunicator::tick()
 {
 	RmlGOCommunicator &communicator = instance();
@@ -119,7 +121,9 @@ void RmlGOCommunicator::tick()
 	if (TheWindowManager != nullptr && RmlUiScreenRegistry::isRegistered(AsciiString("Menus/MainMenu.wnd"))
 		&& GameSpyIsOverlayOpen(GSOVERLAY_BUDDY))
 		root = child(nullptr, kRootName);
-	const bool overHub = RmlUiScreenRegistry::isOpen(AsciiString("Menus/GenOnlineWelcomeMenu.wnd"));
+	// Ronin @feature 01/12/2026 DX9: over the game setup page and the score screen too (both RmlUi, their .wnd hidden or gone).
+	const bool overHub = RmlUiScreenRegistry::isOpen(AsciiString("Menus/GenOnlineWelcomeMenu.wnd"))
+		|| RmlGOGameSetup::instance().isVisible() || RmlScoreScreen::instance().isVisible();
 
 	if (root == nullptr || !overHub)
 	{
@@ -140,6 +144,14 @@ void RmlGOCommunicator::tick()
 	releaseKeyboard(root);
 	communicator.m_hiddenRoot = root;
 	communicator.read(root);
+}
+
+// GO's own buttons showed it as "Buddies [3]": unread messages and waiting requests.
+int RmlGOCommunicator::notificationCount()
+{
+	GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
+	const int count = social != nullptr ? social->GetNumTotalNotifications() : 0;
+	return count > 0 ? count : 0;
 }
 
 void RmlGOCommunicator::load()

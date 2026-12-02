@@ -8,9 +8,9 @@
 	  main       Home: the message of the day, its opening lines, then the server's ===== sections in two columns.
 	             Quick Match (22/11): the playlist and maps beside the progress log, Start/Cancel and Widen under it.
 	             Custom Match (29/11): GO's games list over the room's chat and players (GO's lobby menu, hidden).
-	  side       the player card: name, rank, record, today's army win rates (a row per side), My Persona and Social;
+	  side       the player card: name, rank, record, today's army win rates (a row per side), My Persona;
 	             under Custom Match, the selected game's card in its place.
-	  bottom     the band stays empty: the frame never moves for a screen.
+	  bottom     Social at the band's left (01/12), where the setup page and score screen have it.
 
 	Ice rules: deep navy plates, 1dp line-blue edges, ice text with a blue glow when lit; no #8080FF, no #141A3E. */
 
@@ -831,7 +831,7 @@ body.wc-hub
 	color: #EEF1FA;
 }
 
-/* ---- My Persona and Social: the shared Ice button (ShellCommon), in Exo 2 ------------------------- */
+/* ---- My Persona: the shared Ice button (ShellCommon), in Exo 2 ------------------------------------ */
 .wc-spacer
 {
 	display: block;
@@ -863,49 +863,6 @@ body.wc-hub
 	letter-spacing: 3dp;
 	text-transform: uppercase;
 	white-space: nowrap;
-}
-
-.screen button.wc-btn + button.wc-btn
-{
-	margin-left: 12dp;
-}
-
-/* Art/Social.png is white: image-color tints it steel, ice when lit. */
-.wc-social-icon
-{
-	display: block;
-	flex: 0 0 auto;
-	width: 28dp;
-	height: 28dp;
-	margin-right: 10dp;
-	decorator: image(Art/Social.png);
-	image-color: #8FA9D6;
-}
-
-.wc-btn:hover .wc-social-icon, .wc-btn:focus-visible .wc-social-icon
-{
-	image-color: #D8EAFF;
-}
-
-/* The buddy count: ice, navy figures. */
-.wc-count
-{
-	display: block;
-	flex: 0 0 auto;
-	min-width: 22dp;
-	height: 22dp;
-	line-height: 22dp;
-	margin-left: 10dp;
-	padding: 0 6dp;
-	box-sizing: border-box;
-	border-radius: 11dp;
-	font-family: "Share Tech Mono";
-	font-size: 14dp;
-	letter-spacing: 0;
-	text-align: center;
-	color: #040A1C;
-	background-color: #D8EAFF;
-	font-effect: none;
 }
 
 /* ---- My Persona: the battle honors and Log Out ------------------------------------------------- */

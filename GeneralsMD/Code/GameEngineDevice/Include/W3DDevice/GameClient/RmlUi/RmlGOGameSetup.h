@@ -75,6 +75,7 @@ private:
 	void onSuperweaponsChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onSelectMap(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onEditLobby(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onSocial(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onStart(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onBackPressed(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onChatCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
@@ -204,6 +205,8 @@ private:
 		bool selectMapEnabled = false;
 		bool editLobbyShown = false;
 		bool editLobbyEnabled = false;
+		bool socialEnabled = true;		// Ronin @feature 01/12/2026 DX9: off as GO's Communicator button is (the match starting)
+		int socialCount = 0;			// unread messages and waiting requests
 		int countdown = -1;				// the match start countdown's seconds, -1 without one
 
 		Rml::Vector<LineModel> chatLines;
