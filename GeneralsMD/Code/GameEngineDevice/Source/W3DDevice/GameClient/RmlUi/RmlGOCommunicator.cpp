@@ -36,6 +36,7 @@
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GenOnlineMenus.h"
+#include "GameClient/IMEManager.h"
 #include "GameClient/RmlUiScreenRegistry.h"
 #include "GameNetwork/GameSpyOverlay.h"
 #include "W3DDevice/GameClient/RmlUi/RmlChatInput.h"
@@ -71,6 +72,24 @@ namespace
 		signature += L'\x1F';
 		signature += (wchar_t)(color & 0xFFFF);
 		signature += (wchar_t)((color >> 16) & 0xFFFF);
+	}
+
+	bool inside(GameWindow *window, GameWindow *root)
+	{
+		for (; window != nullptr; window = window->winGetParent())
+			if (window == root)
+				return true;
+		return false;
+	}
+
+	// Ronin @bugfix 01/12/2026 DX9: GO focuses its chat entry when a conversation opens; the IME manager follows it and takes
+	// every WM_CHAR ahead of RmlUi (as RmlGOGameSetup.cpp's).
+	void releaseKeyboard(GameWindow *root)
+	{
+		if (inside(TheWindowManager->winGetFocus(), root))
+			TheWindowManager->winSetFocus(nullptr);
+		if (TheIMEManager != nullptr && inside(TheIMEManager->getWindow(), root))
+			TheIMEManager->attach(nullptr);
 	}
 }
 
@@ -118,6 +137,7 @@ void RmlGOCommunicator::tick()
 		return;	// no window (its document did not load): GO's own stays up
 	if (!root->winIsHidden())
 		root->winHide(TRUE);	// its gadgets stay, unseen: GO's code still fills and reads them
+	releaseKeyboard(root);
 	communicator.m_hiddenRoot = root;
 	communicator.read(root);
 }
