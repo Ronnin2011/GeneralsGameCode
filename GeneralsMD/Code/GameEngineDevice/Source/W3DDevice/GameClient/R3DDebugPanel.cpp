@@ -3818,10 +3818,11 @@ namespace
 		{
 			R3DLocalLights::Stats ls;
 			R3DLocalLights::getStats(&ls);
-			text.format(L"[LIGHT] on=%d  depth=%s  live=%d  drawn=%d  area=%.2f  taamask=%d  surf=%.2f/%.2f/%.2f  sunshade=%d  glows=%d  models=%d  poolfill=%d  fx=%d/%d/%d",
+			// Ronin @diagnostic 01/12/2026 DX9: ground = its normals bound, then their height check's CPU microseconds.
+			text.format(L"[LIGHT] on=%d  depth=%s  live=%d  drawn=%d  area=%.2f  taamask=%d  surf=%.2f/%.2f/%.2f  sunshade=%d  glows=%d  models=%d  poolfill=%d  fx=%d/%d/%d  ground=%d %.0fus",
 				ls.active ? 1 : 0, ls.active ? (ls.ownsDepth ? L"own" : L"shared") : L"none",
 				ls.live, ls.drawn, ls.coverage, ls.masked ? 1 : 0, ls.sceneLight[0], ls.sceneLight[1], ls.sceneLight[2], ls.sunShade,
-				ls.glows, ls.modelLamps, ls.pools, ls.fx, ls.fxCandidates, ls.fxGlowing);
+				ls.glows, ls.modelLamps, ls.pools, ls.fx, ls.fxCandidates, ls.fxGlowing, ls.ground ? 1 : 0, ls.groundUs);
 			putRow(R3DDebugPanel::ROW_LIGHT, text, GameMakeColor(255, 190, 110, 255));
 		}
 		// Ronin @diagnostic 11/10/2026 DX9: [LIGHT2] - the beams as spot lights (art meshes skipped, models read); the lamp shadow
