@@ -365,14 +365,20 @@ void RmlGOGameSetup::load()
 		constructor.Bind("cash_options", &m_model.cashOptions);
 		constructor.Bind("starting_cash", &m_model.startingCash);
 		constructor.Bind("cash_enabled", &m_model.cashEnabled);
-		constructor.Bind("camera_options", &m_model.cameraOptions);
-		constructor.Bind("camera", &m_model.camera);
+		constructor.Bind("camera_text", &m_model.cameraText);
 		constructor.Bind("camera_shown", &m_model.cameraShown);
 		constructor.Bind("camera_enabled", &m_model.cameraEnabled);
 		constructor.Bind("camera_label", &m_model.cameraLabel);
 		constructor.Bind("superweapons", &m_model.superweapons);
 		constructor.Bind("superweapons_enabled", &m_model.superweaponsEnabled);
+		constructor.Bind("observers", &m_model.observers);
+		constructor.Bind("observers_shown", &m_model.observersShown);
+		constructor.Bind("observers_enabled", &m_model.observersEnabled);
+		constructor.Bind("observers_label", &m_model.observersLabel);
 		constructor.Bind("limit_armies", &m_model.limitArmies);
+		constructor.Bind("limit_armies_shown", &m_model.limitArmiesShown);
+		constructor.Bind("limit_armies_enabled", &m_model.limitArmiesEnabled);
+		constructor.Bind("limit_armies_label", &m_model.limitArmiesLabel);
 		constructor.Bind("info", &m_model.info);
 		constructor.Bind("start_label", &m_model.startLabel);
 		constructor.Bind("start_enabled", &m_model.startEnabled);
@@ -398,8 +404,10 @@ void RmlGOGameSetup::load()
 		constructor.BindEventCallback("ban", &RmlGOGameSetup::onBan, this);
 		constructor.BindEventCallback("cash_picked", &RmlGOGameSetup::onCashPicked, this);
 		constructor.BindEventCallback("cash_selected", &RmlGOGameSetup::onCashSelected, this);
-		constructor.BindEventCallback("camera_selected", &RmlGOGameSetup::onCameraSelected, this);
+		constructor.BindEventCallback("camera_committed", &RmlGOGameSetup::onCameraCommitted, this);
 		constructor.BindEventCallback("superweapons_changed", &RmlGOGameSetup::onSuperweaponsChanged, this);
+		constructor.BindEventCallback("observers_changed", &RmlGOGameSetup::onObserversChanged, this);
+		constructor.BindEventCallback("limit_armies_changed", &RmlGOGameSetup::onLimitArmiesChanged, this);
 		constructor.BindEventCallback("select_map", &RmlGOGameSetup::onSelectMap, this);
 		constructor.BindEventCallback("edit_lobby", &RmlGOGameSetup::onEditLobby, this);
 		constructor.BindEventCallback("social", &RmlGOGameSetup::onSocial, this);
@@ -481,12 +489,16 @@ void RmlGOGameSetup::read(GameWindow *root)
 		| (usable(screen.checkLimitSuperweapons) ? 8 : 0)
 		| (screen.checkLimitSuperweapons != nullptr && GadgetCheckBoxIsChecked(screen.checkLimitSuperweapons) ? 16 : 0));
 	addSignature(signature, screen.localSlot);
-	GameWindow *camera = child(root, "GameSpyGameOptionsMenu.wnd:ComboBoxMaxCameraHeight");
-	Int cameraPos = -1;
+	// Ronin @bugfix 02/12/2026 DX9: GO's 01/12 setup - the camera height as a number field, Allow Observers and Limit Armies as boxes.
+	GameWindow *camera = child(root, "GameSpyGameOptionsMenu.wnd:TextEntryMaxCameraHeight");
 	if (camera != nullptr)
-		GadgetComboBoxGetSelectedPos(camera, &cameraPos);
-	addSignature(signature, cameraPos);
+		addSignature(signature, GadgetTextEntryGetText(camera));
 	addSignature(signature, (usable(camera) ? 1 : 0) | (shown(camera) ? 2 : 0));
+	for (const char *name : { "GameSpyGameOptionsMenu.wnd:CheckBoxAllowObservers", "GameSpyGameOptionsMenu.wnd:CheckBoxLimitArmies" })
+	{
+		GameWindow *box = child(root, name);
+		addSignature(signature, (box != nullptr && GadgetCheckBoxIsChecked(box) ? 1 : 0) | (usable(box) ? 2 : 0) | (shown(box) ? 4 : 0));
+	}
 	if (lobby != nullptr)
 		addSignature(signature, UnicodeString(from_utf8(lobby->GetCurrentLobby().name).c_str()));
 	const size_t hash = std::hash<std::wstring>()(signature);
@@ -680,36 +692,35 @@ void RmlGOGameSetup::rebuild(const StatsLobbyScreen &screen, GameWindow *root)
 	m_model.startingCash = (int)screen.game->getStartingCash().countMoney();
 	m_model.cashEnabled = usable(screen.comboStartingCash);
 
-	GameWindow *camera = child(root, "GameSpyGameOptionsMenu.wnd:ComboBoxMaxCameraHeight");
+	// Ronin @bugfix 02/12/2026 DX9: GO's 01/12 setup - the camera height is a number field GO keeps on the lobby's value, and the
+	// host's Allow Observers and Limit Armies are its boxes.
+	GameWindow *camera = child(root, "GameSpyGameOptionsMenu.wnd:TextEntryMaxCameraHeight");
 	GameWindow *cameraLabel = child(root, "GameSpyGameOptionsMenu.wnd:MaxCameraHeightLabel");
-	comboEntries(camera, entries);
-	m_model.cameraOptions.clear();
-	for (const std::pair<Rml::String, int> &entry : entries)
-	{
-		OptionModel option;
-		option.value = entry.second;
-		option.label = entry.first;
-		m_model.cameraOptions.push_back(option);
-	}
-	Int cameraPos = -1;
-	if (camera != nullptr)
-		GadgetComboBoxGetSelectedPos(camera, &cameraPos);
-	m_model.camera = cameraPos >= 0 && cameraPos < (Int)entries.size() ? entries[cameraPos].second : 0;
-	m_model.cameraShown = shown(camera) && !entries.empty();
+	m_model.cameraText = camera != nullptr ? unicodeToUtf8(GadgetTextEntryGetText(camera)) : Rml::String();
+	m_model.cameraShown = shown(camera);
 	m_model.cameraEnabled = usable(camera);
 	m_model.cameraLabel = cameraLabel != nullptr ? unicodeToUtf8(GadgetStaticTextGetText(cameraLabel)) : Rml::String();
 
 	m_model.superweapons = screen.checkLimitSuperweapons != nullptr && GadgetCheckBoxIsChecked(screen.checkLimitSuperweapons);
 	m_model.superweaponsEnabled = usable(screen.checkLimitSuperweapons);
+	GameWindow *observers = child(root, "GameSpyGameOptionsMenu.wnd:CheckBoxAllowObservers");
+	m_model.observers = observers != nullptr && GadgetCheckBoxIsChecked(observers);
+	m_model.observersShown = shown(observers);
+	m_model.observersEnabled = usable(observers);
+	m_model.observersLabel = observers != nullptr ? unicodeToUtf8(observers->winGetText()) : Rml::String();
 	GameWindow *limitArmies = child(root, "GameSpyGameOptionsMenu.wnd:CheckBoxLimitArmies");
 	m_model.limitArmies = limitArmies != nullptr && GadgetCheckBoxIsChecked(limitArmies);
+	m_model.limitArmiesShown = shown(limitArmies);
+	m_model.limitArmiesEnabled = usable(limitArmies);
+	m_model.limitArmiesLabel = limitArmies != nullptr ? unicodeToUtf8(limitArmies->winGetText()) : Rml::String();
 
 	if (m_modelHandle)
 	{
 		for (const char *variable : { "slots", "start_markers", "game_name", "map_name", "map_display_name", "map_found", "map_num_players",
 			"team_mode", "unused_count", "is_host", "local_accepted", "start_blockers", "cash_options", "starting_cash", "cash_enabled",
-			"camera_options", "camera", "camera_shown", "camera_enabled", "camera_label", "superweapons", "superweapons_enabled",
-			"limit_armies" })
+			"camera_text", "camera_shown", "camera_enabled", "camera_label", "superweapons", "superweapons_enabled",
+			"observers", "observers_shown", "observers_enabled", "observers_label", "limit_armies", "limit_armies_shown",
+			"limit_armies_enabled", "limit_armies_label" })
 			m_modelHandle.DirtyVariable(variable);
 	}
 }
@@ -1005,15 +1016,45 @@ void RmlGOGameSetup::onCashSelected(Rml::DataModelHandle, Rml::Event &ev, const 
 		selectComboData(screen.comboStartingCash, amount);
 }
 
-void RmlGOGameSetup::onCameraSelected(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+// Ronin @bugfix 02/12/2026 DX9: Enter, or the field losing the focus: the number into GO's field, then its GEM_EDIT_DONE - GO's
+// commitCameraHeight() clamps it to 100..1000, sets the lobby's height and shows the result, which comes back here.
+void RmlGOGameSetup::onCameraCommitted(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
 {
 	StatsLobbyScreen screen;
-	const Rml::String value = ev.GetParameter<Rml::String>("value", "");
-	if (value.empty() || !usableScreen(screen) || m_root == nullptr)
+	GameWindow *entry = m_root != nullptr ? child(m_root, "GameSpyGameOptionsMenu.wnd:TextEntryMaxCameraHeight") : nullptr;
+	if (ev.GetType() == "change" && !ev.GetParameter<bool>("linebreak", false))
 		return;
-	const int height = atoi(value.c_str());
-	if (height != m_model.camera)
-		selectComboData(child(m_root, "GameSpyGameOptionsMenu.wnd:ComboBoxMaxCameraHeight"), height);
+	if (entry == nullptr || !usable(entry) || !usableScreen(screen))
+		return;
+	const UnicodeString typed = utf8ToUnicode(m_model.cameraText);
+	if (typed.compare(GadgetTextEntryGetText(entry)) == 0)
+		return;
+	GadgetTextEntrySetText(entry, typed);
+	TheWindowManager->winSendSystemMsg(entry->winGetOwner(), GEM_EDIT_DONE, (WindowMsgData)entry, 0);
+	m_slotsSignature = 0;	// read GO's field again: it holds the height as GO took it
+}
+
+// Ronin @bugfix 02/12/2026 DX9: GO's box takes the page's state when it differs (a binding sync sends "change" too); its GBM_SELECTED
+// runs GO's handler, which tells the lobby and keeps the choice for the next lobby.
+void RmlGOGameSetup::setGoCheckBox(const char *name, bool checked)
+{
+	StatsLobbyScreen screen;
+	GameWindow *box = m_root != nullptr ? child(m_root, name) : nullptr;
+	if (box == nullptr || !usable(box) || !usableScreen(screen))
+		return;
+	if ((GadgetCheckBoxIsChecked(box) != FALSE) != checked)
+		GadgetCheckBoxSetChecked(box, checked ? TRUE : FALSE);
+	m_slotsSignature = 0;
+}
+
+void RmlGOGameSetup::onObserversChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	setGoCheckBox("GameSpyGameOptionsMenu.wnd:CheckBoxAllowObservers", ev.GetParameter<bool>("checked", false));
+}
+
+void RmlGOGameSetup::onLimitArmiesChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	setGoCheckBox("GameSpyGameOptionsMenu.wnd:CheckBoxLimitArmies", ev.GetParameter<bool>("checked", false));
 }
 
 // GO's box takes the page's state when it differs (a binding sync sends "change" too); its GBM_SELECTED runs GO's handler.

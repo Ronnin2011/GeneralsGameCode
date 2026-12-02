@@ -35,9 +35,9 @@
 		}
 		.screen button.title-edit:hover { color: #D8EAFF; border-color: #D8EAFFB0; font-effect: glow(2dp 10dp 0dp 0dp #4F86FFB0); }
 		.screen button.title-edit[disabled], .screen button.title-edit[disabled]:hover { color: #56627F; border-color: #56627F; font-effect: none; }
-		/* GO's rules beyond the cash and the superweapons: the camera height, then the read-only facts (Limit Armies, GO's Game panel). */
+		/* GO's rules beyond the cash and the superweapons: the host's boxes, the camera height, then GO's Game panel as read-only facts. */
 		.su-rules .rule-gap { display: block; margin-top: 16dp; }
-		.su-rules .rule-select { display: block; width: 100%; margin-top: 8dp; }
+		.su-rules .rule-input { display: block; width: 120dp; margin-top: 8dp; }
 		.su-info { display: block; margin-top: 14dp; border-top: 1dp #4F86FF28; padding-top: 6dp; }
 		.su-info-row { display: flex; flex-direction: row; height: 26dp; line-height: 26dp; }
 		.su-info-label { display: block; flex: 1 1 auto; font-family: "Share Tech Mono"; font-size: 13dp; letter-spacing: 1dp; text-transform: uppercase; color: #8FA9D6; }
@@ -204,15 +204,24 @@
 							data-event-change="superweapons_changed"/>
 						<gametext key="GUI:LimitSuperweapons"/>
 					</label>
-					<div class="rule-gap" data-if="camera_shown">
+					<!-- Ronin @bugfix 02/12/2026 DX9: GO's 01/12 setup - the host sets Allow Observers and Limit Armies here, and types the camera height. -->
+					<label class="check" data-if="observers_shown">
+						<input class="checkbox" type="checkbox" data-checked="observers" data-attrif-disabled="!observers_enabled"
+							data-event-change="observers_changed"/>
+						<span>{{observers_label}}</span>
+					</label>
+					<label class="check" data-if="limit_armies_shown" data-tooltip="TOOLTIP:LimitArmies">
+						<input class="checkbox" type="checkbox" data-checked="limit_armies" data-attrif-disabled="!limit_armies_enabled"
+							data-event-change="limit_armies_changed"/>
+						<span>{{limit_armies_label}}</span>
+					</label>
+					<div class="rule-gap" data-if="camera_shown" data-tooltip-text="The highest camera view, from 100 to 1000">
 						<div class="opt-label">{{camera_label}}</div>
-						<select class="rule-select" data-attr-value="camera" data-attrif-disabled="!camera_enabled" data-event-change="camera_selected">
-							<option data-for="opt : camera_options" data-attr-value="opt.value">{{opt.label}}</option>
-						</select>
+						<input type="text" class="text-input rule-input" maxlength="4" data-value="camera_text" data-attrif-disabled="!camera_enabled"
+							data-event-change="camera_committed" data-event-blur="camera_committed"/>
 					</div>
-					<!-- Read-only facts: Limit Armies as the host set it at creation, then GO's Game panel (stats, anti-cheat, ready). -->
+					<!-- Read-only facts: GO's Game panel (stats, anti-cheat, ready). -->
 					<div class="su-info">
-						<div class="su-info-row" data-tooltip="TOOLTIP:LimitArmies"><span class="su-info-label">Limit armies</span><span class="su-info-value">{{limit_armies ? 'On' : 'Off'}}</span></div>
 						<div data-for="row : info"><div class="su-info-row" data-if="row.used"><span class="su-info-label">{{row.label}}</span><span class="su-info-value">{{row.value}}</span></div></div>
 					</div>
 				</div>

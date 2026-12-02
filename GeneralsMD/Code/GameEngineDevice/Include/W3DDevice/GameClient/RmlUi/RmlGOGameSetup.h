@@ -71,8 +71,11 @@ private:
 	void onBan(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onCashPicked(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onCashSelected(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onCameraSelected(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onCameraCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onSuperweaponsChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onObserversChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLimitArmiesChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void setGoCheckBox(const char *name, bool checked);
 	void onSelectMap(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onEditLobby(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onSocial(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
@@ -183,19 +186,25 @@ private:
 		bool localAccepted = false;
 		Rml::Vector<Rml::String> startBlockers;
 
-		// GO's rules: starting cash and the camera height (its combos), the superweapon limit; Limit Armies as the host set it at
-		// creation (Record Stats is GO's own Game panel row).
+		// GO's rules: starting cash (its combo), the camera height (its number field), the superweapon limit, and since GO's
+		// 01/12 setup the host's Allow Observers and Limit Armies (Record Stats is GO's own Game panel row).
 		Rml::Vector<OptionModel> cashOptions;
 		int startingCash = 0;
 		bool cashEnabled = false;
-		Rml::Vector<OptionModel> cameraOptions;
-		int camera = 0;
+		Rml::String cameraText;
 		bool cameraShown = false;
 		bool cameraEnabled = false;
 		Rml::String cameraLabel;
 		bool superweapons = false;
 		bool superweaponsEnabled = false;
+		bool observers = false;
+		bool observersShown = false;
+		bool observersEnabled = false;
+		Rml::String observersLabel;		// GO's box text (GO sets it, with its own fallback)
 		bool limitArmies = false;
+		bool limitArmiesShown = false;
+		bool limitArmiesEnabled = false;
+		Rml::String limitArmiesLabel;
 		Rml::Vector<InfoModel> info;
 
 		// GO's buttons as it sets them: Start's text (Start, Accept, Connecting..., Retry connections) and each one's state.
