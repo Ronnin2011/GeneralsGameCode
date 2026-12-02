@@ -95,6 +95,7 @@
 #include "WW3D2/ww3d.h"
 #if defined(GENONLINE)
 #include "../GenOnlineInit.h"
+#include "GameClient/GenOnlineCameraMenu.h"
 #endif
 
 #if defined(RTS_DEBUG)
@@ -263,6 +264,7 @@ bool changeMaxRenderFps(FpsValueChange change)
 
 #endif
 #if defined(GENONLINE)
+	TheFramePacer->keepPlayerFramesPerSecondLimit();
     // Save to GO settings, SH does not save it yet
     // TODO_GENONLINE: Remove this, SH saves it now
     GenOnlineServicesManager::Settings.Graphics_SetFPS(maxRenderFps, TheWritableGlobalData->m_useFpsLimit);
@@ -322,6 +324,10 @@ bool changeLogicTimeScale(FpsValueChange change)
 		TheFramePacer->setLogicTimeScaleFps(logicTimeScaleFps);
 	}
 
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 27/11/2026 The player's time scale outlasts the game speed of the current game.
+	TheFramePacer->keepPlayerLogicTimeScale();
+#endif
 	logicTimeScaleFps = TheFramePacer->getLogicTimeScaleFps();
 	const UnsignedInt actualLogicTimeScaleFps = TheFramePacer->getActualLogicTimeScaleFps();
 	const Real actualLogicTimeScaleRatio = TheFramePacer->getActualLogicTimeScaleRatio();
@@ -3486,6 +3492,14 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 			break;
 		}
 
+		//-----------------------------------------------------------------------------------------
+		case GameMessage::MSG_META_TOGGLE_CAMERA_MENU:
+		{
+			GenOnlineCameraMenuToggle();
+			disp = DESTROY_MESSAGE;
+			break;
+		}
+
 #endif
 		//-----------------------------------------------------------------------------------------
 		case GameMessage::MSG_META_INCREASE_LOGIC_TIME_SCALE:
@@ -4053,7 +4067,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 
                 disp = DESTROY_MESSAGE;
             }
-            else if (key == KEY_F5 || key == KEY_INS)
+            else if (key == KEY_F5)
             {
                 if (GameSpyIsOverlayOpen(GSOVERLAY_BUDDY))
                 {

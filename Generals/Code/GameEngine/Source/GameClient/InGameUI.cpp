@@ -66,6 +66,9 @@
 #include "GameClient/Mouse.h"
 #include "GameClient/GadgetStaticText.h"
 #include "GameClient/View.h"
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineDefines.h"
+#endif
 #include "GameClient/TerrainVisual.h"
 #include "GameClient/Display.h"
 #include "GameClient/WindowLayout.h"
@@ -1255,6 +1258,9 @@ InGameUI::InGameUI()
 
 	m_soloNexusSelectedDrawableID = INVALID_DRAWABLE_ID;
 
+	m_unitInfoResolutionScaleFactor = 1.0f;
+	m_healthResolutionScaleFactor = 1.0f;
+
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1400,6 +1406,9 @@ void InGameUI::init()
 
 	setDrawRMBScrollAnchor(TheGlobalData->m_drawScrollAnchor);
 	setMoveRMBScrollAnchor(TheGlobalData->m_moveScrollAnchor);
+
+	// TheSuperHackers @todo implement option to retrieve user based scaling options
+	calcUnitInfoScaleFactor();
 
 }
 
@@ -7046,7 +7055,12 @@ void InGameUI::drawRenderFps(Int &x, Int &y)
 	}
 
 	UnsignedInt renderFpsLimit = RenderFpsPreset::UncappedFpsValue;
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 27/11/2026 An online match caps the render rate without the player's limit flag.
+	if (TheFramePacer->isActualFramesPerSecondLimitEnabled())
+#else
 	if (TheGlobalData->m_useFpsLimit)
+#endif
 	{
 		renderFpsLimit = (UnsignedInt)TheFramePacer->getFramesPerSecondLimit();
 	}
@@ -7252,4 +7266,29 @@ void InGameUI::drawPlayerInfoList()
 
 		drawY += lineH;
 	}
+}
+
+void InGameUI::calcUnitInfoScaleFactor()
+{
+	m_unitInfoResolutionScaleFactor = max(TheDisplay->getWidthScale(), TheDisplay->getHeightScale());
+	m_healthResolutionScaleFactor = max(TheDisplay->getWidthScale(), TheDisplay->getHeightScale());
+}
+
+Real InGameUI::getUnitInfoScaleFactor()
+{
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 30/11/2026 Unit information scales with the camera height the player chose against the default camera height, so it follows zoom and the lobby camera height.
+	// The current height also moves with every bump of the terrain under the camera, which made the unit information change size while scrolling.
+	Real cameraHeight = TheTacticalView != nullptr ? TheTacticalView->getHeightAboveGround() : 0.0f;
+	if (cameraHeight <= 0.0f && TheTacticalView != nullptr)
+		cameraHeight = TheTacticalView->getCurrentHeightAboveGround();
+	return cameraHeight > 0.0f ? m_unitInfoResolutionScaleFactor * GENONLINE_DEFAULT_LOBBY_CAMERA_ZOOM / cameraHeight : m_unitInfoResolutionScaleFactor;
+#else
+	return m_unitInfoResolutionScaleFactor;
+#endif
+}
+
+Real InGameUI::getUnitHealthbarScaleFactor()
+{
+	return m_healthResolutionScaleFactor;
 }

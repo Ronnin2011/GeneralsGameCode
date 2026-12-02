@@ -406,6 +406,40 @@ static void playerTooltip(GameWindow *window,
 }
 */
 
+#if defined(GENONLINE)
+// The slider holds the retail frame rate, so the retail base frame rate is the normal speed.
+static UnicodeString gameSpeedText( Int sliderPos )
+{
+	UnicodeString text;
+	if( sliderPos > GREATER_NO_FPS_LIMIT )
+		text.set( L"--" );
+	else
+		text.format( L"%d%%", (sliderPos * 100 + BaseFps / 2) / BaseFps );
+	return text;
+}
+
+// GenOnline @bugfix arcticdolphin 27/11/2026 Show the game speed as the percentage of the label instead of the raw slider position.
+static void gameSpeedTooltip( GameWindow *window, WinInstanceData *instData, UnsignedInt mouse )
+{
+	GameWindow *slider = TheWindowManager->winGetWindowFromId( parentSkirmishGameOptions, sliderGameSpeedID );
+	if( slider == nullptr )
+		return;
+
+	GameWindow *grab = TheWindowManager->winGetGrabWindow();
+	const Bool grabbed = grab != nullptr && ( grab == slider || grab->winGetParent() == slider );
+	WinInstanceData *sliderData = slider->winGetInstanceData();
+	UnicodeString value = gameSpeedText( GadgetSliderGetPosition( slider ) );
+	UnicodeString label = sliderData->getTooltipText();
+	UnicodeString text;
+	if( label.isEmpty() == FALSE && grabbed == FALSE )
+		text.format( L"%ls: %ls", label.str(), value.str() );
+	else
+		text = value;
+
+	TheMouse->setCursorTooltip( text, grabbed ? 0 : sliderData->m_tooltipDelay );
+}
+
+#endif
 void setFPSTextBox( Int sliderPos )
 {
 	if(!staticTextGameSpeed)
@@ -429,8 +463,7 @@ void setFPSTextBox( Int sliderPos )
 		staticTextGameSpeed->winEnable(FALSE);
 	}
 #if defined(GENONLINE)
-	// The slider holds the retail frame rate, so the retail base frame rate is the normal speed.
-	text.format(L"%d%%", (sliderPos * 100 + BaseFps / 2) / BaseFps);
+	text = gameSpeedText(sliderPos);
 #else
 	text.format(L"%2d", sliderPos);
 #endif
@@ -1441,6 +1474,11 @@ void SkirmishGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	Int sliderPos = max(15,min(61,prefs.getInt("FPS", TheGlobalData->m_framesPerSecondLimit)));
 #endif
 	GadgetSliderSetPosition( sliderGameSpeed, sliderPos );
+#if defined(GENONLINE)
+	sliderGameSpeed->winSetTooltipFunc( gameSpeedTooltip );
+	if( sliderGameSpeed->winGetChild() != nullptr )
+		sliderGameSpeed->winGetChild()->winSetTooltipFunc( gameSpeedTooltip );
+#endif
 	setFPSTextBox(sliderPos);
 	buttonStart->winSetText(TheGameText->fetch("GUI:Start"));
 	/* hey, for now we're also going to disable the map select button until it doesn't crash */
@@ -1840,6 +1878,28 @@ WindowMsgHandledType SkirmishGameOptionsMenuSystem( GameWindow *window, Unsigned
 	return MSG_HANDLED;
 }
 
+#if defined(GENONLINE)
+// GenOnline @bugfix arcticdolphin 01/12/2026 The honor rows sit centred in the panel, the gap between the rows equals the gap between two honors in a row.
+static void getSkirmishHonorPads(GameWindow *list, Int &topPad, Int &gapPad)
+{
+	topPad = 10;
+	gapPad = 10;
+	ListboxData *data = (ListboxData *)list->winGetUserData();
+	if (data == nullptr || data->columns < 2)
+		return;
+
+	Int listWidth, listHeight;
+	list->winGetSize(&listWidth, &listHeight);
+	const Int rowPitch = GameWindowManager::winScaleLayoutSize( MAX_BATTLE_HONOR_IMAGE_HEIGHT ) + 2;
+	const Int visible = listHeight - 4 - GadgetListBoxGetKitListFrame(list);
+	const Int gap = (std::max)(2, (std::min)(data->columnWidth[1] - GameWindowManager::winScaleLayoutSize( MAX_BATTLE_HONOR_IMAGE_WIDTH ), visible - 2 * rowPitch));
+	const Int margin = (visible - 2 * rowPitch - gap) / 2;
+	// A placeholder row is two pixels taller than its image height.
+	topPad = (std::max)(1, margin - 2);
+	gapPad = (std::max)(1, gap - 2);
+}
+#endif
+
 void populateSkirmishBattleHonors()
 {
 	GameWindow *list = TheWindowManager->winGetWindowFromId(nullptr, NAMEKEY("SkirmishGameOptionsMenu.wnd:ListboxInfo"));
@@ -1881,7 +1941,13 @@ void populateSkirmishBattleHonors()
 	}
 
 	ResetBattleHonorInsertion();
+#if defined(GENONLINE)
+	Int honorTopPad, honorGapPad;
+	getSkirmishHonorPads(list, honorTopPad, honorGapPad);
+	GadgetListBoxAddEntryImage(list, nullptr, 0, 0, honorTopPad, 10, TRUE, GameMakeColor(255,255,255,255));
+#else
 	GadgetListBoxAddEntryImage(list, nullptr, 0, 0, 10, 10, TRUE, GameMakeColor(255,255,255,255));
+#endif
 
 	// FIRST ROW OF HONORS
 	row = 1; column = 0;
@@ -1996,10 +2062,19 @@ void populateSkirmishBattleHonors()
 	// TEST FOR BATTLE TANK HONOR
 	InsertBattleHonor(list, TheMappedImageCollection->findImageByName("HonorBattleTank"), (honors & BATTLE_HONOR_BATTLE_TANK),
 		BATTLE_HONOR_BATTLE_TANK, row, column);
+#if defined(GENONLINE)
+	GadgetListBoxAddEntryImage(list, nullptr, 2, 0, honorGapPad, 10, TRUE, GameMakeColor(255,255,255,255));
+#else
 	GadgetListBoxAddEntryImage(list, nullptr, 2, 0, 10, 10, TRUE, GameMakeColor(255,255,255,255));
+#endif
 
 	// NEXT ROW OF HONORS
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 01/12/2026 The four honors of the second row start at the second column, so they centre under the six of the first.
+	row = 3; column = 1;
+#else
 	row = 3; column = 0;
+#endif
 
 	// TEST FOR ENDURANCE HONOR (GOLD, SILVER, BRONZE or GREYED OUT)
 	MapCache::const_iterator it;

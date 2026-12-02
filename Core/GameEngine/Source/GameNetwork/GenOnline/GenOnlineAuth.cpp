@@ -15,6 +15,7 @@
 #include <filesystem>
 #include "GameNetwork/GameSpyOverlay.h"
 #include "Common/GameEngine.h"
+#include "Common/ArchiveFileSystem.h"
 #include "../json.hpp"
 
 #pragma comment(lib, "Crypt32.lib")
@@ -235,6 +236,7 @@ void GenOnlineAuthInterface::OnLoginComplete(ELoginResult loginResult, const cha
 	{
 		GenOnlineServicesManager::UpdateSentryUser();
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "LOGIN: Logged in as user %lld", GetUserID());
+		RefreshOwnChatMute();
 
 		// TODO_AC: Consider chaining this
 		// login to AC
@@ -568,6 +570,20 @@ void GenOnlineAuthInterface::ApplyTokens(const GenOnlineRealtime::TokenResponse&
 	m_nextRefreshRetry = -1;
 }
 
+static std::vector<std::string> GameFolderArchiveNames()
+{
+	std::vector<std::string> names;
+	if (TheArchiveFileSystem == nullptr)
+	{
+		return names;
+	}
+	for (const AsciiString& path : TheArchiveFileSystem->getGameFolderArchives())
+	{
+		names.push_back(std::filesystem::path(path.str()).filename().string());
+	}
+	return names;
+}
+
 // The session carries the build identity, so the lobby and queue calls of this session do not.
 void GenOnlineAuthInterface::RegisterSession(std::function<void(int statusCode, const std::string& strBody)> fnDone)
 {
@@ -578,6 +594,7 @@ void GenOnlineAuthInterface::RegisterSession(std::function<void(int statusCode, 
 	request.exe_crc = TheGlobalData->m_exeCRC;
 	request.ini_crc = TheGlobalData->m_iniCRC;
 	request.anticheat_id = GenOnlinePluginHost::GetAnticheatIdentifier();
+	request.data_archives = GameFolderArchiveNames();
 	const std::string strBody = nlohmann::json(request).dump();
 
 	// A cancelled sign-in, a new sign-in or a logout during a standby wait drops the registration.
@@ -628,6 +645,7 @@ void GenOnlineAuthInterface::RefreshTokens(std::function<void(bool bRefreshed)> 
 				ApplyTokens(result.tokens);
 				bRefreshed = true;
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "[AUTH]: Token refreshed");
+				RefreshOwnChatMute();
 			}
 			else if (result.outcome == GenOnlineSignIn::Outcome::InvalidGrant)
 			{
@@ -678,6 +696,10 @@ void GenOnlineAuthInterface::RecoverRealtimeSession(bool bRefreshToken, bool bRe
 					{
 						HandleModerationBan(BanDetailsFromError(error));
 					}
+					if (statusCode == 200)
+					{
+						RefreshOwnChatMute();
+					}
 					fnDone(statusCode == 200);
 				});
 		};
@@ -716,6 +738,7 @@ void GenOnlineAuthInterface::ClearSession()
 	m_strToken = std::string();
 	m_strRefreshToken = std::string();
 	m_userID = -1;
+	ClearChatMutes();
 	m_accessTokenExpiry = -1;
 	m_accessTokenRefreshAt = -1;
 	m_nextRefreshRetry = -1;
@@ -740,6 +763,14 @@ void GenOnlineAuthInterface::AbandonRefresh()
 void GenOnlineAuthInterface::Tick()
 {
 	m_pSignIn->Tick();
+
+	// A connection that failed while the login finishes ends the login in the sign-in dialog, which has no teardown check of its own.
+	GenOnlineServicesManager* pManager = GenOnlineServicesManager::GetInstance();
+	if (m_bSignInDialog && m_loginStage == ELoginStage::Finishing && pManager != nullptr && pManager->IsPendingFullTeardown()
+		&& pManager->GetTeardownReason() == EGOTearDownReason::LOST_CONNECTION)
+	{
+		FailLogin(L"The online service did not answer. Try again in a moment.");
+	}
 
 	if (m_logoutDeadline != -1 && UtcNowMs() >= m_logoutDeadline)
 	{

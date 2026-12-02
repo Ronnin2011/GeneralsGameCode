@@ -57,7 +57,7 @@ SOURCE_ROOT = HERE / "wnd_yaml"
 COMPONENTS = SOURCE_ROOT / "components"
 SCREEN = (0, 0, 800, 600)
 
-# WindowStatusNames in GameWindowManagerScript.cpp; STATUS flags are written in this order
+# WindowStatusNames in GameWindowManagerScript.cpp, STATUS flags are written in this order
 STATUS_FLAGS = (
     "ACTIVE", "TOGGLE", "DRAGABLE", "ENABLED", "HIDDEN", "ABOVE", "BELOW", "IMAGE", "TABSTOP", "NOINPUT", "NOFOCUS",
     "DESTROYED", "BORDER", "SMOOTH_TEXT", "ONE_LINE", "NO_FLUSH", "SEE_THRU", "RIGHT_CLICK", "WRAP_CENTERED",

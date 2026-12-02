@@ -117,7 +117,6 @@
 #endif
 #if defined(GENONLINE)
 #include "GameNetwork/GenOnline/GenOnlineInit.h"
-#include "GameNetwork/GenOnline/Provider/GenOnlinePluginHost.h"
 #endif
 
 #include "Common/version.h"
@@ -275,10 +274,6 @@ GameEngine::~GameEngine()
 #if defined(GENONLINE)
 	// stop the stats readers feed before the state it samples is torn down
 	LocalApiReadersShutdown();
-#if defined(GENONLINE)
-	// GenOnline @feature arcticdolphin 21/11/2026 The caster plugin unloads after the sink stopped using it
-	GenOnlinePluginHost::UnloadToolPlugin();
-#endif
 
 #endif
 	//extern std::vector<std::string>	preloadTextureNamesGlobalHack;
@@ -488,8 +483,6 @@ void GameEngine::init()
 
 #if defined(GENONLINE)
 		TheWritableGlobalData->applyGenOnlineClientSettings();
-		// GenOnline @feature arcticdolphin 21/11/2026 The caster plugin loads before the first stats call and also in headless runs for -exportStats
-		GenOnlinePluginHost::LoadToolPlugin();
 #endif
 #if defined(GENONLINE)
 
@@ -1009,10 +1002,6 @@ void GameEngine::update()
 #if defined(GENONLINE)
 		// keeps the stats readers feed up so a reader can connect from the shell
 		LocalApiReadersStart();
-#if defined(GENONLINE)
-		// GenOnline @feature arcticdolphin 21/11/2026 Runs the caster plugin once per frame
-		GenOnlinePluginHost::TickToolPlugin();
-#endif
 		LocalApiLiveTick();
 
 #endif
@@ -1026,8 +1015,12 @@ void GameEngine::update()
 			Int matchFpsLimit = 0;
 			if (GetOnlineGameHooks()->getMatchFrameRateLimit(matchFpsLimit) && TheGameLogic->isInGame() && !TheShell->isShellActive())
 			{
-				TheFramePacer->setFramesPerSecondLimit(matchFpsLimit);
-				TheWritableGlobalData->m_useFpsLimit = matchFpsLimit;
+				// GenOnline @bugfix arcticdolphin 27/11/2026 The online limit applies only during the match and offline games keep the render limit of the player.
+				TheFramePacer->setMatchFramesPerSecondLimit(matchFpsLimit);
+			}
+			else
+			{
+				TheFramePacer->endMatchFramesPerSecondLimit();
 			}
 #endif
 #if defined(GENONLINE)

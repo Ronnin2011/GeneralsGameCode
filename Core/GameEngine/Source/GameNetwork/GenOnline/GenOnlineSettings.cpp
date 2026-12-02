@@ -1,10 +1,13 @@
 #include "GameNetwork/GenOnline/GenOnlineSettings.h"
 #include "GameNetwork/GenOnline/GenOnlineClientFile.h"
+#include "GameNetwork/GenOnline/GenOnlineChatFilter.h"
 #include "Common/CommandLine.h"
 #include "../json.hpp"
 #include "../GenOnlineLobbyInterface.h"
 #include "../GenOnlineInit.h"
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include "GameNetwork/GenOnline/CredentialStore.h"
 #include "GameNetwork/GenOnline/AntiCheat/GenOnlineAntiCheat.h"
@@ -17,6 +20,9 @@
 #define SETTINGS_KEY_CAMERA_ROTATE_FACTOR "rotate_factor"
 #define SETTINGS_KEY_CAMERA_PITCH_FACTOR "pitch_factor"
 #define SETTINGS_KEY_CAMERA_ZOOM_FACTOR "zoom_factor"
+
+#define SETTINGS_KEY_DISPLAY "display"
+#define SETTINGS_KEY_DISPLAY_WINDOWED "windowed"
 
 #define SETTINGS_KEY_MEDIA "media"
 #define SETTINGS_KEY_MEDIA_LEGACY "legacy"
@@ -32,11 +38,12 @@
 #define SETTINGS_KEY_RENDER_LIMIT_FRAMERATE "limit_framerate"
 #define SETTINGS_KEY_RENDER_FRAMERATE_LIMIT_FPS_VAL "fps_limit"
 #define SETTINGS_KEY_RENDER_ADAPTIVE_QUALITY "adaptive_quality"
-#define SETTINGS_KEY_UI "ui"
-#define SETTINGS_KEY_UI_STYLE "style"
+#define SETTINGS_KEY_RENDER_BACKEND "backend"
+#define SETTINGS_KEY_RENDER_FULLSCREEN_MODE "fullscreen_mode"
 
 #define SETTINGS_KEY_CHAT "chat"
 #define SETTINGS_KEY_CHAT_LIFE_SECONDS "duration_seconds_until_fade_out"
+#define SETTINGS_KEY_CHAT_FILTER_LEVEL GENONLINE_CHAT_FILTER_LEVEL_KEY
 
 #define SETTINGS_KEY_SOCIAL "social"
 #define SETTINGS_KEY_SOCIAL_NOTIFICATIONS_FRIEND_COMES_ONLINE_MENUS "notification_friend_comes_online_menus"
@@ -52,6 +59,8 @@
 #define SETTINGS_KEY_DEBUG "debug"
 #define SETTINGS_KEY_STATS "stats"
 #define SETTINGS_KEY_STATS_EXPORT "export"
+#define SETTINGS_KEY_LOCAL_API "local_api"
+#define SETTINGS_KEY_LOCAL_API_ENABLED "enabled"
 #define SETTINGS_KEY_DEBUG_ENABLED "enabled"
 
 #define SETTINGS_KEY_NETWORK "network"
@@ -64,10 +73,6 @@
 #define SETTINGS_KEY_NETWORK_PROXY_WINDOWS_LOGIN "windows_login"
 
 #define SETTINGS_KEY_PLUGINS "plugins"
-#define SETTINGS_KEY_PLUGINS_ANTICHEAT "anticheat"
-#define SETTINGS_KEY_PLUGINS_TRANSPORT "transport"
-#define SETTINGS_KEY_PLUGINS_CASTER "caster"
-#define SETTINGS_KEY_PLUGINS_SETTINGS "settings"
 
 #define SETTINGS_KEY_MAPS "maps"
 #define SETTINGS_KEY_MAPS_FAVOURITES "favourites"
@@ -96,58 +101,6 @@ float GenOnlineSettings::DetermineCameraMaxHeight()
 	}
 
 	return (float)GENONLINE_DEFAULT_LOBBY_CAMERA_ZOOM;
-}
-
-std::string GenOnlineSettings::GetAnticheatPlugin() const
-{
-    // The client runs one anticheat. An empty list means the built-in GenOnline Anti-Cheat.
-    if (m_Plugins_Anticheat.empty())
-    {
-        return std::string();
-    }
-    if (m_Plugins_Anticheat.size() > 1)
-    {
-        NetworkLog(ELogVerbosity::LOG_RELEASE, "[AC] plugins.anticheat lists %d providers, using the first one", (int)m_Plugins_Anticheat.size());
-    }
-
-    // GenOnline Anti-Cheat is built into the game and loads no plugin folder.
-    const std::string& choice = m_Plugins_Anticheat.front();
-    if (choice == GENONLINE_ANTICHEAT_PLUGIN_NAME)
-    {
-        return std::string();
-    }
-    return choice;
-}
-
-std::vector<std::string> GenOnlineSettings::GetTransportPlugins() const
-{
-    std::vector<std::string> transports = m_Plugins_Transport;
-
-    // An external anticheat plugin also offers its transport. A plugin without a transport table keeps its other roles.
-    const std::string anticheatPlugin = GetAnticheatPlugin();
-    if (!anticheatPlugin.empty() && std::find(transports.begin(), transports.end(), anticheatPlugin) == transports.end())
-    {
-        transports.push_back(anticheatPlugin);
-    }
-    return transports;
-}
-
-// Reads a list of plugin names. Entries that are not strings are dropped with one log line.
-static std::vector<std::string> ReadPluginList(const nlohmann::json& list, const char* key)
-{
-    std::vector<std::string> names;
-    for (const nlohmann::json& entry : list)
-    {
-        if (entry.is_string())
-        {
-            names.push_back(entry.get<std::string>());
-        }
-        else
-        {
-            NetworkLog(ELogVerbosity::LOG_RELEASE, "[Settings] Ignoring an entry of plugins.%s that is not a plugin name", key);
-        }
-    }
-    return names;
 }
 
 // Reads a list of strings, entries that are not non-empty strings are dropped with one log line.
@@ -184,6 +137,11 @@ static const std::vector<GenOnlineClientFile::KnownKey>& ClientFileKeys()
 		{ SETTINGS_KEY_CAMERA "." SETTINGS_KEY_CAMERA_ROTATE_FACTOR, ValueType::Number },
 		{ SETTINGS_KEY_CAMERA "." SETTINGS_KEY_CAMERA_PITCH_FACTOR, ValueType::Number },
 		{ SETTINGS_KEY_CAMERA "." SETTINGS_KEY_CAMERA_ZOOM_FACTOR, ValueType::Number },
+		{ SETTINGS_KEY_DISPLAY, ValueType::Object },
+		{ SETTINGS_KEY_DISPLAY "." SETTINGS_KEY_DISPLAY_WINDOWED, ValueType::Boolean },
+		{ SETTINGS_KEY_CAMERA "." GENONLINE_CAMERA_DEFAULT_HEIGHT_KEY, ValueType::Number },
+		{ SETTINGS_KEY_CAMERA "." GENONLINE_CAMERA_DEFAULT_PITCH_KEY, ValueType::Number },
+		{ SETTINGS_KEY_CAMERA "." GENONLINE_CAMERA_DEFAULT_ANGLE_KEY, ValueType::Number },
 		{ SETTINGS_KEY_MEDIA, ValueType::Object },
 		{ SETTINGS_KEY_MEDIA "." SETTINGS_KEY_MEDIA_LEGACY, ValueType::Boolean },
 		{ SETTINGS_KEY_OBSERVER, ValueType::Object },
@@ -196,10 +154,11 @@ static const std::vector<GenOnlineClientFile::KnownKey>& ClientFileKeys()
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_LIMIT_FRAMERATE, ValueType::Boolean },
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_FRAMERATE_LIMIT_FPS_VAL, ValueType::Number },
 		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_ADAPTIVE_QUALITY, ValueType::Boolean },
-		{ SETTINGS_KEY_UI, ValueType::Object },
-		{ SETTINGS_KEY_UI "." SETTINGS_KEY_UI_STYLE, ValueType::String },
+		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_BACKEND, ValueType::String },
+		{ SETTINGS_KEY_RENDER "." SETTINGS_KEY_RENDER_FULLSCREEN_MODE, ValueType::String },
 		{ SETTINGS_KEY_CHAT, ValueType::Object },
 		{ SETTINGS_KEY_CHAT "." SETTINGS_KEY_CHAT_LIFE_SECONDS, ValueType::Number },
+		{ SETTINGS_KEY_CHAT "." SETTINGS_KEY_CHAT_FILTER_LEVEL, ValueType::String },
 		{ SETTINGS_KEY_SOCIAL, ValueType::Object },
 		{ SETTINGS_KEY_SOCIAL "." SETTINGS_KEY_SOCIAL_NOTIFICATIONS_FRIEND_COMES_ONLINE_MENUS, ValueType::Boolean },
 		{ SETTINGS_KEY_SOCIAL "." SETTINGS_KEY_SOCIAL_NOTIFICATIONS_FRIEND_COMES_ONLINE_GAMEPLAY, ValueType::Boolean },
@@ -210,6 +169,8 @@ static const std::vector<GenOnlineClientFile::KnownKey>& ClientFileKeys()
 		{ SETTINGS_KEY_SOCIAL "." SETTINGS_KEY_SOCIAL_NOTIFICATIONS_PLAYER_SENDS_REQUEST_MENUS, ValueType::Boolean },
 		{ SETTINGS_KEY_SOCIAL "." SETTINGS_KEY_SOCIAL_NOTIFICATIONS_PLAYER_SENDS_REQUEST_GAMEPLAY, ValueType::Boolean },
 		{ SETTINGS_KEY_SOCIAL "." SETTINGS_KEY_SOCIAL_PRESENCE_STATUS, ValueType::String },
+		{ SETTINGS_KEY_LOCAL_API, ValueType::Object },
+		{ SETTINGS_KEY_LOCAL_API "." SETTINGS_KEY_LOCAL_API_ENABLED, ValueType::Boolean },
 		{ SETTINGS_KEY_DEBUG, ValueType::Object },
 		{ SETTINGS_KEY_DEBUG "." SETTINGS_KEY_DEBUG_ENABLED, ValueType::Boolean },
 		{ SETTINGS_KEY_NETWORK, ValueType::Object },
@@ -220,11 +181,6 @@ static const std::vector<GenOnlineClientFile::KnownKey>& ClientFileKeys()
 		{ SETTINGS_KEY_NETWORK "." SETTINGS_KEY_NETWORK_PROXY "." SETTINGS_KEY_NETWORK_PROXY_MODE, ValueType::String },
 		{ SETTINGS_KEY_NETWORK "." SETTINGS_KEY_NETWORK_PROXY "." SETTINGS_KEY_NETWORK_PROXY_ADDRESS, ValueType::String },
 		{ SETTINGS_KEY_NETWORK "." SETTINGS_KEY_NETWORK_PROXY "." SETTINGS_KEY_NETWORK_PROXY_WINDOWS_LOGIN, ValueType::Boolean },
-		{ SETTINGS_KEY_PLUGINS, ValueType::Object },
-		{ SETTINGS_KEY_PLUGINS "." SETTINGS_KEY_PLUGINS_ANTICHEAT, ValueType::Array },
-		{ SETTINGS_KEY_PLUGINS "." SETTINGS_KEY_PLUGINS_TRANSPORT, ValueType::Array },
-		{ SETTINGS_KEY_PLUGINS "." SETTINGS_KEY_PLUGINS_CASTER, ValueType::String },
-		{ SETTINGS_KEY_PLUGINS "." SETTINGS_KEY_PLUGINS_SETTINGS, ValueType::Object },
 		{ SETTINGS_KEY_DATA, ValueType::Object },
 		{ SETTINGS_KEY_DATA "." SETTINGS_KEY_DATA_INCLUDE, ValueType::Array },
 		{ SETTINGS_KEY_DATA "." SETTINGS_KEY_DATA_EXCLUDE, ValueType::Array },
@@ -286,23 +242,24 @@ void GenOnlineSettings::Load(void)
 
 	bool bWritable = clientFile.status == GenOnlineClientFile::ReadStatus::Ok;
 
-	// A launch with a settings overlay never saves settings.client.json, so the overlay values cannot reach the file.
+	// The keys of a settings overlay are left out of every save, so the overlay values cannot reach the file while the other settings still save.
+	nlohmann::json overlayKeys = nlohmann::json::object();
 	for (const std::string& overlayValue : CommandLine::getSettingsOverlays())
 	{
-		bWritable = false;
-
 		nlohmann::json overlay;
 		std::string reason;
 		if (GenOnlineClientFile::ParseOverlay(overlayValue, overlay, reason))
 		{
 			clientFile.document = GenOnlineClientFile::MergeOverlay(clientFile.document, overlay);
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "[Settings] Applied a settings overlay, settings.client.json is not saved this session");
+			overlayKeys = GenOnlineClientFile::MergeOverlay(overlayKeys, overlay);
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[Settings] Applied a settings overlay, its keys are not saved to settings.client.json");
 		}
 		else
 		{
-			NetworkLog(ELogVerbosity::LOG_RELEASE, "[Settings] Ignored a settings overlay (%s), settings.client.json is not saved this session", reason.c_str());
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[Settings] Ignored a settings overlay (%s)", reason.c_str());
 		}
 	}
+	m_OverlayKeysJSON = overlayKeys.dump();
 
 	bool bApplyDefaults = false;
 
@@ -338,6 +295,8 @@ void GenOnlineSettings::Load(void)
 				{
 					m_Camera_ZoomFactor = GenOnlineClientOptions::ClampCameraFactor(cameraSettings[SETTINGS_KEY_CAMERA_ZOOM_FACTOR].get<double>());
 				}
+
+				m_Camera_DefaultView = GenOnlineClientOptions::ReadCameraDefaultView(cameraSettings);
 			}
 
 			if (jsonSettings.contains(SETTINGS_KEY_MEDIA))
@@ -380,6 +339,17 @@ void GenOnlineSettings::Load(void)
 				}
 			}
 
+			if (jsonSettings.contains(SETTINGS_KEY_DISPLAY))
+			{
+				const auto displaySettings = jsonSettings[SETTINGS_KEY_DISPLAY];
+
+				if (displaySettings.contains(SETTINGS_KEY_DISPLAY_WINDOWED))
+				{
+					m_Display_Windowed = displaySettings[SETTINGS_KEY_DISPLAY_WINDOWED].get<bool>();
+					m_Display_HasWindowed = true;
+				}
+			}
+
 			if (jsonSettings.contains(SETTINGS_KEY_RENDER))
 			{
 				auto renderSettings = jsonSettings[SETTINGS_KEY_RENDER];
@@ -398,16 +368,18 @@ void GenOnlineSettings::Load(void)
 				{
 					m_Render_AdaptiveQuality = renderSettings[SETTINGS_KEY_RENDER_ADAPTIVE_QUALITY];
 				}
-			}
 
-			// an unknown style falls back to refit, the save then writes it
-			if (jsonSettings.contains(SETTINGS_KEY_UI) && jsonSettings[SETTINGS_KEY_UI].is_object())
-			{
-				const auto uiSettings = jsonSettings[SETTINGS_KEY_UI];
-				if (uiSettings.contains(SETTINGS_KEY_UI_STYLE) && uiSettings[SETTINGS_KEY_UI_STYLE].is_string())
+				// an unknown backend or fullscreen mode falls back to the default, the save then writes it
+				if (renderSettings.contains(SETTINGS_KEY_RENDER_BACKEND) && renderSettings[SETTINGS_KEY_RENDER_BACKEND].is_string())
 				{
-					const std::string style = uiSettings[SETTINGS_KEY_UI_STYLE].get<std::string>();
-					m_UI_Style = (style == "retail" || style == "overhaul") ? style : std::string("refit");
+					const std::string backend = renderSettings[SETTINGS_KEY_RENDER_BACKEND].get<std::string>();
+					m_Render_Backend = backend == "d3d8" ? backend : std::string("d3d9ex");
+				}
+
+				if (renderSettings.contains(SETTINGS_KEY_RENDER_FULLSCREEN_MODE) && renderSettings[SETTINGS_KEY_RENDER_FULLSCREEN_MODE].is_string())
+				{
+					const std::string mode = renderSettings[SETTINGS_KEY_RENDER_FULLSCREEN_MODE].get<std::string>();
+					m_Render_FullscreenMode = mode == "exclusive" ? mode : std::string("borderless");
 				}
 			}
 
@@ -521,6 +493,16 @@ void GenOnlineSettings::Load(void)
 				}
 			}
 
+			if (jsonSettings.contains(SETTINGS_KEY_LOCAL_API))
+			{
+				const auto& localApiSettings = jsonSettings[SETTINGS_KEY_LOCAL_API];
+
+				if (localApiSettings.is_object() && localApiSettings.contains(SETTINGS_KEY_LOCAL_API_ENABLED) && localApiSettings[SETTINGS_KEY_LOCAL_API_ENABLED].is_boolean())
+				{
+					m_bLocalApiEnabled = localApiSettings[SETTINGS_KEY_LOCAL_API_ENABLED];
+				}
+			}
+
 			if (jsonSettings.contains(SETTINGS_KEY_DEBUG))
 			{
 				auto debugSettings = jsonSettings[SETTINGS_KEY_DEBUG];
@@ -541,6 +523,7 @@ void GenOnlineSettings::Load(void)
 					m_Chat_LifeSeconds = chatSettings[SETTINGS_KEY_CHAT_LIFE_SECONDS];
 				}
 			}
+			m_Chat_FilterLevel = GenOnlineChatFilter::LevelFromSettings(jsonSettings);
 
             if (jsonSettings.contains(SETTINGS_KEY_SOCIAL))
             {
@@ -595,24 +578,16 @@ void GenOnlineSettings::Load(void)
 				}
             }
 
-			m_Plugins_Transport.clear();
-			m_Plugin_Caster.clear();
+			// The plugins value is checked here and not by the key table, so the old object form only costs a warning.
+			m_Plugins.clear();
 			if (jsonSettings.contains(SETTINGS_KEY_PLUGINS))
 			{
-				auto pluginSettings = jsonSettings[SETTINGS_KEY_PLUGINS];
-
-				if (pluginSettings.contains(SETTINGS_KEY_PLUGINS_ANTICHEAT))
+				GenOnlinePluginRoles::PluginList pluginList = GenOnlinePluginRoles::ParseList(jsonSettings[SETTINGS_KEY_PLUGINS].dump());
+				for (const std::string& warning : pluginList.warnings)
 				{
-					m_Plugins_Anticheat = ReadPluginList(pluginSettings[SETTINGS_KEY_PLUGINS_ANTICHEAT], SETTINGS_KEY_PLUGINS_ANTICHEAT);
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "[Settings] plugins: %s", warning.c_str());
 				}
-				if (pluginSettings.contains(SETTINGS_KEY_PLUGINS_TRANSPORT))
-				{
-					m_Plugins_Transport = ReadPluginList(pluginSettings[SETTINGS_KEY_PLUGINS_TRANSPORT], SETTINGS_KEY_PLUGINS_TRANSPORT);
-				}
-				if (pluginSettings.contains(SETTINGS_KEY_PLUGINS_CASTER) && pluginSettings[SETTINGS_KEY_PLUGINS_CASTER].is_string())
-				{
-					m_Plugin_Caster = pluginSettings[SETTINGS_KEY_PLUGINS_CASTER].get<std::string>();
-				}
+				m_Plugins = std::move(pluginList.entries);
 			}
 
 			// The launcher owns the data lists. The game reads them and never writes them.
@@ -669,6 +644,8 @@ void GenOnlineSettings::Load(void)
 		m_Render_LimitFramerate = true;
 		m_Render_FramerateLimit_FPSVal = 60;
 		m_Render_AdaptiveQuality = true;
+		m_Render_Backend = "d3d9ex";
+		m_Render_FullscreenMode = "borderless";
 		m_Chat_LifeSeconds = 30;
 
         m_Social_Notification_FriendComesOnline_Menus = true;
@@ -699,6 +676,18 @@ void GenOnlineSettings::Load(void)
 	Save();
 }
 
+bool GenOnlineSettings::Display_CommandLineChoosesMode()
+{
+	for (int arg = 1; arg < __argc; ++arg)
+	{
+		if (stricmp(__argv[arg], "-win") == 0 || stricmp(__argv[arg], "-fullscreen") == 0)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void GenOnlineSettings::Social_SetPresenceStatus(const std::string& status)
 {
 	if (!IsPresenceStatus(status) || status == m_Social_PresenceStatus)
@@ -706,6 +695,17 @@ void GenOnlineSettings::Social_SetPresenceStatus(const std::string& status)
 		return;
 	}
 	m_Social_PresenceStatus = status;
+	Save();
+}
+
+void GenOnlineSettings::Camera_SetDefaultView(float height, float pitchDegrees, float angleDegrees)
+{
+	const nlohmann::json camera = {
+		{GENONLINE_CAMERA_DEFAULT_HEIGHT_KEY, height},
+		{GENONLINE_CAMERA_DEFAULT_PITCH_KEY, pitchDegrees},
+		{GENONLINE_CAMERA_DEFAULT_ANGLE_KEY, angleDegrees},
+	};
+	m_Camera_DefaultView = GenOnlineClientOptions::ReadCameraDefaultView(camera);
 	Save();
 }
 
@@ -826,13 +826,8 @@ bool GenOnlineSettings::Save()
 					{SETTINGS_KEY_RENDER_LIMIT_FRAMERATE, m_Render_LimitFramerate},
 					{SETTINGS_KEY_RENDER_FRAMERATE_LIMIT_FPS_VAL, m_Render_FramerateLimit_FPSVal},
 					{SETTINGS_KEY_RENDER_ADAPTIVE_QUALITY, m_Render_AdaptiveQuality},
-				}
-		},
-
-		{
-			SETTINGS_KEY_UI,
-				{
-					{SETTINGS_KEY_UI_STYLE, m_UI_Style},
+					{SETTINGS_KEY_RENDER_BACKEND, m_Render_Backend},
+					{SETTINGS_KEY_RENDER_FULLSCREEN_MODE, m_Render_FullscreenMode},
 				}
 		},
 
@@ -852,7 +847,8 @@ bool GenOnlineSettings::Save()
 		{
 			SETTINGS_KEY_CHAT,
 				{
-					{SETTINGS_KEY_CHAT_LIFE_SECONDS, m_Chat_LifeSeconds}
+					{SETTINGS_KEY_CHAT_LIFE_SECONDS, m_Chat_LifeSeconds},
+					{SETTINGS_KEY_CHAT_FILTER_LEVEL, GenOnlineChatFilterList::LevelName(m_Chat_FilterLevel)}
 				}
 		},
 
@@ -860,6 +856,13 @@ bool GenOnlineSettings::Save()
 			SETTINGS_KEY_STATS,
 				{
 					{SETTINGS_KEY_STATS_EXPORT, m_bStatsExport},
+				}
+		},
+
+		{
+			SETTINGS_KEY_LOCAL_API,
+				{
+					{SETTINGS_KEY_LOCAL_API_ENABLED, m_bLocalApiEnabled},
 				}
 		},
 
@@ -887,11 +890,7 @@ bool GenOnlineSettings::Save()
 
         {
 			SETTINGS_KEY_PLUGINS,
-                {
-                    {SETTINGS_KEY_PLUGINS_ANTICHEAT, m_Plugins_Anticheat},
-                    {SETTINGS_KEY_PLUGINS_TRANSPORT, m_Plugins_Transport},
-                    {SETTINGS_KEY_PLUGINS_CASTER, m_Plugin_Caster}
-                }
+				nlohmann::json::parse(GenOnlinePluginRoles::ToJson(m_Plugins))
         },
 
         {
@@ -901,6 +900,17 @@ bool GenOnlineSettings::Save()
                 }
         }
     };
+	if (m_Display_HasWindowed)
+	{
+		root[SETTINGS_KEY_DISPLAY] = { {SETTINGS_KEY_DISPLAY_WINDOWED, m_Display_Windowed} };
+	}
+	if (m_Camera_DefaultView.saved)
+	{
+		root[SETTINGS_KEY_CAMERA][GENONLINE_CAMERA_DEFAULT_HEIGHT_KEY] = m_Camera_DefaultView.height;
+		root[SETTINGS_KEY_CAMERA][GENONLINE_CAMERA_DEFAULT_PITCH_KEY] = m_Camera_DefaultView.pitch;
+		root[SETTINGS_KEY_CAMERA][GENONLINE_CAMERA_DEFAULT_ANGLE_KEY] = m_Camera_DefaultView.angle;
+	}
+	GenOnlineClientFile::RemoveOverlayKeys(root, nlohmann::json::parse(m_OverlayKeysJSON));
 	
 	// The launcher and other game instances also write settings.client.json, so the save reads the file again and only writes the
 	// settings this client changed since its last save.
@@ -915,6 +925,7 @@ bool GenOnlineSettings::Save()
 	const nlohmann::json lastWritten = nlohmann::json::parse(m_PreservedJSON);
 	nlohmann::json updated = current.document;
 	ApplyChangedSettings(lastWritten, root, updated);
+	GenOnlineClientFile::RestoreOverlayKeys(updated, current.document, nlohmann::json::parse(m_OverlayKeysJSON));
 	updated[GenOnlineClientFile::SchemaVersionKey] = GenOnlineClientFile::SchemaVersion;
 
 	if (!GenOnlineClientFile::ShouldSave(current.status, current.document, updated))
@@ -1022,6 +1033,15 @@ void GenOnlineSettings::Maps_SetFavourite(const std::string& portableMapPath, bo
 
 	const bool bChanged = bFavourite ? m_Maps_Favourites.insert(key).second : (m_Maps_Favourites.erase(key) != 0);
 	if (bChanged)
+	{
+		Save();
+	}
+}
+
+void GenOnlineSettings::Maps_PruneFavourites(const std::set<std::string>& existingPortableMapPaths)
+{
+	const size_t removed = std::erase_if(m_Maps_Favourites, [&](const std::string& key) { return existingPortableMapPaths.find(key) == existingPortableMapPaths.end(); });
+	if (removed != 0)
 	{
 		Save();
 	}

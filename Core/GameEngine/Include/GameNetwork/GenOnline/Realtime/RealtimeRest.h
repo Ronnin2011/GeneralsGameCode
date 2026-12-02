@@ -115,6 +115,13 @@ struct RestOutcome
 	}
 };
 
+// The service has no such friend request, so the client shows one it no longer holds, for example one whose sender erased the account.
+inline bool IsMissingFriendRequest(const RestOutcome& outcome)
+{
+	return outcome.delivered && outcome.status == 404 && outcome.error.code == "not_found"
+		&& outcome.error.params.is_object() && outcome.error.params.value("what", std::string()) == "friend_request";
+}
+
 inline RestOutcome MakeRestOutcome(bool delivered, int status, const std::string& body)
 {
 	RestOutcome outcome;
@@ -278,7 +285,7 @@ inline std::string RestPlayerSearchPath(const std::string& search)
 	return "/api/v1/players?search=" + UrlEncode(search);
 }
 
-// PATCH changes the display name.
+// GET reads the profile of the caller, PATCH changes the display name.
 inline std::string RestMePath()
 {
 	return "/api/v1/me";
@@ -312,6 +319,12 @@ inline std::string RestMatchFileReportPath(int64_t matchID)
 	return "/api/v1/matches/" + std::to_string(matchID) + "/files/me/report";
 }
 
+// POST mirrors an in-game line of the caller for moderation (MatchChatBody).
+inline std::string RestMatchChatPath(int64_t matchID)
+{
+	return "/api/v1/matches/" + std::to_string(matchID) + "/chat";
+}
+
 inline std::string RestPlaylistsPath()
 {
 	return "/api/v1/matchmaking/playlists";
@@ -343,6 +356,8 @@ struct MatchResultBody : WireObject
 	int side = 0;
 	int64_t duration_s = 0;
 	MatchStats stats;
+	// The service leaves out the stats URL when this is false.
+	bool stats_file = false;
 
 	template <class V> void Fields(V& v)
 	{
@@ -351,6 +366,7 @@ struct MatchResultBody : WireObject
 		v("side", side);
 		v("duration_s", duration_s);
 		v("stats", stats);
+		v("stats_file", stats_file);
 	}
 };
 
@@ -422,6 +438,10 @@ struct MatchResultResponse : WireObject
 	std::optional<std::map<std::string, std::string> > screenshot_fields;
 	std::optional<std::map<std::string, std::string> > replay_fields;
 	std::optional<std::map<std::string, std::string> > stats_fields;
+	// Present while the load screen of the caller is not uploaded, so a load screen whose start URL failed gets a fresh one.
+	std::optional<std::string> loadscreen_url;
+	std::optional<std::map<std::string, std::string> > loadscreen_fields;
+	std::optional<std::string> loadscreen_expires_at; // UTC ISO 8601, expires_at applies when it is absent
 
 	template <class V> void Fields(V& v)
 	{
@@ -432,6 +452,47 @@ struct MatchResultResponse : WireObject
 		v("screenshot_fields", screenshot_fields);
 		v("replay_fields", replay_fields);
 		v("stats_fields", stats_fields);
+		v("loadscreen_url", loadscreen_url);
+		v("loadscreen_fields", loadscreen_fields);
+		v("loadscreen_expires_at", loadscreen_expires_at);
+	}
+};
+
+// POST /api/v1/matches/:id/chat. text has 1 to 140 characters after a trim, and recipient_user_ids are players of the match.
+struct MatchChatBody : WireObject
+{
+	std::string text;
+	// "everyone", "allies" or "self".
+	std::string scope;
+	std::vector<int64_t> recipient_user_ids;
+
+	template <class V> void Fields(V& v)
+	{
+		v("text", text);
+		v("scope", scope);
+		v("recipient_user_ids", recipient_user_ids);
+	}
+};
+
+struct MatchChatResponse : WireObject
+{
+	// A decimal string, since the id does not fit a JSON number.
+	std::string message_id;
+
+	template <class V> void Fields(V& v)
+	{
+		v("message_id", message_id);
+	}
+};
+
+// The chat mute of GET /api/v1/me. muted_until is the UTC ISO 8601 end, absent when the caller is not muted.
+struct MeChatMuteResponse : WireObject
+{
+	std::optional<std::string> muted_until;
+
+	template <class V> void Fields(V& v)
+	{
+		v("muted_until", muted_until);
 	}
 };
 
@@ -504,18 +565,37 @@ struct ReasonBody : WireObject
 	}
 };
 
+// Where a sanction was taken, with one field set, so the service posts the public notice there.
+struct SanctionContext : WireObject
+{
+	// The room number, unlike the "channel:<id>" strings of chat events.
+	std::optional<int64_t> channel_id;
+	std::optional<int64_t> lobby_id;
+	// The match id as a decimal string.
+	std::optional<std::string> match_id;
+
+	template <class V> void Fields(V& v)
+	{
+		v("channel_id", channel_id);
+		v("lobby_id", lobby_id);
+		v("match_id", match_id);
+	}
+};
+
 // POST /api/v1/players/:id/sanctions. type is "kick", "mute" or "ban". A ban without duration_s is permanent.
 struct SanctionBody : WireObject
 {
 	std::string type;
 	std::optional<int64_t> duration_s;
 	std::optional<std::string> reason;
+	std::optional<SanctionContext> context;
 
 	template <class V> void Fields(V& v)
 	{
 		v("type", type);
 		v("duration_s", duration_s);
 		v("reason", reason);
+		v("context", context);
 	}
 };
 
@@ -650,18 +730,22 @@ struct ReportCloseBody : WireObject
 	}
 };
 
-// POST /api/v1/reports. Exactly one of message_id and user_id.
+// POST /api/v1/reports. Exactly one of message_id and user_id. category and match_id belong to a player report only.
 struct ReportBody : WireObject
 {
 	std::optional<std::string> message_id;
 	std::optional<int64_t> user_id;
 	std::optional<std::string> reason;
+	std::optional<std::string> category;
+	std::optional<int64_t> match_id;
 
 	template <class V> void Fields(V& v)
 	{
 		v("message_id", message_id);
 		v("user_id", user_id);
 		v("reason", reason);
+		v("category", category);
+		v("match_id", match_id);
 	}
 };
 
@@ -882,17 +966,34 @@ struct FactionStats : WireObject
 };
 
 // GET /api/v1/stats/global
+struct QuickmatchQueueStats : WireObject
+{
+	int64_t players = 0;
+
+	template <class V> void Fields(V& v)
+	{
+		v("players", players);
+	}
+};
+
+// players_in_match, matches_today and quickmatch_queue are of the game in the game query, an older service leaves them out.
 struct GlobalStatsResponse : WireObject
 {
 	int64_t players = 0;
 	int64_t lobbies = 0;
 	std::vector<FactionStats> factions;
+	std::optional<int64_t> players_in_match;
+	std::optional<int64_t> matches_today;
+	std::optional<QuickmatchQueueStats> quickmatch_queue;
 
 	template <class V> void Fields(V& v)
 	{
 		v("players", players);
 		v("lobbies", lobbies);
 		v("factions", factions);
+		v("players_in_match", players_in_match);
+		v("matches_today", matches_today);
+		v("quickmatch_queue", quickmatch_queue);
 	}
 };
 

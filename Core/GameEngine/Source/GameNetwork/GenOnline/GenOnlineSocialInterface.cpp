@@ -1,11 +1,18 @@
 #include "GameNetwork/GenOnline/json.hpp"
 #include "GameNetwork/GenOnline/GenOnlineInterfaces.h"
+#include "GameNetwork/GenOnline/GenOnlinePresence.h"
 #include "GameNetwork/GenOnline/GenOnlineRealtimeBridge.h"
+#include "GameNetwork/GenOnline/Realtime/RealtimeNameTag.h"
+#include "GameNetwork/GenOnline/GenOnlineModeration.h"
 #include "GameNetwork/GameSpy/PersistentStorageThread.h"
 #include "GameNetwork/RankPointValue.h"
 #include "../GenOnlineInit.h"
 #include "../HTTP/HTTPManager.h"
 #include "GameClient/GameText.h"
+#include "GameClient/GenOnlineChatWrap.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include "GameLogic/VictoryConditions.h"
 
 GenOnlineSocialInterface::GenOnlineSocialInterface()
 {
@@ -110,6 +117,14 @@ void GenOnlineSocialInterface::AcceptPendingRequest(int64_t target_user_id)
 			// The FriendPresence of the new friend usually arrived before this answer and is kept on the request.
 			std::scoped_lock<std::mutex> lock(pThis->m_friendsMapMutex);
 			GenOnlineRealtime::MoveAcceptedRequest(pThis->m_mapFriends, pThis->m_mapPendingRequests, target_user_id);
+		},
+		[target_user_id](GenOnlineSocialInterface* pThis, const GenOnlineRealtime::RestOutcome& outcome)
+		{
+			if (GenOnlineRealtime::IsMissingFriendRequest(outcome))
+			{
+				std::scoped_lock<std::mutex> lock(pThis->m_friendsMapMutex);
+				pThis->m_mapPendingRequests.erase(target_user_id);
+			}
 		});
 	if (m_numTotalNotifications > 0) --m_numTotalNotifications;
 	TriggerCallback_OnNumberGlobalNotificationsChanged();
@@ -121,6 +136,14 @@ void GenOnlineSocialInterface::RejectPendingRequest(int64_t target_user_id)
 		{
 			std::scoped_lock<std::mutex> lock(pThis->m_friendsMapMutex);
 			pThis->m_mapPendingRequests.erase(target_user_id);
+		},
+		[target_user_id](GenOnlineSocialInterface* pThis, const GenOnlineRealtime::RestOutcome& outcome)
+		{
+			if (GenOnlineRealtime::IsMissingFriendRequest(outcome))
+			{
+				std::scoped_lock<std::mutex> lock(pThis->m_friendsMapMutex);
+				pThis->m_mapPendingRequests.erase(target_user_id);
+			}
 		});
 	if (m_numTotalNotifications > 0) --m_numTotalNotifications;
 	TriggerCallback_OnNumberGlobalNotificationsChanged();
@@ -185,7 +208,8 @@ void GenOnlineSocialInterface::OnConversationLine(int64_t user_id_to_store, bool
 		if (ConversationNotificationsEnabled() && !NotificationsMuted())
 		{
 #if defined(GENONLINE)
-			GenOnlineShowNotificationBox(AsciiString::TheEmptyString, unicodeStr, true /*bPlaySound*/);
+			// A notification button centres its text, and centred text draws span markers as glyphs.
+			GenOnlineShowNotificationBox(AsciiString::TheEmptyString, GenOnlineStripSpans(unicodeStr), true /*bPlaySound*/);
 #else
 			GenOnlineShowNotificationBox(AsciiString::TheEmptyString, unicodeStr);
 #endif
@@ -242,8 +266,27 @@ bool GenOnlineSocialInterface::NotificationsMuted()
 void GenOnlineSocialInterface::SendLocalPresenceStatus()
 {
 	GenOnlineRealtime::SetPresenceStatusRequest request;
-	request.status = GenOnlineServicesManager::Settings.Social_PresenceStatus();
+	request.status = GenOnlinePresence::EffectiveStatus(GenOnlineServicesManager::Settings.Social_PresenceStatus(), m_bAutoAway);
 	InvokeRealtimeHub(request, nullptr);
+}
+
+void GenOnlineSocialInterface::TickAutoAway()
+{
+	LASTINPUTINFO lastInput = { sizeof(LASTINPUTINFO), 0 };
+	if (!GetLastInputInfo(&lastInput))
+	{
+		return;
+	}
+	const bool bAway = GetTickCount() - lastInput.dwTime >= GenOnlinePresence::AUTO_AWAY_MS;
+	if (bAway == m_bAutoAway)
+	{
+		return;
+	}
+	m_bAutoAway = bAway;
+	if (GenOnlineServicesManager::Settings.Social_PresenceStatus() == "online")
+	{
+		SendLocalPresenceStatus();
+	}
 }
 
 void GenOnlineSocialInterface::SetLocalPresenceStatus(const std::string& status)
@@ -333,8 +376,31 @@ void GenOnlineSocialInterface::CommitLobbyPlayerListToRecentlyPlayedWithList()
 
     m_mapRecentlyPlayedWith.clear();
 
+	RecentMatch match;
+	GenOnlineLobbyInterface* pLobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+	if (pLobby != nullptr && pLobby->IsInLobby())
+	{
+		match.map_name = pLobby->GetCurrentLobby().map_name;
+		match.max_players = pLobby->GetCurrentLobby().max_players;
+	}
+	match.ended_at = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+	Player* pLocalPlayer = ThePlayerList != nullptr ? ThePlayerList->getLocalPlayer() : nullptr;
+	if (TheVictoryConditions != nullptr && pLocalPlayer != nullptr)
+	{
+		match.result = TheVictoryConditions->hasAchievedVictory(pLocalPlayer) ? 1 : TheVictoryConditions->hasBeenDefeated(pLocalPlayer) ? -1 : 0;
+	}
+	GenOnlineGameSlot* pLocalSlot = nullptr;
+
         if (TheGenOnlineGame != nullptr)
         {
+            for (Int i = 0; i < MAX_SLOTS; ++i)
+            {
+                GenOnlineGameSlot* slot = TheGenOnlineGame->getGameSpySlot(i);
+                if (slot != nullptr && slot->isHuman() && slot->m_userID == user_id)
+                {
+                    pLocalSlot = slot;
+                }
+            }
             for (Int i = 0; i < MAX_SLOTS; ++i)
             {
                 GenOnlineGameSlot* slot = TheGenOnlineGame->getGameSpySlot(i);
@@ -345,6 +411,13 @@ void GenOnlineSocialInterface::CommitLobbyPlayerListToRecentlyPlayedWithList()
                     // dont allow self
                     if (profileID != user_id)
                     {
+                        // A player without a team plays against everyone.
+                        RecentMatchPlayer player;
+                        player.user_id = profileID;
+                        player.display_name = to_utf8(slot->getName().str());
+                        player.ally = pLocalSlot != nullptr && slot->getTeamNumber() >= 0 && slot->getTeamNumber() == pLocalSlot->getTeamNumber();
+                        match.players.push_back(player);
+
                         // dont show if already friends
                         if (!IsUserFriend(profileID))
                         {
@@ -359,6 +432,15 @@ void GenOnlineSocialInterface::CommitLobbyPlayerListToRecentlyPlayedWithList()
         }
 
 	m_RecentlyPlayedWithTimestamp = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::utc_clock::now().time_since_epoch()).count();
+
+	if (!match.players.empty())
+	{
+		m_recentMatches.push_front(match);
+		if (m_recentMatches.size() > RECENT_MATCHES_KEPT)
+		{
+			m_recentMatches.pop_back();
+		}
+	}
 }
 
 
@@ -371,9 +453,10 @@ static void RefreshCommunicator()
 	GenOnlineRefreshIgnoreList();
 }
 
-void GenOnlineSocialInterface::CallSocialRest(GenOnlineRealtimeBridge::RestMethod method, const std::string& path, const std::string& body, std::function<void(GenOnlineSocialInterface* pThis)> onSuccess)
+void GenOnlineSocialInterface::CallSocialRest(GenOnlineRealtimeBridge::RestMethod method, const std::string& path, const std::string& body, std::function<void(GenOnlineSocialInterface* pThis)> onSuccess,
+	std::function<void(GenOnlineSocialInterface* pThis, const GenOnlineRealtime::RestOutcome& outcome)> onFailure)
 {
-	GenOnlineRealtimeBridge::CallRest(method, path, body, [onSuccess](const GenOnlineRealtime::RestOutcome& outcome)
+	GenOnlineRealtimeBridge::CallRest(method, path, body, [onSuccess, onFailure](const GenOnlineRealtime::RestOutcome& outcome)
 		{
 			GenOnlineSocialInterface* pThis = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
 			if (pThis == nullptr)
@@ -382,6 +465,11 @@ void GenOnlineSocialInterface::CallSocialRest(GenOnlineRealtimeBridge::RestMetho
 			}
 			if (!outcome.Succeeded())
 			{
+				if (onFailure)
+				{
+					onFailure(pThis, outcome);
+					RefreshCommunicator();
+				}
 				GenOnlineShowNotificationBox(AsciiString::TheEmptyString, UnicodeString(GenOnlineRealtimeBridge::FailureText(outcome).c_str()));
 				return;
 			}
@@ -399,6 +487,7 @@ static FriendsEntry ToFriendsEntry(const GenOnlineRealtime::Member& member, bool
 	entry.user_id = member.id;
 	entry.display_name = member.name;
 	entry.online = bOnline;
+	GenOnlineRealtimeBridge::RememberMember(member);
 	return entry;
 }
 
@@ -445,6 +534,7 @@ void GenOnlineSocialInterface::OnRealtimeFriends(const GenOnlineRealtime::Friend
 		{
 			FriendsEntry friendEntry = ToFriendsEntry(entry, entry.online);
 			friendEntry.presence = GenOnlineRealtimeBridge::ActivityText(entry.activity);
+			friendEntry.activity = entry.activity;
 			friendEntry.status = entry.status.value_or("online");
 			m_mapFriends.insert_or_assign(entry.id, friendEntry);
 			numOnline += entry.online ? 1 : 0;
@@ -554,6 +644,7 @@ void GenOnlineSocialInterface::OnRealtimeMemberUpdate(const GenOnlineRealtime::M
 		std::scoped_lock<std::mutex> lock(m_friendsMapMutex);
 		for (auto* pMap : { &m_mapFriends, &m_mapPendingRequests, &m_mapBlocked })
 		{
+			GenOnlineRealtimeBridge::RememberMember(member);
 			auto it = pMap->find(member.id);
 			if (it != pMap->end() && it->second.display_name != member.name)
 			{
@@ -630,7 +721,9 @@ std::vector<std::pair<int64_t, std::string>> GenOnlineSocialInterface::GetNonFri
 
 void GenOnlineSocialInterface::FindPlayers(const std::string& strName)
 {
-	const std::string term = GenOnlineRealtime::PlayerSearchTerm(strName);
+	// The service searches names only, so a typed Name#tag searches the name and keeps the players with that tag.
+	const GenOnlineRealtime::NameAndTag typed = GenOnlineRealtime::SplitNameTag(GenOnlineRealtime::PlayerSearchTerm(strName));
+	const std::string term = GenOnlineRealtime::PlayerSearchTerm(typed.name);
 	if (term.empty())
 	{
 		{
@@ -640,7 +733,7 @@ void GenOnlineSocialInterface::FindPlayers(const std::string& strName)
 		RefreshCommunicator();
 		return;
 	}
-	GenOnlineRealtimeBridge::CallRest(GenOnlineRealtimeBridge::RestMethod::Get, GenOnlineRealtime::RestPlayerSearchPath(term), std::string(), [](const GenOnlineRealtime::RestOutcome& outcome)
+	GenOnlineRealtimeBridge::CallRest(GenOnlineRealtimeBridge::RestMethod::Get, GenOnlineRealtime::RestPlayerSearchPath(term), std::string(), [typedTag = typed.tag](const GenOnlineRealtime::RestOutcome& outcome)
 		{
 			GenOnlineSocialInterface* pThis = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
 			if (pThis == nullptr)
@@ -652,6 +745,14 @@ void GenOnlineSocialInterface::FindPlayers(const std::string& strName)
 			{
 				GenOnlineShowNotificationBox(AsciiString::TheEmptyString, UnicodeString(GenOnlineRealtimeBridge::FailureText(outcome).c_str()), false);
 				return;
+			}
+			std::erase_if(found.players, [&typedTag](const GenOnlineRealtime::Member& player)
+				{
+					return !GenOnlineRealtime::MatchesTypedTag(player.tag, typedTag);
+				});
+			for (const GenOnlineRealtime::Member& player : found.players)
+			{
+				GenOnlineRealtimeBridge::RememberMember(player);
 			}
 			if (found.players.empty())
 			{
@@ -671,8 +772,13 @@ UnicodeString GenOnlineSocialInterface::GetChatLineText(const GenOnlineRealtime:
 	{
 		return UnicodeString(line.note.c_str());
 	}
-	const std::wstring text = from_utf8(line.message.author.name) + (line.message.type == "action" ? L" " : L": ") + from_utf8(line.message.content);
-	return UnicodeString(text.c_str());
+	GenOnlineAuthInterface* pAuth = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
+	const bool bOwn = pAuth != nullptr && pAuth->GetUserID() == line.message.author.id;
+	GenOnlineChatLineParts parts;
+	GenOnlineRealtimeBridge::FillChatAuthor(parts, line.message.author, bOwn);
+	parts.action = line.message.type == "action";
+	parts.message = UnicodeString(from_utf8(FilterInboundText(line.message.content, line.message.author.id)).c_str());
+	return GenOnlineChatLine(parts);
 }
 
 // Every connect sends the snapshot, so each conversation loads its history again when it is viewed.
@@ -688,6 +794,7 @@ void GenOnlineSocialInterface::OnRealtimeConversations(const GenOnlineRealtime::
 		if (peer >= 0 && conversation.peer.has_value() && conversation.peer->id == peer && !conversation.peer->name.empty())
 		{
 			m_mapConversationNames[peer] = conversation.peer->name;
+			GenOnlineRealtimeBridge::RememberMember(*conversation.peer);
 		}
 		else if (peer >= 0 && !conversation.last.isNull && conversation.last.value.author.id == peer && !conversation.last.value.author.name.empty())
 		{
@@ -836,8 +943,8 @@ void GenOnlineSocialInterface::OnRealtimeLobbyInvite(const GenOnlineRealtime::Lo
 	{
 		return;
 	}
-	std::wstring text = from_utf8(event.from_name) + L" invited you to " + from_utf8(event.lobby_name);
-	const std::wstring details = from_utf8(event.map_name) + L" · " + std::to_wstring(event.players) + L"/" + std::to_wstring(event.max_players);
+	std::wstring text = from_utf8(event.from_name) + L" invited you to " + from_utf8(FilterInboundText(event.lobby_name, event.from_user_id));
+	const std::wstring details = from_utf8(event.map_name) + L" \x00B7 " + std::to_wstring(event.players) + L"/" + std::to_wstring(event.max_players);
 	if (!event.from_name.empty() && !m_mapConversationNames.contains(event.from_user_id))
 	{
 		m_mapConversationNames[event.from_user_id] = event.from_name;

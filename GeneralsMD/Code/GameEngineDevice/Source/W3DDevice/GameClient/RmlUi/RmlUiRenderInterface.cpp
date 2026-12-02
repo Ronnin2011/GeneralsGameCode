@@ -35,6 +35,8 @@
 // stb_image's one implementation in the game, for PNG and JPG pictures in Data/UI.
 #pragma warning(push)
 #pragma warning(disable : 4189 4101 4706 4244 4456 4457)
+// Ronin @bugfix 02/12/2026 DX9: GO builds compile stb_image too (GenOnlineMotdImages.cpp); this copy stays private to the file.
+#define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG

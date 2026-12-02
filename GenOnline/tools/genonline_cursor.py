@@ -36,10 +36,10 @@ HOTSPOT = (13, 13)  # the retail pointer's hotspot, here the fingertip
 # the palette of sccpointer.ani, RGB
 VGA_PALETTE = ["000000", "800000", "008000", "808000", "000080", "800080", "008080", "c0c0c0",
                "808080", "ff0000", "00ff00", "ffff00", "0000ff", "ff00ff", "00ffff", "ffffff"]
-# K outline, G shadow edge, S shading next to the shadow, W body; the retail pointer uses the same four
+# K outline, G shadow edge, S shading next to the shadow, W body, the retail pointer uses the same four
 COLOR_INDEX = {"K": 0, "G": 8, "S": 7, "W": 15}
 
-# K outline, # body (shaded by shade()), . transparent; the fingertip is the middle of the first row's outline
+# K outline, # body (shaded by shade()), . transparent, the fingertip is the middle of the first row's outline
 HAND = [
     "......KKK.........",
     ".....K###K........",

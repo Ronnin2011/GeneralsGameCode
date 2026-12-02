@@ -72,6 +72,9 @@
 #endif
 #include "GameClient/GameWindowGlobal.h"
 #if defined(GENONLINE)
+#include "GameClient/GenOnlineMenus.h"
+#include "GameClient/GenOnlineUIKit.h"
+#include "GameClient/HeaderTemplate.h"
 #include "GameClient/Image.h"
 #endif
 #include "GameClient/Keyboard.h"
@@ -2859,6 +2862,56 @@ void GadgetListBoxDrawKitLines( Int x, Int y, Int width, Int height,
 }
 
 //=============================================================================
+// GenOnline @tweak arcticdolphin 26/11/2026 Every sortable list header cell fills the same dark strip with a muted label, the active sort label is white with a chevron.
+void GadgetListBoxDrawHeaderCell( GameWindow *cell, WinInstanceData *instData, Int labelInset, Int sort,
+																	Bool left, Bool right )
+{
+	Int x, y, width, height, textWidth, textHeight;
+	cell->winGetScreenPosition( &x, &y );
+	cell->winGetSize( &width, &height );
+
+	const Int lineWidth = min( 2, max( 1, GadgetListBoxGetKitScrollLineWidth() ) );
+	TheWindowManager->winFillRect( GOUIColor( GOUICOLOR_FIELD_FILL, GameMakeColor( 5, 7, 15, 255 ) ), 1.0f, x, y, x + width, y + height );
+	// The list frame below draws the line that separates the header, so the strip only adds the top and the outer sides.
+	GadgetListBoxDrawKitLines( x, y, width, height, left, TRUE, right, FALSE );
+
+	DisplayString *text = instData->getTextDisplayString();
+	if( text == nullptr || text->getTextLength() == 0 )
+		return;
+	GameFont *font = TheHeaderTemplateManager->getFontFromTemplate( "GOLabelSmall" );
+	if( font == nullptr )
+		font = cell->winGetFont();
+	if( text->getFont() != font )
+		text->setFont( font );
+	text->setWordWrap( 0 );
+
+	// GenOnline @tweak arcticdolphin 01/12/2026 A sortable header under the mouse lights in the kit hover colour like every other clickable label.
+	const Bool hovered = BitIsSet( instData->getState(), WIN_STATE_HILITED );
+	Color textColor = GOUIColor( GOUICOLOR_MUTED, GameMakeColor( 154, 163, 199, 255 ) );
+	if( hovered )
+		textColor = GenOnlineKitTextColor( TRUE );
+	else if( sort != 0 )
+		textColor = GameMakeColor( 255, 255, 255, 255 );
+
+	text->getSize( &textWidth, &textHeight );
+	IRegion2D clipRegion;
+	clipRegion.lo.x = x;
+	clipRegion.lo.y = y;
+	clipRegion.hi.x = x + width;
+	clipRegion.hi.y = y + height;
+	text->setClipRegion( &clipRegion );
+	const Int textX = x + labelInset + GameWindowManager::winScaleLayoutSize( TEXT_X_OFFSET );
+	text->draw( textX, y + (height - textHeight) / 2, textColor, GameMakeColor( 0, 0, 0, 255 ) );
+	if( sort == 0 )
+		return;
+
+	// GenOnline @tweak arcticdolphin 01/12/2026 The sort direction is the kit chevron after the label, pointing down for a descending sort.
+	const Int size = textHeight;
+	GenOnlineDrawDockIcon( sort == 2 ? "GODockChevronDown" : "GenOnlineDockChevronUp", hovered,
+		textX + textWidth + GameWindowManager::winScaleLayoutSize( 2 ), y + (height - lineWidth - size) / 2, size );
+}
+
+//=============================================================================
 // GenOnline @tweak arcticdolphin 08/11/2026 Window frames drawn from the layout border colour use the kit line weight.
 Bool GadgetListBoxGetKitFrameColor( Color layoutBorder, Color *frameColor )
 {
@@ -2870,12 +2923,12 @@ Bool GadgetListBoxGetKitFrameColor( Color layoutBorder, Color *frameColor )
 	if( alpha == 0 )
 		return FALSE;
 
-	// the kit line and hilite colours keep their own colour, unless the colour table of a theme sets them
-	if( (red == 47 && green == 75 && blue == 255) || (red == 106 && green == 123 && blue == 255) )
+	// GenOnline @tweak arcticdolphin 27/11/2026 A layout border in the control edge or the accent colour of the kit takes that colour of the theme.
+	const Bool isEdge = red == 98 && green == 109 && blue == 250;
+	if( isEdge || (red == 186 && green == 255 && blue == 12) )
 	{
 		Color themed;
-		const Bool isLine = (red == 47);
-		if( GOUIColorFind( isLine ? GOUICOLOR_LINE : GOUICOLOR_LINE_HILITE, &themed ) )
+		if( GOUIColorFind( isEdge ? GOUICOLOR_LINE_HILITE : GOUICOLOR_HILITE, &themed ) )
 		{
 			*frameColor = (themed & 0x00FFFFFF) | (layoutBorder & 0xFF000000);
 			return TRUE;
@@ -2893,7 +2946,7 @@ Bool GadgetListBoxGetKitFrameColor( Color layoutBorder, Color *frameColor )
 			*frameColor = (themed & 0x00FFFFFF) | (layoutBorder & 0xFF000000);
 			return TRUE;
 		}
-		*frameColor = GameMakeColor( 47, 75, 255, alpha );
+		*frameColor = GameMakeColor( 47, 55, 168, alpha );
 		return TRUE;
 	}
 

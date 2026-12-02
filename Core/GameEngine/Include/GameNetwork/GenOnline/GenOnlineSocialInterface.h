@@ -9,6 +9,8 @@
 #include "GameNetwork/RankPointValue.h"
 #include "GameNetwork/GameSpy/PersistentStorageThread.h"
 
+#include <deque>
+
 namespace GenOnlineRealtimeBridge
 {
 enum class RestMethod;
@@ -18,6 +20,25 @@ struct FriendsResult
 {
 	std::vector<FriendsEntry> vecFriends;
 	std::vector<FriendsEntry> vecPendingRequests;
+};
+
+// One finished match of the local player, kept by the client for the Recent tab of the communicator.
+struct RecentMatchPlayer
+{
+	int64_t user_id = -1;
+	std::string display_name;
+	bool ally = false;
+};
+
+struct RecentMatch
+{
+	std::string map_name;
+	int max_players = 0;
+	// Milliseconds since the epoch at the end of the match.
+	int64_t ended_at = 0;
+	// 1 for a win, -1 for a loss and 0 when the match ended without a result.
+	int result = 0;
+	std::vector<RecentMatchPlayer> players;
 };
 
 struct BlockedResult
@@ -60,6 +81,8 @@ public:
 	void SetLocalPresenceStatus(const std::string& status);
 	// The service keeps the status in memory per user, so it is sent again after every connect.
 	void SendLocalPresenceStatus();
+	// Switches an online player to away and back as GenOnlinePresence describes.
+	void TickAutoAway();
 	// No notification popup shows while the local status is do not disturb. The pill still counts them.
 	static bool NotificationsMuted();
 
@@ -91,6 +114,11 @@ public:
 	int GetNumberUnreadChatMessagesForUser(int64_t target_user_id)
 	{
 		return m_unreadConversations.Unread(target_user_id);
+	}
+
+	const GenOnlineRealtime::DirectMessageUnread& GetUnreadConversations() const
+	{
+		return m_unreadConversations;
 	}
 
 	// The conversations with unread lines, each counted once.
@@ -228,6 +256,9 @@ public:
 	}
 
 	void CommitLobbyPlayerListToRecentlyPlayedWithList();
+	// The newest match first, at most RECENT_MATCHES_KEPT of this session.
+	const std::deque<RecentMatch>& GetRecentMatches() const { return m_recentMatches; }
+	static constexpr size_t RECENT_MATCHES_KEPT = 10;
 
 	// The realtime hub sends a snapshot after every connect and the changes as events.
 	void ExpectRealtimeWelcome() { m_bRealtimeWelcomePending = true; }
@@ -245,7 +276,9 @@ public:
 private:
 	// Calls a social REST endpoint and refreshes the communicator once the service answered.
 	// The hub pushes the resulting events as well.
-	void CallSocialRest(GenOnlineRealtimeBridge::RestMethod method, const std::string& path, const std::string& body, std::function<void(GenOnlineSocialInterface* pThis)> onSuccess);
+	// onFailure runs before the failure text shows, for example to drop an entry the service no longer has.
+	void CallSocialRest(GenOnlineRealtimeBridge::RestMethod method, const std::string& path, const std::string& body, std::function<void(GenOnlineSocialInterface* pThis)> onSuccess,
+		std::function<void(GenOnlineSocialInterface* pThis, const GenOnlineRealtime::RestOutcome& outcome)> onFailure = nullptr);
 	std::string FindDisplayName(int64_t user_id);
 	bool m_bRealtimeWelcomePending = false;
 	GenOnlineRealtime::DirectConversation& GetConversation(int64_t peer_user_id);
@@ -291,10 +324,12 @@ private:
 	std::unordered_map<int64_t, FriendsEntry> m_mapSentRequests;
 	std::unordered_map<int64_t, FriendsEntry> m_mapBlocked;
 	int64_t m_lastConversationPeer = -1;
+	bool m_bAutoAway = false;
 
 	// managed on client / locally
 	std::unordered_map<int64_t, FriendsEntry> m_mapRecentlyPlayedWith;
 	int64_t m_RecentlyPlayedWithTimestamp = -1;
+	std::deque<RecentMatch> m_recentMatches;
 
 	bool m_bOverlayActive = false;
 };

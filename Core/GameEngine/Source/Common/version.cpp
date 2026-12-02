@@ -387,7 +387,12 @@ UnicodeString Version::getUnicodeProductVersionHashString() const
 	if (!productString.isEmpty())
 	{
 		str.concat(productString);
+#if defined(GENONLINE)
+		// GenOnline @tweak arcticdolphin 01/12/2026 Product and hashes share one line with a quiet separator.
+		str.concat(L" \x00B7 ");
+#else
 		str.concat(L" | ");
+#endif
 	}
 	str.concat(gameHash);
 	str.concat(L" ");

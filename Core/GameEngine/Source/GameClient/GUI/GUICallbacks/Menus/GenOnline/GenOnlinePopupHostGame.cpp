@@ -93,34 +93,36 @@
 static NameKeyType parentPopupID = NAMEKEY_INVALID;
 static NameKeyType textEntryGameNameID = NAMEKEY_INVALID;
 static NameKeyType buttonCreateGameID = NAMEKEY_INVALID;
-static NameKeyType checkBoxAllowObserversID = NAMEKEY_INVALID;
 static NameKeyType textEntryGameDescriptionID = NAMEKEY_INVALID;
 static NameKeyType buttonCancelID = NAMEKEY_INVALID;
 static NameKeyType textEntryLadderPasswordID = NAMEKEY_INVALID;
 static NameKeyType comboBoxLadderNameID = NAMEKEY_INVALID;
 static NameKeyType textEntryGamePasswordID = NAMEKEY_INVALID;
-static NameKeyType checkBoxLimitArmiesID = NAMEKEY_INVALID;
 static NameKeyType checkBoxUseStatsID = NAMEKEY_INVALID;
 static NameKeyType checkBoxRequireEacID = NAMEKEY_INVALID;
-static NameKeyType comboBoxLobbyAccessID = NAMEKEY_INVALID;
 
 static GameWindow *parentPopup = nullptr;
 static GameWindow *textEntryGameName = nullptr;
 static GameWindow *buttonCreateGame = nullptr;
-static GameWindow *checkBoxAllowObservers = nullptr;
 static GameWindow *textEntryGameDescription = nullptr;
 static GameWindow *buttonCancel = nullptr;
 static GameWindow *comboBoxLadderName = nullptr;
 static GameWindow *textEntryLadderPassword = nullptr;
 static GameWindow *textEntryGamePassword = nullptr;
-static GameWindow *checkBoxLimitArmies = nullptr;
 static GameWindow *checkBoxUseStats = nullptr;
 static GameWindow *checkBoxRequireEac = nullptr;
-static GameWindow *comboBoxLobbyAccess = nullptr;
+static GameWindow *checkBoxFriendsOnly = nullptr;
 
 // The edit popup is the create popup filled with the current lobby, so the host can change what the lobby allows after creation.
 static Bool openForEdit = FALSE;
 static Bool editMode = FALSE;
+
+// The name the entry held when the edit popup opened. The entry limit can shorten a longer lobby name, so only a change to this text renames the lobby.
+static UnicodeString s_nameAtOpen;
+// Shown only when editing a passworded lobby, because the service never sends the password itself.
+static GameWindow *checkBoxRemovePassword = nullptr;
+// The text the entry held when Remove password was ticked, so unticking can restore it.
+static UnicodeString s_passwordBeforeRemove;
 
 
 void GenOnlineCreateGame();
@@ -249,10 +251,12 @@ void GenOnlinePopupHostGameInit( WindowLayout *layout, void *userData )
 	buttonCancelID = TheNameKeyGenerator->nameToKey("PopupHostGame.wnd:ButtonCancel");
 	buttonCancel = TheWindowManager->winGetWindowFromId(parentPopup, buttonCancelID);
 
-	checkBoxAllowObserversID = TheNameKeyGenerator->nameToKey("PopupHostGame.wnd:CheckBoxAllowObservers");
-	checkBoxAllowObservers = TheWindowManager->winGetWindowFromId(parentPopup, checkBoxAllowObserversID);
+	checkBoxRemovePassword = TheWindowManager->winGetWindowFromId(parentPopup, TheNameKeyGenerator->nameToKey("PopupHostGame.wnd:CheckBoxRemovePassword"));
+	GadgetCheckBoxSetText(checkBoxRemovePassword, TheGameText->FETCH_OR_SUBSTITUTE("GUI:GORemovePassword", L"Remove password"));
+	GadgetCheckBoxSetChecked(checkBoxRemovePassword, FALSE);
+	checkBoxRemovePassword->winHide(TRUE);
+
 	CustomMatchPreferences customPref;
-	GadgetCheckBoxSetChecked(checkBoxAllowObservers, customPref.allowsObservers());
 
 	comboBoxLadderNameID = TheNameKeyGenerator->nameToKey("PopupHostGame.wnd:ComboBoxLadderName");
 	comboBoxLadderName = TheWindowManager->winGetWindowFromId(parentPopup, comboBoxLadderNameID);
@@ -268,48 +272,26 @@ void GenOnlinePopupHostGameInit( WindowLayout *layout, void *userData )
   GadgetCheckBoxSetText( checkBoxUseStats, TheGameText->FETCH_OR_SUBSTITUTE("GUI:UseStats", L"Record Stats") );
   checkBoxUseStats->winSetTooltip( TheGameText->FETCH_OR_SUBSTITUTE("TOOLTIP:UseStats", L"Select whether the statistics of this game will be recorded") );
 
-  checkBoxLimitArmiesID = TheNameKeyGenerator->nameToKey("PopupHostGame.wnd:CheckBoxLimitArmies");
-  checkBoxLimitArmies = TheWindowManager->winGetWindowFromId(parentPopup, checkBoxLimitArmiesID);
-	
-#if !defined(GENONLINE_ALLOW_ALL_SETTINGS_FOR_STATS_MATCHES)
-  // limit armies is disallowed in "use stats" games
-	checkBoxLimitArmies->winEnable(! usingStats );
-  GadgetCheckBoxSetChecked( checkBoxLimitArmies, usingStats? FALSE : customPref.getFactionsLimited() );
-#else
-  GadgetCheckBoxSetChecked( checkBoxLimitArmies, customPref.getFactionsLimited() );
-#endif
-
-#if !RTS_ZEROHOUR
-	// Generals has no armies to limit, so the box stays hidden and unchecked.
-	GadgetCheckBoxSetChecked( checkBoxLimitArmies, FALSE );
-	checkBoxLimitArmies->winHide( TRUE );
-#endif
-
 	// GenOnline @feature arcticdolphin 22/11/2026 Requiring Easy Anti-Cheat needs the host to run it.
 	checkBoxRequireEacID = TheNameKeyGenerator->nameToKey("PopupHostGame.wnd:CheckBoxRequireEac");
 	checkBoxRequireEac = TheWindowManager->winGetWindowFromId(parentPopup, checkBoxRequireEacID);
 	const Bool hasEac = LocalAnticheatKind() == EAnticheatKind::Eac;
-	GadgetCheckBoxSetChecked( checkBoxRequireEac, FALSE );
+	GadgetCheckBoxSetChecked( checkBoxRequireEac, hasEac );
 	GadgetCheckBoxSetText( checkBoxRequireEac, TheGameText->FETCH_OR_SUBSTITUTE("GUI:GORequireEac", L"Require Easy Anti-Cheat") );
 	checkBoxRequireEac->winEnable( hasEac );
 	checkBoxRequireEac->winSetTooltip( hasEac
 		? TheGameText->FETCH_OR_SUBSTITUTE("TOOLTIP:GORequireEac", L"Only players running Easy Anti-Cheat can join this lobby")
 		: TheGameText->FETCH_OR_SUBSTITUTE("TOOLTIP:GORequireEacOff", L"Easy Anti-Cheat must be running to require it") );
 
-	comboBoxLobbyAccessID = TheNameKeyGenerator->nameToKey("PopupHostGame.wnd:ComboBoxLobbyAccess");
-	comboBoxLobbyAccess = TheWindowManager->winGetWindowFromId(parentPopup, comboBoxLobbyAccessID);
-	if (comboBoxLobbyAccess)
-	{
-		GadgetComboBoxReset(comboBoxLobbyAccess);
-		GadgetComboBoxAddEntry(comboBoxLobbyAccess, TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineLobbyAccessAnyone", L"Anyone"), GameSpyColor[GSCOLOR_DEFAULT]);
-		GadgetComboBoxAddEntry(comboBoxLobbyAccess, TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineLobbyAccessFriends", L"Friends only"), GameSpyColor[GSCOLOR_DEFAULT]);
-		GadgetComboBoxSetSelectedPos(comboBoxLobbyAccess, 0);
-	}
+	checkBoxFriendsOnly = TheWindowManager->winGetWindowFromId(parentPopup, TheNameKeyGenerator->nameToKey("PopupHostGame.wnd:CheckBoxFriendsOnly"));
+	GadgetCheckBoxSetText(checkBoxFriendsOnly, TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineFriendsOnly", L"Friends only"));
+	GadgetCheckBoxSetChecked(checkBoxFriendsOnly, FALSE);
+	checkBoxFriendsOnly->winSetTooltip(TheGameText->FETCH_OR_SUBSTITUTE("TOOLTIP:GenOnlineFriendsOnly", L"Only friends of the host can join this lobby"));
 
 	// Layout text is a text label key, so the plain texts are set here.
-	if (GameWindow *accessLabel = TheWindowManager->winGetWindowFromId(parentPopup, TheNameKeyGenerator->nameToKey("PopupHostGame.wnd:LobbyAccessLabel")))
+	if (GameWindow *nameLabel = TheWindowManager->winGetWindowFromId(parentPopup, TheNameKeyGenerator->nameToKey("PopupHostGame.wnd:GameNameLabel")))
 	{
-		GadgetStaticTextSetText(accessLabel, TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineLobbyAccess", L"Lobby access"));
+		GadgetStaticTextSetText(nameLabel, TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineGameName", L"Game name"));
 	}
 	if (GameWindow *titleLabel = TheWindowManager->winGetWindowFromId(parentPopup, TheNameKeyGenerator->nameToKey("PopupHostGame.wnd:TitleLabel")))
 	{
@@ -323,31 +305,27 @@ void GenOnlinePopupHostGameInit( WindowLayout *layout, void *userData )
 		const LobbyEntry &entry = pEditLobby->GetCurrentLobby();
 		GadgetButtonSetText(buttonCreateGame, TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineSaveGame", L"Save"));
 		GadgetTextEntrySetText(textEntryGameName, UnicodeString(from_utf8(entry.name).c_str()));
+		s_nameAtOpen = GadgetTextEntryGetText(textEntryGameName);
+		s_nameAtOpen.trim();
 		GadgetTextEntrySetText(textEntryGamePassword, UnicodeString(from_utf8(entry.password).c_str()));
-		if (comboBoxLobbyAccess)
-		{
-			GadgetComboBoxSetSelectedPos(comboBoxLobbyAccess, entry.friends_only ? 1 : 0);
-		}
-		GadgetCheckBoxSetChecked(checkBoxAllowObservers, entry.allow_observers);
+		GadgetCheckBoxSetChecked(checkBoxFriendsOnly, entry.friends_only);
 		GadgetCheckBoxSetChecked(checkBoxUseStats, entry.track_stats);
-		GadgetCheckBoxSetChecked(checkBoxLimitArmies, entry.vanilla_teams);
 		GadgetCheckBoxSetChecked(checkBoxRequireEac, ParseAnticheatKind(entry.anticheat) == EAnticheatKind::Eac);
 
-		// The lobby was created with these, so only the name, the access and the password can change.
-		for (GameWindow *window : { checkBoxAllowObservers, checkBoxUseStats, checkBoxLimitArmies, checkBoxRequireEac, comboBoxLadderName, textEntryLadderPassword })
+		// Recorded stats and the anti-cheat stay as the lobby was created, the anti-cheat follows the build of the host.
+		for (GameWindow *window : { checkBoxUseStats, checkBoxRequireEac, comboBoxLadderName, textEntryLadderPassword })
 		{
 			if (window)
 			{
 				window->winEnable(FALSE);
 			}
 		}
+
+		checkBoxRemovePassword->winHide(!entry.passworded);
 	}
 
 	TheWindowManager->winSetFocus(textEntryGameName);
 	TheWindowManager->winSetModal( parentPopup );
-
-	// GO Menus/PopupHostGame.wnd places the observers box. Retail ships it hidden
-	checkBoxAllowObservers->winHide(false);
 
 	// hide password for streams
 	EntryData* e = (EntryData*)textEntryGamePassword->winGetUserData();
@@ -361,22 +339,6 @@ void GenOnlinePopupHostGameInit( WindowLayout *layout, void *userData )
 //-------------------------------------------------------------------------------------------------
 void GenOnlinePopupHostGameUpdate( WindowLayout * layout, void *userData)
 {
-	if (editMode)
-	{
-		return;
-	}
-
-#if !defined(GENONLINE_ALLOW_ALL_SETTINGS_FOR_STATS_MATCHES)
-	if (GadgetCheckBoxIsChecked( checkBoxUseStats ))
-	{
-		checkBoxLimitArmies->winEnable( FALSE );
-		GadgetCheckBoxSetChecked( checkBoxLimitArmies, FALSE );
-	}
-	else
-	{
-		checkBoxLimitArmies->winEnable( TRUE );
-	}
-#endif
 }
 
 
@@ -522,7 +484,17 @@ WindowMsgHandledType GenOnlinePopupHostGameSystem( GameWindow *window, UnsignedI
 			GameWindow *control = (GameWindow *)mData1;
 			Int controlID = control->winGetWindowId();
 
-      if( controlID == buttonCancelID )
+      if( control == checkBoxRemovePassword )
+			{
+				const Bool remove = GadgetCheckBoxIsChecked(checkBoxRemovePassword) != FALSE;
+				if (remove)
+				{
+					s_passwordBeforeRemove = GadgetTextEntryGetText(textEntryGamePassword);
+				}
+				GadgetTextEntrySetText(textEntryGamePassword, remove ? UnicodeString::TheEmptyString : s_passwordBeforeRemove);
+				textEntryGamePassword->winEnable(!remove);
+			}
+			else if( controlID == buttonCancelID )
 			{
 				parentPopup = nullptr;
 				GameSpyCloseOverlay(GSOVERLAY_GAMEOPTIONS);
@@ -536,12 +508,9 @@ WindowMsgHandledType GenOnlinePopupHostGameSystem( GameWindow *window, UnsignedI
 				UnicodeString name;
 				name = GadgetTextEntryGetText(textEntryGameName);
 				name.trim();
-				if(name.isEmpty())
+				if(name.isEmpty() && !editMode)
 				{
-					if (!editMode)
-					{
-						GenOnlineSetLobbyAttemptHostJoin(FALSE);
-					}
+					GenOnlineSetLobbyAttemptHostJoin(FALSE);
 					GameSpyCloseOverlay(GSOVERLAY_GAMEOPTIONS);
 					GSMessageBoxOk(TheGameText->fetch("GUI:Error"), UnicodeString(L"Please enter a lobby name."), nullptr);
 					break;
@@ -596,23 +565,25 @@ void GenOnlineCreateGame()
 	}
 	const MapMetaData* md = TheMapCache->findMap(defaultMap);
 
-	Bool limitArmies = GadgetCheckBoxIsChecked(checkBoxLimitArmies);
 	Bool useStats = GadgetCheckBoxIsChecked(checkBoxUseStats);
-	Bool bAllowObservers = GadgetCheckBoxIsChecked(checkBoxAllowObservers);
 	Bool bRequireEac = GadgetCheckBoxIsChecked(checkBoxRequireEac);
+
+	// The lobby screen changes the observers and the armies, so a new lobby starts with the last choice made there.
+	Bool bAllowObservers = pref.allowsObservers();
+	Bool limitArmies = FALSE;
+#if RTS_ZEROHOUR
+	limitArmies = pref.getFactionsLimited();
+#endif
 
 	{
 		CustomMatchPreferences pref;
-		pref.setAllowsObserver(bAllowObservers);
-		pref.setFactionsLimited(limitArmies);
 		pref.setUseStats(useStats);
 		pref.write();
 	}
 
 	UnicodeString gameName = GadgetTextEntryGetText(textEntryGameName);
 
-	AsciiString passwd;
-	passwd.translate(GadgetTextEntryGetText(textEntryGamePassword));
+	const std::string passwd = GenOnlineLobbyPasswordWire(GadgetTextEntryGetText(textEntryGamePassword).str());
 
 
 	// GenOnline:NOTE: Mods can change the starting money, so the lobby takes the amount this client reports instead of a fixed value.
@@ -626,13 +597,9 @@ void GenOnlineCreateGame()
 		return;
 	}
 
-	Int access = 0;
-	if (comboBoxLobbyAccess)
-	{
-		GadgetComboBoxGetSelectedPos(comboBoxLobbyAccess, &access);
-	}
+	const Bool friendsOnly = GadgetCheckBoxIsChecked(checkBoxFriendsOnly);
 
-	pLobbyInterface->CreateLobby(gameName, md->m_displayName, md->m_fileName, md->m_isOfficial, md->m_numPlayers, limitArmies, useStats, TheGlobalData->m_defaultStartingCash.countMoney(), passwd.isNotEmpty(), std::string(passwd.str()), bAllowObservers, bRequireEac, access == 1);
+	pLobbyInterface->CreateLobby(gameName, md->m_displayName, md->m_fileName, md->m_isOfficial, md->m_numPlayers, limitArmies, useStats, TheGlobalData->m_defaultStartingCash.countMoney(), !passwd.empty(), passwd, bAllowObservers, bRequireEac, friendsOnly);
 
 	GSMessageBoxCancel(UnicodeString(L"Creating Lobby"), UnicodeString(L"Lobby Creation is in progress..."), nullptr);
 
@@ -642,49 +609,58 @@ void GenOnlineCreateGame()
 
 
 
-// Sends only what differs from the lobby. The name and the access go in one update, the password uses its own call.
+// Sends only what differs from the popup as it opened. The name and the access go in one update, the settings and the password use their own calls.
+// An empty name keeps the current one, so the other edits still go through.
 static void GenOnlineSaveLobbyEdit(const UnicodeString &name)
 {
 	GenOnlineLobbyInterface* pLobbyInterface = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
-	if (!pLobbyInterface || !pLobbyInterface->IsInLobby() || !pLobbyInterface->IsHost())
+	if (!pLobbyInterface || !pLobbyInterface->IsInLobby())
 	{
 		return;
 	}
 
-	const LobbyEntry &entry = pLobbyInterface->GetCurrentLobby();
-	const UnicodeString currentName(from_utf8(entry.name).c_str());
-	const UnicodeString currentPassword(from_utf8(entry.password).c_str());
-	const UnicodeString newPassword = GadgetTextEntryGetText(textEntryGamePassword);
-
-	Int access = entry.friends_only ? 1 : 0;
-	if (comboBoxLobbyAccess)
+	if (!pLobbyInterface->CanChangeLobbySettings())
 	{
-		GadgetComboBoxGetSelectedPos(comboBoxLobbyAccess, &access);
+		if (GenOnlineListboxGameSetupChat)
+		{
+			GadgetListBoxAddEntryText(GenOnlineListboxGameSetupChat, UnicodeString(L"Lobby settings: These settings cannot be changed in this lobby."), GOUIColor(GOUICOLOR_ERROR, GameMakeColor(255, 0, 0, 255)), -1, -1);
+		}
+		return;
 	}
-	const Bool friendsOnly = access == 1;
 
-	const Bool nameChanged = name.compare(currentName) != 0;
+	const LobbyEntry &entry = pLobbyInterface->GetCurrentLobby();
+
+	const Bool friendsOnly = GadgetCheckBoxIsChecked(checkBoxFriendsOnly);
+
+	const Bool nameChanged = !name.isEmpty() && name.compare(s_nameAtOpen) != 0;
 	const Bool accessChanged = friendsOnly != entry.friends_only;
 	if (nameChanged || accessChanged)
 	{
 		GenOnlineApplyLobbyDetails(nameChanged ? &name : nullptr, accessChanged ? &friendsOnly : nullptr);
 	}
 
-	if (newPassword.compare(currentPassword) != 0)
+	// The password is known only when this client set it. After a host change or a restart an empty field means unchanged, and Remove password clears it.
+	const UnicodeString typedPassword(GenOnlineTrimLobbyPassword(GadgetTextEntryGetText(textEntryGamePassword).str()).c_str());
+	const bool removeRequested = checkBoxRemovePassword != nullptr && GadgetCheckBoxIsChecked(checkBoxRemovePassword) != FALSE;
+	const bool passwordKnown = !entry.password.empty();
+	const bool typedChanged = to_utf8(typedPassword.str()) != entry.password;
+	if (!removeRequested && (typedPassword.isEmpty() ? !passwordKnown : !typedChanged))
 	{
-		const LobbyPasswordResult result = GenOnlineChangeLobbyPassword(newPassword.isEmpty() ? nullptr : &newPassword);
-		if (result != LOBBY_PASSWORD_APPLIED && result != LOBBY_PASSWORD_NONE_SET && GenOnlineListboxGameSetupChat)
+		return;
+	}
+
+	const LobbyPasswordResult result = GenOnlineChangeLobbyPassword(removeRequested || typedPassword.isEmpty() ? nullptr : &typedPassword);
+	if (result != LOBBY_PASSWORD_APPLIED && result != LOBBY_PASSWORD_NONE_SET && GenOnlineListboxGameSetupChat)
+	{
+		UnicodeString message;
+		if (result == LOBBY_PASSWORD_BAD_LENGTH)
 		{
-			UnicodeString message;
-			if (result == LOBBY_PASSWORD_BAD_LENGTH)
-			{
-				message.format(L"Lobby password: Use 1 to %d characters.", GENONLINE_LOBBY_MAX_PASSWORD_LENGTH);
-			}
-			else
-			{
-				message = UnicodeString(result == LOBBY_PASSWORD_NOT_HOST ? L"Lobby password: Only the host can change it." : L"Lobby password: The lobby could not be reached.");
-			}
-			GadgetListBoxAddEntryText(GenOnlineListboxGameSetupChat, message, GOUIColor(GOUICOLOR_ERROR, GameMakeColor(255, 0, 0, 255)), -1, -1);
+			message.format(L"Lobby password: Use 1 to %d characters.", GENONLINE_LOBBY_MAX_PASSWORD_LENGTH);
 		}
+		else
+		{
+			message = UnicodeString(result == LOBBY_PASSWORD_NOT_HOST ? L"Lobby password: Only the host can change it." : L"Lobby password: The lobby could not be reached.");
+		}
+		GadgetListBoxAddEntryText(GenOnlineListboxGameSetupChat, message, GOUIColor(GOUICOLOR_ERROR, GameMakeColor(255, 0, 0, 255)), -1, -1);
 	}
 }
