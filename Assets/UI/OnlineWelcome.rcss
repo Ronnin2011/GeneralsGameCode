@@ -542,6 +542,13 @@ body.wc-hub
 	max-width: 960dp;
 }
 
+/* Ronin @feature 02/12/2026 DX9: a MOTD image ([img=id], GO's cached copy), at its own size within 480 by 320. */
+.wc-motd-image
+{
+	display: block;
+	margin: 8dp 0;
+}
+
 .wc-motd-line
 {
 	display: block;
@@ -625,6 +632,79 @@ body.wc-hub
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+
+/* Ronin @feature 02/12/2026 DX9: the name with GO's pencil beside it, or the field in its place while it is changed. */
+.wc-name-row
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 38dp;
+}
+
+.wc-name-row .wc-name
+{
+	flex: 0 1 auto;
+	min-width: 0;
+}
+
+.screen .wc-name-input, .screen .wc-name-input:hover, .screen .wc-name-input:focus
+{
+	flex: 1 1 0%;
+	min-width: 0;
+	height: 36dp;
+	line-height: 34dp;
+	padding: 0 10dp;
+	font-family: "Noto Sans";
+	font-size: 22dp;
+}
+
+/* Our pencil (Art/Pencil.png, IceConsoleArt.py), tinted as the Social icon: muted blue, ice on hover and while editing. */
+.screen button.wc-name-edit, .screen button.wc-name-edit:active
+{
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	width: 30dp;
+	height: 30dp;
+	min-width: 0;
+	padding: 0;
+	margin-left: 10dp;
+	background-color: transparent;
+	border-width: 0;
+	decorator: none;
+}
+
+.screen button.wc-name-edit:hover, .screen button.wc-name-edit.active
+{
+	background-color: transparent;
+	border-width: 0;
+	decorator: none;
+}
+
+.wc-name-pencil
+{
+	display: block;
+	width: 18dp;
+	height: 18dp;
+	decorator: image(Art/Pencil.png);
+	image-color: #8FA9D6;
+}
+
+.wc-name-edit:hover .wc-name-pencil, .wc-name-edit.active .wc-name-pencil
+{
+	image-color: #D8EAFF;
+}
+
+.wc-name-error
+{
+	display: block;
+	margin-top: 2dp;
+	font-size: 14dp;
+	line-height: 18dp;
+	color: #FF4A4A;
 }
 
 .wc-rank
@@ -1404,6 +1484,22 @@ body.wc-hub
 	width: 24dp;
 	height: 24dp;
 	margin-right: 10dp;
+}
+
+/* Ronin @feature 02/12/2026 DX9: GO's presence dot for a room member (01/12); a member without one keeps its room. */
+.roster-dot
+{
+	display: block;
+	flex: 0 0 auto;
+	width: 8dp;
+	height: 8dp;
+	border-radius: 4dp;
+	margin-right: 8dp;
+}
+
+.roster-dot.none
+{
+	visibility: hidden;
 }
 
 .roster-name

@@ -28,6 +28,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <string>
 
 namespace Rml { class Context; class DataModelConstructor; class ElementDocument; class Event; }
 class GameWindow;
@@ -132,6 +134,13 @@ private:
 	static void qmConfirmedToMainMenu();
 
 	void onBackPressed(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	// Ronin @feature 02/12/2026 DX9: GO's name change, as its user section's pencil and field (GenOnlineUserSection.cpp).
+	void onNameEdit(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onNameCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void openNameEdit();
+	void closeNameEdit();
+	void submitName(const Rml::String &text);
+	bool m_nameFocusPending = false;	// the field is made by its data-if on the next update: focus it then
 	void onHome(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onQuickMatch(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onMyInfo(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
@@ -153,6 +162,17 @@ private:
 	RmlHqStatus m_hq;			// .hq-header status
 	unsigned m_opening = 0;		// a stats reply for an earlier opening is dropped
 	bool m_raiseBoxes = false;	// GenOnlineWelcomeMenuUpdate()'s raiseMessageBoxes
+	// Ronin @feature 02/12/2026 DX9: the MOTD's images (GenOnlineMotdImages): asked for once per MOTD revision, as GO's hub does
+	// (its Prune drops every request in flight); one that arrives refills the MOTD on the next frame.
+	struct MotdImage
+	{
+		Rml::String name;
+		int width = 0;
+		int height = 0;
+	};
+	std::map<std::string, MotdImage> m_motdImages;
+	int m_motdRevision = -1;
+	bool m_motdDirty = false;
 
 	QmState m_qmState = QM_IDLE;
 	bool m_qmWidenAvailable = false;	// once per search; the matchmaker's requeue gives it back
@@ -169,6 +189,10 @@ private:
 	struct MotdLineModel
 	{
 		Rml::String text;
+		Rml::String rml;			// Ronin @feature 02/12/2026 DX9: GO's markup (colour, bold, headings) as RmlUi spans
+		Rml::String image;			// GO's cached MOTD image (a mapped image name), empty for a text row
+		Rml::String imageWidth = "0dp";
+		Rml::String imageHeight = "0dp";
 		Rml::String colorHex;
 		bool isHeading = false;
 		bool isSection = false;
@@ -254,6 +278,7 @@ private:
 	struct LobbyLineModel
 	{
 		Rml::String text;
+		Rml::String rml;			// Ronin @feature 02/12/2026 DX9: GO's line with its colour and style spans (RmlGOChatRml)
 		Rml::String color;
 		int index = 0;
 		bool used = true;
@@ -263,6 +288,7 @@ private:
 	{
 		Rml::String name;
 		Rml::String color;
+		Rml::String dot;			// Ronin @feature 02/12/2026 DX9: GO's presence dot colour, empty without one
 		Rml::String rank;			// GO's rank icon in the row
 		bool selected = false;
 		int index = 0;
@@ -291,6 +317,10 @@ private:
 		Rml::String rankText;
 		Rml::String nextRankText;
 		bool hasStats = false;
+		// Ronin @feature 02/12/2026 DX9: GO's name change (its user section's pencil): the field over the name, GO's refusal under it.
+		bool nameEditing = false;
+		Rml::String nameEditText;
+		Rml::String nameError;
 		Rml::String gamesText;
 		Rml::String quickMatchText;
 		Rml::String eloText;
@@ -331,6 +361,7 @@ private:
 		Rml::String lobbySearch;
 		Rml::Vector<QmOptionModel> lobbyFilters;
 		int lobbyFilter = 0;
+		bool lobbyFilterShown = false;	// Ronin @bugfix 02/12/2026 DX9: GO's 01/12 list hides its game-mode filter
 		Rml::Vector<QmOptionModel> lobbyRooms;
 		int lobbyRoom = 0;
 		Rml::String lobbySort;			// map, players, ping, or empty for GO's newest first

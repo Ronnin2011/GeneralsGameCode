@@ -50,6 +50,7 @@
 #include "GameNetwork/GameSpy/PeerDefs.h"
 #include "GameNetwork/GameSpyOverlay.h"
 #include "W3DDevice/GameClient/RmlUi/RmlChatInput.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOChatSpans.h"
 
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -71,7 +72,8 @@ namespace
 	const char *const kListboxPlayers = "WOLCustomLobby.wnd:ListboxPlayers";
 
 	// LobbyUtils.cpp's game list columns.
-	enum { COLUMN_NAME = 0, COLUMN_MAP = 1, COLUMN_NUMPLAYERS = 3 };
+	// Ronin @bugfix 02/12/2026 DX9: GO's 01/12 list adds the host's game logo as column 0; the lobby id stays in column 0's data.
+	enum { COLUMN_NAME = 1, COLUMN_MAP = 2, COLUMN_NUMPLAYERS = 4 };
 
 	GameWindow *lobbyChild(GameWindow *root, const char *name)
 	{
@@ -251,6 +253,7 @@ void RmlOnlineWelcomeScreen::lobbyBind(Rml::DataModelConstructor &constructor)
 	if (lineHandle)
 	{
 		lineHandle.RegisterMember("text", &LobbyLineModel::text);
+		lineHandle.RegisterMember("rml", &LobbyLineModel::rml);
 		lineHandle.RegisterMember("color", &LobbyLineModel::color);
 		lineHandle.RegisterMember("index", &LobbyLineModel::index);
 		lineHandle.RegisterMember("used", &LobbyLineModel::used);
@@ -262,6 +265,7 @@ void RmlOnlineWelcomeScreen::lobbyBind(Rml::DataModelConstructor &constructor)
 	{
 		playerHandle.RegisterMember("name", &LobbyPlayerModel::name);
 		playerHandle.RegisterMember("color", &LobbyPlayerModel::color);
+		playerHandle.RegisterMember("dot", &LobbyPlayerModel::dot);
 		playerHandle.RegisterMember("rank", &LobbyPlayerModel::rank);
 		playerHandle.RegisterMember("selected", &LobbyPlayerModel::selected);
 		playerHandle.RegisterMember("index", &LobbyPlayerModel::index);
@@ -275,6 +279,7 @@ void RmlOnlineWelcomeScreen::lobbyBind(Rml::DataModelConstructor &constructor)
 	constructor.Bind("lobby_search", &m_model.lobbySearch);
 	constructor.Bind("lobby_filters", &m_model.lobbyFilters);
 	constructor.Bind("lobby_filter", &m_model.lobbyFilter);
+	constructor.Bind("lobby_filter_shown", &m_model.lobbyFilterShown);
 	constructor.Bind("lobby_rooms", &m_model.lobbyRooms);
 	constructor.Bind("lobby_room", &m_model.lobbyRoom);
 	constructor.Bind("lobby_sort", &m_model.lobbySort);
@@ -560,6 +565,17 @@ void RmlOnlineWelcomeScreen::lobbyFillDetails(int64_t lobbyID, const Rml::String
 // PopulateGameFilterComboBox()'s filters and PopulateLobbyFilterComboBox()'s rooms, by their place in GO's combo.
 void RmlOnlineWelcomeScreen::lobbyReadCombo(GameWindow *combo, bool rooms)
 {
+	// Ronin @bugfix 02/12/2026 DX9: GO's 01/12 list hides and no longer fills its game-mode filter; the page follows it.
+	if (!rooms)
+	{
+		const bool shown = combo != nullptr && !combo->winIsHidden();
+		if (shown != m_model.lobbyFilterShown)
+		{
+			m_model.lobbyFilterShown = shown;
+			if (m_modelHandle)
+				m_modelHandle.DirtyVariable("lobby_filter_shown");
+		}
+	}
 	GameWindow *listbox = combo != nullptr ? GadgetComboBoxGetListBox(combo) : nullptr;
 	if (listbox == nullptr)
 		return;
@@ -624,6 +640,7 @@ void RmlOnlineWelcomeScreen::lobbyReadChat(GameWindow *listbox)
 		const UnicodeString text = GadgetListBoxGetTextAndColor(listbox, &color, row, 0);
 		LobbyLineModel &line = m_lobbyChatRows.next();
 		line.text = unicodeToUtf8(text);
+		line.rml = RmlGOChatRml(text);
 		line.color = RmlChatColorHex(color);
 		line.index = row;
 	}
@@ -633,18 +650,23 @@ void RmlOnlineWelcomeScreen::lobbyReadChat(GameWindow *listbox)
 }
 
 // RebuildLobbyPlayerList()'s rows: the rank icon, the name in GO's colour (admin, friend, blocked, self).
+// Ronin @bugfix 02/12/2026 DX9: GO's 01/12 list puts a presence dot (a glyph in its colour) in column 1, the name in 2.
 void RmlOnlineWelcomeScreen::lobbyReadPlayers(GameWindow *listbox)
 {
 	if (listbox == nullptr)
 		return;
 	const Int count = GadgetListBoxGetNumEntries(listbox);
+	const bool dotColumn = GadgetListBoxGetNumColumns(listbox) > 2;
+	const Int nameColumn = dotColumn ? 2 : 1;
 	Int selected = -1;
 	GadgetListBoxGetSelected(listbox, &selected);
 	std::wstring signature;
 	for (Int row = 0; row < count; ++row)
 	{
 		Color color = 0;
-		addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, row, 1), color);
+		addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, row, nameColumn), color);
+		if (dotColumn)
+			addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, row, 1), color);
 		const Rml::String rank = cellImageName(listbox, row, 0);
 		signature += std::wstring(rank.begin(), rank.end());
 	}
@@ -658,10 +680,20 @@ void RmlOnlineWelcomeScreen::lobbyReadPlayers(GameWindow *listbox)
 	for (Int row = 0; row < count; ++row)
 	{
 		Color color = 0;
-		const UnicodeString name = GadgetListBoxGetTextAndColor(listbox, &color, row, 1);
+		const UnicodeString name = GadgetListBoxGetTextAndColor(listbox, &color, row, nameColumn);
 		LobbyPlayerModel &player = m_lobbyPlayerRows.next();
-		player.name = unicodeToUtf8(name);
+		player.name = RmlGOVisibleUtf8(name);	// Ronin @bugfix 02/12/2026 DX9: a badge's emoji selectors dropped
 		player.color = RmlChatColorHex(color);
+		if (dotColumn)
+		{
+			Color dotColor = 0;
+			if (!GadgetListBoxGetTextAndColor(listbox, &dotColor, row, 1).isEmpty())
+			{
+				char hex[8];
+				_snprintf_s(hex, sizeof(hex), _TRUNCATE, "#%02X%02X%02X", (dotColor >> 16) & 0xFF, (dotColor >> 8) & 0xFF, dotColor & 0xFF);
+				player.dot = hex;
+			}
+		}
 		player.rank = cellImageName(listbox, row, 0);
 		player.selected = row == selected;
 		player.index = row;

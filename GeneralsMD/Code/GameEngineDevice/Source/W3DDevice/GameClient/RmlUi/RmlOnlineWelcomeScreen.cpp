@@ -41,7 +41,10 @@
 #include "GameClient/ChallengeGenerals.h"
 #include "GameClient/Display.h"
 #include "GameClient/GameText.h"
+#include "GameClient/GenOnlineChatWrap.h"
 #include "GameClient/GenOnlineMenus.h"
+#include "GameClient/GenOnlineMotd.h"
+#include "GameClient/GenOnlineMotdImages.h"
 #include "GameClient/Image.h"
 #include "GameClient/MapUtil.h"
 #include "GameClient/MessageBox.h"
@@ -55,6 +58,7 @@
 #include "GameNetwork/GameSpy/PeerDefs.h"
 #include "GameNetwork/NAT.h"
 #include "GameNetwork/RankPointValue.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOChatSpans.h"
 #include "W3DDevice/GameClient/RmlUi/RmlTransitionSounds.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 
@@ -63,6 +67,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -76,15 +81,6 @@ namespace
 		char hex[8];
 		_snprintf_s(hex, sizeof(hex), _TRUNCATE, "#%02X%02X%02X", (color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
 		return Rml::String(hex);
-	}
-
-	// GenOnlineWelcomeMenu.cpp's grabUByte(): two hex digits of a "\aarrggbbText" MOTD colour prefix.
-	UnsignedByte grabUByte(const char *s)
-	{
-		char tmp[5] = "0xff";
-		tmp[2] = s[0];
-		tmp[3] = s[1];
-		return (UnsignedByte)strtol(tmp, nullptr, 16);
 	}
 
 	Rml::String numberText(const char *format, Int a, Int b = 0, Int c = 0)
@@ -162,9 +158,13 @@ namespace
 
 	struct MotdLine
 	{
-		Rml::String text;
+		Rml::String rml;
 		Rml::String colorHex;
-		bool section;
+		bool section = false;
+		int length = 0;				// its plain text's characters
+		Rml::String image;			// a mapped image name, empty for text
+		Rml::String imageWidth = "0dp";
+		Rml::String imageHeight = "0dp";
 	};
 
 	// Rough rows a line takes in a column, to balance the two.
@@ -172,8 +172,23 @@ namespace
 	{
 		int rows = 0;
 		for (size_t i = 0; i < lines.size(); ++i)
-			rows += lines[i].section ? 2 : 1 + (int)lines[i].text.size() / 60;
+			rows += !lines[i].image.empty() ? 8 : lines[i].section ? 2 : 1 + lines[i].length / 60;
 		return rows;
+	}
+
+	// Ronin @feature 02/12/2026 DX9: a MOTD image at its own size, never up, within 480 by 320 (GO's fits its list's width).
+	void motdImageSize(int width, int height, Rml::String &widthStyle, Rml::String &heightStyle)
+	{
+		float scale = 1.0f;
+		if (width > 480)
+			scale = 480.0f / (float)width;
+		if ((float)height * scale > 320.0f)
+			scale = 320.0f / (float)height;
+		char text[32];
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "%ddp", (int)((float)width * scale + 0.5f));
+		widthStyle = text;
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "%ddp", (int)((float)height * scale + 0.5f));
+		heightStyle = text;
 	}
 
 	// Ronin @feature 22/11/2026 DX9: GenOnlineQuickMatchMenu.cpp's constants and colours.
@@ -203,9 +218,14 @@ Rml::String RmlOnlineDisplayName()
 	return auth != nullptr ? unicodeToUtf8(UnicodeString(auth->GetDisplayNameW().c_str())) : Rml::String();
 }
 
-// The server's one count is its MOTD's "There are currently 1668 player(s) online."; 0 without it.
+// Ronin @bugfix 02/12/2026 DX9: GO's 01/12 service sends the count in its global stats (requestFactionStats() keeps it).
+static Int s_playersOnline = -1;
+
+// The global stats' count; an older service's MOTD line "There are currently 1668 player(s) online."; 0 without either.
 Int RmlOnlinePlayersOnline()
 {
+	if (s_playersOnline > 0)
+		return s_playersOnline;
 	GenOnlineServicesManager *services = GenOnlineServicesManager::GetInstance();
 	if (services == nullptr)
 		return 0;
@@ -244,6 +264,10 @@ void RmlOnlineWelcomeScreen::load(Rml::Context *context)
 		if (motdHandle)
 		{
 			motdHandle.RegisterMember("text", &MotdLineModel::text);
+			motdHandle.RegisterMember("rml", &MotdLineModel::rml);
+			motdHandle.RegisterMember("image", &MotdLineModel::image);
+			motdHandle.RegisterMember("image_width", &MotdLineModel::imageWidth);
+			motdHandle.RegisterMember("image_height", &MotdLineModel::imageHeight);
 			motdHandle.RegisterMember("color_hex", &MotdLineModel::colorHex);
 			motdHandle.RegisterMember("is_heading", &MotdLineModel::isHeading);
 			motdHandle.RegisterMember("is_section", &MotdLineModel::isSection);
@@ -340,6 +364,11 @@ void RmlOnlineWelcomeScreen::load(Rml::Context *context)
 		constructor.Bind("rank_text", &m_model.rankText);
 		constructor.Bind("next_rank_text", &m_model.nextRankText);
 		constructor.Bind("has_stats", &m_model.hasStats);
+		constructor.Bind("name_editing", &m_model.nameEditing);
+		constructor.Bind("name_edit_text", &m_model.nameEditText);
+		constructor.Bind("name_error", &m_model.nameError);
+		constructor.BindEventCallback("name_edit", &RmlOnlineWelcomeScreen::onNameEdit, this);
+		constructor.BindEventCallback("name_committed", &RmlOnlineWelcomeScreen::onNameCommitted, this);
 		constructor.Bind("games_text", &m_model.gamesText);
 		constructor.Bind("quick_match_text", &m_model.quickMatchText);
 		constructor.Bind("elo_text", &m_model.eloText);
@@ -384,6 +413,7 @@ void RmlOnlineWelcomeScreen::show()
 	++m_opening;
 	m_raiseBoxes = true;
 
+	m_motdRevision = -1;	// each opening asks for the MOTD's images again, as GO's Init does
 	fillMotd();
 	fillFactionStats();
 	m_model.hasStats = false;
@@ -464,6 +494,12 @@ bool RmlOnlineWelcomeScreen::isVisible() const
 // The way back: while a search runs it asks first; while a match is being set up there is no way out (the .wnd disables Back).
 void RmlOnlineWelcomeScreen::onBack()
 {
+	// Ronin @feature 02/12/2026 DX9: Escape in the name field closes the field, not the hub.
+	if (m_model.nameEditing)
+	{
+		closeNameEdit();
+		return;
+	}
 	// Ronin @feature 29/11/2026 DX9: from Custom Match, GO's own way out of its lobby menu: the silent teardown its update takes.
 	if (m_lobbyMode)
 	{
@@ -518,6 +554,21 @@ void RmlOnlineWelcomeScreen::update()
 		return;
 	}
 
+	// Ronin @feature 02/12/2026 DX9: a new MOTD (GO's hub follows its revision), or one of its images that came in.
+	if (m_motdDirty || (services != nullptr && services->GetMOTDRevision() != m_motdRevision))
+		fillMotd();
+
+	// Ronin @feature 02/12/2026 DX9: the name field its data-if made last update: focused, its text selected for retyping.
+	if (m_nameFocusPending && m_document != nullptr)
+	{
+		if (Rml::ElementFormControlInput *field = rmlui_dynamic_cast<Rml::ElementFormControlInput *>(m_document->QuerySelector("input.wc-name-input")))
+		{
+			field->Focus();
+			field->Select();
+			m_nameFocusPending = false;
+		}
+	}
+
 	if (TheGameLogic->isInShellGame() && TheGameLogic->getFrame() == 1)
 		SignalUIInteraction(SHELL_SCRIPT_HOOK_GENERALS_ONLINE_ENTERED_FROM_GAME);
 
@@ -557,10 +608,11 @@ void RmlOnlineWelcomeScreen::update()
 }
 
 //-------------------------------------------------------------------------------------------------
-// updateNumPlayersOnline()'s listbox: the heading lines, then the MOTD with its "\aarrggbb" colour prefixes. Ronin @feature
-// 22/11/2026 DX9: lines before the first "=====" section open the panel; the sections go to the shorter of two columns.
+// updateNumPlayersOnline()'s listbox: the heading lines, then the MOTD. Ronin @feature 22/11/2026 DX9: lines before the first
+// "=====" section open the panel; the sections go to the shorter of two columns.
 void RmlOnlineWelcomeScreen::fillMotd()
 {
+	m_motdDirty = false;	// before the image requests: one answered from the cache at once marks it again
 	m_motdIntroRows.beginUpdate();
 
 	// The shipped heading still has its "%d players"; the .wnd formats it with no argument, this with the MOTD's count.
@@ -576,58 +628,62 @@ void RmlOnlineWelcomeScreen::fillMotd()
 			continue;
 		MotdLineModel &row = m_motdIntroRows.next();
 		row.text = unicodeToUtf8(line);
+		row.rml = RmlGOChatRml(line);
 		row.colorHex = colorHex(headingColor);
 		row.isHeading = true;
 	}
 
-	std::vector<std::vector<MotdLine> > sections;
+	// Ronin @feature 02/12/2026 DX9: GO's 01/12 markup as its hub reads it (GenOnlineMotdRows: colours, [b], [link], "# Heading",
+	// the retail "\\aarrggbb" prefix, [img=id]); an image row shows GO's cached image once GO has it.
+	std::vector<GenOnlineMotdRow> rows;
 	GenOnlineServicesManager *services = GenOnlineServicesManager::GetInstance();
-	AsciiString motd = services == nullptr ? AsciiString() : AsciiString(services->GetMOTD().c_str());
-	AsciiString aLine;
-	while (motd.nextToken(&aLine, "\n"))
+	GenOnlineMotdRows(services == nullptr ? AsciiString() : AsciiString(services->GetMOTD().c_str()), GameSpyColor[GSCOLOR_MOTD], rows);
+
+	std::vector<std::string> imageIds;
+	std::vector<std::vector<MotdLine> > sections;
+	for (const GenOnlineMotdRow &motdRow : rows)
 	{
-		if (!aLine.isEmpty() && aLine.getCharAt(aLine.getLength() - 1) == '\r')
-			aLine.removeLastChar();
-		aLine.trim();
-
-		Color color = GameSpyColor[GSCOLOR_MOTD];
-		if (aLine.startsWith("\\\\"))
+		MotdLine line;
+		if (!motdRow.imageId.isEmpty())
 		{
-			AsciiString rest(aLine.str() + 1);
-			aLine = rest;
+			imageIds.push_back(motdRow.imageId.str());
+			const std::map<std::string, MotdImage>::const_iterator image = m_motdImages.find(motdRow.imageId.str());
+			if (image == m_motdImages.end())
+				continue;	// its row comes when GO has the image
+			line.image = image->second.name;
+			motdImageSize(image->second.width, image->second.height, line.imageWidth, line.imageHeight);
 		}
-		else if (aLine.startsWith("\\") && aLine.getLength() > 9)
+		else
 		{
-			const UnsignedByte a = grabUByte(aLine.str() + 1);
-			const UnsignedByte r = grabUByte(aLine.str() + 3);
-			const UnsignedByte g = grabUByte(aLine.str() + 5);
-			const UnsignedByte b = grabUByte(aLine.str() + 7);
-			color = GameMakeColor(r, g, b, a);
-			AsciiString rest(aLine.str() + 9);
-			aLine = rest;
-			aLine.trim();
+			UnicodeString plain = GenOnlineStripSpans(motdRow.text);
+			plain.trim();
+			if (plain.isEmpty())
+				continue;
+			line.rml = RmlGOChatRml(motdRow.text);
+			line.colorHex = colorHex(motdRow.color);
+			line.length = plain.getLength();
+			std::string title;
+			if (sectionTitle(unicodeToUtf8(plain), title))
+			{
+				line.section = true;
+				line.rml.clear();
+				RmlGOAppendEscaped(line.rml, std::wstring(utf8ToUnicode(title).str()));
+				sections.push_back(std::vector<MotdLine>());
+				sections.back().push_back(line);
+				continue;
+			}
 		}
-		if (aLine.isEmpty())
-			continue;
-
-		std::string title;
-		const std::string text(aLine.str());	// the MOTD is UTF-8 already
-		if (sectionTitle(text, title))
-		{
-			sections.push_back(std::vector<MotdLine>());
-			MotdLine head = { title, colorHex(color), true };
-			sections.back().push_back(head);
-			continue;
-		}
-		MotdLine body = { text, colorHex(color), false };
 		if (sections.empty())
 		{
 			MotdLineModel &row = m_motdIntroRows.next();
-			row.text = body.text;
-			row.colorHex = body.colorHex;
+			row.rml = line.rml;
+			row.colorHex = line.colorHex;
+			row.image = line.image;
+			row.imageWidth = line.imageWidth;
+			row.imageHeight = line.imageHeight;
 		}
 		else
-			sections.back().push_back(body);
+			sections.back().push_back(line);
 	}
 	m_motdIntroRows.endUpdate();
 
@@ -644,13 +700,45 @@ void RmlOnlineWelcomeScreen::fillMotd()
 		for (size_t l = 0; l < sections[s].size(); ++l)
 		{
 			MotdLineModel &row = column.next();
-			row.text = sections[s][l].text;
+			row.rml = sections[s][l].rml;
 			row.colorHex = sections[s][l].colorHex;
 			row.isSection = sections[s][l].section;
+			row.image = sections[s][l].image;
+			row.imageWidth = sections[s][l].imageWidth;
+			row.imageHeight = sections[s][l].imageHeight;
 		}
 	}
 	m_motdLeftRows.endUpdate();
 	m_motdRightRows.endUpdate();
+	if (m_modelHandle)
+	{
+		m_modelHandle.DirtyVariable("motd_intro");
+		m_modelHandle.DirtyVariable("motd_left");
+		m_modelHandle.DirtyVariable("motd_right");
+	}
+
+	// GO's hub asks for the images once per MOTD: its Prune drops every request in flight and the cached files no MOTD names.
+	const int revision = services != nullptr ? services->GetMOTDRevision() : -1;
+	if (revision == m_motdRevision)
+		return;
+	m_motdRevision = revision;
+	GenOnlineMotdImages::Prune(imageIds);
+	for (const std::string &id : imageIds)
+	{
+		if (m_motdImages.find(id) != m_motdImages.end())
+			continue;
+		GenOnlineMotdImages::Request(id, [id](const Image *image, int width, int height)
+			{
+				if (image == nullptr)
+					return;
+				RmlOnlineWelcomeScreen &screen = instance();
+				MotdImage &entry = screen.m_motdImages[id];
+				entry.name = image->getName().str();
+				entry.width = width;
+				entry.height = height;
+				screen.m_motdDirty = true;
+			});
+	}
 }
 
 // The 12 medallions before the stats reply: each army's name, its rate unknown.
@@ -678,6 +766,8 @@ void RmlOnlineWelcomeScreen::requestFactionStats()
 	const unsigned opening = m_opening;
 	statsInterface->GetGlobalStats([opening](GlobalStats stats)
 		{
+			if (stats.playersOnline >= 0)
+				s_playersOnline = stats.playersOnline;
 			RmlOnlineWelcomeScreen &screen = instance();
 			if (screen.m_opening != opening)
 				return;
@@ -837,6 +927,84 @@ void RmlOnlineWelcomeScreen::setBuddiesCount(int numNotifications)
 void RmlOnlineWelcomeScreen::onBackPressed(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
 {
 	onBack();
+}
+
+//-------------------------------------------------------------------------------------------------
+// Ronin @feature 02/12/2026 DX9: GO's name change (GenOnlineUserSection.cpp): its pencil opens a field over the name and closes it
+// again; Enter sends the name by GO's rules, Escape (onBack) closes it.
+void RmlOnlineWelcomeScreen::onNameEdit(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	if (m_model.nameEditing)
+		closeNameEdit();
+	else
+		openNameEdit();
+}
+
+void RmlOnlineWelcomeScreen::openNameEdit()
+{
+	m_model.nameEditing = true;
+	m_model.nameEditText = RmlOnlineDisplayName();
+	m_model.nameError.clear();
+	m_nameFocusPending = true;
+	if (m_modelHandle)
+	{
+		m_modelHandle.DirtyVariable("name_editing");
+		m_modelHandle.DirtyVariable("name_edit_text");
+		m_modelHandle.DirtyVariable("name_error");
+	}
+}
+
+void RmlOnlineWelcomeScreen::closeNameEdit()
+{
+	m_model.nameEditing = false;
+	m_nameFocusPending = false;
+	if (m_modelHandle)
+		m_modelHandle.DirtyVariable("name_editing");
+}
+
+void RmlOnlineWelcomeScreen::onNameCommitted(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	if (ev.GetParameter<bool>("linebreak", false))
+		submitName(ev.GetParameter<Rml::String>("value", m_model.nameEditText));
+}
+
+// submitName(): the service checks the name, so only the /name command's length rule is applied before it goes.
+void RmlOnlineWelcomeScreen::submitName(const Rml::String &text)
+{
+	UnicodeString name = utf8ToUnicode(text);
+	name.trim();
+	if (unicodeToUtf8(name) == RmlOnlineDisplayName())
+	{
+		closeNameEdit();
+		return;
+	}
+	Rml::String error;
+	std::shared_ptr<WebSocket> socket = GenOnlineServicesManager::GetWebSocket();
+	if (name.getLength() < 3 || name.getLength() > 16)
+		error = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GONameLength", L"Your new name must be between 3 and 16 characters."));
+	else if (socket == nullptr)
+		error = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GONotConnected", L"Not connected to Generals Online."));
+	if (!error.empty())
+	{
+		m_model.nameError = error;
+		if (m_modelHandle)
+			m_modelHandle.DirtyVariable("name_error");
+		return;
+	}
+	const unsigned opening = m_opening;
+	socket->SendData_ChangeName(name, [opening](std::wstring failure)
+		{
+			RmlOnlineWelcomeScreen &screen = instance();
+			if (screen.m_opening != opening)
+				return;
+			screen.m_model.nameError = unicodeToUtf8(UnicodeString(failure.c_str()));
+			if (screen.m_modelHandle)
+				screen.m_modelHandle.DirtyVariable("name_error");
+		});
+	m_model.nameError.clear();
+	if (m_modelHandle)
+		m_modelHandle.DirtyVariable("name_error");
+	closeNameEdit();
 }
 
 // Ronin @feature 22/11/2026 DX9: the tabs. Home and Quick Match are this screen; Custom Match is GO's lobby (the .wnd's

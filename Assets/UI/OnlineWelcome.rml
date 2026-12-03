@@ -128,7 +128,7 @@
 					<div class="surface games">
 						<div class="toolbar">
 							<input type="text" class="text-input lb-search" placeholder="Search games" data-value="lobby_search" data-event-change="lobby_search_changed" data-attrif-disabled="lobby_busy"/>
-							<select class="lb-select lb-filter" data-attr-value="lobby_filter" data-event-change="lobby_filter_changed" data-attrif-disabled="lobby_busy">
+							<select class="lb-select lb-filter" data-if="lobby_filter_shown" data-attr-value="lobby_filter" data-event-change="lobby_filter_changed" data-attrif-disabled="lobby_busy">
 								<option data-for="f : lobby_filters" data-attr-value="f.value">{{f.label}}</option>
 							</select>
 							<button class="wc-link lb-refresh" data-event-click="lobby_refresh" data-attrif-disabled="lobby_busy">Refresh</button>
@@ -176,7 +176,7 @@
 								</select>
 							</div>
 							<scrolllog class="chat-lines">
-								<div data-for="line : lobby_chat"><div class="chat-row" data-if="line.used" data-style-color="line.color == '' ? '#D7DCF0' : line.color" data-event-mousedown="lobby_chat_press(line.index)">{{line.text}}</div></div>
+								<div data-for="line : lobby_chat"><div class="chat-row" data-if="line.used" data-style-color="line.color == '' ? '#D7DCF0' : line.color" data-event-mousedown="lobby_chat_press(line.index)" data-rml="line.rml"></div></div>
 							</scrolllog>
 							<div class="chat-entry send-row">
 								<input type="text" class="chat-input" data-value="lobby_chat_text" data-event-change="lobby_chat_committed" data-attrif-disabled="lobby_busy"/>
@@ -191,6 +191,7 @@
 							<div class="scroll-container roster-list">
 								<div data-for="p : lobby_players"><div class="roster-row" data-if="p.used" data-class-selected="p.selected" data-event-mousedown="lobby_player_press(p.index)">
 									<mappedimage class="roster-rank" data-if="p.rank != ''" data-attr-name="p.rank"/>
+									<span class="roster-dot" data-class-none="p.dot == ''" data-style-background-color="p.dot == '' ? 'transparent' : p.dot"></span>
 									<span class="roster-name" data-style-color="p.color == '' ? '#D7DCF0' : p.color">{{p.name}}</span>
 								</div></div>
 							</div>
@@ -203,14 +204,14 @@
 					<div class="overline"><gametext key="GUI:MOTD"/></div>
 					<div class="scroll-container wc-motd">
 						<div class="wc-motd-intro">
-							<div data-for="line : motd_intro"><div class="wc-motd-line" data-if="line.used" data-class-heading="line.is_heading" data-style-color="line.color_hex">{{line.text}}</div></div>
+							<div data-for="line : motd_intro"><div data-if="line.used"><div class="wc-motd-line" data-if="line.image == ''" data-class-heading="line.is_heading" data-style-color="line.color_hex == '' ? '#D7DCF0' : line.color_hex" data-rml="line.rml"></div><mappedimage class="wc-motd-image" data-if="line.image != ''" data-attr-name="line.image" data-style-width="line.image_width" data-style-height="line.image_height"/></div></div>
 						</div>
 						<div class="wc-motd-cols">
 							<div class="wc-motd-col">
-								<div data-for="line : motd_left"><div class="wc-motd-line" data-if="line.used" data-class-section="line.is_section" data-style-color="line.color_hex">{{line.text}}</div></div>
+								<div data-for="line : motd_left"><div data-if="line.used"><div class="wc-motd-line" data-if="line.image == ''" data-class-section="line.is_section" data-style-color="line.color_hex == '' ? '#D7DCF0' : line.color_hex" data-rml="line.rml"></div><mappedimage class="wc-motd-image" data-if="line.image != ''" data-attr-name="line.image" data-style-width="line.image_width" data-style-height="line.image_height"/></div></div>
 							</div>
 							<div class="wc-motd-col">
-								<div data-for="line : motd_right"><div class="wc-motd-line" data-if="line.used" data-class-section="line.is_section" data-style-color="line.color_hex">{{line.text}}</div></div>
+								<div data-for="line : motd_right"><div data-if="line.used"><div class="wc-motd-line" data-if="line.image == ''" data-class-section="line.is_section" data-style-color="line.color_hex == '' ? '#D7DCF0' : line.color_hex" data-rml="line.rml"></div><mappedimage class="wc-motd-image" data-if="line.image != ''" data-attr-name="line.image" data-style-width="line.image_width" data-style-height="line.image_height"/></div></div>
 							</div>
 						</div>
 					</div>
@@ -246,7 +247,16 @@
 
 				<div class="surface wc-player" data-class-wc-off="lobby_details">
 					<div class="wc-greeting">Welcome to Generals Online,</div>
-					<div class="wc-name">{{player_name}}</div>
+					<!-- Ronin @feature 02/12/2026 DX9: GO's name change - its pencil opens a field in the name's place (Enter sends it,
+					     Escape closes it); GO's refusal shows under it. -->
+					<div class="wc-name-row">
+						<div class="wc-name" data-if="!name_editing">{{player_name}}</div>
+						<input type="text" class="text-input wc-name-input" data-if="name_editing" maxlength="16" data-value="name_edit_text" data-event-change="name_committed"/>
+						<button class="wc-name-edit" data-class-active="name_editing" data-event-click="name_edit" data-tooltip-text="Change your name">
+							<span class="wc-name-pencil"></span>
+						</button>
+					</div>
+					<div class="wc-name-error" data-if="name_error != ''">{{name_error}}</div>
 
 					<div class="wc-rank">
 						<div class="wc-portrait">
