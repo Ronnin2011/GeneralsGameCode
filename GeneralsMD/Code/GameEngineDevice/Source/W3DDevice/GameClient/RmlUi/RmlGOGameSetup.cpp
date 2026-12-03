@@ -30,9 +30,14 @@
 #include "GameNetwork/GenOnline/GenOnlineSocialInterface.h"
 #include "GameNetwork/GenOnline/NetworkMesh.h"
 
+#include "Common/AudioAffect.h"
+#include "Common/AudioEventInfo.h"
+#include "Common/AudioEventRTS.h"
+#include "Common/GameAudio.h"
 #include "Common/LocalApiLobby.h"
 #include "Common/MultiplayerSettings.h"
 #include "Common/NameKeyGenerator.h"
+#include "Common/OptionPreferences.h"
 #include "Common/PlayerTemplate.h"
 #include "Common/UnicodeString.h"
 #include "Common/UnicodeUtf8.h"
@@ -56,6 +61,7 @@
 #include "GameNetwork/GameSpy/PeerDefs.h"
 #include "GameNetwork/GameSpyOverlay.h"
 #include "W3DDevice/GameClient/RmlUi/RmlChatInput.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOChatSpans.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOCommunicator.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 
@@ -332,6 +338,7 @@ void RmlGOGameSetup::load()
 		if (lineHandle)
 		{
 			lineHandle.RegisterMember("text", &LineModel::text);
+			lineHandle.RegisterMember("rml", &LineModel::rml);
 			lineHandle.RegisterMember("color", &LineModel::color);
 			lineHandle.RegisterMember("index", &LineModel::index);
 			lineHandle.RegisterMember("used", &LineModel::used);
@@ -748,6 +755,20 @@ void RmlGOGameSetup::readControls(const StatsLobbyScreen &screen, GameWindow *ro
 		const int64_t remaining = TheGenOnlineGame->GetCountdownRemainingMs();
 		countdown = remaining > 0 ? (int)((remaining + 999) / 1000) : 0;
 	}
+	// Ronin @feature 02/12/2026 DX9: a beep with each second of the countdown (GO's own setup posts its chat line only): the
+	// beep of our own (Data/INI/SoundEffects/RoninUI.ini, played once; the game's beeps were a tick or a looping alarm).
+	if (countdown > 0 && countdown != m_model.countdown && TheAudio != nullptr)
+	{
+		AudioEventRTS beep("RoninCountdownBeep");
+		TheAudio->getInfoForAudioEvent(&beep);
+		// Ronin @bugfix 03/12/2026 DX9: the shell map's scripts duck effects to 5% behind the menus and lift the GUI sounds
+		// back by override; the beep is lifted out of the duck the same way, so it follows the SFX setting alone.
+		const Real setting = OptionPreferences().getSoundVolume() / 100.0f;
+		const Real current = TheAudio->getVolume(AudioAffect_Sound);
+		if (beep.getAudioEventInfo() != nullptr && current > 0.0f && current < setting)
+			beep.setVolume(beep.getAudioEventInfo()->m_volume * setting / current);
+		TheAudio->addAudioEvent(&beep);
+	}
 	set(m_modelHandle, "countdown", m_model.countdown, countdown);
 }
 
@@ -779,6 +800,7 @@ void RmlGOGameSetup::readChat(GameWindow *listbox)
 		const UnicodeString text = GadgetListBoxGetTextAndColor(listbox, &color, row, 0);
 		LineModel &line = m_chatRows.next();
 		line.text = unicodeToUtf8(text);
+		line.rml = RmlGOChatRml(text);
 		line.color = RmlChatColorHex(color);
 		line.index = row;
 	}

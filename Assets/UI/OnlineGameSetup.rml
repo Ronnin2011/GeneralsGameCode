@@ -228,7 +228,7 @@
 
 				<div class="surface chat-card">
 					<scrolllog class="chat-log">
-						<div data-for="line : chat_lines"><div class="chat-line" data-if="line.used" data-style-color="line.color == '' ? '#D7DCF0' : line.color" data-event-mousedown="chat_press(line.index)">{{line.text}}</div></div>
+						<div data-for="line : chat_lines"><div class="chat-line" data-if="line.used" data-style-color="line.color == '' ? '#D7DCF0' : line.color" data-event-mousedown="chat_press(line.index)" data-rml="line.rml"></div></div>
 					</scrolllog>
 					<div class="chat-entry send-row">
 						<input type="text" class="chat-input" data-value="chat_text" data-event-change="chat_committed"/>

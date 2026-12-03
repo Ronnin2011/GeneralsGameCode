@@ -276,6 +276,10 @@ if(MSVC)
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             "${CMAKE_SOURCE_DIR}/Assets/UI"
             "${ZEROHOUR_INSTALL_PATH}/Data/UI"
+        # Ronin @build 02/12/2026 Our loose game data (sounds, their INI): Assets/Data to the game's Data.
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${CMAKE_SOURCE_DIR}/Assets/Data"
+            "${ZEROHOUR_INSTALL_PATH}/Data"
         COMMENT "Auto-deploying to Zero Hour installation folder"
 
 

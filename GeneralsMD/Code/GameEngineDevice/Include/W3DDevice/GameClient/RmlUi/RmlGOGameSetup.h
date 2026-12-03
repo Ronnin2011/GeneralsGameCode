@@ -156,6 +156,7 @@ private:
 	struct LineModel
 	{
 		Rml::String text;
+		Rml::String rml;		// Ronin @feature 02/12/2026 DX9: GO's line with its colour and style spans (RmlGOChatRml)
 		Rml::String color;
 		int index = 0;
 		bool used = true;
