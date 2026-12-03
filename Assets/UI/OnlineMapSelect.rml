@@ -8,6 +8,8 @@
 		/* A stats game lists official maps only (GO's rule): the note in the official/custom toggle's place. */
 		.ms-official-note { display: block; flex: 0 0 auto; margin-left: 20dp; font-family: "Share Tech Mono"; font-size: 13dp; letter-spacing: 2dp;
 			text-transform: uppercase; color: #8FA9D6; }
+		/* Ronin @bugfix 02/12/2026 DX9: a set z-index keeps a click on the page from lifting it over the Communicator (as the setup page). */
+		body { z-index: 0; }
 	</style>
 </head>
 <!-- Ronin @feature 30/11/2026 DX9: Generals Online's map select (RmlGOMapSelect), opened by the game setup's Select Map: the LAN /
@@ -30,7 +32,7 @@
 		<div class="screen-header ms-toolbar">
 			<div class="ms-filter-plate ms-search">
 				<div class="overline filter-label">Search</div>
-				<div class="ms-search-box"><span class="ms-search-mark"></span><input type="text" class="text-input ms-search-input" maxlength="48" data-value="search_text" data-event-change="search_changed"/></div>
+				<div class="ms-search-box"><span class="ms-search-mark"><span class="ms-search-handle"></span></span><input type="text" class="text-input ms-search-input" maxlength="48" data-value="search_text" data-event-change="search_changed"/></div>
 			</div>
 			<div class="ms-filter-plate">
 				<div class="overline filter-label">Sort</div>
@@ -100,9 +102,10 @@
 		</div>
 
 		<div class="action-bar">
-			<button class="btn-back" data-event-click="back"><span class="chevron">&#8249;</span><gametext key="GUI:CancelMapSelect"/></button>
+			<button class="btn-back" data-event-click="back"><span class="chevron">&#8249;</span><gametext key="GUI:Back"/></button>
+			<button class="social-btn" data-event-click="social" data-tooltip-text="Friends, messages and invites"><span class="social-icon"></span><span>Social</span><span class="social-count" data-if="social_count &gt; 0">{{social_count}}</span></button>
 			<div class="spacer"></div>
-			<button class="btn-cta" data-attrif-disabled="!has_selection" data-event-click="ok"><gametext key="GUI:Accept"/></button>
+			<button class="btn-cta" data-attrif-disabled="!has_selection" data-event-click="ok">Select</button>
 		</div>
 	</div>
 </body>

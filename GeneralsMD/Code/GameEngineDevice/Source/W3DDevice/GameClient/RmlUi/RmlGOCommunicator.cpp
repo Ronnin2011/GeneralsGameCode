@@ -40,6 +40,7 @@
 #include "W3DDevice/GameClient/RmlUi/RmlChatInput.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOChatSpans.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOGameSetup.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOMapSelect.h"
 #include "W3DDevice/GameClient/RmlUi/RmlOnlineWelcomeScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlScoreScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
@@ -213,8 +214,9 @@ void RmlGOCommunicator::tick()
 		&& GameSpyIsOverlayOpen(GSOVERLAY_BUDDY))
 		root = child(nullptr, kRootName);
 	// Ronin @feature 01/12/2026 DX9: over the game setup page and the score screen too (both RmlUi, their .wnd hidden or gone).
+	// Ronin @feature 02/12/2026 DX9: and over GO's map select (RmlUi too).
 	const bool overHub = RmlUiScreenRegistry::isOpen(AsciiString("Menus/GenOnlineWelcomeMenu.wnd"))
-		|| RmlGOGameSetup::instance().isVisible() || RmlScoreScreen::instance().isVisible();
+		|| RmlGOGameSetup::instance().isVisible() || RmlScoreScreen::instance().isVisible() || RmlGOMapSelect::instance().isVisible();
 
 	if (root == nullptr || !overHub)
 	{

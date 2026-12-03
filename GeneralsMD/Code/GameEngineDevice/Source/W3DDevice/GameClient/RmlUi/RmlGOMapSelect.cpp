@@ -35,6 +35,8 @@
 #include "GameClient/MapUtil.h"
 #include "GameClient/RmlUiScreenRegistry.h"
 #include "GameClient/WindowLayout.h"
+#include "GameNetwork/GameSpyOverlay.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOCommunicator.h"
 #include "W3DDevice/GameClient/RmlUi/RmlMapSearch.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 
@@ -94,6 +96,7 @@ void RmlGOMapSelect::load()
 		constructor.Bind("search_text", &m_model.searchText);
 		constructor.Bind("sort_by_players", &m_model.sortByPlayers);
 		constructor.Bind("map_count_text", &m_model.mapCountText);
+		constructor.Bind("social_count", &m_model.socialCount);
 		m_hq.bind(constructor);
 
 		constructor.BindEventCallback("filter_changed", &RmlGOMapSelect::onFilterChanged, this);
@@ -104,6 +107,7 @@ void RmlGOMapSelect::load()
 		constructor.BindEventCallback("map_activated", &RmlGOMapSelect::onMapActivated, this);
 		constructor.BindEventCallback("ok", &RmlGOMapSelect::onOk, this);
 		constructor.BindEventCallback("back", &RmlGOMapSelect::onBack, this);
+		constructor.BindEventCallback("social", &RmlGOMapSelect::onSocial, this);
 		m_modelHandle = constructor.GetModelHandle();
 	}
 	m_document = TheRmlUiManager->loadScreen("Data/UI/OnlineMapSelect.rml");
@@ -148,6 +152,28 @@ void RmlGOMapSelect::close()
 bool RmlGOMapSelect::isVisible() const
 {
 	return m_document && m_document->IsVisible();
+}
+
+// Ronin @feature 02/12/2026 DX9: the strip's clock and count (once a second) and Social's badge while the page is up.
+void RmlGOMapSelect::tick()
+{
+	RmlGOMapSelect &select = instance();
+	if (!select.isVisible())
+		return;
+	select.m_hq.refresh(select.m_modelHandle);
+	const int count = RmlGOCommunicator::notificationCount();
+	if (count != select.m_model.socialCount)
+	{
+		select.m_model.socialCount = count;
+		if (select.m_modelHandle)
+			select.m_modelHandle.DirtyVariable("social_count");
+	}
+}
+
+// GO's Communicator, as the hub's and the setup page's Social; RmlGOCommunicator shows it over this page.
+void RmlGOMapSelect::onSocial(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	GameSpyToggleOverlay(GSOVERLAY_BUDDY);
 }
 
 void RmlGOMapSelect::back()

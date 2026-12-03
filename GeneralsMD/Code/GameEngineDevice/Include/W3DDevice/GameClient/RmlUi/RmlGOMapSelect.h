@@ -32,6 +32,7 @@ class RmlGOMapSelect
 {
 public:
 	static RmlGOMapSelect &instance();
+	static void tick();		// Ronin @feature 02/12/2026 DX9: RmlUiManager::update(): the status strip and Social's badge
 	// RmlUiManager::shutdown(): Rml::Shutdown() frees the document and context, and this outlives them.
 	void releaseRml() { m_document = nullptr; m_modelHandle = Rml::DataModelHandle(); }
 
@@ -57,6 +58,7 @@ private:
 	void onMapActivated(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onOk(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onBack(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onSocial(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 
 	Rml::ElementDocument *m_document = nullptr;
 	Rml::DataModelHandle m_modelHandle;
@@ -96,6 +98,7 @@ private:
 		Rml::String searchText;
 		bool sortByPlayers = false;
 		Rml::String mapCountText;
+		int socialCount = 0;			// Ronin @feature 02/12/2026 DX9: Social's badge, as on the setup page
 	} m_model;
 
 	RmlGrowOnlyList<MapEntryModel> m_mapRows;

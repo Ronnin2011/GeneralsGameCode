@@ -699,6 +699,7 @@ void RmlUiManager::update()
 	RmlGOSignInBox::tick();			// Ronin @feature 22/11/2026 DX9: follows GO's sign-in dialog window
 	RmlOnlineWelcomeScreen::lobbyTick();	// Ronin @feature 29/11/2026 DX9: and GO's lobby menu, as the hub's Custom Match tab
 	RmlGOGameSetup::tick();			// Ronin @feature 30/11/2026 DX9: and its game setup
+	RmlGOMapSelect::tick();			// Ronin @feature 02/12/2026 DX9: and its map select's strip and Social badge
 	RmlGOGamePopup::tick();			// Ronin @feature 30/11/2026 DX9: and its Create Game and password popups
 	RmlGOCommunicator::tick();		// and GO's Communicator over the hub
 	RmlGOContextMenu::tick();		// and its right-click menus

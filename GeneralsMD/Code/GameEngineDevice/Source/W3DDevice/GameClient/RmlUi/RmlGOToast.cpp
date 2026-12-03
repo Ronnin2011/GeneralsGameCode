@@ -29,6 +29,7 @@
 #include "GameClient/RmlUiScreenRegistry.h"
 #include "GameClient/WindowLayout.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOGameSetup.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOMapSelect.h"
 #include "W3DDevice/GameClient/RmlUi/RmlScoreScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 
@@ -67,7 +68,8 @@ void RmlGOToast::tick()
 	// Ronin @feature 01/12/2026 DX9: the game setup page and the score screen are RmlUi too.
 	const bool rmlShell = RmlUiScreenRegistry::isOpen(AsciiString("Menus/GenOnlineWelcomeMenu.wnd"))
 		|| RmlUiScreenRegistry::isOpen(AsciiString("Menus/MainMenu.wnd"))
-		|| RmlGOGameSetup::instance().isVisible() || RmlScoreScreen::instance().isVisible();
+		|| RmlGOGameSetup::instance().isVisible() || RmlScoreScreen::instance().isVisible()
+		|| RmlGOMapSelect::instance().isVisible();	// Ronin @feature 02/12/2026 DX9: GO's map select too
 
 	if (!goShowing || !rmlShell)
 	{

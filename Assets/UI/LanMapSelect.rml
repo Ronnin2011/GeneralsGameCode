@@ -25,7 +25,7 @@
 		<div class="screen-header ms-toolbar">
 			<div class="ms-filter-plate ms-search">
 				<div class="overline filter-label">Search</div>
-				<div class="ms-search-box"><span class="ms-search-mark"></span><input type="text" class="text-input ms-search-input" maxlength="48" data-value="search_text" data-event-change="search_changed"/></div>
+				<div class="ms-search-box"><span class="ms-search-mark"><span class="ms-search-handle"></span></span><input type="text" class="text-input ms-search-input" maxlength="48" data-value="search_text" data-event-change="search_changed"/></div>
 			</div>
 			<div class="ms-filter-plate">
 				<div class="overline filter-label">Sort</div>
@@ -96,9 +96,9 @@
 		</div>
 
 		<div class="action-bar">
-			<button class="btn-back" data-event-click="back"><span class="chevron">&#8249;</span><gametext key="GUI:CancelMapSelect"/></button>
+			<button class="btn-back" data-event-click="back"><span class="chevron">&#8249;</span><gametext key="GUI:Back"/></button>
 			<div class="spacer"></div>
-			<button class="btn-cta" data-attrif-disabled="!has_selection" data-event-click="ok"><gametext key="GUI:Accept"/></button>
+			<button class="btn-cta" data-attrif-disabled="!has_selection" data-event-click="ok">Select</button>
 		</div>
 	</div>
 </body>
