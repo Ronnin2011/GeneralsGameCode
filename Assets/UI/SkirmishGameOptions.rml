@@ -171,7 +171,7 @@
 			<button class="btn-back" data-event-click="back"><span class="chevron">&#8249;</span><gametext key="GUI:GotoMainMenu"/></button>
 			<div class="spacer"></div>
 			<!-- What Start would refuse (GameSetupData::startBlockers()), or ready. -->
-			<div class="su-ready" data-if="start_blockers.size == 0"><span class="dot"></span>Ready to start</div>
+			<div class="su-ready" data-if="start_blockers.size == 0"><span class="dot"></span><span>Ready to start</span></div>
 			<div class="su-ready blocked" data-if="start_blockers.size &gt; 0">
 				<div class="su-blockers"><div data-for="reason : start_blockers"><div class="su-blocker"><span class="su-blocker-mark">!</span><span>{{reason}}</span></div></div></div>
 			</div>
