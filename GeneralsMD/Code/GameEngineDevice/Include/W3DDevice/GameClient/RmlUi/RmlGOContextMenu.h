@@ -57,16 +57,23 @@ private:
 	Rml::DataModelHandle m_modelHandle;
 	GameWindow *m_menu = nullptr;		// the .wnd menu shown; a new one is read afresh
 	bool m_pressInside = false;			// the mousedown reached the menu before the layer behind it
+	// Ronin @bugfix 02/12/2026 DX9: where GO put its menu, kept on screen by this menu's own laid-out size (taller than GO's).
+	void place();
+	int m_menuX = 0;
+	int m_menuY = 0;
+	bool m_placed = false;
 
 	struct ItemModel
 	{
 		Rml::String label;
+		bool red = false;		// Ronin @feature 02/12/2026 DX9: GO's destructive rows (GenOnlineContextMenu.cpp's isDestructive)
 		int index = 0;
 		bool used = true;
 	};
 
 	struct Model
 	{
+		Rml::String title;		// GO's menu title: the player's name, empty for none
 		Rml::Vector<ItemModel> items;
 	} m_model;
 

@@ -14,11 +14,16 @@
 			border-left: 2dp transparent; }
 		.ctx-item:hover { color: #D8EAFF; border-left-color: #D8EAFF; decorator: horizontal-gradient(#4F86FF40 #4F86FF10);
 			font-effect: glow(2dp 10dp 0dp 0dp #4F86FFB0); }
+		/* Ronin @feature 02/12/2026 DX9: GO's title (the player) and its destructive rows in red, as the Communicator's menu. */
+		.ctx-title { display: block; padding: 6dp 22dp 10dp 22dp; margin-bottom: 4dp; white-space: nowrap; font-family: "Noto Sans";
+			font-size: 16dp; color: #8FA9D6; border-bottom: 1dp #4F86FF30; }
+		.ctx-item.red { color: #FF4A4A; }
 	</style>
 </head>
 <body class="screen ctx-layer" data-model="contextmenu" data-event-mousedown="outside">
 	<div class="ctx-menu" id="ctx_menu" data-event-mousedown="inside">
-		<div data-for="item : items"><div class="ctx-item" data-if="item.used" data-event-click="pick(item.index)">{{item.label}}</div></div>
+		<div class="ctx-title" data-if="title != ''">{{title}}</div>
+		<div data-for="item : items"><div class="ctx-item" data-if="item.used" data-class-red="item.red" data-event-click="pick(item.index)">{{item.label}}</div></div>
 	</div>
 </body>
 </rml>

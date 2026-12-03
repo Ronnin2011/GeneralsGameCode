@@ -40,12 +40,36 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
+#include <cwchar>
 
 extern void GenOnlineCloseRightClickMenus();	// GenOnlineBuddyOverlay.cpp: closes GO's open right-click menus
 
 namespace
 {
 	const char *const kContextMenuKey = "RmlUi/GOContextMenu";
+
+	// Ronin @feature 02/12/2026 DX9: GenOnlineContextMenu.cpp's isDestructive() (private there): delete, report, block, remove
+	// friend and the staff actions draw red; unblock and add friend do not.
+	bool destructive(GameWindow *button)
+	{
+		WinInstanceData *data = button->winGetInstanceData();
+		const AsciiString &name = data->m_decoratedNameString;
+		auto endsWith = [&name](const char *suffix)
+		{
+			const Int length = name.getLength();
+			const Int suffixLength = (Int)strlen(suffix);
+			return length >= suffixLength && strcmp(name.str() + length - suffixLength, suffix) == 0;
+		};
+		if (endsWith(":ButtonDelete") || endsWith(":ButtonReport") || endsWith(":ButtonKick") || endsWith(":ButtonMute")
+			|| endsWith(":ButtonBan"))
+			return true;
+		if (endsWith(":ButtonIgnore") || endsWith(":ButtonBlock"))
+			return wcscmp(data->getText().str(), L"Unblock") != 0;
+		if (endsWith(":ButtonFriend"))
+			return wcscmp(data->getText().str(), L"Remove friend") == 0;
+		return false;
+	}
 
 	// GO's right-click menu, if the lone window is one: GenOnlineRCBuddiesMenu, -RCBuddyRequestMenu, -RCNonBuddiesMenu, -RCMessageMenu...
 	GameWindow *goMenu()
@@ -86,6 +110,7 @@ void RmlGOContextMenu::tick()
 		return;	// no menu document: GO's own stays up
 	if (!window->winIsHidden())
 		window->winHide(TRUE);
+	menu.place();	// a menu read on an earlier frame, laid out since (RmlUiManager::update() lays out after the ticks)
 	if (window != menu.m_menu)
 	{
 		menu.m_menu = window;
@@ -105,11 +130,13 @@ void RmlGOContextMenu::load()
 		if (itemHandle)
 		{
 			itemHandle.RegisterMember("label", &ItemModel::label);
+			itemHandle.RegisterMember("red", &ItemModel::red);
 			itemHandle.RegisterMember("index", &ItemModel::index);
 			itemHandle.RegisterMember("used", &ItemModel::used);
 		}
 		constructor.RegisterArray<Rml::Vector<ItemModel>>();
 		constructor.Bind("items", &m_model.items);
+		constructor.Bind("title", &m_model.title);
 		constructor.BindEventCallback("pick", &RmlGOContextMenu::onPick, this);
 		constructor.BindEventCallback("inside", &RmlGOContextMenu::onInside, this);
 		constructor.BindEventCallback("outside", &RmlGOContextMenu::onOutside, this);
@@ -173,22 +200,47 @@ void RmlGOContextMenu::read(GameWindow *menu)
 	{
 		ItemModel &item = m_itemRows.next();
 		item.label = unicodeToUtf8(shown[i]->winGetText());
+		item.red = destructive(shown[i]);
 		item.index = (int)i;
 	}
 	m_itemRows.endUpdate();
+	m_model.title = unicodeToUtf8(menu->winGetText());
 	if (m_modelHandle)
+	{
 		m_modelHandle.DirtyVariable("items");
+		m_modelHandle.DirtyVariable("title");
+	}
 
 	Int x = 0, y = 0;
 	menu->winGetScreenPosition(&x, &y);
+	m_menuX = x;
+	m_menuY = y;
+	m_placed = false;
 	if (Rml::Element *box = m_document ? m_document->GetElementById("ctx_menu") : nullptr)
-	{
-		char value[32];
-		_snprintf_s(value, sizeof(value), _TRUNCATE, "%dpx", x);
-		box->SetProperty("left", value);
-		_snprintf_s(value, sizeof(value), _TRUNCATE, "%dpx", y);
-		box->SetProperty("top", value);
-	}
+		box->SetProperty("visibility", "hidden");	// until it is laid out and placed (place(), the next frames)
+}
+
+// GO's place for its menu, moved up or left as far as this menu needs to stay on screen; shown once it has its size.
+void RmlGOContextMenu::place()
+{
+	Rml::Element *box = m_document ? m_document->GetElementById("ctx_menu") : nullptr;
+	Rml::Context *context = TheRmlUiManager ? TheRmlUiManager->getContext() : nullptr;
+	if (m_placed || box == nullptr || context == nullptr)
+		return;
+	const int width = (int)box->GetOffsetWidth();
+	const int height = (int)box->GetOffsetHeight();
+	if (width <= 0 || height <= 0)
+		return;
+	const Rml::Vector2i screen = context->GetDimensions();
+	const int x = (std::max)(0, (std::min)(m_menuX, screen.x - width));
+	const int y = (std::max)(0, (std::min)(m_menuY, screen.y - height));
+	char value[32];
+	_snprintf_s(value, sizeof(value), _TRUNCATE, "%dpx", x);
+	box->SetProperty("left", value);
+	_snprintf_s(value, sizeof(value), _TRUNCATE, "%dpx", y);
+	box->SetProperty("top", value);
+	box->SetProperty("visibility", "visible");
+	m_placed = true;
 }
 
 // The picked row's button, pressed as the .wnd button would: GO acts and closes its menu, and this one follows.
