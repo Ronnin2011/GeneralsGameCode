@@ -249,6 +249,8 @@ public:
 		float gpuScene;			// Ronin @diagnostic 20/10/2026 DX9: GPU ms - the 3D scene up to the light pass; -1 = not measured
 		float gpuShade;			// ... the sun's-shade pass
 		float gpuLights;		// ... the light pass, the shade pass included
+		Bool  ground;			// Ronin @feature 01/12/2026 DX9: the ground's normals were bound
+		float groundUs;			// ... their check for changed heights (and any rows redone), CPU microseconds
 	};
 	static void getStats(Stats *out);
 	static void releaseQueries(void);		// Ronin @diagnostic 20/10/2026 DX9: the GPU timer's, before a device reset

@@ -75,6 +75,13 @@ float4 g_WorldX     : register(c30);        // the world's axes in view space, t
 float4 g_WorldY     : register(c31);        // w = 1 / the spill's width
 float4 g_WorldZ     : register(c32);        // w = `lights rayturn`
 float4 g_Corona     : register(c14);        // a lamp's own glow: x = radius, y = strength; z, w = last frame's (0 = none). A beam: x, z = where its shaft ends
+// Ronin @feature 01/12/2026 DX9: the ground's smoothed normals (R3DLocalLights ensureGroundNormals), for the lighting's facing.
+float4 g_Ground     : register(c42);        // xyz = the camera in the world; w = a height texel's value in world units (0 = no ground map)
+float4 g_GroundMap  : register(c43);        // x = 1 / a cell's width, y = the map's border in cells, zw = 1 / the map's size in height points
+float4 g_GroundTest : register(c51);        // x = 1 s2 holds the meshes' own records (a = a mesh); y = how near the ground's triangles a point is on them
+float4 g_GroundAmb  : register(c52);        // the terrain's ambient as doTheLight takes it: the first light's only
+float4 g_GroundLight[6] : register(c53);    // per light: -LightPos (world, as the INI has it), then its terrain diffuse; 0 past the map's count
+sampler2D g_GroundNormals : register(s12);  // rgb = the normal, a = the raw height; LINEAR, CLAMP
 
 struct PS_OUTPUT
 {
@@ -94,6 +101,68 @@ float3 viewPosition(float2 uv)
     float  px = g_ViewPlane.x + s.x * g_ViewPlane.z;
     float  py = g_ViewPlane.y - s.y * g_ViewPlane.w;
     return float3(px * e, py * e, -e);
+}
+
+// Ronin @feature 01/12/2026 DX9: the ground under P, where P lies on the height map's own triangles: its smoothed normal (the sun's,
+// HeightMap.cpp) - the depth's facing is one per triangle and showed them on hills. Off the ground, or on a marked mesh: N.
+struct Ground
+{
+    float3 N;           // the facing to light by
+    float  exact;       // 1 = baked holds the terrain's own light here
+    float3 baked;
+};
+
+// Ronin @feature 02/12/2026 DX9: a corner's baked light as doTheLight makes it: the first light's ambient, each light's diffuse x
+// N.(-LightPos) clamped (LightPos not normalised), the sum clamped to 0..1.
+float3 bakedAt(float2 uv)
+{
+    float3 n = normalize(tex2Dlod(g_GroundNormals, float4(uv, 0.0f, 0.0f)).rgb * 2.0f - 1.0f);
+    return saturate(g_GroundAmb.rgb + g_GroundLight[1].rgb * saturate(dot(n, g_GroundLight[0].xyz))
+                                    + g_GroundLight[3].rgb * saturate(dot(n, g_GroundLight[2].xyz))
+                                    + g_GroundLight[5].rgb * saturate(dot(n, g_GroundLight[4].xyz)));
+}
+
+Ground groundAt(float3 P, float3 N, float meshMark)
+{
+    Ground g;
+    g.N     = N;
+    g.exact = 0.0f;
+    g.baked = float3(1.0f, 1.0f, 1.0f);
+    [branch]
+    if (g_Ground.w <= 0.0f || meshMark > 0.5f)
+        return g;
+    float3 W   = float3(dot(g_WorldX.xyz, P), dot(g_WorldY.xyz, P), dot(g_WorldZ.xyz, P)) + g_Ground.xyz;
+    float2 t   = W.xy * g_GroundMap.x + g_GroundMap.y;      // in height points
+    float2 c   = floor(t);
+    float2 f   = t - c;
+    float2 uv  = (c + 0.5f) * g_GroundMap.zw;
+    float2 uvX = uv + float2(g_GroundMap.z, 0.0f);
+    float2 uvY = uv + float2(0.0f, g_GroundMap.w);
+    float2 uvXY = uv + g_GroundMap.zw;
+    float  h00 = tex2Dlod(g_GroundNormals, float4(uv, 0.0f, 0.0f)).a;
+    float  h10 = tex2Dlod(g_GroundNormals, float4(uvX, 0.0f, 0.0f)).a;
+    float  h01 = tex2Dlod(g_GroundNormals, float4(uvY, 0.0f, 0.0f)).a;
+    float  h11 = tex2Dlod(g_GroundNormals, float4(uvXY, 0.0f, 0.0f)).a;
+    // Ronin @feature 01/12/2026 DX9: the cell's triangles either way round - the terrain turns a cell's diagonal for its blend.
+    float  hA   = (f.y > f.x) ? h01 + (1.0f - f.y) * (h00 - h01) + f.x * (h11 - h01) : h10 + f.y * (h11 - h10) + (1.0f - f.x) * (h00 - h10);
+    float  hB   = (f.x + f.y < 1.0f) ? h00 + f.x * (h10 - h00) + f.y * (h01 - h00) : h11 + (1.0f - f.x) * (h01 - h11) + (1.0f - f.y) * (h10 - h11);
+    float  offA = abs(W.z - hA * g_Ground.w);
+    float  offB = abs(W.z - hB * g_Ground.w);
+    [branch]
+    if (min(offA, offB) > g_GroundTest.y)
+        return g;
+    // Ronin @feature 02/12/2026 DX9: the corners' baked light over P's own triangle, weighted as the draw blends its vertex colour.
+    float4 w;           // corners 00, 10, 01, 11
+    if (offA <= offB)
+        w = (f.y > f.x) ? float4(1.0f - f.y, 0.0f, f.y - f.x, f.x) : float4(1.0f - f.x, f.x - f.y, 0.0f, f.y);
+    else
+        w = (f.x + f.y < 1.0f) ? float4(1.0f - f.x - f.y, f.x, f.y, 0.0f) : float4(0.0f, 1.0f - f.y, 1.0f - f.x, f.x + f.y - 1.0f);
+    g.baked = w.x * bakedAt(uv) + w.y * bakedAt(uvX) + w.z * bakedAt(uvY) + w.w * bakedAt(uvXY);
+    g.exact = 1.0f;
+    // Ronin @feature 02/12/2026 DX9: the normal last - only t is still live by now (ps_3_0 has 32 temps).
+    float3 n = tex2Dlod(g_GroundNormals, float4((t + 0.5f) * g_GroundMap.zw, 0.0f, 0.0f)).rgb * 2.0f - 1.0f;
+    g.N = normalize(n.x * g_WorldX.xyz + n.y * g_WorldY.xyz + n.z * g_WorldZ.xyz);
+    return g;
 }
 
 static const int SHAFT_STEPS  = 6;
@@ -646,23 +715,26 @@ PS_OUTPUT main(float2 uv : TEXCOORD0)
     [branch]
     if (reach + reachP > 0.0f)
     {
-        float  ndl   = saturate(dot(N, toL / max(dist, 0.001f)));
+        // Ronin @feature 01/12/2026 DX9: the lighting's facing - on the ground its smoothed normal; the lamp shadows above keep N.
+        float4 shadeM = tex2Dlod(g_SunShade, float4(uv, 0.0f, 0.0f));
+        Ground gnd    = groundAt(P, N, g_GroundTest.x * shadeM.a);
+        float3 Nl     = gnd.N;
+        float  ndl   = saturate(dot(Nl, toL / max(dist, 0.001f)));
         float3 light = (g_LightDiff.rgb * ndl + g_LightAmb.rgb) * (reach * lampLit);
-        float  ndlP   = saturate(dot(N, toP / max(distP, 0.001f)));
+        float  ndlP   = saturate(dot(Nl, toP / max(distP, 0.001f)));
         float3 lightP = (g_PrevDiff.rgb * ndlP + g_PrevAmb.rgb) * (reachP * lampLitP);
 
         if (view == 1)
             result = light * 0.5f;              // the light alone, on a grey world
         else if (view == 2)
-            result = N * 0.5f + 0.5f;           // the facing it was given
+            result = Nl * 0.5f + 0.5f;          // the facing it was given
         else
         {
             // Ronin @feature 09/10/2026 DX9: the frame is surface colour x the map's light: undo that light, light the surface, and stop at
             // the surface's own colour x overbright (the old vertex path stopped at 1).
             float3 frame   = tex2Dlod(g_Frame, float4(uv, 0.0f, 0.0f)).rgb;
             // Ronin @feature 10/10/2026 DX9: the frame is darker where the sun's shadow fell; the mesh's own draw recorded by
-            // how much, so the lamp lights the surface as it is, not as the shadow left it.
-            float4 shadeM  = tex2Dlod(g_SunShade, float4(uv, 0.0f, 0.0f));
+            // how much (shadeM, above), so the lamp lights the surface as it is, not as the shadow left it.
             float3 shadeG  = tex2Dlod(g_GroundShade, float4(uv, 0.0f, 0.0f)).rgb;
             float3 white   = float3(1.0f, 1.0f, 1.0f);
             float3 shade   = (shadeM.a > 0.5f) ? shadeM.rgb : ((max(shadeG.r, max(shadeG.g, shadeG.b)) > 0.05f) ? shadeG : white);    // a mesh's own first, else the ground's
@@ -680,9 +752,11 @@ PS_OUTPUT main(float2 uv : TEXCOORD0)
             float3 frameLight = g_SceneLight.rgb;
             if (g_FrameAmb.w > 0.5f)
             {
-                float3 lit = g_FrameAmb.rgb + g_FrameLight[1].rgb * saturate(dot(N, g_FrameLight[0].xyz))
-                                            + g_FrameLight[3].rgb * saturate(dot(N, g_FrameLight[2].xyz))
-                                            + g_FrameLight[5].rgb * saturate(dot(N, g_FrameLight[4].xyz));
+                float3 lit = g_FrameAmb.rgb + g_FrameLight[1].rgb * saturate(dot(Nl, g_FrameLight[0].xyz))
+                                            + g_FrameLight[3].rgb * saturate(dot(Nl, g_FrameLight[2].xyz))
+                                            + g_FrameLight[5].rgb * saturate(dot(Nl, g_FrameLight[4].xyz));
+                // Ronin @feature 02/12/2026 DX9: on the ground, the light the terrain baked, blended as drawn - it divides out exactly.
+                lit = (gnd.exact > 0.5f) ? gnd.baked : lit;
                 frameLight = 1.0f / clamp(lit, 0.1f, 1.0f);
             }
             float3 surface = saturate(frame * frameLight / shade);

@@ -36,6 +36,8 @@
 #include "W3DDevice/GameClient/R3DSsao.h"
 #include "W3DDevice/GameClient/R3DTaa.h"
 #include "W3DDevice/GameClient/W3DShaderManager.h"	// Ronin @feature 22/10/2026 DX9: the sun shafts: the ground's cloud drift
+#include "W3DDevice/GameClient/BaseHeightMap.h"	// Ronin @feature 01/12/2026 DX9: the ground's normals for the lights' facing
+#include "Common/MapObject.h"					// ... MAP_XY_FACTOR, MAP_HEIGHT_SCALE
 #include "WW3D2/assetmgr.h"
 #include <d3dx9math.h>				// Ronin @feature 11/10/2026 DX9: the lamp shadow maps' matrices, as R3DTaa.cpp
 #include "Common/FileSystem.h"		// Ronin @feature 12/10/2026 DX9: DX9Lights.ini
@@ -2705,6 +2707,8 @@ void R3DLocalLights::beginFrame(void)
 	s_stats.lampSkins  = 0;
 	s_stats.beamMeshes = 0;
 	s_stats.beamModels = s_fixModelCount;
+	s_stats.ground     = FALSE;		// Ronin @feature 01/12/2026 DX9
+	s_stats.groundUs   = 0.0f;
 	if (!s_passDone)
 		s_memoCount = 0;		// Ronin @bugfix 09/10/2026 DX9: no pass last frame: nothing to compare with
 	s_passDone  = FALSE;
@@ -3535,6 +3539,106 @@ void R3DLocalLights::drawShaftDust(void)
 		drawSunShafts(dev, depthTex, rd, *s_dustCamera, 13);
 	DX8Wrapper::Invalidate_Cached_Render_States();
 	DX8Wrapper::Resume_Scene_Depth();
+}
+
+// Ronin @feature 01/12/2026 DX9: the ground's normals for the lighting's facing (LocalLight_ps groundAt): a texel per height point,
+// rgb = the normal the sun's light is baked with (HeightMap.cpp), a = the raw height. Rows a foundation lowered are redone.
+static IDirect3DTexture9	*s_groundTex     = NULL;
+static UnsignedByte			*s_groundHeights = NULL;	// the heights the texture holds
+static Int					s_groundW        = 0;
+static Int					s_groundH        = 0;
+static const float			GROUND_NEAR      = 1.0f;	// a point this near the ground's own triangles lies on it (world units)
+
+static void releaseGroundNormals(void)
+{
+	if (s_groundTex != NULL)
+		s_groundTex->Release();
+	s_groundTex = NULL;
+	delete [] s_groundHeights;
+	s_groundHeights = NULL;
+	s_groundW = 0;
+	s_groundH = 0;
+}
+
+// Rows y0..y1 from the map, each normal as HeightMap.cpp lights a vertex: the slope across its neighbours, clamped at the map's edge.
+static Bool fillGroundRows(const UnsignedByte *h, Int y0, Int y1)
+{
+	RECT rect = { 0, (LONG)y0, (LONG)s_groundW, (LONG)(y1 + 1) };
+	D3DLOCKED_RECT lock;
+	if (FAILED(s_groundTex->LockRect(0, &lock, &rect, 0)))
+		return FALSE;
+	const Int w = s_groundW;
+	for (Int y = y0; y <= y1; ++y)
+	{
+		DWORD *row = (DWORD *)((BYTE *)lock.pBits + (y - y0) * lock.Pitch);
+		const Int yn = (y > 0) ? y - 1 : 0;
+		const Int yp = (y < s_groundH - 1) ? y + 1 : s_groundH - 1;
+		for (Int x = 0; x < w; ++x)
+		{
+			const Int xn = (x > 0) ? x - 1 : 0;
+			const Int xp = (x < w - 1) ? x + 1 : w - 1;
+			const float dx = MAP_HEIGHT_SCALE * ((float)h[xp + y * w] - (float)h[xn + y * w]);
+			const float dy = MAP_HEIGHT_SCALE * ((float)h[x + yp * w] - (float)h[x + yn * w]);
+			Vector3 n;
+			Vector3::Normalized_Cross_Product(Vector3(2.0f * MAP_XY_FACTOR, 0.0f, dx), Vector3(0.0f, 2.0f * MAP_XY_FACTOR, dy), &n);
+			DWORD c[3];
+			const float v[3] = { n.X, n.Y, n.Z };
+			for (Int k = 0; k < 3; ++k)
+			{
+				const float e = v[k] * 127.5f + 128.0f;
+				c[k] = (e <= 0.0f) ? 0 : ((e >= 255.0f) ? 255 : (DWORD)e);
+			}
+			row[x] = ((DWORD)h[x + y * w] << 24) | (c[0] << 16) | (c[1] << 8) | c[2];
+		}
+	}
+	s_groundTex->UnlockRect(0);
+	memcpy(s_groundHeights + y0 * w, h + y0 * w, (size_t)((y1 - y0 + 1) * w));
+	return TRUE;
+}
+
+// This frame's texture: made when a map's size is first seen, then the rows whose heights changed (and one either side: their
+// slopes read them). NULL = no map.
+static IDirect3DTexture9 *ensureGroundNormals(IDirect3DDevice9 *dev)
+{
+	WorldHeightMap *map = (TheTerrainRenderObject != NULL) ? TheTerrainRenderObject->getMap() : NULL;
+	const UnsignedByte *h = (map != NULL) ? map->getDataPtr() : NULL;
+	if (h == NULL)
+		return NULL;
+	const Int w = map->getXExtent();
+	const Int ht = map->getYExtent();
+	if (s_groundTex == NULL || w != s_groundW || ht != s_groundH)
+	{
+		releaseGroundNormals();
+		DWORD usage = 0;		// a lockable default-pool texture on 9Ex, as the sky cube's ground map
+		const D3DPOOL pool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &usage);
+		if (w <= 1 || ht <= 1 || FAILED(dev->CreateTexture(w, ht, 1, usage, D3DFMT_A8R8G8B8, pool, &s_groundTex, NULL)))
+		{
+			s_groundTex = NULL;
+			return NULL;
+		}
+		s_groundHeights = new UnsignedByte[w * ht];
+		s_groundW = w;
+		s_groundH = ht;
+		if (!fillGroundRows(h, 0, ht - 1))
+		{
+			releaseGroundNormals();
+			return NULL;
+		}
+		return s_groundTex;
+	}
+	Int first = -1, last = -1;
+	for (Int y = 0; y < ht; ++y)
+	{
+		if (memcmp(h + y * w, s_groundHeights + y * w, (size_t)w) != 0)
+		{
+			if (first < 0)
+				first = y;
+			last = y;
+		}
+	}
+	if (first >= 0)
+		fillGroundRows(h, (first > 0) ? first - 1 : 0, (last < ht - 1) ? last + 1 : ht - 1);
+	return s_groundTex;
 }
 
 void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
@@ -4456,8 +4560,8 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 	const Bool haveVP = SUCCEEDED(dev->GetViewport(&oldVP));
 	float savedConstants[34 * 4];		// c0..c15, c16..c29: a light's shadow maps, c30..c32: the world's axes, c33: `dayshade`
 	const Bool haveConstants = SUCCEEDED(dev->GetPixelShaderConstantF(0, savedConstants, 34));
-	float savedFrameLights[7 * 4];		// Ronin @feature 25/10/2026 DX9: c44..c50, the map's lights by facing
-	const Bool haveFrameLights = SUCCEEDED(dev->GetPixelShaderConstantF(44, savedFrameLights, 7));
+	float savedFrameLights[17 * 4];		// Ronin @feature 25/10/2026 DX9: c44..c50, the map's lights by facing (c42, c43, c51..c58: the ground's, 01/12)
+	const Bool haveFrameLights = SUCCEEDED(dev->GetPixelShaderConstantF(42, savedFrameLights, 17));
 
 	// Ronin @feature 11/10/2026 DX9: lamp shadow maps, stage B1: into their own target, before the pass sets anything of its own.
 	drawLampMaps(dev);
@@ -4562,6 +4666,56 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 	const float axes[3 * 4] = { worldX.X, worldX.Y, worldX.Z, s_spill, worldY.X, worldY.Y, worldY.Z, 1.0f / s_spillWide,
 								worldZ.X, worldZ.Y, worldZ.Z, s_rayTurn ? 1.0f : 0.0f };
 	dev->SetPixelShaderConstantF(30, axes, 3);
+	// Ronin @feature 01/12/2026 DX9: the ground's normals for the lighting's facing: c42 (w 0 = none: the depth's), c43, c51, s12.
+	// The height check and any rows redone are timed for the [LIGHT] row.
+	{
+		LARGE_INTEGER groundStart, groundEnd, groundFreq;
+		QueryPerformanceCounter(&groundStart);
+		IDirect3DTexture9 *groundNormals = ensureGroundNormals(dev);
+		QueryPerformanceCounter(&groundEnd);
+		QueryPerformanceFrequency(&groundFreq);
+		s_stats.groundUs = (float)((double)(groundEnd.QuadPart - groundStart.QuadPart) * 1000000.0 / (double)groundFreq.QuadPart);
+		s_stats.ground = (groundNormals != NULL) ? TRUE : FALSE;
+		const Vector3 groundEye = camera.Get_Transform().Get_Translation();
+		WorldHeightMap *groundMap = (groundNormals != NULL) ? TheTerrainRenderObject->getMap() : NULL;
+		const float groundRegs[2 * 4] =
+		{
+			groundEye.X, groundEye.Y, groundEye.Z, (groundMap != NULL) ? 255.0f * MAP_HEIGHT_SCALE : 0.0f,
+			1.0f / MAP_XY_FACTOR, (groundMap != NULL) ? (float)groundMap->getBorderSizeInline() : 0.0f,
+			(s_groundW > 0) ? 1.0f / (float)s_groundW : 0.0f, (s_groundH > 0) ? 1.0f / (float)s_groundH : 0.0f
+		};
+		dev->SetPixelShaderConstantF(42, groundRegs, 2);
+		// Ronin @bugfix 02/12/2026 DX9: s2's alpha marks meshes only in their own records; the shade from the map sets it on every pixel.
+		const float groundTest[4] = { (shadeUse > 0.0f && meshShade && !shadeFromMap) ? 1.0f : 0.0f, GROUND_NEAR, 0.0f, 0.0f };
+		dev->SetPixelShaderConstantF(51, groundTest, 1);
+		// Ronin @feature 02/12/2026 DX9: c52..c58 - the terrain's baked light as doTheLight makes it: the first light's ambient, then
+		// per light -LightPos as given (not normalised) and its diffuse; none past the map's count.
+		float groundLights[7 * 4];
+		memset(groundLights, 0, sizeof(groundLights));
+		if (TheGlobalData != NULL)
+		{
+			groundLights[0] = TheGlobalData->m_terrainAmbient[0].red;
+			groundLights[1] = TheGlobalData->m_terrainAmbient[0].green;
+			groundLights[2] = TheGlobalData->m_terrainAmbient[0].blue;
+			for (Int i = 0; i < TheGlobalData->m_numGlobalLights && i < MAX_GLOBAL_LIGHTS && i < 3; ++i)
+			{
+				float *dir = groundLights + 4 + i * 8, *diff = dir + 4;
+				dir[0] = -TheGlobalData->m_terrainLightPos[i].x;
+				dir[1] = -TheGlobalData->m_terrainLightPos[i].y;
+				dir[2] = -TheGlobalData->m_terrainLightPos[i].z;
+				diff[0] = TheGlobalData->m_terrainDiffuse[i].red;
+				diff[1] = TheGlobalData->m_terrainDiffuse[i].green;
+				diff[2] = TheGlobalData->m_terrainDiffuse[i].blue;
+			}
+		}
+		dev->SetPixelShaderConstantF(52, groundLights, 7);
+		dev->SetSamplerState(12, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+		dev->SetSamplerState(12, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+		dev->SetSamplerState(12, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+		dev->SetSamplerState(12, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+		dev->SetSamplerState(12, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+		dev->SetTexture(12, groundNormals);
+	}
 
 	for (DWORD stage = 0; stage < 4; ++stage)
 	{
@@ -4718,6 +4872,7 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 	dev->SetTexture(0, NULL);
 	dev->SetTexture(4, NULL);
 	dev->SetTexture(6, NULL);
+	dev->SetTexture(12, NULL);		// Ronin @feature 01/12/2026 DX9: the ground's normals
 	DX8Wrapper::Resume_Scene_Depth();
 
 	// Ronin @diagnostic 11/10/2026 DX9: `lights view 4` - the lamps' shadow maps, a tile each, from the top right of the view, over the
@@ -4813,7 +4968,7 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 	if (haveConstants)
 		dev->SetPixelShaderConstantF(0, savedConstants, 34);
 	if (haveFrameLights)
-		dev->SetPixelShaderConstantF(44, savedFrameLights, 7);
+		dev->SetPixelShaderConstantF(42, savedFrameLights, 17);
 
 	dev->SetVertexShader(NULL);
 	dev->SetPixelShader(NULL);
@@ -4864,6 +5019,7 @@ void R3DLocalLights::shutdown(void)
 	s_copyW = 0;
 	s_copyH = 0;
 	s_copyFormat = D3DFMT_UNKNOWN;
+	releaseGroundNormals();		// Ronin @feature 01/12/2026 DX9: the ground's normals
 	REF_PTR_RELEASE(s_lampColour);
 	REF_PTR_RELEASE(s_lampDepth[0]);
 	REF_PTR_RELEASE(s_lampDepth[1]);
