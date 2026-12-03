@@ -70,6 +70,7 @@ private:
 	virtual ~RmlUiManager();
 
 	void loadFonts();
+	void loadFallbackFonts();	// Ronin @feature 02/12/2026 DX9: Windows' faces for the glyphs ours lack, as GDI's font linking
 	void registerScreens();				// ModernUI: main menu, game menu, Options in place of their .wnd
 	bool screenUp() const;				// a shell screen is shown: it takes the whole mouse, and Escape
 	bool wndWindowAt(int x, int y) const;	// a 2003 window over the layer keeps the mouse there

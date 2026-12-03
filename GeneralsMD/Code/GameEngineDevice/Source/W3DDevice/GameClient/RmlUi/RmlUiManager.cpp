@@ -80,7 +80,13 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <string>
+#include <utility>
 #include <vector>
+#include <windows.h>
+#ifdef GENONLINE
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog: the fallback faces in GO's log
+#endif
 
 RmlUiManager *TheRmlUiManager = nullptr;
 
@@ -298,6 +304,63 @@ void RmlUiManager::loadFonts()
 			++loaded;
 	if (loaded == 0)
 		RmlUiPrint("RmlUi: no fonts in Data/UI/Fonts - text will not draw", true);
+	loadFallbackFonts();
+}
+
+// Ronin @feature 02/12/2026 DX9: the .wnd text is GDI's, and GDI takes a glyph its face lacks from another Windows font (badge
+// stars, emoji, Chinese, Japanese, Korean). RmlUi falls back to these Windows faces, in this order, mapped once for the game's life.
+void RmlUiManager::loadFallbackFonts()
+{
+	struct FallbackFace
+	{
+		const char *file;
+		const char *family;
+	};
+	static const FallbackFace kFaces[] =
+	{
+		{ "seguisym.ttf", "Segoe UI Symbol" },
+		{ "seguiemj.ttf", "Segoe UI Emoji" },
+		{ "msyh.ttc", "Microsoft YaHei" },
+		{ "YuGothM.ttc", "Yu Gothic" },
+		{ "malgun.ttf", "Malgun Gothic" },
+		{ "segoeui.ttf", "Segoe UI" },			// Arabic and Hebrew (unjoined, left to right: RmlUi does not shape them)
+		{ "LeelawUI.ttf", "Leelawadee UI" },	// Thai
+		{ "Nirmala.ttc", "Nirmala UI" },		// Devanagari and India's other scripts
+	};
+	// RmlUi reads a face's data until Rml::Shutdown; a reload maps nothing twice. Only the pages read take memory.
+	static std::vector<std::pair<const Rml::byte *, size_t>> s_views(sizeof(kFaces) / sizeof(kFaces[0]));
+
+	char windows[MAX_PATH] = {};
+	if (::GetWindowsDirectoryA(windows, MAX_PATH) == 0)
+		return;
+	int loaded = 0;
+	for (size_t i = 0; i < sizeof(kFaces) / sizeof(kFaces[0]); ++i)
+	{
+		if (s_views[i].first == nullptr)
+		{
+			const std::string path = std::string(windows) + "\\Fonts\\" + kFaces[i].file;
+			HANDLE file = ::CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+			if (file == INVALID_HANDLE_VALUE)
+				continue;	// not every Windows has every face
+			LARGE_INTEGER size = {};
+			HANDLE mapping = ::GetFileSizeEx(file, &size) ? ::CreateFileMappingA(file, nullptr, PAGE_READONLY, 0, 0, nullptr) : nullptr;
+			::CloseHandle(file);
+			if (mapping == nullptr)
+				continue;
+			const void *view = ::MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+			::CloseHandle(mapping);		// the view keeps the mapping
+			if (view == nullptr)
+				continue;
+			s_views[i] = std::make_pair((const Rml::byte *)view, (size_t)size.QuadPart);
+		}
+		if (Rml::LoadFontFace(Rml::Span<const Rml::byte>(s_views[i].first, s_views[i].second), kFaces[i].family,
+				Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Auto, true))
+			++loaded;
+	}
+	RmlUiPrint((std::string("RmlUi: ") + std::to_string(loaded) + " Windows fallback faces").c_str(), false);
+#ifdef GENONLINE
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "RmlUi: %d of %d Windows fallback faces loaded", loaded, (int)(sizeof(kFaces) / sizeof(kFaces[0])));
+#endif
 }
 
 // Ronin @feature 29/10/2026 DX9: the .wnd paths the 2003 code opens these by. The game menu is opened by ToggleQuitMenu() itself,
