@@ -687,6 +687,29 @@ scrolllog
 	display: block;
 }
 
+/* Ronin @feature 02/12/2026 DX9: GO's chat line spans (RmlGOChatSpans.h): the time small, names and roles bold, each in
+   GO's colour. */
+.go-span.s
+{
+	font-size: 0.8em;
+}
+
+.go-span.b
+{
+	font-weight: bold;
+}
+
+/* GO's role tag before a name ("GO STAFF"), outlined in its badge colour as GO's chat draws it. */
+.go-role
+{
+	font-size: 0.75em;
+	font-weight: bold;
+	letter-spacing: 1dp;
+	padding: 0 4dp;
+	margin-right: 6dp;
+	border-width: 1dp;
+}
+
 .chat-entry
 {
 	display: flex;

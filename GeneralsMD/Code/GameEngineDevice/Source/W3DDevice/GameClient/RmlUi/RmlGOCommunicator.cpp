@@ -16,8 +16,9 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// Ronin @feature 22/11/2026 DX9: the Communicator over the hub. Each frame it reads GO's three .wnd lists (buddies, the selected
-// buddy's chat, the blocked players); its presses go to the gadgets' owner as GBM_SELECTED / GLM_RIGHT_CLICKED / GEM_EDIT_DONE.
+// Ronin @feature 22/11/2026 DX9: the Communicator over the RmlUi online pages.
+// Ronin @feature 02/12/2026 DX9: GO's 01/12 window draws itself, so its lists and player menu come from GO's own code
+// (GenOnlineCommunicatorModel.h) and the conversation from GO's cache, as GO's dock reads it; the actions run as GO runs them.
 #include "W3DDevice/GameClient/RmlUi/RmlGOCommunicator.h"
 
 // GO's udp.h brings winsock.h and its NetworkMesh.h ws2ipdef.h, which needs winsock2.h first (as RmlOnlineWelcomeScreen.cpp).
@@ -29,10 +30,7 @@
 #include "Common/NameKeyGenerator.h"
 #include "Common/UnicodeString.h"
 #include "Common/UnicodeUtf8.h"
-#include "GameClient/Gadget.h"
-#include "GameClient/GadgetListBox.h"
-#include "GameClient/GadgetStaticText.h"
-#include "GameClient/GadgetTextEntry.h"
+#include "GameClient/GameText.h"
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GenOnlineMenus.h"
@@ -40,6 +38,7 @@
 #include "GameClient/RmlUiScreenRegistry.h"
 #include "GameNetwork/GameSpyOverlay.h"
 #include "W3DDevice/GameClient/RmlUi/RmlChatInput.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOChatSpans.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOGameSetup.h"
 #include "W3DDevice/GameClient/RmlUi/RmlOnlineWelcomeScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlScoreScreen.h"
@@ -47,33 +46,43 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/DataModelHandle.h>
+#include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 
-#include <cwchar>
+#include <algorithm>
+#include <cstdio>
+#include <cwctype>
 #include <functional>
 #include <string>
-
-extern void GenOnlineCloseRightClickMenus();	// GenOnlineBuddyOverlay.cpp: a click elsewhere closes GO's right-click menu
-extern void GenOnlineGetConversationPeer(int64_t userID, UnicodeString &name, std::string &dot, UnicodeString &status);	// GenOnlineBuddyOverlay.cpp
 
 namespace
 {
 	// The registry's key: not a .wnd path, so GameSpyOpenOverlay() still builds GO's .wnd.
 	const char *const kCommunicatorKey = "RmlUi/GOCommunicator";
 	const char *const kRootName = "WOLBuddyOverlay.wnd:BuddyMenuParent";
+	const unsigned int kReadMs = 100;
+	const size_t kMaxLines = 500;			// GO's dock keeps as many (CHAT_LINES)
+	const char *const kMuted = "#8FA9D6";	// the page's muted text: GO's offline names
+
+	// GO's presence statuses (its STATUSES), the order its menu lists them.
+	struct PresenceSpec
+	{
+		const char *value;
+		const char *key;
+		const wchar_t *text;
+	};
+	const PresenceSpec kPresence[] =
+	{
+		{ "online", "GUI:GOPresenceOnline", L"Online" },
+		{ "idle", "GUI:GOPresenceAway", L"Away" },
+		{ "do_not_disturb", "GUI:GOPresenceDoNotDisturb", L"Do not disturb" },
+		{ "invisible", "GUI:GOPresenceInvisible", L"Invisible" },
+	};
 
 	GameWindow *child(GameWindow *root, const char *name)
 	{
 		return TheWindowManager->winGetWindowFromId(root, TheNameKeyGenerator->nameToKey(AsciiString(name)));
-	}
-
-	void addSignature(std::wstring &signature, const UnicodeString &text, Color color)
-	{
-		signature += text.str();
-		signature += L'\x1F';
-		signature += (wchar_t)(color & 0xFFFF);
-		signature += (wchar_t)((color >> 16) & 0xFFFF);
 	}
 
 	bool inside(GameWindow *window, GameWindow *root)
@@ -84,14 +93,96 @@ namespace
 		return false;
 	}
 
-	// Ronin @bugfix 01/12/2026 DX9: GO focuses its chat entry when a conversation opens; the IME manager follows it and takes
-	// every WM_CHAR ahead of RmlUi (as RmlGOGameSetup.cpp's).
+	// Ronin @bugfix 01/12/2026 DX9: GO focuses its window and search field; the IME manager follows the focus and takes every
+	// WM_CHAR ahead of RmlUi (as RmlGOGameSetup.cpp's).
 	void releaseKeyboard(GameWindow *root)
 	{
 		if (inside(TheWindowManager->winGetFocus(), root))
 			TheWindowManager->winSetFocus(nullptr);
 		if (TheIMEManager != nullptr && inside(TheIMEManager->getWindow(), root))
 			TheIMEManager->attach(nullptr);
+	}
+
+	template <typename T>
+	void set(Rml::DataModelHandle &handle, const char *name, T &field, const T &value)
+	{
+		if (field == value)
+			return;
+		field = value;
+		if (handle)
+			handle.DirtyVariable(name);
+	}
+
+	Rml::String hex(Color color)
+	{
+		char text[8];
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "#%02X%02X%02X", (color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
+		return Rml::String(text);
+	}
+
+	Rml::String utf8(const std::wstring &text)
+	{
+		return unicodeToUtf8(UnicodeString(RmlGOVisibleText(text).c_str()));
+	}
+
+	Rml::String fetch(const char *key, const wchar_t *fallback)
+	{
+		return unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE(key, fallback));
+	}
+
+	Rml::String fetchUpper(const char *key, const wchar_t *fallback)
+	{
+		std::wstring text = TheGameText->FETCH_OR_SUBSTITUTE(key, fallback).str();
+		for (wchar_t &c : text)
+			c = (wchar_t)towupper(c);
+		return utf8(text);
+	}
+
+	// GO's name colour for a player: its role badge's colour, or the page's own (empty).
+	Rml::String roleColor(int64_t user)
+	{
+		Color color = 0;
+		return GenOnlineRoleColor(user, &color) ? hex(color) : Rml::String();
+	}
+
+	// Ronin @bugfix 02/12/2026 DX9: GO's badge text as its Communicator shows it, stars and all (the Windows fallback faces draw
+	// them), out of GenOnlineRolePrefix()'s "[text] " and outlined in the badge colour or GO's notice gold.
+	Rml::String roleText(int64_t user)
+	{
+		std::wstring text = GenOnlineRolePrefix(user).str();
+		while (!text.empty() && (text.back() == L' ' || text.back() == L']'))
+			text.pop_back();
+		if (!text.empty() && text.front() == L'[')
+			text.erase(0, 1);
+		return utf8(text);
+	}
+
+	Rml::String roleTagColor(int64_t user)
+	{
+		const Rml::String color = roleColor(user);
+		return color.empty() ? Rml::String("#FFC20F") : color;
+	}
+
+	Rml::String presenceColor(const std::string &status)
+	{
+		return status.empty() ? Rml::String() : hex(GenOnlinePresenceColor(status.c_str()));
+	}
+
+	bool staffAction(int action)
+	{
+		return action == GENONLINE_ACTION_KICK || action == GENONLINE_ACTION_MUTE || action == GENONLINE_ACTION_BAN;
+	}
+
+	// A press on a row's own button is the button's, not the row's.
+	bool onButton(Rml::Event &ev)
+	{
+		for (Rml::Element *element = ev.GetTargetElement(); element != nullptr && element != ev.GetCurrentElement();
+			element = element->GetParentNode())
+		{
+			if (element->GetTagName() == "button")
+				return true;
+		}
+		return false;
 	}
 }
 
@@ -140,10 +231,10 @@ void RmlGOCommunicator::tick()
 	if (!communicator.isVisible())
 		return;	// no window (its document did not load): GO's own stays up
 	if (!root->winIsHidden())
-		root->winHide(TRUE);	// its gadgets stay, unseen: GO's code still fills and reads them
+		root->winHide(TRUE);	// GO's window stays open, unseen: its lists, search field and actions still work
 	releaseKeyboard(root);
 	communicator.m_hiddenRoot = root;
-	communicator.read(root);
+	communicator.read();
 }
 
 // GO's own buttons showed it as "Buddies [3]": unread messages and waiting requests.
@@ -162,82 +253,108 @@ void RmlGOCommunicator::load()
 	Rml::DataModelConstructor constructor = TheRmlUiManager->getContext()->CreateDataModel("communicator");
 	if (constructor)
 	{
-		Rml::StructHandle<BuddyModel> buddyHandle = constructor.RegisterStruct<BuddyModel>();
-		if (buddyHandle)
+		Rml::StructHandle<RowModel> rowHandle = constructor.RegisterStruct<RowModel>();
+		if (rowHandle)
 		{
-			buddyHandle.RegisterMember("name", &BuddyModel::name);
-			buddyHandle.RegisterMember("name_color", &BuddyModel::nameColor);
-			buddyHandle.RegisterMember("status", &BuddyModel::status);
-			buddyHandle.RegisterMember("dot", &BuddyModel::dot);
-			buddyHandle.RegisterMember("unread", &BuddyModel::unread);
-			buddyHandle.RegisterMember("heading", &BuddyModel::heading);
-			buddyHandle.RegisterMember("selected", &BuddyModel::selected);
-			buddyHandle.RegisterMember("unblock", &BuddyModel::unblock);
-			buddyHandle.RegisterMember("index", &BuddyModel::index);
-			buddyHandle.RegisterMember("used", &BuddyModel::used);
+			rowHandle.RegisterMember("heading", &RowModel::heading);
+			rowHandle.RegisterMember("label", &RowModel::label);
+			rowHandle.RegisterMember("foldable", &RowModel::foldable);
+			rowHandle.RegisterMember("folded", &RowModel::folded);
+			rowHandle.RegisterMember("role", &RowModel::role);
+			rowHandle.RegisterMember("role_color", &RowModel::roleColor);
+			rowHandle.RegisterMember("name", &RowModel::name);
+			rowHandle.RegisterMember("name_color", &RowModel::nameColor);
+			rowHandle.RegisterMember("tag", &RowModel::tag);
+			rowHandle.RegisterMember("activity", &RowModel::activity);
+			rowHandle.RegisterMember("dot_color", &RowModel::dotColor);
+			rowHandle.RegisterMember("unread", &RowModel::unread);
+			rowHandle.RegisterMember("button0", &RowModel::button0);
+			rowHandle.RegisterMember("button1", &RowModel::button1);
+			rowHandle.RegisterMember("red0", &RowModel::red0);
+			rowHandle.RegisterMember("red1", &RowModel::red1);
+			rowHandle.RegisterMember("selected", &RowModel::selected);
+			rowHandle.RegisterMember("index", &RowModel::index);
+			rowHandle.RegisterMember("used", &RowModel::used);
 		}
-		constructor.RegisterArray<Rml::Vector<BuddyModel>>();
+		constructor.RegisterArray<Rml::Vector<RowModel>>();
 
 		Rml::StructHandle<LineModel> lineHandle = constructor.RegisterStruct<LineModel>();
 		if (lineHandle)
 		{
-			lineHandle.RegisterMember("text", &LineModel::text);
-			lineHandle.RegisterMember("color", &LineModel::color);
+			lineHandle.RegisterMember("rml", &LineModel::rml);
+			lineHandle.RegisterMember("kind", &LineModel::kind);
 			lineHandle.RegisterMember("join", &LineModel::join);
 			lineHandle.RegisterMember("index", &LineModel::index);
 			lineHandle.RegisterMember("used", &LineModel::used);
 		}
 		constructor.RegisterArray<Rml::Vector<LineModel>>();
 
-		Rml::StructHandle<RequestModel> requestHandle = constructor.RegisterStruct<RequestModel>();
-		if (requestHandle)
+		Rml::StructHandle<MenuModel> menuHandle = constructor.RegisterStruct<MenuModel>();
+		if (menuHandle)
 		{
-			requestHandle.RegisterMember("name", &RequestModel::name);
-			requestHandle.RegisterMember("kind", &RequestModel::kind);
-			requestHandle.RegisterMember("index", &RequestModel::index);
-			requestHandle.RegisterMember("used", &RequestModel::used);
+			menuHandle.RegisterMember("label", &MenuModel::label);
+			menuHandle.RegisterMember("dot_color", &MenuModel::dotColor);
+			menuHandle.RegisterMember("red", &MenuModel::red);
+			menuHandle.RegisterMember("rule", &MenuModel::rule);
+			menuHandle.RegisterMember("index", &MenuModel::index);
+			menuHandle.RegisterMember("used", &MenuModel::used);
 		}
-		constructor.RegisterArray<Rml::Vector<RequestModel>>();
+		constructor.RegisterArray<Rml::Vector<MenuModel>>();
 
 		constructor.Bind("tab", &m_model.tab);
-		constructor.Bind("requests_label", &m_model.requestsLabel);
-		constructor.Bind("chat_text", &m_model.chatText);
+		constructor.Bind("requests", &m_model.requests);
+		constructor.Bind("tab_friends", &m_model.tabFriends);
+		constructor.Bind("tab_requests", &m_model.tabRequests);
+		constructor.Bind("tab_recent", &m_model.tabRecent);
+		constructor.Bind("tab_blocked", &m_model.tabBlocked);
+		constructor.Bind("self_name", &m_model.selfName);
+		constructor.Bind("presence_label", &m_model.presenceLabel);
+		constructor.Bind("presence_color", &m_model.presenceColor);
 		constructor.Bind("search_text", &m_model.searchText);
+		constructor.Bind("search_hint", &m_model.searchHint);
+		constructor.Bind("add_label", &m_model.addLabel);
+		constructor.Bind("empty_text", &m_model.emptyText);
+		constructor.Bind("empty", &m_model.empty);
+		constructor.Bind("foot_left", &m_model.footLeft);
+		constructor.Bind("foot_right", &m_model.footRight);
+		constructor.Bind("rows", &m_model.rows);
 		constructor.Bind("peer_shown", &m_model.peerShown);
+		constructor.Bind("peer_role", &m_model.peerRole);
+		constructor.Bind("peer_role_color", &m_model.peerRoleColor);
 		constructor.Bind("peer_name", &m_model.peerName);
 		constructor.Bind("peer_color", &m_model.peerColor);
+		constructor.Bind("peer_tag", &m_model.peerTag);
 		constructor.Bind("peer_status", &m_model.peerStatus);
 		constructor.Bind("peer_dot", &m_model.peerDot);
-		constructor.Bind("show_add", &m_model.showAdd);
-		constructor.Bind("add_text", &m_model.addText);
-		constructor.Bind("show_invite", &m_model.showInvite);
-		constructor.Bind("show_profile", &m_model.showProfile);
-		constructor.Bind("show_more", &m_model.showMore);
-		constructor.Bind("buddies", &m_model.buddies);
-		constructor.Bind("chat", &m_model.chat);
-		constructor.Bind("blocked", &m_model.blocked);
-		constructor.Bind("requests", &m_model.requests);
-		constructor.Bind("blocked_count", &m_model.blockedCount);
+		constructor.Bind("profile_label", &m_model.profileLabel);
+		constructor.Bind("lines", &m_model.lines);
+		constructor.Bind("chat_text", &m_model.chatText);
+		constructor.Bind("menu_shown", &m_model.menuShown);
+		constructor.Bind("menu_title", &m_model.menuTitle);
+		constructor.Bind("menu_left", &m_model.menuLeft);
+		constructor.Bind("menu_top", &m_model.menuTop);
+		constructor.Bind("shade_left", &m_model.shadeLeft);
+		constructor.Bind("shade_top", &m_model.shadeTop);
+		constructor.Bind("shade_width", &m_model.shadeWidth);
+		constructor.Bind("shade_height", &m_model.shadeHeight);
+		constructor.Bind("menu", &m_model.menu);
 
-		constructor.BindEventCallback("buddy_press", &RmlGOCommunicator::onBuddyPress, this);
-		constructor.BindEventCallback("chat_press", &RmlGOCommunicator::onChatPress, this);
-		constructor.BindEventCallback("blocked_press", &RmlGOCommunicator::onBlockedPress, this);
-		constructor.BindEventCallback("tab_buddies", &RmlGOCommunicator::onTabBuddies, this);
-		constructor.BindEventCallback("tab_requests", &RmlGOCommunicator::onTabRequests, this);
-		constructor.BindEventCallback("tab_blocked", &RmlGOCommunicator::onTabBlocked, this);
+		constructor.BindEventCallback("tab_press", &RmlGOCommunicator::onTab, this);
+		constructor.BindEventCallback("row_press", &RmlGOCommunicator::onRowPress, this);
+		constructor.BindEventCallback("row_button", &RmlGOCommunicator::onRowButton, this);
+		constructor.BindEventCallback("fold", &RmlGOCommunicator::onFold, this);
+		constructor.BindEventCallback("line_press", &RmlGOCommunicator::onLinePress, this);
+		constructor.BindEventCallback("line_join", &RmlGOCommunicator::onLineJoin, this);
+		constructor.BindEventCallback("menu_pick", &RmlGOCommunicator::onMenuPick, this);
+		constructor.BindEventCallback("menu_close", &RmlGOCommunicator::onMenuClose, this);
+		constructor.BindEventCallback("presence", &RmlGOCommunicator::onPresence, this);
+		constructor.BindEventCallback("peer_profile", &RmlGOCommunicator::onPeerProfile, this);
+		constructor.BindEventCallback("peer_more", &RmlGOCommunicator::onPeerMore, this);
 		constructor.BindEventCallback("close", &RmlGOCommunicator::onClose, this);
 		constructor.BindEventCallback("chat_committed", &RmlGOCommunicator::onChatCommitted, this);
 		constructor.BindEventCallback("send", &RmlGOCommunicator::onSend, this);
-		constructor.BindEventCallback("request_accept", &RmlGOCommunicator::onRequestAccept, this);
-		constructor.BindEventCallback("request_ignore", &RmlGOCommunicator::onRequestIgnore, this);
-		constructor.BindEventCallback("request_cancel", &RmlGOCommunicator::onRequestCancel, this);
-		constructor.BindEventCallback("unblock", &RmlGOCommunicator::onUnblock, this);
-		constructor.BindEventCallback("peer_add", &RmlGOCommunicator::onPeerAdd, this);
-		constructor.BindEventCallback("peer_invite", &RmlGOCommunicator::onPeerInvite, this);
-		constructor.BindEventCallback("peer_profile", &RmlGOCommunicator::onPeerProfile, this);
-		constructor.BindEventCallback("peer_more", &RmlGOCommunicator::onPeerMore, this);
 		constructor.BindEventCallback("search_changed", &RmlGOCommunicator::onSearchChanged, this);
-		constructor.BindEventCallback("chat_join", &RmlGOCommunicator::onChatJoin, this);
+		constructor.BindEventCallback("add_typed", &RmlGOCommunicator::onAddTyped, this);
 		m_modelHandle = constructor.GetModelHandle();
 	}
 	m_document = TheRmlUiManager->loadScreen("Data/UI/Communicator.rml");
@@ -248,8 +365,32 @@ void RmlGOCommunicator::open()
 	load();
 	if (!m_document)
 		return;
-	// A fresh overlay: read everything again.
-	m_buddiesSignature = m_chatSignature = m_blockedSignature = m_requestsSignature = m_headerSignature = 0;
+	// A fresh overlay: GO built a new, empty search field; read everything again.
+	m_rowsSignature = m_peerSignature = m_linesSignature = 0;
+	m_lastRead = 0;
+	m_note.clear();
+	m_menuKind = MENU_NONE;
+	m_model.menuShown = false;
+	m_model.searchText.clear();
+	// Ronin @bugfix 02/12/2026 DX9: in capitals here - a flex row sizes text before text-transform, and the Requests badge
+	// landed on the wider capitals.
+	m_model.tabFriends = fetchUpper("GUI:GOFriendsTab", L"Friends");
+	m_model.tabRequests = fetchUpper("GUI:GORequestsTab", L"Requests");
+	m_model.tabRecent = fetchUpper("GUI:GORecentTab", L"Recent");
+	m_model.tabBlocked = fetchUpper("GUI:GOBlockedTab", L"Blocked");
+	m_model.searchHint = fetch("GUI:GOFindOrAddPlayer", L"Find or add a player");
+	m_model.addLabel = fetch("GUI:GOAddFriend", L"Add friend");
+	m_model.profileLabel = fetch("GUI:GOProfile", L"Profile");
+	if (m_modelHandle)
+		m_modelHandle.DirtyAllVariables();
+
+	// The conversation shown last, else the one GO's dock had last.
+	GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
+	if (m_peer <= 0 && social != nullptr)
+		m_peer = social->GetLastConversationPeer();
+	if (m_peer > 0 && social != nullptr)
+		social->ViewConversation(m_peer);
+
 	if (!m_document->IsVisible())
 		m_document->Show();
 	m_document->PullToFront();
@@ -257,6 +398,7 @@ void RmlGOCommunicator::open()
 
 void RmlGOCommunicator::close()
 {
+	m_menuKind = MENU_NONE;
 	if (m_document && m_document->IsVisible())
 		m_document->Hide();
 }
@@ -268,454 +410,249 @@ bool RmlGOCommunicator::isVisible() const
 
 void RmlGOCommunicator::back()
 {
-	press("WOLBuddyOverlay.wnd:ButtonHide");
+	if (m_menuKind != MENU_NONE)
+		closeMenu();
+	else
+		GameSpyCloseOverlay(GSOVERLAY_BUDDY);
 }
 
 //-------------------------------------------------------------------------------------------------
-void RmlGOCommunicator::read(GameWindow *root)
+void RmlGOCommunicator::read()
 {
-	// Ronin @feature 29/11/2026 DX9: GO's three tabs (24/11) - the shown panel is the current one.
-	GameWindow *ignoreParent = child(root, "WOLBuddyOverlay.wnd:IgnoreParent");
-	GameWindow *requestsParent = child(root, "WOLBuddyOverlay.wnd:RequestsParent");
-	const Rml::String tab = ignoreParent != nullptr && !ignoreParent->winIsHidden() ? "blocked"
-		: requestsParent != nullptr && !requestsParent->winIsHidden() ? "requests" : "buddies";
-	if (tab != m_model.tab)
-	{
-		m_model.tab = tab;
-		if (m_modelHandle)
-			m_modelHandle.DirtyVariable("tab");
-	}
-
-	if (GameWindow *buddies = child(root, "WOLBuddyOverlay.wnd:ListboxBuddies"))
-		readBuddies(buddies);
-	if (GameWindow *chat = child(root, "WOLBuddyOverlay.wnd:ListboxBuddyChat"))
-		readChat(chat);
-	if (GameWindow *blocked = child(root, "WOLBuddyOverlay.wnd:ListboxIgnore"))
-		readBlocked(blocked);
-	if (GameWindow *requests = child(root, "WOLBuddyOverlay.wnd:ListboxRequests"))
-		readRequests(requests);
-	readHeader(root);
+	const unsigned int now = ::GetTickCount();
+	if (m_lastRead != 0 && now - m_lastRead < kReadMs)
+		return;
+	m_lastRead = now;
+	readHeader();
+	readRows();
+	readPeer();
+	readConversation();
 }
 
-// UpdatePeerHeader()'s windows: the peer's name (gold for a conversation), status and dot, and the buttons it shows for that peer.
-void RmlGOCommunicator::readHeader(GameWindow *root)
+// GO's header and footer: the tab it has open, the requests badge, the player's own name and presence, the tab's hints.
+void RmlGOCommunicator::readHeader()
 {
-	GameWindow *name = child(root, "WOLBuddyOverlay.wnd:StaticTextPeerName");
-	GameWindow *status = child(root, "WOLBuddyOverlay.wnd:StaticTextPeerStatus");
-	GameWindow *dot = child(root, "WOLBuddyOverlay.wnd:WindowPeerDot");
-	GameWindow *add = child(root, "WOLBuddyOverlay.wnd:ButtonAdd");
-	GameWindow *invite = child(root, "WOLBuddyOverlay.wnd:ButtonInvite");
-	GameWindow *profile = child(root, "WOLBuddyOverlay.wnd:ButtonProfile");
-	GameWindow *more = child(root, "WOLBuddyOverlay.wnd:ButtonMore");
-	auto shown = [](GameWindow *window) { return window != nullptr && !window->winIsHidden(); };
+	set(m_modelHandle, "tab", m_model.tab, GenOnlineCommunicatorTab());
+	int requests = 0, online = 0, total = 0;
+	GenOnlineCommunicatorCounts(requests, online, total);
+	set(m_modelHandle, "requests", m_model.requests, requests);
 
-	const UnicodeString nameText = name ? GadgetStaticTextGetText(name) : UnicodeString::TheEmptyString;
-	const UnicodeString statusText = status ? GadgetStaticTextGetText(status) : UnicodeString::TheEmptyString;
-	const UnicodeString addText = add ? add->winGetInstanceData()->getText() : UnicodeString::TheEmptyString;
-	const Color nameColor = name ? name->winGetEnabledTextColor() : 0;
-	std::wstring signature;
-	addSignature(signature, nameText, nameColor);
-	addSignature(signature, statusText, 0);
-	addSignature(signature, addText, 0);
-	signature += (wchar_t)((shown(dot) ? 1 : 0) | (shown(add) ? 2 : 0) | (shown(invite) ? 4 : 0) | (shown(profile) ? 8 : 0) | (shown(more) ? 16 : 0));
-	signature += std::wstring(m_selectedDot.begin(), m_selectedDot.end());
-	const size_t hash = std::hash<std::wstring>()(signature);
-	if (hash == m_headerSignature)
-		return;
-	m_headerSignature = hash;
+	GenOnlineAuthInterface *auth = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
+	set(m_modelHandle, "self_name", m_model.selfName, auth != nullptr ? utf8(auth->GetDisplayNameW()) : Rml::String());
+	const std::string &status = GenOnlineServicesManager::Settings.Social_PresenceStatus();
+	const PresenceSpec *presence = &kPresence[0];
+	for (const PresenceSpec &spec : kPresence)
+		if (status == spec.value)
+			presence = &spec;
+	set(m_modelHandle, "presence_label", m_model.presenceLabel, fetch(presence->key, presence->text));
+	set(m_modelHandle, "presence_color", m_model.presenceColor, presenceColor(presence->value));
 
-	m_model.peerShown = shown(dot);
-	m_model.peerName = unicodeToUtf8(nameText);
-	m_model.peerColor = RmlChatColorHex(nameColor);
-	m_model.peerStatus = unicodeToUtf8(statusText);
-	m_model.peerDot = m_model.peerShown ? (m_selectedDot.empty() ? Rml::String("off") : m_selectedDot) : Rml::String();
-	m_model.showAdd = shown(add);
-	m_model.addText = unicodeToUtf8(addText);
-	m_model.showInvite = shown(invite);
-	m_model.showProfile = shown(profile);
-	m_model.showMore = shown(more);
-	if (m_modelHandle)
+	static const wchar_t *const kEmpty[GENONLINE_COMMUNICATOR_TABS] =
 	{
-		for (const char *variable : { "peer_shown", "peer_name", "peer_color", "peer_status", "peer_dot", "show_add", "add_text",
-			"show_invite", "show_profile", "show_more" })
-			m_modelHandle.DirtyVariable(variable);
+		L"No friends yet. Find a player above to add them.",
+		L"No friend requests",
+		L"The players of your next games show here.",
+		L"Nobody is blocked",
+	};
+	const int tab = std::clamp(m_model.tab, 0, (int)GENONLINE_COMMUNICATOR_TABS - 1);
+	std::wstring left;
+	Rml::String right;
+	if (tab == GENONLINE_COMMUNICATOR_FRIENDS)
+	{
+		left = std::to_wstring(total) + (total == 1 ? L" friend \u00B7 " : L" friends \u00B7 ") + std::to_wstring(online) + L" online";
+		right = "Right-click a player for actions";
 	}
+	else if (tab == GENONLINE_COMMUNICATOR_RECENT)
+		left = L"Players from your last 10 games";
+	else if (tab == GENONLINE_COMMUNICATOR_BLOCKED)
+		left = L"Blocked players cannot message you";
+	set(m_modelHandle, "empty_text", m_model.emptyText, utf8(kEmpty[tab]));
+	set(m_modelHandle, "foot_left", m_model.footLeft, utf8(left));
+	set(m_modelHandle, "foot_right", m_model.footRight, right);
 }
 
-// Ronin @bugfix 29/11/2026 DX9: GO's 24/11 rows - the dot (drawn by GO, the player's id in its data), name, info, unread count;
-// a heading row ("Online", "Offline") holds -1 and its count. The dot comes from GO's own lookup, the .wnd draws it.
-void RmlGOCommunicator::readBuddies(GameWindow *listbox)
+// GO's rows for the open tab: group headings (the Offline one folds) and players, each with GO's dot, activity, unread count
+// and up to two buttons.
+void RmlGOCommunicator::readRows()
 {
-	enum { COLUMN_DOT, COLUMN_NAME, COLUMN_INFO, COLUMN_UNREAD };
-	const Int count = GadgetListBoxGetNumEntries(listbox);
-	if (GadgetListBoxGetNumColumns(listbox) <= COLUMN_UNREAD)
-		return;
-	Int selected = -1;
-	GadgetListBoxGetSelected(listbox, &selected);
+	std::vector<GenOnlineCommunicatorRow> rows;
+	GenOnlineCommunicatorRows(m_model.tab, rows);
 
 	std::wstring signature;
-	for (Int row = 0; row < count; ++row)
+	signature += (wchar_t)(m_model.tab + 1);
+	signature += std::to_wstring(m_peer);
+	for (const GenOnlineCommunicatorRow &row : rows)
 	{
-		Color color = 0;
-		addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, row, COLUMN_NAME), color);
-		addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, row, COLUMN_INFO), color);
-		addSignature(signature, GadgetListBoxGetText(listbox, row, COLUMN_UNREAD), 0);
-		signature += (wchar_t)((intptr_t)GadgetListBoxGetItemData(listbox, row, COLUMN_DOT) & 0xFFFF);
+		signature += L'\x1E';
+		signature += (wchar_t)((row.heading ? 1 : 0) | (row.folded ? 2 : 0));
+		signature += row.label + L'\x1F' + std::to_wstring(row.count) + L'\x1F' + std::to_wstring(row.user) + L'\x1F';
+		signature += row.name + L'\x1F' + row.activity + L'\x1F' + std::wstring(row.dot.begin(), row.dot.end()) + L'\x1F';
+		signature += std::to_wstring(row.unread) + L'\x1F' + row.buttons[0].label + L'\x1F' + row.buttons[1].label;
 	}
-	signature += (wchar_t)(selected + 1);
 	const size_t hash = std::hash<std::wstring>()(signature);
-	if (hash == m_buddiesSignature)
+	if (hash == m_rowsSignature)
 		return;
-	m_buddiesSignature = hash;
+	m_rowsSignature = hash;
+	m_rows.swap(rows);
 
-	m_selectedDot.clear();
-	m_buddyRows.beginUpdate();
-	for (Int row = 0; row < count; ++row)
+	m_rowViews.beginUpdate();
+	for (size_t i = 0; i < m_rows.size(); ++i)
 	{
-		const int64_t userID = (int64_t)(intptr_t)GadgetListBoxGetItemData(listbox, row, COLUMN_DOT);
-		Color nameColor = 0;
-		const UnicodeString name = GadgetListBoxGetTextAndColor(listbox, &nameColor, row, COLUMN_NAME);
-		BuddyModel &buddy = m_buddyRows.next();
-		buddy.heading = userID < 0;
-		buddy.unblock = false;
-		buddy.name = unicodeToUtf8(name);
-		buddy.nameColor = RmlChatColorHex(nameColor);
-		buddy.unread = _wtoi(GadgetListBoxGetText(listbox, row, COLUMN_UNREAD).str());
-		buddy.index = row;
-		if (buddy.heading)
+		const GenOnlineCommunicatorRow &row = m_rows[i];
+		RowModel &view = m_rowViews.next();
+		view.index = (int)i;
+		view.heading = row.heading;
+		if (row.heading)
 		{
-			buddy.dot.clear();
-			buddy.status.clear();
-			buddy.selected = false;
+			view.label = utf8(row.count >= 0 ? row.label + L" \u00B7 " + std::to_wstring(row.count) : row.label);
+			view.foldable = row.foldable;
+			view.folded = row.folded;
 			continue;
 		}
-		UnicodeString peerName, peerStatus;
-		std::string dot;
-		GenOnlineGetConversationPeer(userID, peerName, dot, peerStatus);
-		buddy.dot = dot == "offline" ? "off" : "on";
-		buddy.status = unicodeToUtf8(GadgetListBoxGetText(listbox, row, COLUMN_INFO));
-		buddy.selected = row == selected;
-		if (buddy.selected)
-			m_selectedDot = buddy.dot;
+		view.role = roleText(row.user);
+		view.roleColor = roleTagColor(row.user);
+		view.name = utf8(row.name);
+		view.nameColor = row.dot == "offline" ? Rml::String(kMuted) : roleColor(row.user);
+		view.tag = unicodeToUtf8(GenOnlineTagText(row.user));
+		view.activity = utf8(row.activity);
+		view.dotColor = presenceColor(row.dot);
+		view.unread = row.unread;
+		view.button0 = utf8(row.buttons[0].label);
+		view.button1 = utf8(row.buttons[1].label);
+		view.red0 = row.buttons[0].red;
+		view.red1 = row.buttons[1].red;
+		view.selected = row.user == m_peer;
 	}
-	m_buddyRows.endUpdate();
-
+	m_rowViews.endUpdate();
 	if (m_modelHandle)
-		m_modelHandle.DirtyVariable("buddies");
+		m_modelHandle.DirtyVariable("rows");
+	set(m_modelHandle, "empty", m_model.empty, m_rows.empty());
 }
 
-// AddBuddyChatLine()'s rows: the conversation shown is the selected buddy's. Lines come at the end, or the box starts over.
-// Ronin @feature 29/11/2026 DX9: an invite line has GO's Join cell (column 1, the lobby id in its data).
-void RmlGOCommunicator::readChat(GameWindow *listbox)
+// The conversation's header, as GO's dock tab shows the peer: name, presence and status line.
+void RmlGOCommunicator::readPeer()
 {
-	const Int count = GadgetListBoxGetNumEntries(listbox);
-	const bool joinColumn = GadgetListBoxGetNumColumns(listbox) > 1;
-	std::wstring signature;
-	signature += (wchar_t)(count & 0xFFFF);
-	if (count > 0)
-	{
-		Color color = 0;
-		addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, 0, 0), color);
-		addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, count - 1, 0), color);
-	}
+	UnicodeString name, status;
+	std::string dot;
+	if (m_peer > 0)
+		GenOnlineGetConversationPeer(m_peer, name, dot, status);
+	if (m_peer > 0 && name.isEmpty())
+		name = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOUnknownPlayer", L"Player");
+
+	std::wstring signature = std::to_wstring(m_peer) + L'\x1F' + name.str() + L'\x1F' + status.str() + L'\x1F';
+	signature += std::wstring(dot.begin(), dot.end());
 	const size_t hash = std::hash<std::wstring>()(signature);
-	if (hash == m_chatSignature)
+	if (hash == m_peerSignature)
 		return;
-	m_chatSignature = hash;
+	m_peerSignature = hash;
 
-	m_chatRows.beginUpdate();
-	for (Int row = 0; row < count; ++row)
-	{
-		Color color = 0;
-		const UnicodeString text = GadgetListBoxGetTextAndColor(listbox, &color, row, 0);
-		LineModel &line = m_chatRows.next();
-		line.text = unicodeToUtf8(text);
-		line.color = RmlChatColorHex(color);
-		line.join = joinColumn && (intptr_t)GadgetListBoxGetItemData(listbox, row, 1) > 0;
-		line.index = row;
-	}
-	m_chatRows.endUpdate();
-	if (m_modelHandle)
-		m_modelHandle.DirtyVariable("chat");
+	set(m_modelHandle, "peer_shown", m_model.peerShown, m_peer > 0);
+	set(m_modelHandle, "peer_role", m_model.peerRole, m_peer > 0 ? roleText(m_peer) : Rml::String());
+	set(m_modelHandle, "peer_role_color", m_model.peerRoleColor, m_peer > 0 ? roleTagColor(m_peer) : Rml::String());
+	set(m_modelHandle, "peer_name", m_model.peerName, m_peer > 0 ? RmlGOVisibleUtf8(name) : Rml::String());
+	set(m_modelHandle, "peer_color", m_model.peerColor, m_peer > 0 ? roleColor(m_peer) : Rml::String());
+	set(m_modelHandle, "peer_tag", m_model.peerTag, m_peer > 0 ? unicodeToUtf8(GenOnlineTagText(m_peer)) : Rml::String());
+	set(m_modelHandle, "peer_status", m_model.peerStatus, unicodeToUtf8(status));
+	set(m_modelHandle, "peer_dot", m_model.peerDot, presenceColor(dot));
 }
 
-// GenOnlineRefreshIgnoreList()'s rows: the name, and GO's Unblock cell for a blocked player (the id in column 0's data).
-void RmlGOCommunicator::readBlocked(GameWindow *listbox)
+// GO's cache of the conversation (what its dock shows): the lines of the service and GO's notes, an invite's note with Join.
+// The conversation shown is read, as GO's dock marks the one it shows.
+void RmlGOCommunicator::readConversation()
 {
-	const Int count = GadgetListBoxGetNumEntries(listbox);
-	Int selected = -1;
-	GadgetListBoxGetSelected(listbox, &selected);
-	std::wstring signature;
-	for (Int row = 0; row < count; ++row)
-	{
-		Color color = 0;
-		addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, row, 0), color);
-		signature += (wchar_t)((intptr_t)GadgetListBoxGetItemData(listbox, row, 0) > 0 ? 1 : 0);
-	}
-	signature += (wchar_t)(selected + 1);
-	const size_t hash = std::hash<std::wstring>()(signature);
-	if (hash == m_blockedSignature)
-		return;
-	m_blockedSignature = hash;
-
-	m_blockedRows.beginUpdate();
-	for (Int row = 0; row < count; ++row)
-	{
-		BuddyModel &player = m_blockedRows.next();
-		player.name = unicodeToUtf8(GadgetListBoxGetText(listbox, row, 0));
-		player.heading = false;
-		player.unblock = (intptr_t)GadgetListBoxGetItemData(listbox, row, 0) > 0;
-		player.selected = row == selected;
-		player.index = row;
-	}
-	m_blockedRows.endUpdate();
-	m_model.blockedCount = count;
-	if (m_modelHandle)
-	{
-		m_modelHandle.DirtyVariable("blocked");
-		m_modelHandle.DirtyVariable("blocked_count");
-	}
-}
-
-// Ronin @feature 29/11/2026 DX9: RefreshRequestsList()'s rows - a heading ("INCOMING  2") holds -1 in the name column's data, a request
-// its player's id there and its kind (incoming 1, sent 2) in the next column's. The tab says "Requests (n)" for n incoming.
-void RmlGOCommunicator::readRequests(GameWindow *listbox)
-{
-	enum { COLUMN_NAME, COLUMN_FIRST };
-	const Int count = GadgetListBoxGetNumEntries(listbox);
-	std::wstring signature;
-	for (Int row = 0; row < count; ++row)
-	{
-		addSignature(signature, GadgetListBoxGetText(listbox, row, COLUMN_NAME), 0);
-		signature += (wchar_t)((intptr_t)GadgetListBoxGetItemData(listbox, row, COLUMN_FIRST) & 0xFF);
-	}
-	const size_t hash = std::hash<std::wstring>()(signature);
-	if (hash == m_requestsSignature)
-		return;
-	m_requestsSignature = hash;
-
-	int incoming = 0;
-	m_requestRows.beginUpdate();
-	for (Int row = 0; row < count; ++row)
-	{
-		RequestModel &request = m_requestRows.next();
-		const bool heading = (intptr_t)GadgetListBoxGetItemData(listbox, row, COLUMN_NAME) < 0;
-		request.name = unicodeToUtf8(GadgetListBoxGetText(listbox, row, COLUMN_NAME));
-		request.kind = heading ? 0 : (int)(intptr_t)GadgetListBoxGetItemData(listbox, row, COLUMN_FIRST);
-		request.index = row;
-		if (request.kind == 1)
-			++incoming;
-	}
-	m_requestRows.endUpdate();
-	m_model.requestsLabel = incoming > 0 ? "Requests (" + std::to_string(incoming) + ")" : Rml::String("Requests");
-	if (m_modelHandle)
-	{
-		m_modelHandle.DirtyVariable("requests");
-		m_modelHandle.DirtyVariable("requests_label");
-	}
-}
-
-// GO's cells call its social interface; so do these, with the row's player id and kind from GO's list.
-void RmlGOCommunicator::requestAction(int row, int action)
-{
-	GameWindow *root = TheWindowManager ? child(nullptr, kRootName) : nullptr;
-	GameWindow *listbox = root ? child(root, "WOLBuddyOverlay.wnd:ListboxRequests") : nullptr;
 	GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
-	if (listbox == nullptr || social == nullptr || row < 0 || row >= GadgetListBoxGetNumEntries(listbox))
-		return;
-	const int64_t userID = (int64_t)(intptr_t)GadgetListBoxGetItemData(listbox, row, 0);
-	const int kind = (int)(intptr_t)GadgetListBoxGetItemData(listbox, row, 1);
-	if (userID < 0)
-		return;
-	if (kind == 1 && action == 0)
-		social->AcceptPendingRequest(userID);
-	else if (kind == 1 && action == 1)
-		social->RejectPendingRequest(userID);
-	else if (kind == 2 && action == 2)
-		social->CancelSentRequest(userID);
-}
+	std::vector<GenOnlineRealtime::DirectChatLine> lines;
+	if (social != nullptr && m_peer > 0)
+	{
+		if (social->GetNumberUnreadChatMessagesForUser(m_peer) > 0)
+			social->ViewConversation(m_peer);
+		lines = social->GetChatMessagesForUser(m_peer);
+	}
+	const size_t first = lines.size() > kMaxLines ? lines.size() - kMaxLines : 0;
 
-// AddCommunicatorNote()'s line in GO's chat list: the text, and an empty Join cell.
-void RmlGOCommunicator::addNote(const wchar_t *text)
-{
-	GameWindow *chat = TheWindowManager ? child(nullptr, "WOLBuddyOverlay.wnd:ListboxBuddyChat") : nullptr;
-	if (chat == nullptr)
+	std::wstring signature = std::to_wstring(m_peer) + L'\x1F' + m_note + L'\x1F';
+	for (size_t i = first; i < lines.size(); ++i)
+	{
+		signature += std::to_wstring(lines[i].key) + L'\x1E';
+		if (lines[i].IsNote())
+			signature += lines[i].note + L'\x1F';
+	}
+	const size_t hash = std::hash<std::wstring>()(signature);
+	if (hash == m_linesSignature)
 		return;
-	const Int index = GadgetListBoxAddEntryText(chat, UnicodeString(text), GameMakeColor(215, 220, 240, 255), -1, 0);
-	if (index >= 0 && GadgetListBoxGetNumColumns(chat) > 1)
-		GadgetListBoxAddEntryText(chat, UnicodeString::TheEmptyString, GameMakeColor(215, 220, 240, 255), index, 1);
+	m_linesSignature = hash;
+
+	m_lineKeys.clear();
+	m_lineLobbies.clear();
+	m_lineViews.beginUpdate();
+	for (size_t i = first; i < lines.size(); ++i)
+	{
+		const GenOnlineRealtime::DirectChatLine &line = lines[i];
+		LineModel &view = m_lineViews.next();
+		view.index = (int)m_lineKeys.size();
+		view.join = line.inviteLobbyID != 0;
+		view.kind = view.join ? "invite" : line.IsNote() ? "note" : "message";
+		view.rml = RmlGOChatRml(view.join ? UnicodeString(line.note.c_str()) : GenOnlineSocialInterface::GetChatLineText(line));
+		m_lineKeys.push_back(line.key);
+		m_lineLobbies.push_back(line.inviteLobbyID);
+	}
+	if (!m_note.empty())
+	{
+		LineModel &view = m_lineViews.next();
+		view.index = (int)m_lineKeys.size();
+		view.kind = "error";
+		view.rml = RmlGOChatRml(UnicodeString(m_note.c_str()));
+		m_lineKeys.push_back(0);
+		m_lineLobbies.push_back(0);
+	}
+	m_lineViews.endUpdate();
+	if (m_modelHandle)
+		m_modelHandle.DirtyVariable("lines");
 }
 
 //-------------------------------------------------------------------------------------------------
-// A button's GBM_SELECTED to its owner, as GadgetPushButton / GadgetRadioButton send it.
-void RmlGOCommunicator::press(const char *buttonName)
+// The conversation on the left: GO's dock and Message do the same for their window.
+void RmlGOCommunicator::setPeer(int64_t user)
 {
-	GameWindow *root = TheWindowManager ? child(nullptr, kRootName) : nullptr;
-	GameWindow *button = root ? child(root, buttonName) : nullptr;
-	if (button == nullptr)
+	if (user <= 0)
 		return;
-	TheWindowManager->winSendSystemMsg(button->winGetOwner(), GBM_SELECTED, (WindowMsgData)button, button->winGetWindowId());
+	if (user != m_peer)
+	{
+		m_peer = user;
+		m_note.clear();
+		m_rowsSignature = m_peerSignature = m_linesSignature = 0;
+	}
+	if (GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>())
+		social->ViewConversation(user);
+	m_lastRead = 0;
 }
 
-// A row's left press selects it (GadgetListBoxSetSelected sends GLM_SELECTED: GO shows that conversation); a right press is the
-// listbox's GLM_RIGHT_CLICKED with the row and the pointer, and GO opens its menu there.
-void RmlGOCommunicator::listPress(const char *listboxName, int row, Rml::Event &ev)
+// A row button or menu entry. Message shows the conversation here and Join takes the hub's way to GO's lobby menu; GO runs
+// the rest (its Profile opens its player overlay, Kick / Mute / Ban its sanction dialog).
+void RmlGOCommunicator::run(const GenOnlineCommunicatorButton &button, int64_t user)
 {
-	GameWindow *root = TheWindowManager ? child(nullptr, kRootName) : nullptr;
-	GameWindow *listbox = root ? child(root, listboxName) : nullptr;
-	if (listbox == nullptr || row < 0 || row >= GadgetListBoxGetNumEntries(listbox))
-		return;
-
-	GenOnlineCloseRightClickMenus();
-	const int button = ev.GetParameter<int>("button", 0);
-	if (button == 1)
+	if (button.action == GENONLINE_ACTION_MESSAGE)
+		setPeer(user);
+	else if (button.action == GENONLINE_ACTION_JOIN)
+		joinLobby(button.lobby);
+	else if (button.action != GENONLINE_ACTION_NONE)
 	{
-		RightClickStruct rc;
-		rc.mouseX = ev.GetParameter<int>("mouse_x", 0);
-		rc.mouseY = ev.GetParameter<int>("mouse_y", 0);
-		rc.pos = row;
-		TheWindowManager->winSendSystemMsg(listbox->winGetOwner(), GLM_RIGHT_CLICKED, (WindowMsgData)listbox, (WindowMsgData)&rc);
-	}
-	else if (button == 0 && strcmp(listboxName, "WOLBuddyOverlay.wnd:ListboxBuddyChat") != 0)
-	{
-		GadgetListBoxSetSelected(listbox, row);
+		GenOnlineCommunicatorPress(button.action, user);
+		m_rowsSignature = 0;
+		m_lastRead = 0;
 	}
 }
 
-// The chat line to the .wnd's entry, then its GEM_EDIT_DONE: GO sends it to the selected buddy (or asks to pick one).
-void RmlGOCommunicator::sendLine(Rml::Event &ev)
+// GenOnlineJoinInvitedLobby() as GO has it, but over the hub: GO's own path needs its welcome menu, so the hub opens Custom
+// Match and the invite waits for GO's lobby menu (tick()).
+void RmlGOCommunicator::joinLobby(int64_t lobbyID)
 {
-	GameWindow *entry = TheWindowManager ? child(nullptr, "WOLBuddyOverlay.wnd:TextEntryChat") : nullptr;
-	if (entry != nullptr && !m_model.chatText.empty())
-	{
-		GadgetTextEntrySetText(entry, utf8ToUnicode(m_model.chatText));
-		TheWindowManager->winSendSystemMsg(entry->winGetOwner(), GEM_EDIT_DONE, (WindowMsgData)entry, 0);
-	}
-	m_model.chatText.clear();
-	RmlClearChatInput(ev);
-	if (m_modelHandle)
-		m_modelHandle.DirtyVariable("chat_text");
-}
-
-void RmlGOCommunicator::onBuddyPress(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
-{
-	if (!args.empty())
-		listPress("WOLBuddyOverlay.wnd:ListboxBuddies", args[0].Get<int>(), ev);
-}
-
-void RmlGOCommunicator::onChatPress(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
-{
-	if (!args.empty())
-		listPress("WOLBuddyOverlay.wnd:ListboxBuddyChat", args[0].Get<int>(), ev);
-}
-
-void RmlGOCommunicator::onBlockedPress(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
-{
-	if (!args.empty())
-		listPress("WOLBuddyOverlay.wnd:ListboxIgnore", args[0].Get<int>(), ev);
-}
-
-void RmlGOCommunicator::onTabBuddies(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
-{
-	press("WOLBuddyOverlay.wnd:RadioButtonBuddies");
-}
-
-void RmlGOCommunicator::onTabBlocked(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
-{
-	press("WOLBuddyOverlay.wnd:RadioButtonIgnore");
-}
-
-void RmlGOCommunicator::onTabRequests(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
-{
-	press("WOLBuddyOverlay.wnd:RadioButtonRequests");
-}
-
-void RmlGOCommunicator::onRequestAccept(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
-{
-	if (!args.empty())
-		requestAction(args[0].Get<int>(), 0);
-}
-
-void RmlGOCommunicator::onRequestIgnore(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
-{
-	if (!args.empty())
-		requestAction(args[0].Get<int>(), 1);
-}
-
-void RmlGOCommunicator::onRequestCancel(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
-{
-	if (!args.empty())
-		requestAction(args[0].Get<int>(), 2);
-}
-
-// GO's Unblock cell: UnignoreUser() with the row's player id.
-void RmlGOCommunicator::onUnblock(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
-{
-	GameWindow *listbox = TheWindowManager ? child(nullptr, "WOLBuddyOverlay.wnd:ListboxIgnore") : nullptr;
-	GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
-	if (args.empty() || listbox == nullptr || social == nullptr)
-		return;
-	const int row = args[0].Get<int>();
-	if (row < 0 || row >= GadgetListBoxGetNumEntries(listbox))
-		return;
-	const int64_t userID = (int64_t)(intptr_t)GadgetListBoxGetItemData(listbox, row, 0);
-	if (userID > 0)
-		social->UnignoreUser(userID);
-}
-
-// The header's buttons are plain presses; More's menu opens where GO's hidden button sits, so it is moved under the pointer.
-void RmlGOCommunicator::onPeerAdd(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
-{
-	press("WOLBuddyOverlay.wnd:ButtonAdd");
-}
-
-void RmlGOCommunicator::onPeerInvite(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
-{
-	press("WOLBuddyOverlay.wnd:ButtonInvite");
-}
-
-void RmlGOCommunicator::onPeerProfile(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
-{
-	press("WOLBuddyOverlay.wnd:ButtonProfile");
-}
-
-void RmlGOCommunicator::onPeerMore(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
-{
-	GenOnlineCloseRightClickMenus();
-	press("WOLBuddyOverlay.wnd:ButtonMore");
-	if (GameWindow *menu = TheWindowManager->winGetLoneWindow())
-		menu->winSetPosition(ev.GetParameter<int>("mouse_x", 0), ev.GetParameter<int>("mouse_y", 0));
-}
-
-// GO's find field: each change filters the friends list (GEM_UPDATE_TEXT), Enter looks the player up (GEM_EDIT_DONE).
-void RmlGOCommunicator::onSearchChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
-{
-	GameWindow *find = TheWindowManager ? child(nullptr, "WOLBuddyOverlay.wnd:TextEntryFind") : nullptr;
-	if (find == nullptr)
-		return;
-	m_model.searchText = ev.GetParameter<Rml::String>("value", m_model.searchText);
-	GadgetTextEntrySetText(find, utf8ToUnicode(m_model.searchText));
-	const bool enter = ev.GetParameter<bool>("linebreak", false);
-	TheWindowManager->winSendSystemMsg(find->winGetOwner(), enter ? GEM_EDIT_DONE : GEM_UPDATE_TEXT, (WindowMsgData)find, 0);
-}
-
-// JoinInvite() as GO has it, but over the hub: GO's own path needs its welcome menu, so the hub opens Custom Match and the
-// invite waits for GO's lobby menu (tick()).
-void RmlGOCommunicator::onChatJoin(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
-{
-	GameWindow *chat = TheWindowManager ? child(nullptr, "WOLBuddyOverlay.wnd:ListboxBuddyChat") : nullptr;
-	if (args.empty() || chat == nullptr || GadgetListBoxGetNumColumns(chat) < 2)
-		return;
-	const int row = args[0].Get<int>();
-	if (row < 0 || row >= GadgetListBoxGetNumEntries(chat))
-		return;
-	const int64_t lobbyID = (int64_t)(intptr_t)GadgetListBoxGetItemData(chat, row, 1);
 	GenOnlineLobbyInterface *lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
 	if (lobby == nullptr || lobbyID <= 0)
 		return;
 	if (lobby->IsInLobby())
 	{
-		addNote(L"Leave your current game to join this one.");
+		setNote(L"Leave your current game to join this one.");
 		return;
 	}
 	if (GenOnlineLobbyMenuIsActive())
@@ -730,9 +667,251 @@ void RmlGOCommunicator::onChatJoin(Rml::DataModelHandle, Rml::Event &, const Rml
 	RmlOnlineWelcomeScreen::instance().openCustomMatch();
 }
 
+// A line of the page's own under the conversation, as GO's dock adds its failures to the conversation it shows.
+void RmlGOCommunicator::setNote(const std::wstring &text)
+{
+	m_note = text;
+	m_linesSignature = 0;
+	m_lastRead = 0;
+}
+
+// GO's send (its dock's): a line GO refuses stays in the entry, with GO's reason under the conversation.
+void RmlGOCommunicator::sendLine(Rml::Event &ev)
+{
+	if (m_peer <= 0 || m_model.chatText.empty())
+		return;
+	UnicodeString failure;
+	if (!GenOnlineSendConversationLine(m_peer, utf8ToUnicode(m_model.chatText), &failure))
+	{
+		if (!failure.isEmpty())
+			setNote(failure.str());
+		return;
+	}
+	if (!m_note.empty())
+		setNote(std::wstring());
+	m_model.chatText.clear();
+	RmlClearChatInput(ev);
+	if (m_modelHandle)
+		m_modelHandle.DirtyVariable("chat_text");
+}
+
+// GO's player menu (at the pointer) or its presence menu (under the pill). A press anywhere else closes it.
+void RmlGOCommunicator::openMenu(int kind, int64_t user, Rml::Event &ev)
+{
+	GenOnlineCloseRightClickMenus();
+	m_menuEntries.clear();
+	m_menuViews.beginUpdate();
+	Rml::String title;
+	if (kind == MENU_PLAYER)
+	{
+		GenOnlineCommunicatorMenu(user, m_menuEntries);
+		for (size_t i = 0; i < m_menuEntries.size(); ++i)
+		{
+			MenuModel &view = m_menuViews.next();
+			view.index = (int)i;
+			view.label = utf8(m_menuEntries[i].label);
+			view.red = m_menuEntries[i].red;
+			view.rule = i > 0 && staffAction(m_menuEntries[i].action) && !staffAction(m_menuEntries[i - 1].action);
+		}
+		UnicodeString name, status;
+		std::string dot;
+		GenOnlineGetConversationPeer(user, name, dot, status);
+		title = RmlGOVisibleUtf8(name);
+	}
+	else
+	{
+		for (size_t i = 0; i < sizeof(kPresence) / sizeof(kPresence[0]); ++i)
+		{
+			MenuModel &view = m_menuViews.next();
+			view.index = (int)i;
+			view.label = fetch(kPresence[i].key, kPresence[i].text);
+			view.dotColor = presenceColor(kPresence[i].value);
+		}
+	}
+	m_menuViews.endUpdate();
+	const int rows = kind == MENU_PLAYER ? (int)m_menuEntries.size() : (int)(sizeof(kPresence) / sizeof(kPresence[0]));
+	if (rows == 0)
+	{
+		closeMenu();
+		return;
+	}
+	m_menuKind = kind;
+	m_menuUser = user;
+
+	// The player menu opens at the press, the presence menu under its pill; both stay on screen.
+	Rml::Context *context = TheRmlUiManager->getContext();
+	const float dp = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0f;
+	const Rml::Vector2i size = context != nullptr ? context->GetDimensions() : Rml::Vector2i(1920, 1080);
+	float x = (float)ev.GetParameter<int>("mouse_x", 0);
+	float y = (float)ev.GetParameter<int>("mouse_y", 0);
+	if (kind == MENU_PRESENCE)
+	{
+		if (Rml::Element *pill = ev.GetCurrentElement())
+		{
+			x = pill->GetAbsoluteLeft();
+			y = pill->GetAbsoluteTop() + pill->GetOffsetHeight();
+		}
+	}
+	const float width = 260.0f * dp;
+	const float height = ((float)rows * 40.0f + (title.empty() ? 20.0f : 64.0f)) * dp;	// rows, padding, title, borders
+	x = (std::max)(0.0f, (std::min)(x, (float)size.x - width));
+	y = (std::max)(0.0f, (std::min)(y, (float)size.y - height));
+	// Fixed boxes take the window's inner corner as their origin here (the harness measured it), not the screen's.
+	const Rml::Vector2f corner = m_document != nullptr ? m_document->GetAbsoluteOffset(Rml::BoxArea::Padding) : Rml::Vector2f(0.0f, 0.0f);
+	auto px = [](float value) { return std::to_string((int)value) + "px"; };
+	m_model.menuTitle = title;
+	m_model.menuLeft = px(x - corner.x);
+	m_model.menuTop = px(y - corner.y);
+	m_model.shadeLeft = px(-corner.x);
+	m_model.shadeTop = px(-corner.y);
+	m_model.shadeWidth = px((float)size.x);
+	m_model.shadeHeight = px((float)size.y);
+	m_model.menuShown = true;
+	if (m_modelHandle)
+	{
+		for (const char *variable : { "menu", "menu_title", "menu_left", "menu_top", "shade_left", "shade_top", "shade_width", "shade_height",
+			"menu_shown" })
+			m_modelHandle.DirtyVariable(variable);
+	}
+}
+
+void RmlGOCommunicator::closeMenu()
+{
+	m_menuKind = MENU_NONE;
+	m_menuUser = -1;
+	set(m_modelHandle, "menu_shown", m_model.menuShown, false);
+}
+
+//-------------------------------------------------------------------------------------------------
+void RmlGOCommunicator::onTab(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	if (args.empty())
+		return;
+	closeMenu();
+	GenOnlineCommunicatorSetTab(args[0].Get<int>());
+	m_lastRead = 0;
+}
+
+// A left press shows the player's conversation (GO's Message); a right press opens GO's menu for the player. A blocked
+// player has no conversation, so a left press there opens the menu too.
+void RmlGOCommunicator::onRowPress(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
+{
+	if (args.empty() || onButton(ev))
+		return;
+	const int index = args[0].Get<int>();
+	if (index < 0 || index >= (int)m_rows.size() || m_rows[index].heading || m_rows[index].user <= 0)
+		return;
+	const int64_t user = m_rows[index].user;
+	const int button = ev.GetParameter<int>("button", 0);
+	if (button == 1 || (button == 0 && m_model.tab == GENONLINE_COMMUNICATOR_BLOCKED))
+		openMenu(MENU_PLAYER, user, ev);
+	else if (button == 0)
+	{
+		closeMenu();
+		setPeer(user);
+	}
+}
+
+void RmlGOCommunicator::onRowButton(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	if (args.size() < 2)
+		return;
+	const int index = args[0].Get<int>();
+	const int slot = args[1].Get<int>();
+	if (index < 0 || index >= (int)m_rows.size() || slot < 0 || slot > 1)
+		return;
+	closeMenu();
+	const GenOnlineCommunicatorRow row = m_rows[index];
+	run(row.buttons[slot], row.user);
+}
+
+// GO's Offline heading folds its group; the other headings are labels.
+void RmlGOCommunicator::onFold(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	const int index = args.empty() ? -1 : args[0].Get<int>();
+	if (index < 0 || index >= (int)m_rows.size() || !m_rows[index].foldable)
+		return;
+	GenOnlineCommunicatorToggleOffline();
+	m_lastRead = 0;
+}
+
+// A right press on a message opens GO's message menu (RmlGOContextMenu shows it), as GO's dock does.
+void RmlGOCommunicator::onLinePress(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
+{
+	GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
+	if (args.empty() || social == nullptr || ev.GetParameter<int>("button", 0) != 1 || onButton(ev))
+		return;
+	const int index = args[0].Get<int>();
+	if (index < 0 || index >= (int)m_lineKeys.size() || m_lineKeys[index] == 0)
+		return;
+	const GenOnlineRealtime::ChatMessage *message = social->FindConversationMessage(m_peer, m_lineKeys[index]);
+	if (message == nullptr)
+		return;
+	closeMenu();
+	GenOnlineCloseRightClickMenus();
+	GenOnlineOpenMessageMenu(nullptr, -1, ev.GetParameter<int>("mouse_x", 0), ev.GetParameter<int>("mouse_y", 0),
+		message->id.c_str(), message->author.id, message->author.name.c_str());
+}
+
+void RmlGOCommunicator::onLineJoin(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	if (args.empty())
+		return;
+	const int index = args[0].Get<int>();
+	if (index >= 0 && index < (int)m_lineLobbies.size())
+		joinLobby(m_lineLobbies[index]);
+}
+
+void RmlGOCommunicator::onMenuPick(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	if (args.empty())
+		return;
+	const int index = args[0].Get<int>();
+	const int kind = m_menuKind;
+	const int64_t user = m_menuUser;
+	const std::vector<GenOnlineCommunicatorButton> entries = m_menuEntries;
+	closeMenu();
+	if (kind == MENU_PRESENCE && index >= 0 && index < (int)(sizeof(kPresence) / sizeof(kPresence[0])))
+	{
+		if (GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>())
+			social->SetLocalPresenceStatus(kPresence[index].value);
+		m_lastRead = 0;
+	}
+	else if (kind == MENU_PLAYER && index >= 0 && index < (int)entries.size())
+		run(entries[index], user);
+}
+
+void RmlGOCommunicator::onMenuClose(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	closeMenu();
+}
+
+void RmlGOCommunicator::onPresence(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	if (m_menuKind == MENU_PRESENCE)
+		closeMenu();
+	else
+		openMenu(MENU_PRESENCE, -1, ev);
+}
+
+void RmlGOCommunicator::onPeerProfile(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	GenOnlineCommunicatorButton profile;
+	profile.action = GENONLINE_ACTION_PROFILE;
+	closeMenu();
+	run(profile, m_peer);
+}
+
+void RmlGOCommunicator::onPeerMore(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	if (m_peer > 0)
+		openMenu(MENU_PLAYER, m_peer, ev);
+}
+
 void RmlGOCommunicator::onClose(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
 {
-	press("WOLBuddyOverlay.wnd:ButtonHide");
+	closeMenu();
+	GameSpyCloseOverlay(GSOVERLAY_BUDDY);
 }
 
 // Enter in the entry (the change event's linebreak), as the LAN lobby's chat.
@@ -747,4 +926,21 @@ void RmlGOCommunicator::onChatCommitted(Rml::DataModelHandle, Rml::Event &ev, co
 void RmlGOCommunicator::onSend(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
 {
 	sendLine(ev);
+}
+
+// GO's find field: each change filters the friends, Enter looks the player up.
+void RmlGOCommunicator::onSearchChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	m_model.searchText = ev.GetParameter<Rml::String>("value", m_model.searchText);
+	const bool enter = ev.GetParameter<bool>("linebreak", false);
+	GenOnlineCommunicatorSearch(std::wstring(utf8ToUnicode(m_model.searchText).str()), enter);
+	m_lastRead = 0;
+}
+
+// GO's Add friend: a player it added empties GO's field, and this one with it.
+void RmlGOCommunicator::onAddTyped(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	if (GenOnlineCommunicatorAddTyped())
+		set(m_modelHandle, "search_text", m_model.searchText, Rml::String());
+	m_lastRead = 0;
 }

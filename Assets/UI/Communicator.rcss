@@ -1,8 +1,10 @@
 /* Ronin @feature 22/11/2026 DX9: the Communicator window (Communicator.rml), in the Ice Console's rules.
+   Ronin @feature 02/12/2026 DX9: GO's 01/12 Communicator.
 
-	  bar     the title (Exo 2 Light, ice tick), Buddies / Requests / Blocked, close; dragging it moves the window
-	  chat    the left, most of the window: GO's peer header and its buttons, the conversation, the line to send
-	  side    the right: find + the friends in GO's groups, the requests, or the blocked players; right-click opens GO's menu
+	  bar     the title (Exo 2 Light, ice tick), the player's own name and presence pill, close; dragging it moves the window
+	  chat    the left, most of the window: the peer's header, the conversation in GO's colours, the line to send
+	  side    the right: GO's tabs, its find field on Friends, its lists, its footer
+	  menu    GO's player menu (right-click a player, or ...) and presence menu, over a shade that closes them
 */
 
 /* A window, not a screen: it floats over the hub where it was last left. */
@@ -47,44 +49,74 @@ body.screen.cm-window
 	padding-left: 14dp;
 }
 
-.cm-tabs
+.cm-self
 {
 	display: flex;
 	flex-direction: row;
+	align-items: center;
+	justify-content: flex-end;
 	flex: 1 1 auto;
-	margin-left: 34dp;
+	margin: 0 16dp 0 34dp;
 }
 
-.screen button.cm-tab, .screen button.cm-tab:hover, .screen button.cm-tab:active
+.cm-self-name
 {
-	height: 40dp;
-	line-height: 38dp;
-	min-width: 0;
-	padding: 0 18dp;
-	margin-right: 8dp;
-	font-family: "Exo 2";
+	font-family: "Noto Sans";
 	font-size: 17dp;
+	color: #EEF3FF;
+	margin-right: 12dp;
+}
+
+/* GO's presence pill: its dot, its status, a chevron; it opens the presence menu. */
+.screen button.cm-presence, .screen button.cm-presence:active
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 34dp;
+	min-width: 0;
+	padding: 0 12dp;
+	font-family: "Share Tech Mono";
+	font-size: 14dp;
 	font-weight: normal;
-	letter-spacing: 3dp;
+	letter-spacing: 1dp;
 	text-transform: uppercase;
 	color: #8FA9D6;
 	background-color: transparent;
-	border-width: 0;
-	border-bottom: 1dp transparent;
+	border: 1dp #4F86FF40;
 	decorator: none;
 }
 
-.screen button.cm-tab:hover
+.screen button.cm-presence:hover
 {
 	color: #D8EAFF;
+	border-color: #D8EAFF;
+	background-color: #0B1D45CC;
+	decorator: none;
 	font-effect: glow(2dp 10dp 0dp 0dp #4F86FFB0);
 }
 
-.screen button.cm-tab.current
+.cm-presence-label
 {
-	color: #D8EAFF;
-	border-bottom-color: #D8EAFF;
-	decorator: vertical-gradient(#4F86FF00 #4F86FF26);
+	margin: 0 10dp 0 0;
+}
+
+/* A chevron drawn from two borders: down when open, right when folded. */
+.cm-chevron
+{
+	display: inline-block;
+	width: 6dp;
+	height: 6dp;
+	margin: 0 4dp 3dp 2dp;
+	border-right: 2dp #8FA9D6;
+	border-bottom: 2dp #8FA9D6;
+	transform: rotate(45deg);
+}
+
+.cm-chevron.folded
+{
+	margin-bottom: 0;
+	transform: rotate(-45deg);
 }
 
 .screen button.cm-close, .screen button.cm-close:active
@@ -131,7 +163,6 @@ body.screen.cm-window
 	padding: 18dp 22dp 20dp 24dp;
 }
 
-/* Ronin @feature 29/11/2026 DX9: GO's conversation header (24/11) - the peer's dot, name and status, and its buttons for that peer. */
 .cm-chat-head
 {
 	display: flex;
@@ -166,7 +197,6 @@ body.screen.cm-window
 	line-height: 28dp;
 	white-space: nowrap;
 	overflow: hidden;
-	text-overflow: ellipsis;
 	color: #EEF3FF;
 }
 
@@ -176,6 +206,14 @@ body.screen.cm-window
 	font-size: 15dp;
 	letter-spacing: 3dp;
 	text-transform: uppercase;
+	color: #8FA9D6;
+}
+
+/* GO's name tag ("#0042"), dimmed after the name. */
+.cm-tag
+{
+	margin-left: 2dp;
+	color: #56627F;
 }
 
 .cm-chat-status
@@ -188,7 +226,6 @@ body.screen.cm-window
 	text-transform: uppercase;
 	white-space: nowrap;
 	overflow: hidden;
-	text-overflow: ellipsis;
 	color: #8FA9D6;
 }
 
@@ -201,16 +238,22 @@ body.screen.cm-window
 	margin-left: 12dp;
 }
 
-/* The small buttons of the header, the invite lines and the request rows: the shared Ice button, compact. */
+/* The small buttons of the header, the rows and the invite lines: the shared Ice button, compact. */
 .screen button.cm-small
 {
-	height: 32dp;
-	line-height: 30dp;
+	flex: 0 0 auto;
+	height: 30dp;
+	line-height: 28dp;
 	min-width: 0;
-	padding: 0 14dp;
+	padding: 0 12dp;
 	margin-left: 8dp;
-	font-size: 14dp;
+	font-size: 13dp;
 	letter-spacing: 1dp;
+}
+
+.screen button.cm-small.red
+{
+	color: #FF4A4A;
 }
 
 .screen button.cm-small.cm-more
@@ -230,6 +273,8 @@ body.screen.cm-window
 	overflow-y: auto;
 }
 
+/* A line takes GO's colour for its kind: messages light, GO's notes muted, an invite lit, a failure red. Its spans keep
+   GO's own colours (names, roles, time). */
 .cm-line
 {
 	display: flex;
@@ -238,6 +283,22 @@ body.screen.cm-window
 	padding: 3dp 0;
 	font-size: 18dp;
 	line-height: 25dp;
+	color: #EEF3FF;
+}
+
+.cm-line.note
+{
+	color: #8FA9D6;
+}
+
+.cm-line.invite
+{
+	color: #D8EAFF;
+}
+
+.cm-line.error
+{
+	color: #FF4A4A;
 }
 
 .cm-line-text
@@ -248,10 +309,8 @@ body.screen.cm-window
 	white-space: pre-wrap;
 }
 
-/* An invite line's Join (GO's gold band is the line's own colour). */
 .screen button.cm-small.cm-join
 {
-	flex: 0 0 auto;
 	margin-left: 12dp;
 }
 
@@ -260,60 +319,159 @@ body.screen.cm-window
 	margin-top: 12dp;
 }
 
-/* ---- Side: buddies or blocked players ------------------------------------------------------------ */
+/* ---- Side: GO's tabs, find field, lists and footer ----------------------------------------------- */
 .cm-side
 {
 	display: flex;
 	flex-direction: column;
-	flex: 0 0 340dp;
+	flex: 0 0 420dp;
 	min-height: 0;
-	padding: 18dp 16dp 14dp 16dp;
+	padding: 10dp 14dp 10dp 14dp;
 	background-color: #040A1C80;
 	border-left: 1dp #4F86FF30;
 }
 
-.cm-side-head
+.cm-tabs
+{
+	display: flex;
+	flex-direction: row;
+	flex: 0 0 auto;
+	border-bottom: 1dp #4F86FF30;
+}
+
+.screen button.cm-tab, .screen button.cm-tab:hover, .screen button.cm-tab:active
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: center;
+	flex: 1 1 0%;
+	height: 38dp;
+	line-height: 38dp;
+	min-width: 0;
+	padding: 0 4dp;
+	font-family: "Exo 2";
+	font-size: 13dp;
+	font-weight: normal;
+	letter-spacing: 1dp;	/* Ronin @bugfix 02/12/2026 DX9: 14dp / 2dp left Requests' badge on its last letter in game */
+	text-transform: uppercase;
+	color: #8FA9D6;
+	background-color: transparent;
+	border-width: 0;
+	border-bottom: 1dp transparent;
+	decorator: none;
+}
+
+.screen button.cm-tab:hover
+{
+	color: #D8EAFF;
+	font-effect: glow(2dp 10dp 0dp 0dp #4F86FFB0);
+}
+
+.screen button.cm-tab.current
+{
+	color: #D8EAFF;
+	border-bottom-color: #D8EAFF;
+	decorator: vertical-gradient(#4F86FF00 #4F86FF26);
+}
+
+/* GO's requests badge and a row's unread count. */
+.cm-badge, .cm-unread
 {
 	display: block;
 	flex: 0 0 auto;
-	padding: 0 8dp 10dp 8dp;
-	font-family: "Exo 2";
-	font-size: 15dp;
-	letter-spacing: 3dp;
-	text-transform: uppercase;
-	color: #8FA9D6;
-	border-bottom: 1dp #4F86FF30;
+	min-width: 20dp;
+	height: 20dp;
+	line-height: 20dp;
+	margin-left: 8dp;
+	padding: 0 5dp;
+	box-sizing: border-box;
+	border-radius: 10dp;
+	font-family: "Share Tech Mono";
+	font-size: 13dp;
+	letter-spacing: 0;
+	text-align: center;
+	color: #040A1C;
+	background-color: #D8EAFF;
+}
+
+.cm-find
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex: 0 0 auto;
+	margin-top: 10dp;
+}
+
+.cm-search
+{
+	flex: 1 1 0%;
+	min-width: 0;
+	height: 34dp;
 }
 
 .cm-list
 {
 	flex: 1 1 0%;
 	min-height: 0;
-	margin-top: 8dp;
+	margin-top: 6dp;
 }
 
-.cm-buddy
+/* GO's group rows: "ONLINE · 3"; the Offline one folds. */
+.cm-heading
 {
 	display: flex;
 	flex-direction: row;
 	align-items: center;
-	padding: 8dp 8dp;
+	padding: 12dp 8dp 4dp 8dp;
+	font-family: "Share Tech Mono";
+	font-size: 12dp;
+	letter-spacing: 2dp;
+	text-transform: uppercase;
+	color: #8FA9D6;
+	border-bottom: 1dp #4F86FF20;
+}
+
+.cm-heading.foldable
+{
+	cursor: pointer;
+}
+
+.cm-heading.foldable:hover
+{
+	color: #D8EAFF;
+}
+
+.cm-heading-label
+{
+	display: block;
+	flex: 1 1 0%;
+	margin-left: 4dp;
+}
+
+.cm-row
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	padding: 7dp 6dp 7dp 8dp;
 	border-left: 2dp transparent;
 	cursor: pointer;
 }
 
-.cm-buddy:hover
+.cm-row:hover
 {
 	decorator: horizontal-gradient(#4F86FF30 #4F86FF08);
 }
 
-.cm-buddy.selected
+.cm-row.selected
 {
 	border-left-color: #D8EAFF;
 	decorator: horizontal-gradient(#4F86FF40 #4F86FF10);
 }
 
-/* The friend's online state: a lit dot, an empty ring, or nothing for non-friends. */
+/* GO's presence dot, in GO's colour; a player without one keeps the dot's room. */
 .cm-dot
 {
 	display: block;
@@ -324,36 +482,30 @@ body.screen.cm-window
 	margin-right: 12dp;
 }
 
-.cm-dot.on
+.cm-dot.none
 {
-	background-color: #36D8B2;
+	visibility: hidden;
 }
 
-.cm-dot.off
-{
-	border: 2dp #5A6B90;
-}
-
-.cm-buddy-text
+.cm-row-text
 {
 	display: block;
 	flex: 1 1 0%;
 	min-width: 0;
 }
 
-.cm-buddy-name
+.cm-row-name
 {
 	display: block;
 	font-family: "Noto Sans";
-	font-size: 18dp;
-	line-height: 24dp;
+	font-size: 17dp;
+	line-height: 23dp;
 	white-space: nowrap;
 	overflow: hidden;
-	text-overflow: ellipsis;
 	color: #EEF3FF;
 }
 
-.cm-buddy-status
+.cm-row-activity
 {
 	display: block;
 	font-family: "Share Tech Mono";
@@ -362,111 +514,110 @@ body.screen.cm-window
 	letter-spacing: 1dp;
 	white-space: nowrap;
 	overflow: hidden;
-	text-overflow: ellipsis;
 	color: #8FA9D6;
 }
 
-.cm-unread
+.cm-empty
 {
 	display: block;
-	flex: 0 0 auto;
-	min-width: 22dp;
-	height: 22dp;
-	line-height: 22dp;
-	margin-left: 8dp;
-	padding: 0 6dp;
-	box-sizing: border-box;
-	border-radius: 11dp;
-	font-family: "Share Tech Mono";
-	font-size: 14dp;
-	text-align: center;
-	color: #040A1C;
-	background-color: #D8EAFF;
-}
-
-.cm-empty, .cm-hint
-{
-	display: block;
-	padding: 10dp 8dp;
+	padding: 12dp 8dp;
 	font-family: "Share Tech Mono";
 	font-size: 12dp;
 	letter-spacing: 1dp;
-	text-transform: uppercase;
 	color: #56627F;
 }
 
-.cm-hint
-{
-	flex: 0 0 auto;
-	padding-bottom: 0;
-	border-top: 1dp #4F86FF20;
-}
-
-/* ---- Ronin @feature 29/11/2026 DX9: the side's three tabs (GO 24/11): find + groups, requests, blocked ---------------------- */
-.cm-side-body
-{
-	display: flex;
-	flex-direction: column;
-	flex: 1 1 0%;
-	min-height: 0;
-}
-
-.cm-search
-{
-	flex: 0 0 auto;
-	height: 36dp;
-	margin: 0 0 6dp 0;
-}
-
-/* GO's group rows: "Online 3", "INCOMING  1". */
-.cm-heading
+.cm-foot
 {
 	display: flex;
 	flex-direction: row;
-	padding: 12dp 8dp 4dp 8dp;
-	font-family: "Share Tech Mono";
-	font-size: 12dp;
-	letter-spacing: 2dp;
-	text-transform: uppercase;
-	color: #8FA9D6;
-	border-bottom: 1dp #4F86FF20;
-}
-
-.cm-heading-label
-{
-	display: block;
-	flex: 1 1 0%;
-}
-
-.cm-heading-count
-{
-	display: block;
 	flex: 0 0 auto;
+	padding: 8dp 4dp 0 4dp;
+	border-top: 1dp #4F86FF20;
+	font-family: "Share Tech Mono";
+	font-size: 11dp;
+	letter-spacing: 1dp;
 	color: #56627F;
 }
 
-.cm-request
+.cm-foot-left
+{
+	flex: 1 1 auto;
+}
+
+.cm-foot-right
+{
+	flex: 0 0 auto;
+}
+
+/* ---- Menus: GO's player menu and its presence menu ------------------------------------------------ */
+/* Fixed: the pointer's position is the viewport's, not the window's. */
+.cm-shade
+{
+	display: block;
+	position: fixed;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	z-index: 100;
+}
+
+.cm-menu
+{
+	display: block;
+	position: fixed;
+	z-index: 101;
+	min-width: 220dp;
+	padding: 6dp 0;
+	background-color: #070A1AF5;
+	border: 1dp #4F86FF73;
+}
+
+.cm-menu-title
+{
+	display: block;
+	padding: 6dp 22dp 10dp 22dp;
+	margin-bottom: 4dp;
+	font-family: "Noto Sans";
+	font-size: 16dp;
+	color: #8FA9D6;
+	border-bottom: 1dp #4F86FF30;
+	white-space: nowrap;
+}
+
+.cm-menu-item
 {
 	display: flex;
 	flex-direction: row;
 	align-items: center;
-	padding: 8dp 4dp 8dp 8dp;
-}
-
-.cm-buddy-name.cm-request-name
-{
-	flex: 1 1 0%;
-	min-width: 0;
-}
-
-.cm-waiting
-{
-	display: block;
-	flex: 0 0 auto;
-	margin-left: 8dp;
-	font-family: "Share Tech Mono";
-	font-size: 12dp;
-	letter-spacing: 1dp;
+	padding: 0 22dp;
+	height: 40dp;
+	white-space: nowrap;
+	cursor: pointer;
+	font-family: "Exo 2";
+	font-size: 16dp;
+	letter-spacing: 3dp;
 	text-transform: uppercase;
-	color: #56627F;
+	color: #EEF3FF;
+	border-left: 2dp transparent;
+}
+
+.cm-menu-item:hover
+{
+	color: #D8EAFF;
+	border-left-color: #D8EAFF;
+	decorator: horizontal-gradient(#4F86FF40 #4F86FF10);
+	font-effect: glow(2dp 10dp 0dp 0dp #4F86FFB0);
+}
+
+.cm-menu-item.red
+{
+	color: #FF4A4A;
+}
+
+/* A line sets GO's staff actions apart from the actions every player has. */
+.cm-menu-item.rule
+{
+	border-top: 1dp #4F86FF40;
 }

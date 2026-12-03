@@ -16,10 +16,12 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// Ronin @feature 22/11/2026 DX9: GO's Communicator (GenOnlineBuddyOverlay.wnd) as a movable RmlUi window over the hub. GO fills and
-// answers its .wnd; this hides it, shows its lists and sends its gadgets' input to their owner. Elsewhere GO's window stays.
+// Ronin @feature 22/11/2026 DX9: GO's Communicator as a movable RmlUi window over the hub, the game setup and the score screen.
+// Ronin @feature 02/12/2026 DX9: GO's 01/12 Communicator - lists and player menu from GO (GenOnlineCommunicatorModel.h), the
+// conversation from GO's cache as its dock reads it. GO's window stays open, hidden.
 #pragma once
 
+#include "GameClient/GenOnlineCommunicatorModel.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGrowOnlyList.h"
 
 #include <RmlUi/Core/DataModelHandle.h>
@@ -27,6 +29,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace Rml { class ElementDocument; class Event; }
 class GameWindow;
@@ -35,122 +39,156 @@ class RmlGOCommunicator
 {
 public:
 	static RmlGOCommunicator &instance();
-	static void tick();		// RmlUiManager::update(): follows GO's buddy overlay over the hub
+	static void tick();		// RmlUiManager::update(): follows GO's buddy overlay over the RmlUi online pages
 	static int notificationCount();	// Ronin @feature 01/12/2026 DX9: Social's badge on the setup page and score screen
 	void releaseRml() { m_document = nullptr; m_modelHandle = Rml::DataModelHandle(); }
 
 	void open();
 	void close();
 	bool isVisible() const;
-	void back();			// Escape: the .wnd's Hide button, as its ESC
+	void back();			// Escape: an open menu, else the window
 
 private:
-	RmlGOCommunicator() : m_buddyRows(m_model.buddies), m_chatRows(m_model.chat), m_blockedRows(m_model.blocked),
-		m_requestRows(m_model.requests) {}
+	RmlGOCommunicator() : m_rowViews(m_model.rows), m_lineViews(m_model.lines), m_menuViews(m_model.menu) {}
 
 	void load();
-	void read(GameWindow *root);
-	void readHeader(GameWindow *root);
-	void readBuddies(GameWindow *listbox);
-	void readChat(GameWindow *listbox);
-	void readBlocked(GameWindow *listbox);
-	void readRequests(GameWindow *listbox);
-	void press(const char *buttonName);
-	void listPress(const char *listboxName, int row, Rml::Event &ev);
+	void read();
+	void readHeader();
+	void readRows();
+	void readPeer();
+	void readConversation();
+	void setPeer(int64_t user);
+	void run(const GenOnlineCommunicatorButton &button, int64_t user);
+	void joinLobby(int64_t lobbyID);
+	void setNote(const std::wstring &text);
 	void sendLine(Rml::Event &ev);
-	void requestAction(int row, int action);	// 0 accept, 1 ignore, 2 cancel: GO's own social calls, as its cells make them
-	void addNote(const wchar_t *text);			// a line in GO's chat list, as its AddCommunicatorNote()
+	void openMenu(int kind, int64_t user, Rml::Event &ev);
+	void closeMenu();
 
-	void onBuddyPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onChatPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onBlockedPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onTabBuddies(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onTabRequests(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onTabBlocked(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onTab(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onRowPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onRowButton(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onFold(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLinePress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLineJoin(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onMenuPick(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onMenuClose(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onPresence(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onPeerProfile(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onPeerMore(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onClose(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onChatCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onSend(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onRequestAccept(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onRequestIgnore(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onRequestCancel(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onUnblock(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onPeerAdd(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onPeerInvite(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onPeerProfile(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onPeerMore(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onSearchChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onChatJoin(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onAddTyped(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+
+	enum MenuKind { MENU_NONE, MENU_PLAYER, MENU_PRESENCE };
 
 	Rml::ElementDocument *m_document = nullptr;
 	Rml::DataModelHandle m_modelHandle;
-	GameWindow *m_hiddenRoot = nullptr;	// the .wnd this hid, shown again if the hub goes while the overlay stays
-	size_t m_buddiesSignature = 0;			// the lists are rebuilt only when what GO shows changed
-	size_t m_chatSignature = 0;
-	size_t m_blockedSignature = 0;
-	size_t m_requestsSignature = 0;
-	size_t m_headerSignature = 0;
-	Rml::String m_selectedDot;				// the selected friend's dot, for the conversation header
+	GameWindow *m_hiddenRoot = nullptr;		// GO's window this hid, shown again if the page under it goes while the overlay stays
+	unsigned int m_lastRead = 0;			// GO rebuilds its lists twice a second; this reads them ten times a second
+	size_t m_rowsSignature = 0;				// each part is rebuilt only when what GO holds changed
+	size_t m_peerSignature = 0;
+	size_t m_linesSignature = 0;
+	std::vector<GenOnlineCommunicatorRow> m_rows;	// the shown tab's rows as GO gave them: the players the presses mean
+	std::vector<uint32_t> m_lineKeys;		// the shown lines' message keys (0 a note) and invite lobbies
+	std::vector<int64_t> m_lineLobbies;
+	std::vector<GenOnlineCommunicatorButton> m_menuEntries;
+	int m_menuKind = MENU_NONE;
+	int64_t m_menuUser = -1;
+	int64_t m_peer = -1;					// the conversation shown on the left
+	std::wstring m_note;					// a send or join that failed, under the peer's lines until the next send
 	// Ronin @feature 29/11/2026 DX9: an invite's Join over the hub opens Custom Match, then hands the lobby to GO's lobby menu.
 	int64_t m_pendingInvite = 0;
 	unsigned int m_pendingInviteSince = 0;
 
-	struct BuddyModel
+	struct RowModel
 	{
+		bool heading = false;
+		Rml::String label;			// a heading's text and count
+		bool foldable = false;
+		bool folded = false;
+		Rml::String role;			// GO's role tag as its chat draws it ("GO STAFF"), empty for none
+		Rml::String roleColor;
 		Rml::String name;
-		Rml::String nameColor;
-		Rml::String status;
-		Rml::String dot;		// on, off, or empty for a non-friend row
-		int unread = 0;			// a heading row: its count
-		bool heading = false;	// GO's "Online" / "Offline" group rows
-		bool selected = false;
-		bool unblock = false;	// a blocked player's row (GO's Unblock cell)
-		int index = 0;			// the .wnd listbox row
+		Rml::String nameColor;		// the role colour, muted offline, empty for the page's own
+		Rml::String tag;			// "#0042", dimmed after the name
+		Rml::String activity;
+		Rml::String dotColor;		// GO's presence colour, empty without a dot
+		int unread = 0;
+		Rml::String button0;		// GO's row buttons, empty for none
+		Rml::String button1;
+		bool red0 = false;
+		bool red1 = false;
+		bool selected = false;		// the conversation shown
+		int index = 0;
 		bool used = true;
 	};
 
 	struct LineModel
 	{
-		Rml::String text;
-		Rml::String color;
-		bool join = false;		// an invite line: GO's Join cell
+		Rml::String rml;			// GO's line, its colour and style spans as RmlUi spans
+		Rml::String kind;			// message, note or invite: the line's own colour
+		bool join = false;
 		int index = 0;
 		bool used = true;
 	};
 
-	struct RequestModel
+	struct MenuModel
 	{
-		Rml::String name;
-		int kind = 0;			// 0 a heading, 1 incoming (Accept / Ignore), 2 sent (Waiting / Cancel)
+		Rml::String label;
+		Rml::String dotColor;		// the presence menu's dots
+		bool red = false;
+		bool rule = false;			// a line above the first staff action
 		int index = 0;
 		bool used = true;
 	};
 
 	struct Model
 	{
-		Rml::String tab = "buddies";
-		Rml::String requestsLabel = "Requests";
-		Rml::String chatText;
+		int tab = 0;
+		int requests = 0;			// the Requests tab's badge
+		Rml::String tabFriends;
+		Rml::String tabRequests;
+		Rml::String tabRecent;
+		Rml::String tabBlocked;
+		Rml::String selfName;
+		Rml::String presenceLabel;
+		Rml::String presenceColor;
 		Rml::String searchText;
-		// GO's conversation header: the peer's name, status and dot, and the buttons it shows for that peer.
+		Rml::String searchHint;
+		Rml::String addLabel;
+		Rml::String emptyText;		// the tab's text while its list is empty
+		bool empty = false;
+		Rml::String footLeft;
+		Rml::String footRight;
+		Rml::Vector<RowModel> rows;
+
 		bool peerShown = false;
+		Rml::String peerRole;
+		Rml::String peerRoleColor;
 		Rml::String peerName;
 		Rml::String peerColor;
+		Rml::String peerTag;
 		Rml::String peerStatus;
 		Rml::String peerDot;
-		bool showAdd = false;
-		Rml::String addText;
-		bool showInvite = false;
-		bool showProfile = false;
-		bool showMore = false;
-		Rml::Vector<BuddyModel> buddies;
-		Rml::Vector<LineModel> chat;
-		Rml::Vector<BuddyModel> blocked;
-		Rml::Vector<RequestModel> requests;
-		int blockedCount = 0;
+		Rml::String profileLabel;
+		Rml::Vector<LineModel> lines;
+		Rml::String chatText;
+
+		bool menuShown = false;
+		Rml::String menuTitle;
+		Rml::String menuLeft = "0px";	// fixed places from the window's corner: these are the screen's places less that corner
+		Rml::String menuTop = "0px";
+		Rml::String shadeLeft = "0px";
+		Rml::String shadeTop = "0px";
+		Rml::String shadeWidth = "0px";
+		Rml::String shadeHeight = "0px";
+		Rml::Vector<MenuModel> menu;
 	} m_model;
 
-	RmlGrowOnlyList<BuddyModel> m_buddyRows;
-	RmlGrowOnlyList<LineModel> m_chatRows;
-	RmlGrowOnlyList<BuddyModel> m_blockedRows;
-	RmlGrowOnlyList<RequestModel> m_requestRows;
+	RmlGrowOnlyList<RowModel> m_rowViews;
+	RmlGrowOnlyList<LineModel> m_lineViews;
+	RmlGrowOnlyList<MenuModel> m_menuViews;
 };

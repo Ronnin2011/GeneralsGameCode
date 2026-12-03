@@ -28,6 +28,7 @@
 #include "GameClient/GenOnlineMiniProfile.h"
 #include "GameClient/GenOnlineSanctionDialog.h"
 #include "GameClient/GenOnlineUserSection.h"
+#include "GameClient/GenOnlineCommunicatorModel.h"
 
 #include "Common/GOUIColors.h"
 #include "Common/PlayerTemplate.h"
@@ -1895,3 +1896,124 @@ bool GenOnlineCommunicatorCardOpen()
 {
 	return GenOnlinePlayerCardShown();
 }
+
+// Ronin @feature 02/12/2026 DX9: the RmlUi Communicator's lists and actions (GenOnlineCommunicatorModel.h), with GO's window
+// hidden under it: the rows, labels and menus drawn above, and runButton().
+static_assert((int)BUTTON_JOIN == (int)GENONLINE_ACTION_JOIN && (int)BUTTON_PROFILE == (int)GENONLINE_ACTION_PROFILE
+	&& (int)BUTTON_BAN == (int)GENONLINE_ACTION_BAN, "GenOnlineCommunicatorModel.h mirrors ButtonAction");
+
+static GenOnlineCommunicatorButton communicatorButton(ButtonAction action, int64_t user, int64_t lobby, Bool red)
+{
+	GenOnlineCommunicatorButton button;
+	button.action = action;
+	button.label = buttonLabel(action, user).str();
+	button.red = red != FALSE;
+	button.lobby = action == BUTTON_JOIN ? lobby : -1;
+	return button;
+}
+
+void GenOnlineCommunicatorRows(int tab, std::vector<GenOnlineCommunicatorRow> &rows)
+{
+	rows.clear();
+	if (tab < 0 || tab >= GENONLINE_COMMUNICATOR_TABS)
+	{
+		return;
+	}
+	refresh();
+	for (const Item &item : s_items[tab])
+	{
+		GenOnlineCommunicatorRow row;
+		row.heading = item.heading;
+		row.label = item.label;
+		row.count = item.count;
+		row.foldable = item.group == GROUP_OFFLINE;
+		row.folded = row.foldable && s_offlineCollapsed;
+		row.user = item.user;
+		row.name = item.name;
+		row.activity = item.activity;
+		row.dot = item.dot;
+		row.unread = item.unread;
+		for (Int i = 0; i < 2; ++i)
+		{
+			if (item.buttons[i].action != BUTTON_NONE)
+			{
+				row.buttons[i] = communicatorButton(item.buttons[i].action, item.user, item.lobby, item.buttons[i].style == STYLE_RED);
+			}
+		}
+		rows.push_back(row);
+	}
+}
+
+void GenOnlineCommunicatorCounts(int &requestsReceived, int &friendsOnline, int &friendsTotal)
+{
+	refresh();
+	requestsReceived = s_requestsReceived;
+	friendsOnline = s_friendsOnline;
+	friendsTotal = s_friendsTotal;
+}
+
+void GenOnlineCommunicatorMenu(int64_t user, std::vector<GenOnlineCommunicatorButton> &entries)
+{
+	entries.clear();
+	if (user <= 0)
+	{
+		return;
+	}
+	refresh();
+	const Item *item = findItem(user);
+	for (ButtonAction action : menuActions(user))
+	{
+		entries.push_back(communicatorButton(action, user, item != nullptr ? item->lobby : -1, isDestructive(action, user)));
+	}
+}
+
+void GenOnlineCommunicatorPress(int action, int64_t user)
+{
+	const Item *item = findItem(user);
+	runButton(static_cast<ButtonAction>(action), user, item != nullptr ? item->lobby : -1);
+}
+
+int GenOnlineCommunicatorTab()
+{
+	return s_tab;
+}
+
+void GenOnlineCommunicatorSetTab(int tab)
+{
+	if (tab >= 0 && tab < GENONLINE_COMMUNICATOR_TABS)
+	{
+		s_tab = tab;
+		s_dirty = TRUE;
+	}
+}
+
+void GenOnlineCommunicatorToggleOffline()
+{
+	s_offlineCollapsed = !s_offlineCollapsed;
+	s_dirty = TRUE;
+}
+
+void GenOnlineCommunicatorSearch(const std::wstring &text, bool find)
+{
+	if (s_search == nullptr)
+	{
+		return;
+	}
+	GadgetTextEntrySetText(s_search, UnicodeString(text.c_str()));
+	s_first[GENONLINE_COMMUNICATOR_FRIENDS] = 0;
+	s_dirty = TRUE;
+	GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
+	const std::wstring typed = searchText();
+	if (find && social != nullptr && !typed.empty())
+	{
+		social->FindPlayers(to_utf8(typed));
+	}
+}
+
+bool GenOnlineCommunicatorAddTyped()
+{
+	addTypedPlayer();
+	s_dirty = TRUE;
+	return s_search != nullptr && searchText().empty();
+}
+
