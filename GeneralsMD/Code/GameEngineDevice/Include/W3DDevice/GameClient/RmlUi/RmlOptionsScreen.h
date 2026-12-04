@@ -101,11 +101,16 @@ private:
 
 		bool languageFilter = true, moneyPerMinute = false, playerObserver = true;
 		bool archiveReplays = false, saveCamera = false, useCamera = false;
-		bool showFps = true, showClock = true, showGameTime = true, showLatency = true, showPlayerList = true;
+		// Ronin @feature 04/12/2026 DX9: each readout's Show box and font size (Options.ini: the size, 0 hidden)
+		int fpsSize = 8, clockSize = 8, gameTimeSize = 8, latencySize = 8, playerListSize = 8;
+		bool fpsShown = true, clockShown = true, gameTimeShown = true, latencyShown = true, playerListShown = true;
+		int jpegQuality = 80, textScale = -100;	// JpegQuality; ResolutionFontAdjustment percent, -100 follows the screen
+		int transitionSpeed = 10;				// tenths of GameWindowTransitionSpeedMultiplier, 10..50 on the slider
 
 		int lanIP = 0, onlineIP = 0;
 		Rml::String firewallPort;
 	} m;
 
-	OptionsValues::InterfaceValues m_interfaceLoaded;	// the overlays' font sizes, kept when they stay shown
+	OptionsValues::InterfaceValues m_interfaceLoaded;	// Options.ini's interface values on opening
+	int m_transitionShown = 10;		// Ronin @feature 04/12/2026 DX9: the slider's first place: a saved speed past 5.0 stays unless moved
 };

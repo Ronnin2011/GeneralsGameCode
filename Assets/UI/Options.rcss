@@ -258,3 +258,35 @@ label.opt-toggle:hover .opt-label
 {
 	color: #56627F;
 }
+
+/* Ronin @feature 04/12/2026 DX9: rows of two controls under column heads: GO's friend notifications (In menus / In game),
+   the readouts (Show / Text Size). */
+.opt-pair
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+}
+
+.opt-pair-cell
+{
+	display: block;
+	flex: 0 0 50%;
+}
+
+/* Ronin @feature 04/12/2026 DX9: a readout's Show box and its text size; the heads row is only the column titles */
+.opt-pair .opt-show { display: block; flex: 0 0 90dp; }
+.opt-pair .opt-size { display: block; flex: 1 1 0%; }
+.opt-pair .opt-size select { width: 100%; box-sizing: border-box; }
+.opt-row.opt-cols { min-height: 0; padding: 6dp 0 0 0; border-bottom-width: 0; }
+
+.opt-pair-head
+{
+	display: block;
+	flex: 0 0 50%;
+	font-family: "Exo 2";
+	font-size: 15dp;
+	letter-spacing: 3dp;
+	text-transform: uppercase;
+	color: #8FA9D6;
+}

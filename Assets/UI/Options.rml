@@ -65,6 +65,12 @@
 							<div class="opt-value">{{brightness}}</div>
 						</div>
 					</div>
+					<!-- Ronin @feature 04/12/2026 DX9: the SuperHackers' JpegQuality, which the .wnd menu only re-saved (list filled in C++) -->
+					<div class="opt-row">
+						<div class="opt-text"><div class="opt-label">Screenshot Quality</div><div class="opt-desc">Higher is sharper, and larger on disk.</div></div>
+						<div class="opt-control"><select id="select_jpeg" data-value="jpeg_quality"></select></div>
+					</div>
+					<div id="go_display_rows"></div>
 				</div>
 
 				<!-- Graphics: the detail preset (options filled in C++, RmlOptionsScreen::populateSelectOptions),
@@ -97,6 +103,7 @@
 							<div class="opt-value">{{particle_cap}}</div>
 						</div>
 					</div>
+					<div id="go_graphics_rows"></div>
 
 					<div class="opt-group" data-class-disabled="detail_controls_disabled">
 						<div class="overline"><gametext key="GUI:AdvanceDisplayOptions"/></div>
@@ -288,6 +295,7 @@
 							<div class="opt-value">{{scroll_speed}}</div>
 						</div>
 					</div>
+					<div id="go_controls_rows"></div>
 					<label class="check opt-row opt-check-row">
 						<div class="opt-text"><div class="opt-label"><gametext key="GUI:AlternateMouse"/></div><div class="opt-desc"><gametext key="TOOLTIP:AlternateMouse"/></div></div>
 						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="alternate_mouse" data-tooltip="TOOLTIP:AlternateMouse"/></div>
@@ -350,33 +358,51 @@
 						<div class="opt-text"><div class="opt-label">Money per Minute</div><div class="opt-desc">Your income beside the money.</div></div>
 						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="money_per_minute"/></div>
 					</label>
-					<label class="check opt-row opt-check-row">
+					<label id="row_language_filter" class="check opt-row opt-check-row">
 						<div class="opt-text"><div class="opt-label">Language Filter</div><div class="opt-desc">Hides offensive words in chat.</div></div>
 						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="language_filter"/></div>
 					</label>
+					<div id="go_interface_rows"></div>
+					<!-- Ronin @feature 04/12/2026 DX9: the SuperHackers' text scale and menu transition speed (the list filled in C++) -->
+					<div class="opt-row">
+						<div class="opt-text"><div class="opt-label">Text Size</div><div class="opt-desc">The text the game draws itself: chat and messages in a match, the 2003 menus. Automatic follows the screen's height.</div></div>
+						<div class="opt-control"><select id="select_text_scale" data-value="text_scale"></select></div>
+					</div>
+					<!-- Ronin @tweak 04/12/2026 DX9: kept but off, his call: the saved speed stays as it is -->
+					<div class="opt-row disabled">
+						<div class="opt-text"><div class="opt-label">Menu Transition Speed</div><div class="opt-desc">How fast the menus' transitions play.</div></div>
+						<div class="opt-control opt-slider">
+							<input class="range" type="range" min="10" max="50" step="1" data-value="transition_speed" disabled="disabled"/>
+							<div class="opt-value">{{transition_speed / 10 | format(1)}}&#215;</div>
+						</div>
+					</div>
 					<div class="opt-head">On-Screen Information</div>
-					<label class="check opt-row opt-check-row"><div class="opt-text"><div class="opt-label">Frame Rate</div></div><div class="opt-control"><input class="checkbox" type="checkbox" data-checked="show_fps"/></div></label>
-					<label class="check opt-row opt-check-row"><div class="opt-text"><div class="opt-label">Clock</div><div class="opt-desc">In a match; the menus show the time in their header.</div></div><div class="opt-control"><input class="checkbox" type="checkbox" data-checked="show_clock"/></div></label>
-					<label class="check opt-row opt-check-row"><div class="opt-text"><div class="opt-label">Game Time</div></div><div class="opt-control"><input class="checkbox" type="checkbox" data-checked="show_game_time"/></div></label>
-					<label class="check opt-row opt-check-row"><div class="opt-text"><div class="opt-label">Network Latency</div></div><div class="opt-control"><input class="checkbox" type="checkbox" data-checked="show_latency"/></div></label>
-					<label class="check opt-row opt-check-row"><div class="opt-text"><div class="opt-label">Player List</div></div><div class="opt-control"><input class="checkbox" type="checkbox" data-checked="show_player_list"/></div></label>
+					<!-- Ronin @feature 04/12/2026 DX9: each readout's Show box and text size (Options.ini keeps the size, 0 hidden); lists filled in C++ -->
+					<div class="opt-row opt-cols"><div class="opt-text"></div><div class="opt-control opt-pair"><div class="opt-pair-head opt-show">Show</div><div class="opt-pair-head opt-size">Text Size</div></div></div>
+					<div class="opt-row"><div class="opt-text"><div class="opt-label">Frame Rate</div></div><div class="opt-control opt-pair"><label class="check opt-show"><input class="checkbox" type="checkbox" data-checked="fps_shown"/></label><div class="opt-size"><select id="select_fps_size" data-value="fps_size" data-attrif-disabled="!fps_shown"></select></div></div></div>
+					<div class="opt-row"><div class="opt-text"><div class="opt-label">Clock</div><div class="opt-desc">In a match; the menus show the time in their header.</div></div><div class="opt-control opt-pair"><label class="check opt-show"><input class="checkbox" type="checkbox" data-checked="clock_shown"/></label><div class="opt-size"><select id="select_clock_size" data-value="clock_size" data-attrif-disabled="!clock_shown"></select></div></div></div>
+					<div class="opt-row"><div class="opt-text"><div class="opt-label">Game Time</div></div><div class="opt-control opt-pair"><label class="check opt-show"><input class="checkbox" type="checkbox" data-checked="game_time_shown"/></label><div class="opt-size"><select id="select_game_time_size" data-value="game_time_size" data-attrif-disabled="!game_time_shown"></select></div></div></div>
+					<div class="opt-row"><div class="opt-text"><div class="opt-label">Network Latency</div><div class="opt-desc">Multiplayer matches: how long orders wait to reach every player, in frames and milliseconds.</div></div><div class="opt-control opt-pair"><label class="check opt-show"><input class="checkbox" type="checkbox" data-checked="latency_shown"/></label><div class="opt-size"><select id="select_latency_size" data-value="latency_size" data-attrif-disabled="!latency_shown"></select></div></div></div>
 					<div class="opt-head">Replays and Observing</div>
+					<!-- Ronin @tweak 04/12/2026 DX9: an observer's readout, so with the observing rows; GO's build hides it (its table replaces it) -->
+					<div class="opt-row opt-cols"><div class="opt-text"></div><div class="opt-control opt-pair"><div class="opt-pair-head opt-show">Show</div><div class="opt-pair-head opt-size">Text Size</div></div></div>
+					<div id="row_player_list" class="opt-row"><div class="opt-text"><div class="opt-label">Player Statistics</div><div class="opt-desc">While observing: each player's team, money, income, rank and experience.</div></div><div class="opt-control opt-pair"><label class="check opt-show"><input class="checkbox" type="checkbox" data-checked="player_list_shown"/></label><div class="opt-size"><select id="select_player_list_size" data-value="player_list_size" data-attrif-disabled="!player_list_shown"></select></div></div></div>
+					<div id="go_observing_rows"></div>
 					<label class="check opt-row opt-check-row">
-						<div class="opt-text"><div class="opt-label">Record the Camera</div><div class="opt-desc">Replays keep where you looked.</div></div>
+						<div class="opt-text"><div class="opt-label">Record the Camera</div><div class="opt-desc">Your campaign and skirmish replays keep where you looked. Online and LAN replays never do. To watch it, pick the player in the replay and press Follow Player.</div></div>
 						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="save_camera"/></div>
 					</label>
-					<label class="check opt-row opt-check-row">
-						<div class="opt-text"><div class="opt-label">Play the Recorded Camera</div></div>
-						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="use_camera"/></div>
-					</label>
+					<!-- Ronin @tweak 04/12/2026 DX9: Play the Recorded Camera moved to the replay's player panel (Follow Player) -->
 					<label class="check opt-row opt-check-row">
 						<div class="opt-text"><div class="opt-label">Archive Every Replay</div><div class="opt-desc">Each match's replay is also copied under its date and time.</div></div>
 						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="archive_replays"/></div>
 					</label>
 					<label class="check opt-row opt-check-row">
-						<div class="opt-text"><div class="opt-label">Observe Single Players</div><div class="opt-desc">An observer can see through one player's fog of war. Costs some speed; from the next map.</div></div>
+						<div class="opt-text"><div class="opt-label">Observe Single Players</div><div class="opt-desc">While observing, pick a player to see the map through their fog of war. A small performance cost. If you change it during a game, it applies from your next game.</div></div>
 						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="player_observer"/></div>
 					</label>
+					<!-- Ronin @tweak 04/12/2026 DX9: Generals Online's notifications (rc.5's Alerts tab) as this page's last sections -->
+					<div id="go_notification_rows"></div>
 				</div>
 
 				<!-- Network: IP choices filled in C++ like the detail preset. -->

@@ -33,6 +33,7 @@
 #include "Common/Recorder.h"
 #include "GameClient/Display.h"
 #include "GameClient/GameClient.h"
+#include "GameClient/GlobalLanguage.h"	// Ronin @feature 04/12/2026 DX9: the text scale
 #include "GameClient/HeaderTemplate.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/LookAtXlat.h"
@@ -473,6 +474,11 @@ InterfaceValues GetCurrentInterface(OptionPreferences &pref)
 	v.gameTimeFontSize = pref.getGameTimeFontSize();
 	v.networkLatencyFontSize = pref.getNetworkLatencyFontSize();
 	v.playerInfoListFontSize = pref.getPlayerInfoListFontSize();
+	// Ronin @feature 04/12/2026 DX9: the SuperHackers' screenshot quality, text scale and menu transition speed
+	v.jpegQuality = pref.getJpegQuality();
+	const Real scale = pref.getResolutionFontAdjustment();
+	v.textScalePercent = scale < 0.0f ? -100 : REAL_TO_INT(scale * 100.0f + 0.5f);
+	v.transitionSpeed = pref.getGameWindowTransitionSpeedMultiplier();
 	return v;
 }
 
@@ -507,6 +513,26 @@ void ApplyInterface(OptionPreferences &pref, const InterfaceValues &v)
 	TheWritableGlobalData->m_playerInfoListFontSize = v.playerInfoListFontSize;
 	setInt(pref, "PlayerInfoListFontSize", v.playerInfoListFontSize);
 	TheInGameUI->refreshPlayerInfoListResources();
+
+	// Ronin @feature 04/12/2026 DX9: as saveOptions() writes them; a changed text scale is rebuilt by RebuildForTextScale().
+	TheWritableGlobalData->m_jpegQuality = v.jpegQuality;
+	setInt(pref, "JpegQuality", v.jpegQuality);
+	TheGlobalLanguageData->m_userResolutionFontSizeAdjustment = v.textScalePercent < 0 ? -1.0f : v.textScalePercent / 100.0f;
+	setInt(pref, "ResolutionFontAdjustment", v.textScalePercent < 0 ? -100 : v.textScalePercent);
+	TheWritableGlobalData->m_gameWindowTransitionSpeedMultiplier = v.transitionSpeed;
+	AsciiString speed;
+	speed.format("%g", v.transitionSpeed);
+	pref["GameWindowTransitionSpeedMultiplier"] = speed;
+}
+
+void RebuildForTextScale()
+{
+	TheShell->recreateWindowLayouts();
+	TheInGameUI->recreateControlBar();
+	TheInGameUI->refreshCustomUiResources();
+#if defined(GENONLINE)
+	TheInGameUI->calcUnitInfoScaleFactor();
+#endif
 }
 
 } // namespace OptionsValues

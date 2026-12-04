@@ -128,7 +128,13 @@ namespace OptionsValues
 		Int gameTimeFontSize = 8;
 		Int networkLatencyFontSize = 8;
 		Int playerInfoListFontSize = 8;
+		// Ronin @feature 04/12/2026 DX9: the SuperHackers' screenshot quality, text scale and menu transition speed
+		Int jpegQuality = 80;				// JpegQuality, 50..95 (DEFAULT_JPEG_QUALITY)
+		Int textScalePercent = -100;		// ResolutionFontAdjustment: -100 follows the screen's height
+		Real transitionSpeed = 1.0f;		// GameWindowTransitionSpeedMultiplier
 	};
 	InterfaceValues GetCurrentInterface(OptionPreferences &pref);
 	void ApplyInterface(OptionPreferences &pref, const InterfaceValues &values);
+	// Ronin @feature 04/12/2026 DX9: a new text scale rebuilds the screens as a resolution change does (GO's OptionsMenu.cpp).
+	void RebuildForTextScale();
 }

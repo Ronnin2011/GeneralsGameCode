@@ -20,6 +20,7 @@
 // the renderer's settings live, as the panel's commands do; after tintinhamans' fork (arctic/go/feat/rmlui).
 #include "W3DDevice/GameClient/RmlUi/RmlOptionsScreen.h"
 
+#include "Common/FrameRateLimit.h"		// Ronin @feature 04/12/2026 DX9: fillNumbers()' frame rate labels
 #include "Common/GlobalData.h"
 #include "Common/OptionPreferences.h"
 #include "GameClient/Display.h"
@@ -43,6 +44,9 @@
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 
 #include <stdio.h>
+#include <string.h>
+#include <algorithm>
+#include <vector>
 
 extern void DoResolutionDialog();	// MainMenu.cpp: keep the new resolution, or go back
 
@@ -56,6 +60,13 @@ namespace
 	const char *yesNo(bool b) { return b ? "yes" : "no"; }
 	int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+	// Ronin @feature 04/12/2026 DX9: a readout's saved size (0 hidden) as its Show box and size; hidden shows the default
+	void readout(int saved, int fallback, bool &shown, int &size)
+	{
+		shown = saved > 0;
+		size = saved > 0 ? saved : fallback;
+	}
+
 	bool sameDetail(const DetailPresetValues &a, const DetailPresetValues &b)
 	{
 		return a.textureResolutionSliderPos == b.textureResolutionSliderPos && a.particleCap == b.particleCap
@@ -63,12 +74,6 @@ namespace
 			&& a.groundLighting == b.groundLighting && a.smoothWater == b.smoothWater && a.extraAnimations == b.extraAnimations
 			&& a.noDynamicLod == b.noDynamicLod && a.heatEffects == b.heatEffects && a.buildingOcclusion == b.buildingOcclusion
 			&& a.props == b.props;
-	}
-
-	// An overlay kept shown keeps its size; one turned on again gets the default, 8.
-	int overlaySize(bool shown, int loaded)
-	{
-		return shown ? (loaded > 0 ? loaded : 8) : 0;
 	}
 }
 
@@ -147,11 +152,19 @@ void RmlOptionsScreen::load()
 		c.Bind("archive_replays", &m.archiveReplays);
 		c.Bind("save_camera", &m.saveCamera);
 		c.Bind("use_camera", &m.useCamera);
-		c.Bind("show_fps", &m.showFps);
-		c.Bind("show_clock", &m.showClock);
-		c.Bind("show_game_time", &m.showGameTime);
-		c.Bind("show_latency", &m.showLatency);
-		c.Bind("show_player_list", &m.showPlayerList);
+		c.Bind("fps_size", &m.fpsSize);				// Ronin @feature 04/12/2026 DX9: the readouts' Show boxes and sizes; the SuperHackers' three
+		c.Bind("clock_size", &m.clockSize);
+		c.Bind("game_time_size", &m.gameTimeSize);
+		c.Bind("latency_size", &m.latencySize);
+		c.Bind("player_list_size", &m.playerListSize);
+		c.Bind("fps_shown", &m.fpsShown);
+		c.Bind("clock_shown", &m.clockShown);
+		c.Bind("game_time_shown", &m.gameTimeShown);
+		c.Bind("latency_shown", &m.latencyShown);
+		c.Bind("player_list_shown", &m.playerListShown);
+		c.Bind("jpeg_quality", &m.jpegQuality);
+		c.Bind("text_scale", &m.textScale);
+		c.Bind("transition_speed", &m.transitionSpeed);
 		c.Bind("lan_ip_index", &m.lanIP);
 		c.Bind("online_ip_index", &m.onlineIP);
 		c.Bind("firewall_port_override", &m.firewallPort);
@@ -272,11 +285,15 @@ void RmlOptionsScreen::readCurrent()
 	m.archiveReplays = iv.archiveReplays != FALSE;
 	m.saveCamera = iv.saveCameraInReplays != FALSE;
 	m.useCamera = iv.useCameraInReplays != FALSE;
-	m.showFps = iv.renderFpsFontSize > 0;
-	m.showClock = iv.systemTimeFontSize > 0;
-	m.showGameTime = iv.gameTimeFontSize > 0;
-	m.showLatency = iv.networkLatencyFontSize > 0;
-	m.showPlayerList = iv.playerInfoListFontSize > 0;
+	readout(iv.renderFpsFontSize, 8, m.fpsShown, m.fpsSize);	// Ronin @feature 04/12/2026 DX9: Show box + size (8 = their default)
+	readout(iv.systemTimeFontSize, 8, m.clockShown, m.clockSize);
+	readout(iv.gameTimeFontSize, 8, m.gameTimeShown, m.gameTimeSize);
+	readout(iv.networkLatencyFontSize, 8, m.latencyShown, m.latencySize);
+	readout(iv.playerInfoListFontSize, 8, m.playerListShown, m.playerListSize);
+	m.jpegQuality = iv.jpegQuality;
+	m.textScale = iv.textScalePercent;
+	m.transitionSpeed = clampInt((int)(iv.transitionSpeed * 10.0f + 0.5f), 10, 50);
+	m_transitionShown = m.transitionSpeed;
 
 	m.lanIP = GetCurrentLANIPIndex(pref);
 	m.onlineIP = GetCurrentOnlineIPIndex(pref);
@@ -297,6 +314,41 @@ namespace
 		if (select)
 			select->RemoveAll();
 		return select;
+	}
+
+	// Ronin @feature 04/12/2026 DX9: a list of numbers, the saved one added in its place when the list lacks it (GO's WithSaved),
+	// so a value written by hand or by GO's menus still shows and stays. Its option values are the numbers themselves.
+	// 110% and Automatic below 0 / "8" and Off at 0 / Low, Normal, High for 60, 80, 95 (another saved quality: its number)
+	// / "60 FPS" and Unlimited (GO's optionFps) / "30 s" (optionSeconds)
+	enum NumberLabel { LABEL_PERCENT, LABEL_SIZE, LABEL_QUALITY, LABEL_FPS, LABEL_SECONDS };
+	void fillNumbers(Rml::ElementDocument *doc, const char *id, std::vector<int> values, int saved, NumberLabel kind)
+	{
+		Rml::ElementFormControlSelect *select = emptySelect(doc, id);
+		if (!select)
+			return;
+		if (std::find(values.begin(), values.end(), saved) == values.end())
+			values.insert(std::upper_bound(values.begin(), values.end(), saved), saved);
+		char text[32], value[16];
+		int selected = 0;
+		for (size_t i = 0; i < values.size(); ++i)
+		{
+			const int v = values[i];
+			if (kind == LABEL_PERCENT)
+				_snprintf_s(text, sizeof(text), _TRUNCATE, v < 0 ? "Automatic" : "%d%%", v);
+			else if (kind == LABEL_SIZE)
+				_snprintf_s(text, sizeof(text), _TRUNCATE, v <= 0 ? "Off" : "%d", v);
+			else if (kind == LABEL_FPS)
+				_snprintf_s(text, sizeof(text), _TRUNCATE, v >= (int)RenderFpsPreset::UncappedFpsValue ? "Unlimited" : "%d FPS", v);
+			else if (kind == LABEL_SECONDS)
+				_snprintf_s(text, sizeof(text), _TRUNCATE, "%d s", v);
+			else
+				_snprintf_s(text, sizeof(text), _TRUNCATE, v == 60 ? "Low" : (v == 80 ? "Normal" : (v == 95 ? "High" : "%d")), v);
+			_snprintf_s(value, sizeof(value), _TRUNCATE, "%d", v);
+			select->Add(text, value);
+			if (v == saved)
+				selected = (int)i;
+		}
+		select->SetSelection(selected);
 	}
 }
 
@@ -356,11 +408,30 @@ void RmlOptionsScreen::fillChoices()
 		list->SetSelection(strcmp(id, "select_lan_ip") == 0 ? wantLan : wantOnline);
 	}
 
+	// Ronin @feature 04/12/2026 DX9: GO's lists for the readouts' sizes and the text scale (GenOnlineOptionValues); the
+	// screenshot quality as Low, Normal and High (his three steps).
+	const int wantSizes[] = { m.fpsSize, m.clockSize, m.gameTimeSize, m.latencySize, m.playerListSize };
+	const char *const sizeLists[] = { "select_fps_size", "select_clock_size", "select_game_time_size", "select_latency_size",
+		"select_player_list_size" };
+	const std::vector<int> sizes = { 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20 };	// each row's Show box hides it
+	for (int i = 0; i < 5; ++i)
+		fillNumbers(m_document, sizeLists[i], sizes, wantSizes[i], LABEL_SIZE);
+	const int wantJpeg = m.jpegQuality, wantTextScale = m.textScale;
+	fillNumbers(m_document, "select_jpeg", { 60, 80, 95 }, wantJpeg, LABEL_QUALITY);
+	fillNumbers(m_document, "select_text_scale", { -100, 80, 90, 100, 110, 120, 130, 140, 150 }, wantTextScale, LABEL_PERCENT);
+
 	// The lists wrote their passing values into the model on the way: the settings again.
 	m.detailLevel = wantDetail;
 	m.resolution = wantResolution;
 	m.lanIP = wantLan;
 	m.onlineIP = wantOnline;
+	m.fpsSize = wantSizes[0];
+	m.clockSize = wantSizes[1];
+	m.gameTimeSize = wantSizes[2];
+	m.latencySize = wantSizes[3];
+	m.playerListSize = wantSizes[4];
+	m.jpegQuality = wantJpeg;
+	m.textScale = wantTextScale;
 }
 
 void RmlOptionsScreen::open()
@@ -495,11 +566,16 @@ void RmlOptionsScreen::accept()
 	iv.archiveReplays = m.archiveReplays;
 	iv.saveCameraInReplays = m.saveCamera;
 	iv.useCameraInReplays = m.useCamera;
-	iv.renderFpsFontSize = overlaySize(m.showFps, m_interfaceLoaded.renderFpsFontSize);
-	iv.systemTimeFontSize = overlaySize(m.showClock, m_interfaceLoaded.systemTimeFontSize);
-	iv.gameTimeFontSize = overlaySize(m.showGameTime, m_interfaceLoaded.gameTimeFontSize);
-	iv.networkLatencyFontSize = overlaySize(m.showLatency, m_interfaceLoaded.networkLatencyFontSize);
-	iv.playerInfoListFontSize = overlaySize(m.showPlayerList, m_interfaceLoaded.playerInfoListFontSize);
+	iv.renderFpsFontSize = m.fpsShown ? m.fpsSize : 0;	// Ronin @feature 04/12/2026 DX9: the size, 0 when not shown
+	iv.systemTimeFontSize = m.clockShown ? m.clockSize : 0;
+	iv.gameTimeFontSize = m.gameTimeShown ? m.gameTimeSize : 0;
+	iv.networkLatencyFontSize = m.latencyShown ? m.latencySize : 0;
+	iv.playerInfoListFontSize = m.playerListShown ? m.playerListSize : 0;
+	iv.jpegQuality = m.jpegQuality;
+	iv.textScalePercent = m.textScale;
+	if (m.transitionSpeed != m_transitionShown)
+		iv.transitionSpeed = clampInt(m.transitionSpeed, 10, 50) / 10.0f;
+	const bool textScaleChanged = iv.textScalePercent != m_interfaceLoaded.textScalePercent;
 	ApplyInterface(pref, iv);
 
 	if (m.detailLevel == GetDetailCustomLevel())
@@ -600,6 +676,8 @@ void RmlOptionsScreen::accept()
 		resolutionChanged = ApplyDisplayMode(pref, m.resolution);
 	if (msaaChanged && !resolutionChanged)	// a mode change resets the device with the new level already
 		TheDisplay->setDisplayMode(TheDisplay->getWidth(), TheDisplay->getHeight(), TheDisplay->getBitDepth(), TheDisplay->getWindowed());
+	if (textScaleChanged && !resolutionChanged)	// Ronin @feature 04/12/2026 DX9: a mode change rebuilt the screens already
+		RebuildForTextScale();
 
 	pref.write();
 	close();
