@@ -1,10 +1,11 @@
-<!-- Ronin @feature 21/11/2026 DX9: Generals Online's connection rows, a fragment its build puts in Options.rml's Network page
-     (RmlOptionsScreen::loadOnlineRows); the labels and texts of GenOnlineOptionsMenu.cpp. -->
+<!-- Ronin @feature 21/11/2026 DX9: Generals Online's rows, a fragment its build puts in Options.rml (RmlOptionsScreen::loadOnlineRows);
+     the labels and texts of GenOnlineOptionsMenu.cpp. Each "slot:" comment starts the part for Options.rml's element of that id. -->
+<!-- slot: online_rows -->
 <div class="opt-head">Generals Online</div>
 <div class="opt-row" data-class-disabled="restricted">
 	<div class="opt-text"><div class="opt-label">Proxy</div><div class="opt-desc">Automatic follows the Windows proxy settings. Disabled connects directly. Custom uses the proxy address.</div></div>
 	<div class="opt-control">
-		<select data-value="proxy_mode" data-attrif-disabled="restricted">
+		<select id="select_proxy_mode" data-value="proxy_mode" data-attrif-disabled="restricted">
 			<option value="0">Automatic</option>
 			<option value="1">Disabled</option>
 			<option value="2">Custom</option>
@@ -21,7 +22,7 @@
 <div class="opt-row" data-class-disabled="restricted">
 	<div class="opt-text"><div class="opt-label">Server</div><div class="opt-desc">Automatic uses the Generals Online servers. Custom uses your own server. Applies at the next login.</div></div>
 	<div class="opt-control">
-		<select data-value="server_mode" data-attrif-disabled="restricted">
+		<select id="select_server_mode" data-value="server_mode" data-attrif-disabled="restricted">
 			<option value="0">Automatic</option>
 			<option value="1">Custom</option>
 		</select>
@@ -32,5 +33,122 @@
 	<div class="opt-control">
 		<input class="text-input" type="text" data-if="server_mode == 1" data-value="server_address" data-attrif-disabled="restricted"/>
 		<input class="text-input" type="text" disabled="disabled" data-if="server_mode != 1" data-attr-value="server_host"/>
+	</div>
+</div>
+
+<!-- slot: go_display_rows -->
+<!-- Ronin @feature 04/12/2026 DX9: GO's settings (settings.client.json) on the pages rc.5 puts them; the lists filled in C++. -->
+<div class="opt-row">
+	<div class="opt-text"><div class="opt-label">Frame Rate Limit</div><div class="opt-desc">The most frames the game draws per second.</div></div>
+	<div class="opt-control"><select id="select_fps_limit" data-value="fps_limit"></select></div>
+</div>
+
+<!-- slot: go_graphics_rows -->
+<label class="check opt-row opt-check-row">
+	<div class="opt-text"><div class="opt-label">Adaptive Quality</div><div class="opt-desc">Lowers effects for a moment when the frame rate drops, in multiplayer matches.</div></div>
+	<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="adaptive_quality"/></div>
+</label>
+
+<!-- slot: go_controls_rows -->
+<div class="opt-row">
+	<div class="opt-text"><div class="opt-label">Camera Rotation Speed</div><div class="opt-desc">How fast the keyboard rotates the camera.</div></div>
+	<div class="opt-control opt-slider">
+		<input class="range" type="range" min="0" max="100" step="1" data-value="camera_rotate"/>
+		<div class="opt-value">{{camera_rotate}}</div>
+	</div>
+</div>
+<div class="opt-row">
+	<div class="opt-text"><div class="opt-label">Camera Pitch Speed</div><div class="opt-desc">How fast the keyboard tilts the camera.</div></div>
+	<div class="opt-control opt-slider">
+		<input class="range" type="range" min="0" max="100" step="1" data-value="camera_pitch"/>
+		<div class="opt-value">{{camera_pitch}}</div>
+	</div>
+</div>
+<div class="opt-row">
+	<div class="opt-text"><div class="opt-label">Camera Zoom Speed</div><div class="opt-desc">How fast the keyboard and the mouse wheel zoom the camera.</div></div>
+	<div class="opt-control opt-slider">
+		<input class="range" type="range" min="0" max="100" step="1" data-value="camera_zoom"/>
+		<div class="opt-value">{{camera_zoom}}</div>
+	</div>
+</div>
+
+<!-- slot: go_interface_rows -->
+<!-- GO's chat filter in the Language Filter's place, as rc.5 has it. -->
+<div class="opt-row">
+	<div class="opt-text"><div class="opt-label">Chat Filter</div><div class="opt-desc">Hides words in text other players write. Extreme only hides slurs, Standard adds sexual words and insults, Strict adds all swearing. Your own text is never filtered.</div></div>
+	<div class="opt-control">
+		<select id="select_chat_filter" data-value="chat_filter">
+			<option value="0">Off</option>
+			<option value="1">Extreme only</option>
+			<option value="2">Standard</option>
+			<option value="3">Strict</option>
+		</select>
+	</div>
+</div>
+<div class="opt-row">
+	<div class="opt-text"><div class="opt-label">Chat Fade Time</div><div class="opt-desc">How long a chat line stays on the screen in a match before it fades out.</div></div>
+	<div class="opt-control"><select id="select_chat_fade" data-value="chat_fade"></select></div>
+</div>
+
+<!-- slot: go_observing_rows -->
+<!-- GO's table, in place of the Player List it switches off (InGameUI::drawPlayerInfoList). -->
+<div class="opt-row">
+	<div class="opt-text"><div class="opt-label">Player Statistics</div><div class="opt-desc">While observing, or once you are defeated: each player's general, money, income, rank, unspent general points, kills per loss and power.</div></div>
+	<div class="opt-control opt-pair">
+		<label class="check opt-show"><input class="checkbox" type="checkbox" data-checked="observer_stats_shown"/></label>
+		<div class="opt-size"><select id="select_observer_stats" data-value="observer_stats_size" data-attrif-disabled="!observer_stats_shown"></select></div>
+	</div>
+</div>
+
+<!-- slot: go_notification_rows -->
+<!-- Ronin @tweak 04/12/2026 DX9: rc.5's Alerts tab as the Interface page's last sections: the observers' after Replays and Observing. -->
+<div class="opt-head">Observer Notifications</div>
+<div class="opt-row">
+	<div class="opt-text"><div class="opt-label">Text Size</div><div class="opt-desc">While observing, a line for each of the events below. Off shows none.</div></div>
+	<div class="opt-control"><select id="select_observer_notes" data-value="observer_notes_size"></select></div>
+</div>
+<label class="check opt-row opt-check-row">
+	<div class="opt-text"><div class="opt-label">Special power used</div><div class="opt-desc">Notifies when a player uses a special power.</div></div>
+	<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="observer_power_used"/></div>
+</label>
+<label class="check opt-row opt-check-row">
+	<div class="opt-text"><div class="opt-label">Special power bought</div><div class="opt-desc">Notifies when a player buys a special power.</div></div>
+	<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="observer_power_bought"/></div>
+</label>
+<label class="check opt-row opt-check-row">
+	<div class="opt-text"><div class="opt-label">Milestones</div><div class="opt-desc">Notifies when a player reaches a milestone.</div></div>
+	<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="observer_milestone"/></div>
+</label>
+<div class="opt-head">Friend Notifications</div>
+<div class="opt-row opt-cols">
+	<div class="opt-text"></div>
+	<div class="opt-control opt-pair"><div class="opt-pair-head">In menus</div><div class="opt-pair-head">In game</div></div>
+</div>
+<div class="opt-row">
+	<div class="opt-text"><div class="opt-label">Friend comes online</div></div>
+	<div class="opt-control opt-pair">
+		<label class="check opt-pair-cell"><input class="checkbox" type="checkbox" data-checked="friend_online_menus"/></label>
+		<label class="check opt-pair-cell"><input class="checkbox" type="checkbox" data-checked="friend_online_game"/></label>
+	</div>
+</div>
+<div class="opt-row">
+	<div class="opt-text"><div class="opt-label">Friend goes offline</div></div>
+	<div class="opt-control opt-pair">
+		<label class="check opt-pair-cell"><input class="checkbox" type="checkbox" data-checked="friend_offline_menus"/></label>
+		<label class="check opt-pair-cell"><input class="checkbox" type="checkbox" data-checked="friend_offline_game"/></label>
+	</div>
+</div>
+<div class="opt-row">
+	<div class="opt-text"><div class="opt-label">Request accepted</div></div>
+	<div class="opt-control opt-pair">
+		<label class="check opt-pair-cell"><input class="checkbox" type="checkbox" data-checked="request_accepted_menus"/></label>
+		<label class="check opt-pair-cell"><input class="checkbox" type="checkbox" data-checked="request_accepted_game"/></label>
+	</div>
+</div>
+<div class="opt-row">
+	<div class="opt-text"><div class="opt-label">Request received</div></div>
+	<div class="opt-control opt-pair">
+		<label class="check opt-pair-cell"><input class="checkbox" type="checkbox" data-checked="request_received_menus"/></label>
+		<label class="check opt-pair-cell"><input class="checkbox" type="checkbox" data-checked="request_received_game"/></label>
 	</div>
 </div>

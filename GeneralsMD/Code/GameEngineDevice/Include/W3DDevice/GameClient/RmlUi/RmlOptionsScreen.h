@@ -67,6 +67,9 @@ private:
 	void startOnlineLookup();
 	bool readOnline(ServiceConnectionSettings &settings, std::string &error) const;
 	bool acceptOnline();					// false keeps Options open: an address to fix, or GO's test dialog is up
+	void readGOSettings();					// Ronin @feature 04/12/2026 DX9: optionValuesInit()'s GO settings
+	void acceptGOSettings();				// optionSettingsAccept(): together, saved once
+	void defaultGOSettings();				// optionDefaults()' GO settings
 
 	Rml::ElementDocument *m_document = nullptr;
 	Rml::DataModelHandle m_model;
@@ -117,7 +120,11 @@ private:
 
 		bool languageFilter = true, moneyPerMinute = false, playerObserver = true;
 		bool archiveReplays = false, saveCamera = false, useCamera = false;
-		bool showFps = true, showClock = true, showGameTime = true, showLatency = true, showPlayerList = true;
+		// Ronin @feature 04/12/2026 DX9: each readout's Show box and font size (Options.ini: the size, 0 hidden)
+		int fpsSize = 8, clockSize = 8, gameTimeSize = 8, latencySize = 8, playerListSize = 8;
+		bool fpsShown = true, clockShown = true, gameTimeShown = true, latencyShown = true, playerListShown = true;
+		int jpegQuality = 80, textScale = -100;	// JpegQuality; ResolutionFontAdjustment percent, -100 follows the screen
+		int transitionSpeed = 10;				// tenths of GameWindowTransitionSpeedMultiplier, 10..50 on the slider
 
 		int lanIP = 0, onlineIP = 0;
 		Rml::String firewallPort;
@@ -126,7 +133,18 @@ private:
 		int proxyMode = 0, serverMode = 0;			// Automatic, Disabled, Custom / Automatic, Custom
 		Rml::String proxyAddress, serverAddress;	// what is typed for Custom
 		Rml::String proxySystem, serverHost;		// what Automatic resolves to
+
+		// Ronin @feature 04/12/2026 DX9: Generals Online's settings (settings.client.json) on the pages rc.5 puts them
+		int fpsLimit = 60;						// RenderFpsPreset's values; UncappedFpsValue for none
+		bool adaptiveQuality = true;
+		int cameraRotate = 50, cameraPitch = 50, cameraZoom = 50;	// GenOnlineClientOptions' 0..100 factors
+		int chatFilter = 2, chatFade = 30;		// GenOnlineChatFilterList::Level; seconds
+		int observerStatsSize = 7, observerNotesSize = 10;			// 0 hides them
+		bool observerStatsShown = true;			// the statistics' Show box: 0 saved when off
+		bool observerPowerUsed = true, observerPowerBought = true, observerMilestone = true;
+		bool friendAlerts[8] = { true, true, true, true, true, true, true, true };	// online, offline, accepted, received x menus, game
 	} m;
 
-	OptionsValues::InterfaceValues m_interfaceLoaded;	// the overlays' font sizes, kept when they stay shown
+	OptionsValues::InterfaceValues m_interfaceLoaded;	// Options.ini's interface values on opening
+	int m_transitionShown = 10;		// Ronin @feature 04/12/2026 DX9: the slider's first place: a saved speed past 5.0 stays unless moved
 };

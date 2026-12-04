@@ -20,10 +20,13 @@
 // the renderer's settings live, as the panel's commands do; after tintinhamans' fork (arctic/go/feat/rmlui).
 #include "W3DDevice/GameClient/RmlUi/RmlOptionsScreen.h"
 
+#include "Common/FramePacer.h"			// Ronin @feature 04/12/2026 DX9: GO's frame rate limit
+#include "Common/FrameRateLimit.h"
 #include "Common/GlobalData.h"
 #include "Common/OptionPreferences.h"
 #include "GameClient/Display.h"
 #include "GameClient/GUICallbacks.h"
+#include "GameClient/InGameUI.h"			// Ronin @feature 04/12/2026 DX9: GO's observer overlays
 #include "GameClient/MessageBox.h"
 #include "GameClient/Shell.h"
 #include "GameClient/ShellHooks.h"
@@ -51,6 +54,9 @@
 #include <RmlUi/Core/FileInterface.h>
 
 #include <stdio.h>
+#include <string.h>
+#include <algorithm>
+#include <vector>
 
 extern void DoResolutionDialog();	// MainMenu.cpp: keep the new resolution, or go back
 
@@ -64,6 +70,13 @@ namespace
 	const char *yesNo(bool b) { return b ? "yes" : "no"; }
 	int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+	// Ronin @feature 04/12/2026 DX9: a readout's saved size (0 hidden) as its Show box and size; hidden shows the default
+	void readout(int saved, int fallback, bool &shown, int &size)
+	{
+		shown = saved > 0;
+		size = saved > 0 ? saved : fallback;
+	}
+
 	bool sameDetail(const DetailPresetValues &a, const DetailPresetValues &b)
 	{
 		return a.textureResolutionSliderPos == b.textureResolutionSliderPos && a.particleCap == b.particleCap
@@ -71,12 +84,6 @@ namespace
 			&& a.groundLighting == b.groundLighting && a.smoothWater == b.smoothWater && a.extraAnimations == b.extraAnimations
 			&& a.noDynamicLod == b.noDynamicLod && a.heatEffects == b.heatEffects && a.buildingOcclusion == b.buildingOcclusion
 			&& a.props == b.props;
-	}
-
-	// An overlay kept shown keeps its size; one turned on again gets the default, 8.
-	int overlaySize(bool shown, int loaded)
-	{
-		return shown ? (loaded > 0 ? loaded : 8) : 0;
 	}
 
 	// Ronin @feature 21/11/2026 DX9: Generals Online's connection rows, a fragment its build loads into the Network page.
@@ -198,11 +205,19 @@ void RmlOptionsScreen::load()
 		c.Bind("archive_replays", &m.archiveReplays);
 		c.Bind("save_camera", &m.saveCamera);
 		c.Bind("use_camera", &m.useCamera);
-		c.Bind("show_fps", &m.showFps);
-		c.Bind("show_clock", &m.showClock);
-		c.Bind("show_game_time", &m.showGameTime);
-		c.Bind("show_latency", &m.showLatency);
-		c.Bind("show_player_list", &m.showPlayerList);
+		c.Bind("fps_size", &m.fpsSize);				// Ronin @feature 04/12/2026 DX9: the readouts' Show boxes and sizes; the SuperHackers' three
+		c.Bind("clock_size", &m.clockSize);
+		c.Bind("game_time_size", &m.gameTimeSize);
+		c.Bind("latency_size", &m.latencySize);
+		c.Bind("player_list_size", &m.playerListSize);
+		c.Bind("fps_shown", &m.fpsShown);
+		c.Bind("clock_shown", &m.clockShown);
+		c.Bind("game_time_shown", &m.gameTimeShown);
+		c.Bind("latency_shown", &m.latencyShown);
+		c.Bind("player_list_shown", &m.playerListShown);
+		c.Bind("jpeg_quality", &m.jpegQuality);
+		c.Bind("text_scale", &m.textScale);
+		c.Bind("transition_speed", &m.transitionSpeed);
 		c.Bind("lan_ip_index", &m.lanIP);
 		c.Bind("online_ip_index", &m.onlineIP);
 		c.Bind("firewall_port_override", &m.firewallPort);
@@ -212,6 +227,23 @@ void RmlOptionsScreen::load()
 		c.Bind("server_mode", &m.serverMode);
 		c.Bind("server_address", &m.serverAddress);
 		c.Bind("server_host", &m.serverHost);
+		c.Bind("fps_limit", &m.fpsLimit);			// Ronin @feature 04/12/2026 DX9: GO's settings (OptionsOnline.rml)
+		c.Bind("adaptive_quality", &m.adaptiveQuality);
+		c.Bind("camera_rotate", &m.cameraRotate);
+		c.Bind("camera_pitch", &m.cameraPitch);
+		c.Bind("camera_zoom", &m.cameraZoom);
+		c.Bind("chat_filter", &m.chatFilter);
+		c.Bind("chat_fade", &m.chatFade);
+		c.Bind("observer_stats_size", &m.observerStatsSize);
+		c.Bind("observer_stats_shown", &m.observerStatsShown);
+		c.Bind("observer_notes_size", &m.observerNotesSize);
+		c.Bind("observer_power_used", &m.observerPowerUsed);
+		c.Bind("observer_power_bought", &m.observerPowerBought);
+		c.Bind("observer_milestone", &m.observerMilestone);
+		static const char *const friendNames[8] = { "friend_online_menus", "friend_online_game", "friend_offline_menus",
+			"friend_offline_game", "request_accepted_menus", "request_accepted_game", "request_received_menus", "request_received_game" };
+		for (int i = 0; i < 8; ++i)
+			c.Bind(friendNames[i], &m.friendAlerts[i]);
 		struct Event { const char *name, *what, *arg; };
 		static const Event events[] =
 		{
@@ -330,11 +362,15 @@ void RmlOptionsScreen::readCurrent()
 	m.archiveReplays = iv.archiveReplays != FALSE;
 	m.saveCamera = iv.saveCameraInReplays != FALSE;
 	m.useCamera = iv.useCameraInReplays != FALSE;
-	m.showFps = iv.renderFpsFontSize > 0;
-	m.showClock = iv.systemTimeFontSize > 0;
-	m.showGameTime = iv.gameTimeFontSize > 0;
-	m.showLatency = iv.networkLatencyFontSize > 0;
-	m.showPlayerList = iv.playerInfoListFontSize > 0;
+	readout(iv.renderFpsFontSize, 8, m.fpsShown, m.fpsSize);	// Ronin @feature 04/12/2026 DX9: Show box + size (8 = their default)
+	readout(iv.systemTimeFontSize, 8, m.clockShown, m.clockSize);
+	readout(iv.gameTimeFontSize, 8, m.gameTimeShown, m.gameTimeSize);
+	readout(iv.networkLatencyFontSize, 8, m.latencyShown, m.latencySize);
+	readout(iv.playerInfoListFontSize, 8, m.playerListShown, m.playerListSize);
+	m.jpegQuality = iv.jpegQuality;
+	m.textScale = iv.textScalePercent;
+	m.transitionSpeed = clampInt((int)(iv.transitionSpeed * 10.0f + 0.5f), 10, 50);
+	m_transitionShown = m.transitionSpeed;
 
 	m.lanIP = GetCurrentLANIPIndex(pref);
 	m.onlineIP = GetCurrentOnlineIPIndex(pref);
@@ -352,6 +388,7 @@ void RmlOptionsScreen::readCurrent()
 		m.serverHost = automaticServerHost();
 		m.proxySystem = "Checking...";
 		startOnlineLookup();
+		readGOSettings();	// Ronin @feature 04/12/2026 DX9
 	}
 }
 
@@ -365,6 +402,41 @@ namespace
 		if (select)
 			select->RemoveAll();
 		return select;
+	}
+
+	// Ronin @feature 04/12/2026 DX9: a list of numbers, the saved one added in its place when the list lacks it (GO's WithSaved),
+	// so a value written by hand or by GO's menus still shows and stays. Its option values are the numbers themselves.
+	// 110% and Automatic below 0 / "8" and Off at 0 / Low, Normal, High for 60, 80, 95 (another saved quality: its number)
+	// / "60 FPS" and Unlimited (GO's optionFps) / "30 s" (optionSeconds)
+	enum NumberLabel { LABEL_PERCENT, LABEL_SIZE, LABEL_QUALITY, LABEL_FPS, LABEL_SECONDS };
+	void fillNumbers(Rml::ElementDocument *doc, const char *id, std::vector<int> values, int saved, NumberLabel kind)
+	{
+		Rml::ElementFormControlSelect *select = emptySelect(doc, id);
+		if (!select)
+			return;
+		if (std::find(values.begin(), values.end(), saved) == values.end())
+			values.insert(std::upper_bound(values.begin(), values.end(), saved), saved);
+		char text[32], value[16];
+		int selected = 0;
+		for (size_t i = 0; i < values.size(); ++i)
+		{
+			const int v = values[i];
+			if (kind == LABEL_PERCENT)
+				_snprintf_s(text, sizeof(text), _TRUNCATE, v < 0 ? "Automatic" : "%d%%", v);
+			else if (kind == LABEL_SIZE)
+				_snprintf_s(text, sizeof(text), _TRUNCATE, v <= 0 ? "Off" : "%d", v);
+			else if (kind == LABEL_FPS)
+				_snprintf_s(text, sizeof(text), _TRUNCATE, v >= (int)RenderFpsPreset::UncappedFpsValue ? "Unlimited" : "%d FPS", v);
+			else if (kind == LABEL_SECONDS)
+				_snprintf_s(text, sizeof(text), _TRUNCATE, "%d s", v);
+			else
+				_snprintf_s(text, sizeof(text), _TRUNCATE, v == 60 ? "Low" : (v == 80 ? "Normal" : (v == 95 ? "High" : "%d")), v);
+			_snprintf_s(value, sizeof(value), _TRUNCATE, "%d", v);
+			select->Add(text, value);
+			if (v == saved)
+				selected = (int)i;
+		}
+		select->SetSelection(selected);
 	}
 }
 
@@ -424,11 +496,63 @@ void RmlOptionsScreen::fillChoices()
 		list->SetSelection(strcmp(id, "select_lan_ip") == 0 ? wantLan : wantOnline);
 	}
 
+	// Ronin @feature 04/12/2026 DX9: GO's lists for the readouts' sizes and the text scale (GenOnlineOptionValues); the
+	// screenshot quality as Low, Normal and High (his three steps).
+	const int wantSizes[] = { m.fpsSize, m.clockSize, m.gameTimeSize, m.latencySize, m.playerListSize };
+	const char *const sizeLists[] = { "select_fps_size", "select_clock_size", "select_game_time_size", "select_latency_size",
+		"select_player_list_size" };
+	const std::vector<int> sizes = { 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20 };	// each row's Show box hides it
+	for (int i = 0; i < 5; ++i)
+		fillNumbers(m_document, sizeLists[i], sizes, wantSizes[i], LABEL_SIZE);
+	const int wantJpeg = m.jpegQuality, wantTextScale = m.textScale;
+	fillNumbers(m_document, "select_jpeg", { 60, 80, 95 }, wantJpeg, LABEL_QUALITY);
+	fillNumbers(m_document, "select_text_scale", { -100, 80, 90, 100, 110, 120, 130, 140, 150 }, wantTextScale, LABEL_PERCENT);
+
+	// Ronin @feature 04/12/2026 DX9: GO's lists (optionFpsValues, ChatFadeSeconds, ObserverFontSizes), in its build only.
+	const int wantFps = m.fpsLimit, wantFade = m.chatFade, wantStats = m.observerStatsSize, wantNotes = m.observerNotesSize;
+	if (m_onlineRows)
+	{
+		std::vector<int> fps;
+		UnsignedInt value = RenderFpsPreset::getPrevFpsValue(0);
+		fps.push_back((int)value);
+		while (value != RenderFpsPreset::UncappedFpsValue)
+		{
+			value = RenderFpsPreset::getNextFpsValue(value);
+			fps.push_back((int)value);
+		}
+		fillNumbers(m_document, "select_fps_limit", fps, wantFps, LABEL_FPS);
+		fillNumbers(m_document, "select_chat_fade", { 10, 20, 30, 60, 120 }, wantFade, LABEL_SECONDS);
+		const std::vector<int> observerSizes = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };	// the stats' box hides them
+		fillNumbers(m_document, "select_observer_stats", observerSizes, wantStats, LABEL_SIZE);
+		std::vector<int> noteSizes = observerSizes;
+		noteSizes.insert(noteSizes.begin(), 0);	// no box: Off hides all three
+		fillNumbers(m_document, "select_observer_notes", noteSizes, wantNotes, LABEL_SIZE);
+
+		// Ronin @bugfix 04/12/2026 DX9: the fragment's fixed lists take their options on the first Show, before the model
+		// reaches them, and fell to the first (Custom proxy read back as Automatic): their values go on first.
+		const std::pair<const char *, int> fixedLists[] = { { "select_proxy_mode", m.proxyMode }, { "select_server_mode", m.serverMode },
+			{ "select_chat_filter", m.chatFilter } };
+		for (const auto &list : fixedLists)
+			if (Rml::ElementFormControlSelect *select = rmlui_dynamic_cast<Rml::ElementFormControlSelect *>(m_document->GetElementById(list.first)))
+				select->SetValue(std::to_string(list.second));
+	}
+
 	// The lists wrote their passing values into the model on the way: the settings again.
 	m.detailLevel = wantDetail;
 	m.resolution = wantResolution;
 	m.lanIP = wantLan;
 	m.onlineIP = wantOnline;
+	m.fpsSize = wantSizes[0];
+	m.clockSize = wantSizes[1];
+	m.gameTimeSize = wantSizes[2];
+	m.latencySize = wantSizes[3];
+	m.playerListSize = wantSizes[4];
+	m.jpegQuality = wantJpeg;
+	m.textScale = wantTextScale;
+	m.fpsLimit = wantFps;
+	m.chatFade = wantFade;
+	m.observerStatsSize = wantStats;
+	m.observerNotesSize = wantNotes;
 }
 
 void RmlOptionsScreen::open()
@@ -568,13 +692,36 @@ void RmlOptionsScreen::loadOnlineRows()
 	m_onlineRows = false;
 	if (!m_document || ResolveConfiguredProvider() != ONLINE_PROVIDER_GENONLINE)
 		return;
-	Rml::Element *rows = m_document->GetElementById("online_rows");
 	Rml::String rml;
-	if (!rows || !Rml::GetFileInterface()->LoadFile(kOnlineRows, rml))
+	if (!Rml::GetFileInterface()->LoadFile(kOnlineRows, rml))
 		return;
-	rows->SetInnerRML(rml);
-	static const char *const gameSpyRows[] = { "row_online_ip", "row_firewall_port", "row_firewall_refresh" };
-	for (const char *id : gameSpyRows)
+	// Ronin @feature 04/12/2026 DX9: the fragment's parts, each after a "<!-- slot: id -->" line, go in the element of that id
+	// (the network rows, and GO's settings on the pages rc.5 puts them).
+	const Rml::String mark = "<!-- slot: ";
+	bool placed = false;
+	for (size_t at = rml.find(mark); at != Rml::String::npos; )
+	{
+		const size_t idStart = at + mark.size();
+		const size_t idEnd = rml.find(" -->", idStart);
+		if (idEnd == Rml::String::npos)
+			break;
+		const size_t next = rml.find(mark, idEnd);
+		const Rml::String id = rml.substr(idStart, idEnd - idStart);
+		const size_t bodyStart = idEnd + 4;
+		if (Rml::Element *slot = m_document->GetElementById(id))
+		{
+			slot->SetInnerRML(rml.substr(bodyStart, (next == Rml::String::npos ? rml.size() : next) - bodyStart));
+			placed = true;
+		}
+		at = next;
+	}
+	if (!placed)
+		return;
+	// GO's layout drops GameSpy's rows, its chat filter takes the Language Filter's place (rc.5), and its statistics table
+	// the Player List's (drawPlayerInfoList returns in its build).
+	static const char *const hiddenRows[] = { "row_online_ip", "row_firewall_port", "row_firewall_refresh", "row_language_filter",
+		"row_player_list" };
+	for (const char *id : hiddenRows)
 		if (Rml::Element *row = m_document->GetElementById(id))
 			row->SetProperty("display", "none");
 	m_onlineRows = true;
@@ -671,6 +818,85 @@ bool RmlOptionsScreen::acceptOnline()
 	return true;
 }
 
+// Ronin @feature 04/12/2026 DX9: GO's settings as optionValuesInit() shows them (its display mode waits for the borderless port).
+void RmlOptionsScreen::readGOSettings()
+{
+	GenOnlineSettings &s = GenOnlineServicesManager::Settings;
+	m.fpsLimit = s.Graphics_GetFPSLimit();
+	m.adaptiveQuality = s.Graphics_AdaptiveQuality();
+	m.cameraRotate = GenOnlineClientOptions::ClampCameraFactor(s.Camera_GetRotateFactor() * 100.0);
+	m.cameraPitch = GenOnlineClientOptions::ClampCameraFactor(s.Camera_GetPitchFactor() * 100.0);
+	m.cameraZoom = GenOnlineClientOptions::ClampCameraFactor(s.Camera_GetZoomFactor() * 100.0);
+	m.chatFilter = (int)s.Chat_FilterLevel();
+	m.chatFade = s.GetChatLifeSeconds();
+	readout(s.Observer_GetStatsFontSize(), GenOnlineClientOptions::ObserverStatsFontSizeDefault, m.observerStatsShown, m.observerStatsSize);
+	m.observerNotesSize = s.Observer_GetNotificationFontSize();
+	m.observerPowerUsed = s.Observer_NotificationSpecialPowerUsage();
+	m.observerPowerBought = s.Observer_NotificationSpecialPowerPurchase();
+	m.observerMilestone = s.Observer_NotificationMilestone();
+	m.friendAlerts[0] = s.Social_Notifications_FriendComesOnline_Menus();
+	m.friendAlerts[1] = s.Social_Notifications_FriendComesOnline_Gameplay();
+	m.friendAlerts[2] = s.Social_Notifications_FriendGoesOffline_Menus();
+	m.friendAlerts[3] = s.Social_Notifications_FriendGoesOffline_Gameplay();
+	m.friendAlerts[4] = s.Social_Notifications_PlayerAcceptsRequest_Menus();
+	m.friendAlerts[5] = s.Social_Notifications_PlayerAcceptsRequest_Gameplay();
+	m.friendAlerts[6] = s.Social_Notifications_PlayerSendsRequest_Menus();
+	m.friendAlerts[7] = s.Social_Notifications_PlayerSendsRequest_Gameplay();
+}
+
+// optionSettingsAccept() and optionFrameRateApply(): assigned together and saved once; the observer overlays rebuilt when
+// their size changed, as GO's Accept does.
+void RmlOptionsScreen::acceptGOSettings()
+{
+	GenOnlineSettings &s = GenOnlineServicesManager::Settings;
+	const int statsSize = s.Observer_GetStatsFontSize();
+	const int notesSize = s.Observer_GetNotificationFontSize();
+	if (m.fpsLimit != s.Graphics_GetFPSLimit())
+	{
+		TheFramePacer->setFramesPerSecondLimit(m.fpsLimit);
+		TheWritableGlobalData->m_useFpsLimit = m.fpsLimit != (int)RenderFpsPreset::UncappedFpsValue;
+		TheFramePacer->keepPlayerFramesPerSecondLimit();
+		s.Graphics_SetFPS(m.fpsLimit, TheWritableGlobalData->m_useFpsLimit);
+	}
+	s.Graphics_SetAdaptiveQuality(m.adaptiveQuality);
+	s.Camera_SetFactors(m.cameraRotate, m.cameraPitch, m.cameraZoom);
+	s.Chat_SetFilterLevel((GenOnlineChatFilterList::Level)clampInt(m.chatFilter, 0, 3));
+	s.Chat_SetLifeSeconds(m.chatFade);
+	s.Observer_SetStatsFontSize(m.observerStatsShown ? m.observerStatsSize : 0);
+	s.Observer_SetNotificationFontSize(m.observerNotesSize);
+	s.Observer_SetNotifications(m.observerPowerUsed, m.observerPowerBought, m.observerMilestone);
+	s.Social_SetFriendComesOnline(m.friendAlerts[0], m.friendAlerts[1]);
+	s.Social_SetFriendGoesOffline(m.friendAlerts[2], m.friendAlerts[3]);
+	s.Social_SetPlayerAcceptsRequest(m.friendAlerts[4], m.friendAlerts[5]);
+	s.Social_SetPlayerSendsRequest(m.friendAlerts[6], m.friendAlerts[7]);
+	s.SaveAll();
+
+	TheWritableGlobalData->applyGenOnlineClientSettings();
+	if (TheInGameUI != nullptr)
+	{
+		if (s.Observer_GetStatsFontSize() != statsSize)
+			TheInGameUI->initObserverOverlay();
+		if (s.Observer_GetNotificationFontSize() != notesSize)
+			TheInGameUI->refreshObserverNotificationResources();
+	}
+}
+
+// optionDefaults()' GO settings, and GenOnlineOptionsMenuDefaults()' chat filter.
+void RmlOptionsScreen::defaultGOSettings()
+{
+	m.fpsLimit = 60;
+	m.adaptiveQuality = true;
+	m.cameraRotate = m.cameraPitch = m.cameraZoom = GenOnlineClientOptions::CameraFactorDefault;
+	m.chatFilter = (int)GenOnlineChatFilterList::Level::Standard;
+	m.chatFade = 30;
+	m.observerStatsShown = true;
+	m.observerStatsSize = GenOnlineClientOptions::ObserverStatsFontSizeDefault;
+	m.observerNotesSize = GenOnlineClientOptions::ObserverNotificationFontSizeDefault;
+	m.observerPowerUsed = m.observerPowerBought = m.observerMilestone = GenOnlineClientOptions::ObserverNotificationDefault;
+	for (bool &alert : m.friendAlerts)
+		alert = true;
+}
+
 //-------------------------------------------------------------------------------------------------
 // saveOptions(): every setting, then the renderer's, then the resolution - it rebuilds the shell - and the MSAA reset.
 void RmlOptionsScreen::accept()
@@ -686,12 +912,19 @@ void RmlOptionsScreen::accept()
 	iv.archiveReplays = m.archiveReplays;
 	iv.saveCameraInReplays = m.saveCamera;
 	iv.useCameraInReplays = m.useCamera;
-	iv.renderFpsFontSize = overlaySize(m.showFps, m_interfaceLoaded.renderFpsFontSize);
-	iv.systemTimeFontSize = overlaySize(m.showClock, m_interfaceLoaded.systemTimeFontSize);
-	iv.gameTimeFontSize = overlaySize(m.showGameTime, m_interfaceLoaded.gameTimeFontSize);
-	iv.networkLatencyFontSize = overlaySize(m.showLatency, m_interfaceLoaded.networkLatencyFontSize);
-	iv.playerInfoListFontSize = overlaySize(m.showPlayerList, m_interfaceLoaded.playerInfoListFontSize);
+	iv.renderFpsFontSize = m.fpsShown ? m.fpsSize : 0;	// Ronin @feature 04/12/2026 DX9: the size, 0 when not shown
+	iv.systemTimeFontSize = m.clockShown ? m.clockSize : 0;
+	iv.gameTimeFontSize = m.gameTimeShown ? m.gameTimeSize : 0;
+	iv.networkLatencyFontSize = m.latencyShown ? m.latencySize : 0;
+	iv.playerInfoListFontSize = m.playerListShown ? m.playerListSize : 0;
+	iv.jpegQuality = m.jpegQuality;
+	iv.textScalePercent = m.textScale;
+	if (m.transitionSpeed != m_transitionShown)
+		iv.transitionSpeed = clampInt(m.transitionSpeed, 10, 50) / 10.0f;
+	const bool textScaleChanged = iv.textScalePercent != m_interfaceLoaded.textScalePercent;
 	ApplyInterface(pref, iv);
+	if (m_onlineRows)
+		acceptGOSettings();	// Ronin @feature 04/12/2026 DX9
 
 	if (m.detailLevel == GetDetailCustomLevel())
 		ApplyCustomGraphicsSettings(pref, shownDetail());
@@ -791,6 +1024,8 @@ void RmlOptionsScreen::accept()
 		resolutionChanged = ApplyDisplayMode(pref, m.resolution);
 	if (msaaChanged && !resolutionChanged)	// a mode change resets the device with the new level already
 		TheDisplay->setDisplayMode(TheDisplay->getWidth(), TheDisplay->getHeight(), TheDisplay->getBitDepth(), TheDisplay->getWindowed());
+	if (textScaleChanged && !resolutionChanged)	// Ronin @feature 04/12/2026 DX9: a mode change rebuilt the screens already
+		RebuildForTextScale();
 
 	pref.write();
 	close();
@@ -836,6 +1071,7 @@ void RmlOptionsScreen::act(const Rml::String &what, const Rml::String &arg)
 		{
 			showOnline(ServiceConnectionSettings());
 			m.lanIP = 0;
+			defaultGOSettings();	// Ronin @feature 04/12/2026 DX9
 		}
 		m_model.DirtyAllVariables();
 	}
