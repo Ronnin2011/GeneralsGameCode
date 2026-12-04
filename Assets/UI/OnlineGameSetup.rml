@@ -122,7 +122,7 @@
 								<div class="prow-badge" data-if="row.is_occupied">
 									<div data-for="opt : row.faction_options"><mappedimage data-if="opt.value == row.player_template &amp;&amp; opt.icon != ''" data-attr-name="opt.icon"/><span data-if="opt.value == row.player_template &amp;&amp; opt.icon == ''">?</span></div>
 								</div>
-								<div class="prow-who">
+								<div class="prow-who" data-event-mouseover="slot_hover(row.slot_index)">
 									<!-- The host's list for an AI, open or closed slot; the SLOT_PLAYER option keeps the value matched. -->
 									<select data-if="!row.is_human_occupant &amp;&amp; row.can_edit_occupant" data-value="row.occupant_state"
 										data-event-change="occupant_changed(row.slot_index)">

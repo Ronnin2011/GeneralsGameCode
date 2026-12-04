@@ -70,7 +70,7 @@
 					<div class="cm-heading" data-if="r.heading" data-class-foldable="r.foldable" data-event-click="fold(r.index)">
 						<span class="cm-chevron" data-if="r.foldable" data-class-folded="r.folded"></span><span class="cm-heading-label">{{r.label}}</span>
 					</div>
-					<div class="cm-row" data-if="!r.heading" data-class-selected="r.selected" data-event-mousedown="row_press(r.index)">
+					<div class="cm-row" data-if="!r.heading" data-class-selected="r.selected" data-event-mousedown="row_press(r.index)" data-event-mouseover="row_hover(r.index)">
 						<span class="cm-dot" data-class-none="r.dot_color == ''" data-style-background-color="r.dot_color == '' ? 'transparent' : r.dot_color"></span>
 						<div class="cm-row-text">
 							<div class="cm-row-name"><span class="go-role" data-if="r.role != ''" data-style-color="r.role_color == '' ? '#FFC20F' : r.role_color" data-style-border-color="r.role_color == '' ? '#FFC20F' : r.role_color">{{r.role}}</span><span data-style-color="r.name_color == '' ? '#EEF3FF' : r.name_color">{{r.name}}</span><span class="cm-tag">{{r.tag}}</span></div>

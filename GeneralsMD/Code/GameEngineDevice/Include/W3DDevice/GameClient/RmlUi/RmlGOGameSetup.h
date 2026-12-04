@@ -68,6 +68,7 @@ private:
 	void onMarkerClicked(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onMarkerMouseDown(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onKick(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onSlotHover(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);	// Ronin @feature 04/12/2026 DX9: GO's card
 	void onBan(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onCashPicked(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onCashSelected(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);

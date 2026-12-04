@@ -1,0 +1,54 @@
+<rml>
+<head>
+	<title>PlayerCard</title>
+	<link type="text/rcss" href="common.rcss"/>
+	<link type="text/rcss" href="ShellCommon.rcss"/>
+	<style>
+		/* Ronin @feature 04/12/2026 DX9: GO's hover card (RmlGOPlayerCard): beside the mouse, placed in C++; it takes no input, as
+		   GO's window. GO's content, in the camera card's frame. */
+		body.screen.gpcard { box-sizing: border-box; left: 0; top: 0; width: 340dp; height: auto; pointer-events: none; font-size: 15dp; }
+		body.screen.gpcard * { pointer-events: none; }	/* not inherited in RmlUi: each element passes the mouse on */
+		.gpc-card { display: block; box-sizing: border-box; padding: 12dp 14dp; background-color: #070A1AF2;
+			border: 1dp #4F86FF3A; border-top: 3dp #6191FA; }
+		.gpc-head { display: flex; flex-direction: row; align-items: center; }
+		.gpc-persona { display: block; position: relative; flex: 0 0 auto; width: 56dp; height: 56dp; margin-right: 12dp; }
+		.gpc-rank { position: absolute; left: 0; top: 0; width: 56dp; height: 56dp; }
+		.gpc-general { position: absolute; right: 0; bottom: 0; width: 28dp; height: 28dp; }	/* over the rank's lower right, as GO stacks them */
+		.gpc-who { display: block; flex: 1 1 auto; min-width: 0; }
+		.gpc-name { display: block; font-family: "Noto Sans"; font-size: 18dp; line-height: 24dp; white-space: nowrap; overflow: hidden; }
+		.gpc-tag { margin-left: 2dp; color: #56627F; }
+		.gpc-second { display: flex; flex-direction: row; align-items: center; font-family: "Noto Sans"; font-size: 14dp; line-height: 20dp;
+			white-space: nowrap; }
+		.gpc-dot { display: block; flex: 0 0 auto; width: 8dp; height: 8dp; border-radius: 4dp; margin-right: 6dp; }
+		.gpc-rankname { display: block; font-family: "Share Tech Mono"; font-size: 13dp; line-height: 18dp; letter-spacing: 1dp; color: #8FA9D6;
+			white-space: nowrap; }
+		.gpc-stats { display: flex; flex-direction: row; margin-top: 10dp; }
+		.gpc-stat { display: block; flex: 1 1 0; text-align: center; }
+		.gpc-stat-v { display: block; font-family: "Share Tech Mono"; font-size: 20dp; line-height: 24dp; color: #EEF3FF; }
+		.gpc-stat-l { display: block; font-family: "Exo 2"; font-size: 11dp; letter-spacing: 2dp; text-transform: uppercase; color: #8FA9D6; }
+		.gpc-lines { display: block; margin-top: 8dp; padding-top: 6dp; border-top: 1dp #4F86FF30; }
+		.gpc-line { display: flex; flex-direction: row; font-family: "Noto Sans"; font-size: 14dp; line-height: 21dp; }
+		.gpc-l { display: block; flex: 1 1 auto; color: #8FA9D6; white-space: nowrap; overflow: hidden; }
+		.gpc-v { display: block; flex: 0 0 auto; margin-left: 10dp; color: #EEF3FF; white-space: nowrap; }
+	</style>
+</head>
+<body class="screen gpcard" data-model="playercard">
+	<div class="gpc-card">
+		<div class="gpc-head">
+			<div class="gpc-persona">
+				<mappedimage class="gpc-rank" data-if="rank_image != ''" data-attr-name="rank_image"/>
+				<mappedimage class="gpc-general" data-if="general_image != ''" data-attr-name="general_image"/>
+			</div>
+			<div class="gpc-who">
+				<div class="gpc-name"><span data-style-color="name_color">{{name}}</span><span class="gpc-tag">{{tag}}</span></div>
+				<div class="gpc-second"><span class="gpc-dot" data-if="dot_color != ''" data-style-background-color="dot_color == '' ? 'transparent' : dot_color"></span><span data-style-color="second_color">{{second}}</span></div>
+				<div class="gpc-rankname" data-if="rank != ''">{{rank}}</div>
+			</div>
+		</div>
+		<div class="gpc-stats"><div class="gpc-stat" data-for="s : stats"><div class="gpc-stat-v">{{s.value}}</div><div class="gpc-stat-l">{{s.label}}</div></div></div>
+		<div class="gpc-lines"><div class="gpc-line" data-for="l : lines"><span class="gpc-l">{{l.label}}</span><span class="gpc-v">{{l.value}}</span></div></div>
+		<div class="gpc-lines" data-if="extra.size &gt; 0"><div class="gpc-line" data-for="l : extra"><span class="gpc-l">{{l.label}}</span><span class="gpc-v">{{l.value}}</span></div></div>
+		<div class="gpc-line" data-if="user_id != ''"><span class="gpc-l">{{user_id_label}}</span><span class="gpc-v">{{user_id}}</span></div>
+	</div>
+</body>
+</rml>

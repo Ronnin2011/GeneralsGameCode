@@ -660,6 +660,21 @@ static void drawGameListCards(GameWindow *window, WinInstanceData *instData)
 
 // Tooltips -------------------------------------------------------------------------------
 
+// Ronin @feature 04/12/2026 DX9: a player row's card info, for this tooltip and the RmlUi hub's room list.
+Bool GenOnlineLobbyPlayerCardInfo(GameWindow *listbox, Int row, GenOnlinePlayerCardInfo &info)
+{
+	GenOnlineRoomsInterface* pRoomsInterface = GenOnlineServicesManager::GetInterface<GenOnlineRoomsInterface>();
+	NetworkRoomMember* roomMember = (row >= 0 && pRoomsInterface != nullptr) ? pRoomsInterface->GetRoomMemberFromID((int)GadgetListBoxGetItemData(listbox, row, 0)) : nullptr;
+	if (roomMember == nullptr)
+	{
+		return FALSE;
+	}
+	info.user = roomMember->user_id;
+	// The row text already carries the role tag, which the card adds itself.
+	info.name = UnicodeString(from_utf8(roomMember->display_name).c_str());
+	return TRUE;
+}
+
 static void playerTooltip(GameWindow *window,
 													WinInstanceData *instData,
 													UnsignedInt mouse)
@@ -669,9 +684,8 @@ static void playerTooltip(GameWindow *window,
 	y = HILONGTOSHORT(mouse);
 
 	GadgetListBoxGetEntryBasedOnXY(window, x, y, row, col);
-	GenOnlineRoomsInterface* pRoomsInterface = GenOnlineServicesManager::GetInterface<GenOnlineRoomsInterface>();
-	NetworkRoomMember* roomMember = (row >= 0 && pRoomsInterface != nullptr) ? pRoomsInterface->GetRoomMemberFromID((int)GadgetListBoxGetItemData(window, row, 0)) : nullptr;
-	if (roomMember == nullptr)
+	GenOnlinePlayerCardInfo info;
+	if (!GenOnlineLobbyPlayerCardInfo(window, row, info))
 	{
 		GenOnlineHidePlayerCard();
 		return;
@@ -681,10 +695,6 @@ static void playerTooltip(GameWindow *window,
 	Int left, top, width, height;
 	window->winGetScreenPosition(&left, &top);
 	window->winGetSize(&width, &height);
-	GenOnlinePlayerCardInfo info;
-	info.user = roomMember->user_id;
-	// The row text already carries the role tag, which the card adds itself.
-	info.name = UnicodeString(from_utf8(roomMember->display_name).c_str());
 	GenOnlineShowPlayerCard(info, left, top, left + width, top + height);
 }
 

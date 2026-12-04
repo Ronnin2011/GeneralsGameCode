@@ -45,3 +45,31 @@ void GenOnlineHidePlayerCard();
 
 // TRUE while the hover card is drawn, which starts once its show delay passed.
 Bool GenOnlinePlayerCardShown();
+
+// Ronin @feature 04/12/2026 DX9: the RmlUi card (RmlGOPlayerCard) draws the card in place of its window when the device
+// registered one (ModernUI): what it shows, and each menu's info for a player row of its page drawn in RmlUi.
+struct GenOnlinePlayerCardContent
+{
+	UnicodeString name;							// with the role prefix
+	Int nameColor = 0;
+	UnicodeString tag;
+	std::string presence;						// a presence dot's status, empty for none
+	UnicodeString second;						// the activity, or what the local player is to the player
+	Int secondColor = 0;
+	UnicodeString rank;							// with the relation when the activity took the second line
+	std::string rankImage;						// mapped images: NewPlayer while the stats are not known
+	std::string generalImage;
+	UnicodeString statValues[3];
+	UnicodeString statLabels[3];
+	std::vector<GenOnlineProfileLine> lines;	// the stats' facts, or Loading...
+	std::vector<GenOnlineProfileLine> extra;	// the menu's own lines
+	GenOnlineProfileLine userID;				// GenID, empty unless the local player may inspect players
+};
+
+// The card last shown: FALSE while there is none, the mouse is outside its area or its delay has not passed.
+Bool GenOnlinePlayerCardRead(GenOnlinePlayerCardContent &content);
+
+class GameWindow;
+Bool GenOnlineLobbyPlayerCardInfo(GameWindow *listbox, Int row, GenOnlinePlayerCardInfo &info);
+Bool GenOnlineCommunicatorPlayerCardInfo(int64_t user, GenOnlinePlayerCardInfo &info);
+Bool GenOnlineGameSetupPlayerCardInfo(Int slotIndex, GenOnlinePlayerCardInfo &info);

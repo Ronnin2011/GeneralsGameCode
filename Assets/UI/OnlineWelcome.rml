@@ -189,7 +189,7 @@
 								<div class="roster-count">{{lobby_player_count}}</div>
 							</div>
 							<div class="scroll-container roster-list">
-								<div data-for="p : lobby_players"><div class="roster-row" data-if="p.used" data-class-selected="p.selected" data-event-mousedown="lobby_player_press(p.index)">
+								<div data-for="p : lobby_players"><div class="roster-row" data-if="p.used" data-class-selected="p.selected" data-event-mousedown="lobby_player_press(p.index)" data-event-mouseover="lobby_player_hover(p.index)">
 									<mappedimage class="roster-rank" data-if="p.rank != ''" data-attr-name="p.rank"/>
 									<span class="roster-dot" data-class-none="p.dot == ''" data-style-background-color="p.dot == '' ? 'transparent' : p.dot"></span>
 									<span class="roster-name" data-style-color="p.color == '' ? '#D7DCF0' : p.color">{{p.name}}</span>

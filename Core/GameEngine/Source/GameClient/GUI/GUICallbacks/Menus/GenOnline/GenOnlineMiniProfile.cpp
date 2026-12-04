@@ -32,6 +32,7 @@
 #include "GameClient/HeaderTemplate.h"
 #include "GameClient/Image.h"
 #include "GameClient/Mouse.h"
+#include "GameClient/RmlUiScreenRegistry.h"	// Ronin @feature 04/12/2026 DX9: the RmlUi card
 #include "GameNetwork/GameSpy/PersistentStorageThread.h"
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"
 #include "GameNetwork/GenOnline/GenOnlineAuth.h"
@@ -231,6 +232,51 @@ Bool showsUserID()
 	return GenOnlineRealtime::ShowsUserIDOnCard(GenOnlineRealtimeBridge::HasPermission(GenOnlineRealtime::PERMISSION_INSPECT_PLAYERS));
 }
 
+// Ronin @feature 04/12/2026 DX9: the RmlUi card's registry key, and what it shares with the window's drawing.
+const char *const RmlUiCardKey = "RmlUi/GOPlayerCard";
+
+Bool mouseInHot()
+{
+	const MouseIO *mouse = TheMouse->getMouseStatus();
+	return mouse->pos.x >= s_hot.lo.x && mouse->pos.x < s_hot.hi.x && mouse->pos.y >= s_hot.lo.y && mouse->pos.y < s_hot.hi.y;
+}
+
+void requestStats(int64_t user)
+{
+	GenOnlineStatsInterface *pStats = GenOnlineServicesManager::GetInterface<GenOnlineStatsInterface>();
+	if (pStats != nullptr)
+	{
+		pStats->findPlayerStatsByID(user, [](bool, PSPlayerStats) {}, EStatsRequestPolicy::RESPECT_CACHE_ALLOW_REQUEST);
+	}
+}
+
+// Rating, monthly rating and win rate, "-" while the stats are not known, with their labels.
+void statColumns(const PSPlayerStats *stats, UnicodeString values[3], UnicodeString labels[3])
+{
+	const Int wins = stats != nullptr ? sumOf(stats->wins) : 0;
+	const Int games = stats != nullptr ? wins + sumOf(stats->losses) + sumOf(stats->discons) + sumOf(stats->desyncs) : 0;
+	for (Int i = 0; i < 3; ++i)
+	{
+		values[i] = UnicodeString(L"-");
+	}
+	if (stats != nullptr)
+	{
+		values[0].format(L"%d", stats->elo_rating);
+		values[1].format(L"%d", stats->monthly_elo_rating);
+		if (games > 0)
+		{
+			values[2].format(L"%d%%", wins * 100 / games);
+		}
+	}
+	labels[0] = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileRating", L"RATING");
+#if defined(WORLD_SERIES_CLIENT)
+	labels[1] = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileWeeklyRating", L"WS RATING");
+#else
+	labels[1] = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileMonthlyRating", L"MONTHLY");
+#endif
+	labels[2] = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileWinRate", L"WIN RATE");
+}
+
 void drawLines(const std::vector<GenOnlineProfileLine> &lines, Int left, Int right, Int &y)
 {
 	const Int line = scaleY(LINE);
@@ -403,23 +449,9 @@ void GenOnlineDrawPersona(const PSPlayerStats *stats, Int x, Int y, Int size)
 
 Int GenOnlineDrawProfileStats(const PSPlayerStats *stats, DisplayString *value, DisplayString *label, Int left, Int top, Int right)
 {
-	const Int wins = stats != nullptr ? sumOf(stats->wins) : 0;
-	const Int games = stats != nullptr ? wins + sumOf(stats->losses) + sumOf(stats->discons) + sumOf(stats->desyncs) : 0;
-	UnicodeString values[3] = { UnicodeString(L"-"), UnicodeString(L"-"), UnicodeString(L"-") };
-	if (stats != nullptr)
-	{
-		values[0].format(L"%d", stats->elo_rating);
-		values[1].format(L"%d", stats->monthly_elo_rating);
-		if (games > 0)
-		{
-			values[2].format(L"%d%%", wins * 100 / games);
-		}
-	}
-#if defined(WORLD_SERIES_CLIENT)
-	const UnicodeString labels[3] = { TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileRating", L"RATING"), TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileWeeklyRating", L"WS RATING"), TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileWinRate", L"WIN RATE") };
-#else
-	const UnicodeString labels[3] = { TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileRating", L"RATING"), TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileMonthlyRating", L"MONTHLY"), TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileWinRate", L"WIN RATE") };
-#endif
+	UnicodeString values[3];
+	UnicodeString labels[3];
+	statColumns(stats, values, labels);	// Ronin @feature 04/12/2026 DX9: shared with the RmlUi card
 	const Int middle = top + scaleY(16);
 	const Int bottom = middle + scaleY(10);
 	const Int column = (right - left) / 3;
@@ -457,7 +489,9 @@ void GenOnlineShowPlayerCard(const GenOnlinePlayerCardInfo &info, Int left, Int 
 		return;
 	}
 	GameWindow *card = findCard();
-	const Bool samePlayer = card != nullptr && !card->winIsHidden() && s_info.user == info.user;
+	// Ronin @feature 04/12/2026 DX9: the RmlUi card draws it when the device registered one (GenOnlinePlayerCardRead()).
+	const Bool rmlUi = RmlUiScreenRegistry::routesToRmlUi(AsciiString(RmlUiCardKey));
+	const Bool samePlayer = s_info.user == info.user && (rmlUi ? mouseInHot() : card != nullptr && !card->winIsHidden());
 	s_info = info;
 	s_hot.lo.x = left;
 	s_hot.lo.y = top;
@@ -468,6 +502,12 @@ void GenOnlineShowPlayerCard(const GenOnlinePlayerCardInfo &info, Int left, Int 
 		return;
 	}
 	s_since = std::chrono::steady_clock::now();
+	if (rmlUi)
+	{
+		requestStats(info.user);
+		RmlUiScreenRegistry::open(AsciiString(RmlUiCardKey));
+		return;
+	}
 	if (card == nullptr)
 	{
 		card = TheWindowManager->winCreate(nullptr, WIN_STATUS_ENABLED | WIN_STATUS_NO_INPUT | WIN_STATUS_NO_FOCUS, 0, 0, scaleX(CARD_WIDTH), scaleY(PERSONA), nullptr, nullptr);
@@ -486,17 +526,18 @@ void GenOnlineShowPlayerCard(const GenOnlinePlayerCardInfo &info, Int left, Int 
 	}
 	card->winHide(FALSE);
 	card->winBringToTop();
-	GenOnlineStatsInterface *pStats = GenOnlineServicesManager::GetInterface<GenOnlineStatsInterface>();
-	if (pStats != nullptr)
-	{
-		pStats->findPlayerStatsByID(info.user, [](bool, PSPlayerStats) {}, EStatsRequestPolicy::RESPECT_CACHE_ALLOW_REQUEST);
-	}
+	requestStats(info.user);
 }
 
 Bool GenOnlinePlayerCardShown()
 {
+	const Bool due = std::chrono::steady_clock::now() - s_since >= std::chrono::milliseconds(SHOW_DELAY_MS);
+	if (RmlUiScreenRegistry::routesToRmlUi(AsciiString(RmlUiCardKey)))	// Ronin @feature 04/12/2026 DX9
+	{
+		return s_info.user > 0 && mouseInHot() && due;
+	}
 	GameWindow *card = findCard();
-	return card != nullptr && !card->winIsHidden() && std::chrono::steady_clock::now() - s_since >= std::chrono::milliseconds(SHOW_DELAY_MS);
+	return card != nullptr && !card->winIsHidden() && due;
 }
 
 void GenOnlineHidePlayerCard()
@@ -506,8 +547,63 @@ void GenOnlineHidePlayerCard()
 	{
 		TheWindowManager->winDestroy(card);
 	}
+	RmlUiScreenRegistry::close(AsciiString(RmlUiCardKey));	// Ronin @feature 04/12/2026 DX9: and the RmlUi card
 	freeString(s_textName);
 	freeString(s_textSmall);
 	freeString(s_textTiny);
 	s_info = GenOnlinePlayerCardInfo();
+}
+
+// Ronin @feature 04/12/2026 DX9: drawCardAt()'s content for the RmlUi card; the mouse leaving the area forgets the
+// player, as drawCard() hides the window.
+Bool GenOnlinePlayerCardRead(GenOnlinePlayerCardContent &content)
+{
+	if (s_info.user <= 0)
+	{
+		return FALSE;
+	}
+	if (!mouseInHot())
+	{
+		s_info = GenOnlinePlayerCardInfo();
+		return FALSE;
+	}
+	if (std::chrono::steady_clock::now() - s_since < std::chrono::milliseconds(SHOW_DELAY_MS))
+	{
+		return FALSE;
+	}
+	content = GenOnlinePlayerCardContent();
+	PSPlayerStats stats;
+	const Bool hasStats = cachedStats(s_info.user, stats);
+	content.name = GenOnlineRolePrefix(s_info.user);
+	content.name.concat(s_info.name);
+	content.nameColor = WHITE;
+	GenOnlineRoleColor(s_info.user, &content.nameColor);
+	content.tag = GenOnlineTagText(s_info.user);
+	content.presence = s_info.presence;
+	Color relationColor;
+	const UnicodeString relationText = relation(s_info.user, &relationColor);
+	content.second = s_info.activity.isEmpty() ? relationText : s_info.activity;
+	content.secondColor = s_info.activity.isEmpty() ? relationColor : muted();
+	const Image *rankImage = TheMappedImageCollection->findImageByName("NewPlayer");
+	const Image *generalImage = nullptr;
+	if (hasStats)
+	{
+		GenOnlineGetPersona(stats, &rankImage, &generalImage, &content.rank);
+		if (!s_info.activity.isEmpty() && !relationText.isEmpty())
+		{
+			content.rank.concat(L" \x00B7 ");
+			content.rank.concat(relationText);
+		}
+	}
+	content.rankImage = rankImage != nullptr ? rankImage->getName().str() : "";
+	content.generalImage = generalImage != nullptr ? generalImage->getName().str() : "";
+	statColumns(hasStats ? &stats : nullptr, content.statValues, content.statLabels);
+	content.lines = hasStats ? statLines(stats) : std::vector<GenOnlineProfileLine>{ { TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOLoading", L"Loading..."), UnicodeString::TheEmptyString } };
+	content.extra = s_info.lines;
+	if (showsUserID())
+	{
+		content.userID.label = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileUserID", L"GenID");
+		content.userID.value.format(L"%lld", s_info.user);
+	}
+	return TRUE;
 }

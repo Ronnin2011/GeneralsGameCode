@@ -50,6 +50,7 @@
 #include "W3DDevice/GameClient/RmlUi/RmlGOGamePopup.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOGameSetup.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOMapSelect.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOPresenceMenu.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOSignInBox.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOToast.h"
@@ -638,6 +639,14 @@ void RmlUiManager::registerScreens()
 	cameraMenu.back = [] { RmlGOCameraMenu::instance().close(); };
 	cameraMenu.capturesInput = false;	// the mouse over the card only, no Escape: the match goes on around it
 	RmlUiScreenRegistry::registerScreen("RmlUi/GOCameraMenu", cameraMenu);
+
+	// Ronin @feature 04/12/2026 DX9: GO's hover card: GenOnlineShowPlayerCard() opens it by this key; it never takes input.
+	RmlUiScreenHooks playerCard;
+	playerCard.open = [] { RmlGOPlayerCard::instance().open(); };
+	playerCard.close = [] { RmlGOPlayerCard::instance().close(); };
+	playerCard.isVisible = [] { return RmlGOPlayerCard::instance().isVisible(); };
+	playerCard.capturesInput = false;
+	RmlUiScreenRegistry::registerScreen("RmlUi/GOPlayerCard", playerCard);
 }
 
 Rml::ElementDocument *RmlUiManager::loadScreen(const char *path)
@@ -717,6 +726,7 @@ void RmlUiManager::shutdown()
 	RmlGOContextMenu::instance().releaseRml();
 	RmlGOToast::instance().releaseRml();
 	RmlGOCameraMenu::instance().releaseRml();
+	RmlGOPlayerCard::instance().releaseRml();
 	for (int i = 0; i < RmlLoadScreen::KIND_COUNT; ++i)
 		RmlLoadScreen::instance((RmlLoadScreen::Kind)i).releaseRml();
 	RmlDropChatClears();
@@ -780,6 +790,7 @@ void RmlUiManager::update()
 	RmlGOContextMenu::tick();		// and its right-click menus
 	RmlGOToast::tick();				// and GO's buddy notification card
 	RmlGOCameraMenu::tick();		// Ronin @feature 04/12/2026 DX9: and its camera menu's live values in a match
+	RmlGOPlayerCard::tick();		// Ronin @feature 04/12/2026 DX9: and its hover card beside the mouse
 	RmlUiMessageBoxHook::raise();	// a box stays above screens shown after it
 	if (!hasVisibleDocument() && !m_debuggerVisible)
 		return;

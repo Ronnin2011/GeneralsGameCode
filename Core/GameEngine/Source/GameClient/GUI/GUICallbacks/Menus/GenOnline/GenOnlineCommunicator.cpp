@@ -1558,6 +1558,20 @@ void addRecentMatches(int64_t user, std::vector<GenOnlineProfileLine> &lines)
 	}
 }
 
+// Ronin @feature 04/12/2026 DX9: a player's card info, for this tooltip and the RmlUi Communicator's rows.
+void cardInfo(int64_t user, GenOnlinePlayerCardInfo &info)
+{
+	info.user = user;
+	info.name = UnicodeString(playerName(user).c_str());
+	const Item *item = findItem(user);
+	if (item != nullptr)
+	{
+		info.presence = item->dot;
+		info.activity = UnicodeString(item->activity.c_str());
+	}
+	addRecentMatches(user, info.lines);
+}
+
 // A player row under the mouse shows the hover card, unless a menu lies over the rows.
 void rowTooltip(GameWindow *window, WinInstanceData *, UnsignedInt mouse)
 {
@@ -1579,15 +1593,7 @@ void rowTooltip(GameWindow *window, WinInstanceData *, UnsignedInt mouse)
 		}
 	}
 	GenOnlinePlayerCardInfo info;
-	info.user = user;
-	info.name = UnicodeString(playerName(user).c_str());
-	const Item *item = findItem(user);
-	if (item != nullptr)
-	{
-		info.presence = item->dot;
-		info.activity = UnicodeString(item->activity.c_str());
-	}
-	addRecentMatches(user, info.lines);
+	cardInfo(user, info);
 	GenOnlineShowPlayerCard(info, row.left, row.top, row.right, row.bottom);
 }
 
@@ -1910,6 +1916,17 @@ static GenOnlineCommunicatorButton communicatorButton(ButtonAction action, int64
 	button.red = red != FALSE;
 	button.lobby = action == BUTTON_JOIN ? lobby : -1;
 	return button;
+}
+
+// Ronin @feature 04/12/2026 DX9: the hover card's info for a row of the RmlUi Communicator.
+Bool GenOnlineCommunicatorPlayerCardInfo(int64_t user, GenOnlinePlayerCardInfo &info)
+{
+	if (user <= 0)
+	{
+		return FALSE;
+	}
+	cardInfo(user, info);
+	return TRUE;
 }
 
 void GenOnlineCommunicatorRows(int tab, std::vector<GenOnlineCommunicatorRow> &rows)

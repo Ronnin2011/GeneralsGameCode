@@ -40,6 +40,7 @@
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GenOnlineMenus.h"
+#include "GameClient/GenOnlineMiniProfile.h"	// Ronin @feature 04/12/2026 DX9: GO's hover card
 #include "GameClient/Image.h"
 #include "GameClient/MapUtil.h"
 #include "GameClient/RmlUiScreenRegistry.h"
@@ -51,6 +52,7 @@
 #include "GameNetwork/GameSpyOverlay.h"
 #include "W3DDevice/GameClient/RmlUi/RmlChatInput.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOChatSpans.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.h"
 
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -321,6 +323,7 @@ void RmlOnlineWelcomeScreen::lobbyBind(Rml::DataModelConstructor &constructor)
 	constructor.BindEventCallback("lobby_send", &RmlOnlineWelcomeScreen::onLobbySend, this);
 	constructor.BindEventCallback("lobby_chat_press", &RmlOnlineWelcomeScreen::onLobbyChatPress, this);
 	constructor.BindEventCallback("lobby_player_press", &RmlOnlineWelcomeScreen::onLobbyPlayerPress, this);
+	constructor.BindEventCallback("lobby_player_hover", &RmlOnlineWelcomeScreen::onLobbyPlayerHover, this);	// Ronin @feature 04/12/2026 DX9
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -907,6 +910,21 @@ void RmlOnlineWelcomeScreen::onLobbyChatPress(Rml::DataModelHandle, Rml::Event &
 // A player's right press: GO's player menus (buddy, non-buddy, own).
 void RmlOnlineWelcomeScreen::onLobbyPlayerPress(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
 {
+	GenOnlineHidePlayerCard();	// Ronin @feature 04/12/2026 DX9: a menu may open where the card was
 	if (!args.empty())
 		lobbyListPress(kListboxPlayers, args[0].Get<int>(), ev);
+}
+
+// Ronin @feature 04/12/2026 DX9: a player row under the mouse: GO's hover card for that member (its list's tooltip).
+void RmlOnlineWelcomeScreen::onLobbyPlayerHover(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
+{
+	GameWindow *root = lobbyRoot();
+	GameWindow *listbox = root != nullptr ? lobbyChild(root, kListboxPlayers) : nullptr;
+	GenOnlinePlayerCardInfo info;
+	if (listbox == nullptr || args.empty() || !GenOnlineLobbyPlayerCardInfo(listbox, args[0].Get<int>(), info))
+	{
+		GenOnlineHidePlayerCard();
+		return;
+	}
+	RmlGOPlayerCard::hoverRow(ev.GetCurrentElement(), info);
 }

@@ -67,6 +67,7 @@ private:
 
 	void onTab(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onRowPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onRowHover(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);	// Ronin @feature 04/12/2026 DX9: GO's card
 	void onRowButton(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onFold(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLinePress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);

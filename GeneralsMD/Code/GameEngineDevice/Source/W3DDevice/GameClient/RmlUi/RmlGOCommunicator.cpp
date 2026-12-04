@@ -34,6 +34,7 @@
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GenOnlineMenus.h"
+#include "GameClient/GenOnlineMiniProfile.h"	// Ronin @feature 04/12/2026 DX9: GO's hover card
 #include "GameClient/IMEManager.h"
 #include "GameClient/RmlUiScreenRegistry.h"
 #include "GameNetwork/GameSpyOverlay.h"
@@ -41,6 +42,7 @@
 #include "W3DDevice/GameClient/RmlUi/RmlGOChatSpans.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOGameSetup.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOMapSelect.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.h"
 #include "W3DDevice/GameClient/RmlUi/RmlOnlineWelcomeScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlScoreScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
@@ -343,6 +345,7 @@ void RmlGOCommunicator::load()
 
 		constructor.BindEventCallback("tab_press", &RmlGOCommunicator::onTab, this);
 		constructor.BindEventCallback("row_press", &RmlGOCommunicator::onRowPress, this);
+		constructor.BindEventCallback("row_hover", &RmlGOCommunicator::onRowHover, this);	// Ronin @feature 04/12/2026 DX9
 		constructor.BindEventCallback("row_button", &RmlGOCommunicator::onRowButton, this);
 		constructor.BindEventCallback("fold", &RmlGOCommunicator::onFold, this);
 		constructor.BindEventCallback("line_press", &RmlGOCommunicator::onLinePress, this);
@@ -798,6 +801,7 @@ void RmlGOCommunicator::onTab(Rml::DataModelHandle, Rml::Event &, const Rml::Var
 // player has no conversation, so a left press there opens the menu too.
 void RmlGOCommunicator::onRowPress(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
 {
+	GenOnlineHidePlayerCard();	// Ronin @feature 04/12/2026 DX9: a menu may open where the card was
 	if (args.empty() || onButton(ev))
 		return;
 	const int index = args[0].Get<int>();
@@ -812,6 +816,20 @@ void RmlGOCommunicator::onRowPress(Rml::DataModelHandle, Rml::Event &ev, const R
 		closeMenu();
 		setPeer(user);
 	}
+}
+
+// Ronin @feature 04/12/2026 DX9: a player row under the mouse: GO's hover card (its rowTooltip()), unless a menu is open.
+void RmlGOCommunicator::onRowHover(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
+{
+	const int index = args.empty() ? -1 : args[0].Get<int>();
+	GenOnlinePlayerCardInfo info;
+	if (m_menuKind != MENU_NONE || index < 0 || index >= (int)m_rows.size() || m_rows[index].heading
+		|| !GenOnlineCommunicatorPlayerCardInfo(m_rows[index].user, info))
+	{
+		GenOnlineHidePlayerCard();
+		return;
+	}
+	RmlGOPlayerCard::hoverRow(ev.GetCurrentElement(), info);
 }
 
 void RmlGOCommunicator::onRowButton(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)

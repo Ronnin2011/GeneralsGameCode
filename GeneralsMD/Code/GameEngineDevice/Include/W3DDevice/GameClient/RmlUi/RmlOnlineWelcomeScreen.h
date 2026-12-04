@@ -93,6 +93,7 @@ private:
 	void onLobbySend(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLobbyChatPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLobbyPlayerPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyPlayerHover(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);	// Ronin @feature 04/12/2026 DX9: GO's card
 
 	bool m_lobbyMode = false;			// the page stands for GO's lobby menu
 	Rml::String m_lobbyExitTab;			// the tab a way out of the lobby asked for

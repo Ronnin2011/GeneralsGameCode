@@ -405,34 +405,18 @@ static void savePlayerInfo()
 
 // Tooltips -------------------------------------------------------------------------------
 
-static void playerTooltip(GameWindow *window,
-													WinInstanceData *instData,
-													UnsignedInt mouse)
+// Ronin @feature 04/12/2026 DX9: a slot's card info (the mesh's connection for another player), for this tooltip and
+// the RmlUi game setup's slots.
+Bool GenOnlineGameSetupPlayerCardInfo(Int slotIdx, GenOnlinePlayerCardInfo &info)
 {
-	// A combo box hands its tooltip to its edit box and drop-down button, so a child window stands for its combo box.
-	if (window != nullptr && window->winGetParent() != nullptr && BitIsSet(window->winGetParent()->winGetStyle(), GWS_COMBO_BOX))
-	{
-		window = window->winGetParent();
-	}
-	Int slotIdx = -1;
-	for (Int i=0; i<MAX_SLOTS; ++i)
-	{
-		if (window == comboBoxPlayer[i] || window == staticTextPlayer[i])
-		{
-			slotIdx = i;
-			break;
-		}
-	}
 	GenOnlineLobbyInterface* pLobbyInterface = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
 	GenOnlineGame* game = (slotIdx >= 0 && pLobbyInterface != nullptr) ? pLobbyInterface->GetCurrentGame() : nullptr;
 	GenOnlineGameSlot *slot = game != nullptr ? game->getGameSpySlot(slotIdx) : nullptr;
 	if (slot == nullptr || !slot->isHuman())
 	{
-		GenOnlineHidePlayerCard();
-		return;
+		return FALSE;
 	}
 
-	GenOnlinePlayerCardInfo info;
 	info.user = slot->m_userID;
 	info.name = slot->getName();
 
@@ -486,6 +470,33 @@ static void playerTooltip(GameWindow *window,
 		{
 			info.lines.push_back({ TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOConnection", L"Connection"), TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOConnecting", L"Connecting...") });
 		}
+	}
+	return TRUE;
+}
+
+static void playerTooltip(GameWindow *window,
+													WinInstanceData *instData,
+													UnsignedInt mouse)
+{
+	// A combo box hands its tooltip to its edit box and drop-down button, so a child window stands for its combo box.
+	if (window != nullptr && window->winGetParent() != nullptr && BitIsSet(window->winGetParent()->winGetStyle(), GWS_COMBO_BOX))
+	{
+		window = window->winGetParent();
+	}
+	Int slotIdx = -1;
+	for (Int i=0; i<MAX_SLOTS; ++i)
+	{
+		if (window == comboBoxPlayer[i] || window == staticTextPlayer[i])
+		{
+			slotIdx = i;
+			break;
+		}
+	}
+	GenOnlinePlayerCardInfo info;
+	if (!GenOnlineGameSetupPlayerCardInfo(slotIdx, info))
+	{
+		GenOnlineHidePlayerCard();
+		return;
 	}
 
 	Int left, top, width, height;

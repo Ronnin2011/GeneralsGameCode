@@ -21,6 +21,8 @@
 // (GenOnlineGameSetupMenuStatsLobby(), LocalApiLobby.cpp): a combo entry selected, a button pressed, its handler doing the rest.
 #include "W3DDevice/GameClient/RmlUi/RmlGOGameSetup.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOMapSelect.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.h"	// Ronin @feature 04/12/2026 DX9: GO's hover card
+#include "GameClient/GenOnlineMiniProfile.h"
 
 // GO's udp.h brings winsock.h and its NetworkMesh.h ws2ipdef.h, which needs winsock2.h first (as RmlOnlineWelcomeScreen.cpp).
 #include <winsock2.h>
@@ -408,6 +410,7 @@ void RmlGOGameSetup::load()
 		constructor.BindEventCallback("marker_clicked", &RmlGOGameSetup::onMarkerClicked, this);
 		constructor.BindEventCallback("marker_mousedown", &RmlGOGameSetup::onMarkerMouseDown, this);
 		constructor.BindEventCallback("kick", &RmlGOGameSetup::onKick, this);
+		constructor.BindEventCallback("slot_hover", &RmlGOGameSetup::onSlotHover, this);	// Ronin @feature 04/12/2026 DX9
 		constructor.BindEventCallback("ban", &RmlGOGameSetup::onBan, this);
 		constructor.BindEventCallback("cash_picked", &RmlGOGameSetup::onCashPicked, this);
 		constructor.BindEventCallback("cash_selected", &RmlGOGameSetup::onCashSelected, this);
@@ -994,6 +997,18 @@ void RmlGOGameSetup::onMarkerMouseDown(Rml::DataModelHandle, Rml::Event &ev, con
 	const int position = args[0].Get<int>();
 	if (position >= 0 && position < MAX_SLOTS && usable(screen.buttonStartPosition[position]))
 		press(screen.buttonStartPosition[position], true);
+}
+
+// Ronin @feature 04/12/2026 DX9: a player's name under the mouse: GO's hover card for the slot (its playerTooltip()).
+void RmlGOGameSetup::onSlotHover(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
+{
+	GenOnlinePlayerCardInfo info;
+	if (args.empty() || !GenOnlineGameSetupPlayerCardInfo(args[0].Get<int>(), info))
+	{
+		GenOnlineHidePlayerCard();
+		return;
+	}
+	RmlGOPlayerCard::hoverRow(ev.GetCurrentElement(), info);
 }
 
 // GO's row buttons: Kick removes the player; Keep Out asks first (GO's message box) and bans.
