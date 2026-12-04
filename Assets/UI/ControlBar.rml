@@ -144,6 +144,8 @@
 				<div class="obs-line"><gametext key="GUI:Units"/> {{observer_units}}</div>
 				<div class="obs-line"><gametext key="GUI:Buildings"/> {{observer_buildings}}</div>
 				<div class="obs-line"><gametext key="GUI:UnitsKilled"/> {{observer_kills}}</div>
+				<!-- Ronin @feature 04/12/2026 DX9: a replay follows this player's camera (campaign, skirmish) and selection -->
+				<div class="textbtn obs-follow" data-if="replay" data-class-off="!follow_player" data-event-click="toggle_follow">FOLLOW PLAYER: {{follow_player ? 'ON' : 'OFF'}}</div>
 				<div class="textbtn" data-cb="o8" data-alias-s="observer_buttons[8]" data-if="s.shown">BACK</div>
 			</div>
 		</div>
