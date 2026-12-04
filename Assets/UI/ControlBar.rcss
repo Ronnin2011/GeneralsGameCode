@@ -459,6 +459,7 @@ body.low #cb-map, body.low #cb-general, body.low #cb-card, body.low #cb-left, bo
 #cb-observer .obs-player:hover { background-color: #ffffff18; }
 #cb-observer .obs-title { font-family: "Exo 2"; font-weight: bold; font-size: 15dp; }
 #cb-observer .obs-line { font-size: 13dp; }
+#cb-observer .obs-follow { margin: 6dp 0 4dp 0; }	/* Ronin @feature 04/12/2026 DX9: above BACK */
 
 /* ---- above the card: the tooltip ---- */
 #cb-tip	/* just over the card and as wide; its least height makes its top meet the portrait panel's */

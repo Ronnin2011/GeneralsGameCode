@@ -110,6 +110,7 @@ private:
 	void refresh(const ControlBarData &data, bool all);
 	void trackHover();
 	void onBeaconChange(Rml::DataModelHandle, Rml::Event &event, const Rml::VariantList &);
+	void onToggleFollow(Rml::DataModelHandle, Rml::Event &event, const Rml::VariantList &);	// Ronin @feature 04/12/2026 DX9
 	Rml::Element *beaconEntry() const;
 
 	virtual void ProcessEvent(Rml::Event &event) override;
@@ -176,6 +177,7 @@ private:
 		Rml::String observerLosses;
 		Rml::Vector<SlotModel> observerButtons;
 		bool replay = false;
+		bool followPlayer = false;	// Ronin @feature 04/12/2026 DX9: UseCameraInReplays, the picked player's view in a replay
 	};
 
 	Rml::Context *m_context = nullptr;

@@ -34,6 +34,8 @@
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 #include "W3DDevice/GameClient/RmlUi/RmlHudPanels.h"
 #include "Common/Player.h"			// Ronin @feature 29/10/2026 DX9: the tooltip's build time
+#include "Common/GlobalData.h"		// Ronin @feature 04/12/2026 DX9: the replay's follow switch
+#include "Common/OptionPreferences.h"
 #include "Common/PlayerList.h"
 #include "Common/ThingTemplate.h"
 #include "Common/Upgrade.h"
@@ -405,7 +407,9 @@ void RmlControlBarScreen::load(Rml::Context *context)
 		constructor.Bind("observer_losses", &m_model.observerLosses);
 		constructor.Bind("observer_buttons", &m_model.observerButtons);
 		constructor.Bind("replay", &m_model.replay);
+		constructor.Bind("follow_player", &m_model.followPlayer);
 		constructor.BindEventCallback("beacon_change", &RmlControlBarScreen::onBeaconChange, this);
+		constructor.BindEventCallback("toggle_follow", &RmlControlBarScreen::onToggleFollow, this);
 
 		RmlHudPanels::bind(constructor);	// Ronin @feature 28/10/2026 DX9: the selected units and the control groups
 		m_modelHandle = constructor.GetModelHandle();
@@ -777,6 +781,12 @@ void RmlControlBarScreen::refresh(const ControlBarData &data, bool all)
 		m_model.replay = data.replay != FALSE;
 		m_modelHandle.DirtyVariable("replay");
 	}
+	const bool follow = TheGlobalData && TheGlobalData->m_useCameraInReplay;	// Ronin @feature 04/12/2026 DX9: Options can change it too
+	if (all || follow != m_model.followPlayer)
+	{
+		m_model.followPlayer = follow;
+		m_modelHandle.DirtyVariable("follow_player");
+	}
 
 	m_shown = data;
 	m_hasShown = true;
@@ -794,6 +804,21 @@ void RmlControlBarScreen::onBeaconChange(Rml::DataModelHandle, Rml::Event &event
 	if (!event.GetParameter<bool>("linebreak", false) || !TheControlBar)
 		return;
 	ControlBarActions::setBeaconText(utf8ToUnicode(m_model.beaconText));
+}
+
+// Ronin @feature 04/12/2026 DX9: EA's UseCameraInReplays (its Options checkbox is hidden): the replay reads it live
+// (GameLogic::onSetReplayCamera, the selection mirror), Options.ini keeps it.
+void RmlControlBarScreen::onToggleFollow(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	if (!TheWritableGlobalData)
+		return;
+	const Bool follow = !TheWritableGlobalData->m_useCameraInReplay;
+	TheWritableGlobalData->m_useCameraInReplay = follow;
+	OptionPreferences pref;
+	pref["UseCameraInReplays"] = follow ? "yes" : "no";
+	pref.write();
+	m_model.followPlayer = follow != FALSE;
+	m_modelHandle.DirtyVariable("follow_player");
 }
 
 bool RmlControlBarScreen::onKey(unsigned char key, unsigned short state)
