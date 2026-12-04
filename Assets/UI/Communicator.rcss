@@ -3,6 +3,7 @@
 
 	  bar     the title (Exo 2 Light, ice tick), the player's own name and presence pill, close; dragging it moves the window
 	  chat    the left, most of the window: the peer's header, the conversation in GO's colours, the line to send
+	  profile GO's Profile in the chat's place (04/12): rank, record, battle honors; Back returns to the chat
 	  side    the right: GO's tabs, its find field on Friends, its lists, its footer
 	  menu    GO's player menu (right-click a player, or ...) and presence menu, over a shade that closes them
 */
@@ -317,6 +318,227 @@ body.screen.cm-window
 .cm-entry
 {
 	margin-top: 12dp;
+}
+
+/* ---- Profile: GO's Profile in place of the conversation, the hub persona's look at the pane's size ---------------------- */
+/* Ronin @feature 04/12/2026 DX9: the conversation's parts step out (display, not data-if: its lines and entry keep their state). */
+.cm-gone
+{
+	display: none;
+}
+
+.cm-profile
+{
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 0%;
+	min-height: 0;
+}
+
+.cm-pf-body
+{
+	display: block;
+	flex: 1 1 0%;
+	min-height: 0;
+	overflow-y: auto;
+}
+
+.cm-pf-waiting
+{
+	display: block;
+	padding: 24dp 0;
+	font-family: "Share Tech Mono";
+	font-size: 14dp;
+	letter-spacing: 2dp;
+	text-transform: uppercase;
+	color: #8FA9D6;
+}
+
+.cm-pf-rank
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	padding: 16dp 0;
+	border-bottom: 1dp #4F86FF30;
+}
+
+/* Rank art on the dark plate, the general's badge in its corner (the hub's .wc-portrait). */
+.cm-pf-portrait
+{
+	position: relative;
+	flex: 0 0 auto;
+	width: 96dp;
+	height: 96dp;
+	background-color: #05070FDC;
+	border: 1dp #4F86FF50;
+}
+
+.cm-pf-rank-image
+{
+	display: block;
+	width: 88dp;
+	height: 88dp;
+	margin: 4dp;
+}
+
+.cm-pf-badge
+{
+	display: block;
+	position: absolute;
+	right: 0;
+	bottom: 0;
+	width: 40dp;
+	height: 40dp;
+	background-color: #040A1CF0;
+	border-top: 1dp #D8EAFF;
+	border-left: 1dp #D8EAFF;
+}
+
+.cm-pf-badge mappedimage
+{
+	display: block;
+	width: 34dp;
+	height: 34dp;
+	margin: 3dp;
+}
+
+.cm-pf-rank-info
+{
+	display: block;
+	flex: 1 1 0%;
+	min-width: 0;
+	margin-left: 20dp;
+}
+
+.cm-pf-rank-name
+{
+	display: block;
+	font-family: "Exo 2";
+	font-size: 24dp;
+	line-height: 30dp;
+	font-weight: bold;
+	color: #FFFFFF;
+}
+
+.cm-pf-progress
+{
+	height: 10dp;
+	margin-top: 8dp;
+	padding: 2dp;
+}
+
+.cm-pf-next
+{
+	display: block;
+	margin-top: 6dp;
+	font-family: "Share Tech Mono";
+	font-size: 12dp;
+	line-height: 16dp;
+	letter-spacing: 2dp;
+	text-transform: uppercase;
+	color: #8FA9D6;
+}
+
+/* The record: three to a row, a mono caption over the value. */
+.cm-pf-stats
+{
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	padding: 10dp 0 12dp 0;
+	border-bottom: 1dp #4F86FF30;
+}
+
+.cm-pf-stat
+{
+	display: block;
+	box-sizing: border-box;
+	width: 33.33%;
+	padding: 4dp 8dp 4dp 0;
+}
+
+.cm-pf-stat-label
+{
+	display: block;
+	font-family: "Share Tech Mono";
+	font-size: 12dp;
+	line-height: 16dp;
+	letter-spacing: 1dp;
+	text-transform: uppercase;
+	white-space: nowrap;
+	color: #8FA9D6;
+}
+
+.cm-pf-stat-value
+{
+	display: block;
+	font-family: "Exo 2";
+	font-size: 20dp;
+	line-height: 26dp;
+	font-weight: bold;
+	white-space: nowrap;
+	color: #EEF1FA;
+}
+
+.cm-pf-honors-head
+{
+	display: flex;
+	flex-direction: row;
+	align-items: baseline;
+	padding-top: 14dp;
+}
+
+.cm-pf-count
+{
+	margin-left: 12dp;
+	font-family: "Share Tech Mono";
+	font-size: 12dp;
+	letter-spacing: 1dp;
+	color: #8FA9D6;
+}
+
+/* The ten medals in one row (66dp each in the pane's 685dp), each with its tooltip; one not yet earned is dimmed. */
+.cm-pf-honors
+{
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	padding-top: 8dp;
+}
+
+.cm-pf-honor
+{
+	display: block;
+	width: 50dp;
+	height: 50dp;
+	margin: 0 8dp 8dp 0;
+	padding: 3dp;
+	background-color: #040A1C80;
+	border: 1dp #4F86FF30;
+}
+
+.cm-pf-honor.earned
+{
+	border-color: #4F86FF73;
+}
+
+.cm-pf-honor:hover
+{
+	border-color: #D8EAFF;
+}
+
+.cm-pf-honor mappedimage
+{
+	display: block;
+	width: 50dp;
+	height: 50dp;
+	opacity: 0.3;
+}
+
+.cm-pf-honor.earned mappedimage
+{
+	opacity: 1;
 }
 
 /* ---- Side: GO's tabs, find field, lists and footer ----------------------------------------------- */

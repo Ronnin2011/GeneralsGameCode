@@ -22,6 +22,7 @@
 #pragma once
 
 #include "GameClient/GenOnlineCommunicatorModel.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOPersona.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGrowOnlyList.h"
 
 #include <RmlUi/Core/DataModelHandle.h>
@@ -64,6 +65,11 @@ private:
 	void sendLine(Rml::Event &ev);
 	void openMenu(int kind, int64_t user, Rml::Event &ev);
 	void closeMenu();
+	// Ronin @feature 04/12/2026 DX9: GO's Profile shows the player in place of the conversation; GO's popup closes unseen.
+	void takeProfile();
+	void showProfile(int64_t user, const std::wstring &name);
+	void hideProfile();
+	void onProfileBack(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 
 	void onTab(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onRowPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
@@ -103,6 +109,7 @@ private:
 	// Ronin @feature 29/11/2026 DX9: an invite's Join over the hub opens Custom Match, then hands the lobby to GO's lobby menu.
 	int64_t m_pendingInvite = 0;
 	unsigned int m_pendingInviteSince = 0;
+	unsigned int m_profileRequest = 0;		// a stats reply for an older profile (or none) is dropped
 
 	struct RowModel
 	{
@@ -177,6 +184,20 @@ private:
 		Rml::String profileLabel;
 		Rml::Vector<LineModel> lines;
 		Rml::String chatText;
+
+		bool profileShown = false;
+		bool profileLoaded = false;		// the stats came: the persona shows, else profileWaiting
+		Rml::String profileWaiting;
+		Rml::String profileRole;
+		Rml::String profileRoleColor;
+		Rml::String profileName;
+		Rml::String profileColor;
+		Rml::String profileTag;
+		Rml::String profileDot;
+		Rml::String profileStatus;
+		Rml::String profileID;			// "GenID 123" to the player and to staff, else empty (GO's popup)
+		Rml::String profileHonorsText;
+		RmlGOPersona profile;
 
 		bool menuShown = false;
 		Rml::String menuTitle;

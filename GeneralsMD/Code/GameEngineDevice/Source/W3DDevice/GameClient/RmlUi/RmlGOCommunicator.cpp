@@ -26,6 +26,8 @@
 #include "GameNetwork/GenOnline/GenOnlineInterfaces.h"
 #include "GameNetwork/GenOnline/GenOnlineLobbyInterface.h"
 #include "GameNetwork/GenOnline/GenOnlineSocialInterface.h"
+#include "GameNetwork/GenOnline/GenOnlineRealtimeBridge.h"			// Ronin @feature 04/12/2026 DX9: the profile's GenID rule
+#include "GameNetwork/GenOnline/Realtime/RealtimeStaffActions.h"
 
 #include "Common/NameKeyGenerator.h"
 #include "Common/UnicodeString.h"
@@ -64,6 +66,7 @@ namespace
 	// The registry's key: not a .wnd path, so GameSpyOpenOverlay() still builds GO's .wnd.
 	const char *const kCommunicatorKey = "RmlUi/GOCommunicator";
 	const char *const kRootName = "WOLBuddyOverlay.wnd:BuddyMenuParent";
+	const char *const kProfileRootName = "PopupPlayerInfo.wnd:PopupParent";	// Ronin @feature 04/12/2026 DX9: GO's Profile popup
 	const unsigned int kReadMs = 100;
 	const size_t kMaxLines = 500;			// GO's dock keeps as many (CHAT_LINES)
 	const char *const kMuted = "#8FA9D6";	// the page's muted text: GO's offline names
@@ -211,14 +214,16 @@ void RmlGOCommunicator::tick()
 		else if (::GetTickCount() - communicator.m_pendingInviteSince > 20000)
 			communicator.m_pendingInvite = 0;
 	}
-	GameWindow *root = nullptr;
-	if (TheWindowManager != nullptr && RmlUiScreenRegistry::isRegistered(AsciiString("Menus/MainMenu.wnd"))
-		&& GameSpyIsOverlayOpen(GSOVERLAY_BUDDY))
-		root = child(nullptr, kRootName);
+	const bool modernUI = TheWindowManager != nullptr && RmlUiScreenRegistry::isRegistered(AsciiString("Menus/MainMenu.wnd"));
 	// Ronin @feature 01/12/2026 DX9: over the game setup page and the score screen too (both RmlUi, their .wnd hidden or gone).
 	// Ronin @feature 02/12/2026 DX9: and over GO's map select (RmlUi too).
 	const bool overHub = RmlUiScreenRegistry::isOpen(AsciiString("Menus/GenOnlineWelcomeMenu.wnd"))
 		|| RmlGOGameSetup::instance().isVisible() || RmlScoreScreen::instance().isVisible() || RmlGOMapSelect::instance().isVisible();
+	// Ronin @feature 04/12/2026 DX9: a Profile pressed outside this window (Custom Match's player and chat menus) opens it on
+	// that player's profile, so GO's popup never shows over the RmlUi pages.
+	if (modernUI && overHub && GameSpyIsOverlayOpen(GSOVERLAY_PLAYERINFO) && !GameSpyIsOverlayOpen(GSOVERLAY_BUDDY))
+		GameSpyOpenOverlay(GSOVERLAY_BUDDY);
+	GameWindow *root = modernUI && GameSpyIsOverlayOpen(GSOVERLAY_BUDDY) ? child(nullptr, kRootName) : nullptr;
 
 	if (root == nullptr || !overHub)
 	{
@@ -238,6 +243,7 @@ void RmlGOCommunicator::tick()
 		root->winHide(TRUE);	// GO's window stays open, unseen: its lists, search field and actions still work
 	releaseKeyboard(root);
 	communicator.m_hiddenRoot = root;
+	communicator.takeProfile();	// Ronin @feature 04/12/2026 DX9
 	communicator.read();
 }
 
@@ -305,6 +311,39 @@ void RmlGOCommunicator::load()
 		}
 		constructor.RegisterArray<Rml::Vector<MenuModel>>();
 
+		// Ronin @feature 04/12/2026 DX9: the profile (RmlGOPersona), its members as the hub names them.
+		Rml::StructHandle<RmlGOPersonaHonor> honorHandle = constructor.RegisterStruct<RmlGOPersonaHonor>();
+		if (honorHandle)
+		{
+			honorHandle.RegisterMember("image", &RmlGOPersonaHonor::image);
+			honorHandle.RegisterMember("title", &RmlGOPersonaHonor::title);
+			honorHandle.RegisterMember("text", &RmlGOPersonaHonor::text);
+			honorHandle.RegisterMember("gained", &RmlGOPersonaHonor::gained);
+		}
+		constructor.RegisterArray<std::vector<RmlGOPersonaHonor>>();
+		Rml::StructHandle<RmlGOPersona> personaHandle = constructor.RegisterStruct<RmlGOPersona>();
+		if (personaHandle)
+		{
+			personaHandle.RegisterMember("rank_at_max", &RmlGOPersona::rankAtMax);
+			personaHandle.RegisterMember("rank_progress_width_style", &RmlGOPersona::rankProgressWidthStyle);
+			personaHandle.RegisterMember("rank_image_name", &RmlGOPersona::rankImageName);
+			personaHandle.RegisterMember("show_faction_image", &RmlGOPersona::showFactionImage);
+			personaHandle.RegisterMember("faction_image_name", &RmlGOPersona::factionImageName);
+			personaHandle.RegisterMember("rank_text", &RmlGOPersona::rankText);
+			personaHandle.RegisterMember("next_rank_text", &RmlGOPersona::nextRankText);
+			personaHandle.RegisterMember("games_text", &RmlGOPersona::gamesText);
+			personaHandle.RegisterMember("quick_match_text", &RmlGOPersona::quickMatchText);
+			personaHandle.RegisterMember("elo_text", &RmlGOPersona::eloText);
+			personaHandle.RegisterMember("monthly_elo_text", &RmlGOPersona::monthlyEloText);
+			personaHandle.RegisterMember("wins_text", &RmlGOPersona::winsText);
+			personaHandle.RegisterMember("losses_text", &RmlGOPersona::lossesText);
+			personaHandle.RegisterMember("win_percent_text", &RmlGOPersona::winPercentText);
+			personaHandle.RegisterMember("best_streak_text", &RmlGOPersona::bestStreakText);
+			personaHandle.RegisterMember("streak_label_text", &RmlGOPersona::streakLabelText);
+			personaHandle.RegisterMember("streak_value_text", &RmlGOPersona::streakValueText);
+			personaHandle.RegisterMember("honors", &RmlGOPersona::honors);
+		}
+
 		constructor.Bind("tab", &m_model.tab);
 		constructor.Bind("requests", &m_model.requests);
 		constructor.Bind("tab_friends", &m_model.tabFriends);
@@ -333,6 +372,19 @@ void RmlGOCommunicator::load()
 		constructor.Bind("profile_label", &m_model.profileLabel);
 		constructor.Bind("lines", &m_model.lines);
 		constructor.Bind("chat_text", &m_model.chatText);
+		constructor.Bind("profile_shown", &m_model.profileShown);	// Ronin @feature 04/12/2026 DX9
+		constructor.Bind("profile_loaded", &m_model.profileLoaded);
+		constructor.Bind("profile_waiting", &m_model.profileWaiting);
+		constructor.Bind("profile_role", &m_model.profileRole);
+		constructor.Bind("profile_role_color", &m_model.profileRoleColor);
+		constructor.Bind("profile_name", &m_model.profileName);
+		constructor.Bind("profile_color", &m_model.profileColor);
+		constructor.Bind("profile_tag", &m_model.profileTag);
+		constructor.Bind("profile_dot", &m_model.profileDot);
+		constructor.Bind("profile_status", &m_model.profileStatus);
+		constructor.Bind("profile_id", &m_model.profileID);
+		constructor.Bind("profile_honors_text", &m_model.profileHonorsText);
+		constructor.Bind("profile", &m_model.profile);
 		constructor.Bind("menu_shown", &m_model.menuShown);
 		constructor.Bind("menu_title", &m_model.menuTitle);
 		constructor.Bind("menu_left", &m_model.menuLeft);
@@ -360,6 +412,7 @@ void RmlGOCommunicator::load()
 		constructor.BindEventCallback("send", &RmlGOCommunicator::onSend, this);
 		constructor.BindEventCallback("search_changed", &RmlGOCommunicator::onSearchChanged, this);
 		constructor.BindEventCallback("add_typed", &RmlGOCommunicator::onAddTyped, this);
+		constructor.BindEventCallback("profile_back", &RmlGOCommunicator::onProfileBack, this);	// Ronin @feature 04/12/2026 DX9
 		m_modelHandle = constructor.GetModelHandle();
 	}
 	m_document = TheRmlUiManager->loadScreen("Data/UI/Communicator.rml");
@@ -404,6 +457,7 @@ void RmlGOCommunicator::open()
 void RmlGOCommunicator::close()
 {
 	m_menuKind = MENU_NONE;
+	hideProfile();	// Ronin @feature 04/12/2026 DX9: opened again, it shows the conversation
 	if (m_document && m_document->IsVisible())
 		m_document->Hide();
 }
@@ -417,6 +471,8 @@ void RmlGOCommunicator::back()
 {
 	if (m_menuKind != MENU_NONE)
 		closeMenu();
+	else if (m_model.profileShown)
+		hideProfile();	// Ronin @feature 04/12/2026 DX9: a profile, back to the conversation
 	else
 		GameSpyCloseOverlay(GSOVERLAY_BUDDY);
 }
@@ -621,6 +677,7 @@ void RmlGOCommunicator::setPeer(int64_t user)
 {
 	if (user <= 0)
 		return;
+	hideProfile();	// Ronin @feature 04/12/2026 DX9: a player's conversation takes the pane back
 	if (user != m_peer)
 	{
 		m_peer = user;
@@ -785,6 +842,96 @@ void RmlGOCommunicator::closeMenu()
 	m_menuKind = MENU_NONE;
 	m_menuUser = -1;
 	set(m_modelHandle, "menu_shown", m_model.menuShown, false);
+}
+
+// Ronin @feature 04/12/2026 DX9: every Profile press (a row's menu, the header, a message's menu) opens GO's player popup;
+// over this window its player shows in the conversation pane and the popup closes before it is drawn.
+void RmlGOCommunicator::takeProfile()
+{
+	if (!GameSpyIsOverlayOpen(GSOVERLAY_PLAYERINFO))
+		return;
+	if (GameWindow *popup = child(nullptr, kProfileRootName))
+	{
+		popup->winHide(TRUE);
+		releaseKeyboard(popup);
+	}
+	UnicodeString name;
+	const int64_t user = GenOnlineGetLookAtPlayer(&name);
+	GameSpyCloseOverlay(GSOVERLAY_PLAYERINFO);
+	showProfile(user, std::wstring(name.str()));
+}
+
+// GenOnlinePopulatePlayerInfoWindows() for the pane: the header at once, the persona when GO's stats reply (fetched fresh,
+// as GO's popup does).
+void RmlGOCommunicator::showProfile(int64_t user, const std::wstring &name)
+{
+	hideProfile();
+	GenOnlineStatsInterface *statsInterface = GenOnlineServicesManager::GetInterface<GenOnlineStatsInterface>();
+	if (user <= 0 || statsInterface == nullptr)
+		return;
+	const unsigned int request = ++m_profileRequest;
+
+	UnicodeString peerName, status;
+	std::string dot;
+	GenOnlineGetConversationPeer(user, peerName, dot, status);
+	m_model.profileShown = true;
+	m_model.profileLoaded = false;
+	m_model.profileWaiting = fetch("GUI:FetchingPlayerInfo", L"Fetching player info...");
+	m_model.profileRole = roleText(user);
+	m_model.profileRoleColor = roleTagColor(user);
+	m_model.profileName = !name.empty() ? utf8(name) : !peerName.isEmpty() ? RmlGOVisibleUtf8(peerName)
+		: fetch("GUI:GOUnknownPlayer", L"Player");
+	m_model.profileColor = roleColor(user);
+	m_model.profileTag = unicodeToUtf8(GenOnlineTagText(user));
+	m_model.profileDot = presenceColor(dot);
+	m_model.profileStatus = unicodeToUtf8(status);
+	m_model.profileID.clear();
+	GenOnlineAuthInterface *auth = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
+	if (GenOnlineRealtime::ShowsUserIDOnPersona(user, auth != nullptr ? auth->GetUserID() : -1,
+		GenOnlineRealtimeBridge::HasPermission(GenOnlineRealtime::PERMISSION_INSPECT_PLAYERS)))
+	{
+		UnicodeString id;
+		id.format(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOUserIDShort", L"GenID %lld"), static_cast<long long>(user));
+		m_model.profileID = unicodeToUtf8(id);
+	}
+	m_model.profile = RmlGOPersona();
+	m_model.profileHonorsText.clear();
+	if (m_modelHandle)
+		m_modelHandle.DirtyAllVariables();
+
+	statsInterface->findPlayerStatsByID(user, [request](bool success, PSPlayerStats stats)
+		{
+			RmlGOCommunicator &communicator = instance();
+			if (communicator.m_profileRequest != request)
+				return;
+			RmlGOPersona persona;
+			if (!success || !RmlGOPersonaFill(stats, persona))
+			{
+				set(communicator.m_modelHandle, "profile_waiting", communicator.m_model.profileWaiting, Rml::String("Player info is not available."));
+				return;
+			}
+			communicator.m_model.profile = persona;
+			char honors[48];
+			_snprintf_s(honors, sizeof(honors), _TRUNCATE, "%d of %d earned", persona.honorsGained, (int)persona.honors.size());
+			communicator.m_model.profileHonorsText = honors;
+			communicator.m_model.profileLoaded = true;
+			if (communicator.m_modelHandle)
+			{
+				for (const char *variable : { "profile", "profile_honors_text", "profile_loaded" })
+					communicator.m_modelHandle.DirtyVariable(variable);
+			}
+		}, EStatsRequestPolicy::BYPASS_CACHE_FORCE_REQUEST);
+}
+
+void RmlGOCommunicator::hideProfile()
+{
+	++m_profileRequest;
+	set(m_modelHandle, "profile_shown", m_model.profileShown, false);
+}
+
+void RmlGOCommunicator::onProfileBack(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	hideProfile();
 }
 
 //-------------------------------------------------------------------------------------------------

@@ -26,7 +26,7 @@
 	<div class="cm-body">
 		<!-- The conversation: who, their presence and status, the lines (GO's colours and styles), the line to send. -->
 		<div class="cm-chat">
-			<div class="cm-chat-head">
+			<div class="cm-chat-head" data-class-cm-gone="profile_shown">
 				<span class="cm-dot cm-head-dot" data-if="peer_shown &amp;&amp; peer_dot != ''" data-style-background-color="peer_dot == '' ? 'transparent' : peer_dot"></span>
 				<div class="cm-head-text">
 					<div class="cm-chat-name" data-if="peer_shown"><span class="go-role" data-if="peer_role != ''" data-style-color="peer_role_color == '' ? '#FFC20F' : peer_role_color" data-style-border-color="peer_role_color == '' ? '#FFC20F' : peer_role_color">{{peer_role}}</span><span data-style-color="peer_color == '' ? '#EEF3FF' : peer_color">{{peer_name}}</span><span class="cm-tag">{{peer_tag}}</span></div>
@@ -38,16 +38,65 @@
 					<button class="cm-small cm-more" data-event-click="peer_more" data-tooltip-text="Actions">&#8230;</button>
 				</div>
 			</div>
-			<scrolllog class="cm-lines">
+			<scrolllog class="cm-lines" data-class-cm-gone="profile_shown">
 				<div data-for="line : lines"><div class="cm-line" data-if="line.used" data-class-note="line.kind == 'note'"
 					data-class-invite="line.kind == 'invite'" data-class-error="line.kind == 'error'" data-event-mousedown="line_press(line.index)">
 					<div class="cm-line-text" data-rml="line.rml"></div>
 					<button class="cm-small cm-join" data-if="line.join" data-event-click="line_join(line.index)">Join</button>
 				</div></div>
 			</scrolllog>
-			<div class="chat-entry send-row cm-entry" data-if="peer_shown">
+			<div class="chat-entry send-row cm-entry" data-if="peer_shown" data-class-cm-gone="profile_shown">
 				<input type="text" class="chat-input" data-value="chat_text" data-event-change="chat_committed"/>
 				<button class="chat-send" data-event-click="send"><span class="send-arrow"></span></button>
+			</div>
+
+			<!-- Ronin @feature 04/12/2026 DX9: GO's Profile in place of the conversation: the player's rank, record and battle honors,
+			     as the hub's persona (RmlGOPersona); Back returns to the conversation. -->
+			<div class="cm-profile" data-if="profile_shown">
+				<div class="cm-chat-head">
+					<span class="cm-dot cm-head-dot" data-if="profile_dot != ''" data-style-background-color="profile_dot == '' ? 'transparent' : profile_dot"></span>
+					<div class="cm-head-text">
+						<div class="cm-chat-name"><span class="go-role" data-if="profile_role != ''" data-style-color="profile_role_color == '' ? '#FFC20F' : profile_role_color" data-style-border-color="profile_role_color == '' ? '#FFC20F' : profile_role_color">{{profile_role}}</span><span data-style-color="profile_color == '' ? '#EEF3FF' : profile_color">{{profile_name}}</span><span class="cm-tag">{{profile_tag}}</span></div>
+						<div class="cm-chat-status" data-if="profile_status != ''">{{profile_status}}</div>
+					</div>
+					<div class="cm-head-buttons">
+						<button class="cm-small" data-event-click="profile_back" data-tooltip-text="Back to the conversation (Esc)">Back</button>
+					</div>
+				</div>
+				<div class="cm-pf-body">
+					<div class="cm-pf-waiting" data-if="!profile_loaded">{{profile_waiting}}</div>
+					<div class="cm-pf-rank" data-if="profile_loaded">
+						<div class="cm-pf-portrait">
+							<mappedimage class="cm-pf-rank-image" data-attr-name="profile.rank_image_name"/>
+							<div class="cm-pf-badge" data-if="profile.show_faction_image"><mappedimage data-attr-name="profile.faction_image_name"/></div>
+						</div>
+						<div class="cm-pf-rank-info">
+							<div class="overline"><gametext key="GUI:Rank"/></div>
+							<div class="cm-pf-rank-name">{{profile.rank_text}}</div>
+							<div class="progress cm-pf-progress" data-if="!profile.rank_at_max" data-tooltip="TOOLTIP:ProgressToNextRank"><div class="progress-fill" data-style-width="profile.rank_progress_width_style"></div></div>
+							<div class="cm-pf-next" data-if="profile.next_rank_text != ''">{{profile.next_rank_text}}</div>
+							<div class="cm-pf-next" data-if="profile_id != ''">{{profile_id}}</div>
+						</div>
+					</div>
+					<div class="cm-pf-stats" data-if="profile_loaded">
+						<div class="cm-pf-stat"><div class="cm-pf-stat-label">Games</div><div class="cm-pf-stat-value">{{profile.games_text}}</div></div>
+						<div class="cm-pf-stat"><div class="cm-pf-stat-label">Wins</div><div class="cm-pf-stat-value">{{profile.wins_text}}</div></div>
+						<div class="cm-pf-stat"><div class="cm-pf-stat-label">Losses</div><div class="cm-pf-stat-value">{{profile.losses_text}}</div></div>
+						<div class="cm-pf-stat"><div class="cm-pf-stat-label">Elo</div><div class="cm-pf-stat-value">{{profile.elo_text}}</div></div>
+						<div class="cm-pf-stat"><div class="cm-pf-stat-label">Monthly Elo</div><div class="cm-pf-stat-value">{{profile.monthly_elo_text}}</div></div>
+						<div class="cm-pf-stat"><div class="cm-pf-stat-label">Quick Match</div><div class="cm-pf-stat-value">{{profile.quick_match_text}}</div></div>
+						<div class="cm-pf-stat"><div class="cm-pf-stat-label">Win %</div><div class="cm-pf-stat-value">{{profile.win_percent_text}}</div></div>
+						<div class="cm-pf-stat"><div class="cm-pf-stat-label">Best streak</div><div class="cm-pf-stat-value">{{profile.best_streak_text}}</div></div>
+						<div class="cm-pf-stat"><div class="cm-pf-stat-label">{{profile.streak_label_text}}</div><div class="cm-pf-stat-value">{{profile.streak_value_text}}</div></div>
+					</div>
+					<div class="cm-pf-honors-head" data-if="profile_loaded">
+						<div class="overline" data-tooltip="TOOLTIP:BattleHonors"><gametext key="GUI:BattleHonors"/></div>
+						<div class="cm-pf-count">{{profile_honors_text}}</div>
+					</div>
+					<div class="cm-pf-honors" data-if="profile_loaded">
+						<div class="cm-pf-honor" data-for="h : profile.honors" data-class-earned="h.gained" data-attr-data-tooltip-text="h.title + ': ' + h.text"><mappedimage data-attr-name="h.image"/></div>
+					</div>
+				</div>
 			</div>
 		</div>
 

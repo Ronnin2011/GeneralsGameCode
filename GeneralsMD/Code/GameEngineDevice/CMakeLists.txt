@@ -120,6 +120,7 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/RmlUi/RmlGOToast.h
     Include/W3DDevice/GameClient/RmlUi/RmlGOCameraMenu.h	# Ronin @feature 04/12/2026 DX9: GO's camera menu card
     Include/W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.h	# Ronin @feature 04/12/2026 DX9: GO's hover card
+    Include/W3DDevice/GameClient/RmlUi/RmlGOPersona.h	# Ronin @feature 04/12/2026 DX9: a player's persona, hub and Communicator
 #    Include/W3DDevice/GameClient/W3DSmudge.h
 #    Include/W3DDevice/GameClient/W3DSnow.h
     Include/W3DDevice/GameClient/W3DStatusCircle.h
@@ -272,6 +273,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/RmlUi/RmlGOToast.cpp
     Source/W3DDevice/GameClient/RmlUi/RmlGOCameraMenu.cpp	# Ronin @feature 04/12/2026 DX9: GO's camera menu card
     Source/W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.cpp	# Ronin @feature 04/12/2026 DX9: GO's hover card
+    Source/W3DDevice/GameClient/RmlUi/RmlGOPersona.cpp	# Ronin @feature 04/12/2026 DX9: a player's persona, hub and Communicator
 #    Source/W3DDevice/GameClient/W3DSmudge.cpp
 #    Source/W3DDevice/GameClient/W3DSnow.cpp
     Source/W3DDevice/GameClient/W3DStatusCircle.cpp

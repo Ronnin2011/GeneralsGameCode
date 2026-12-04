@@ -142,6 +142,7 @@ extern void GenOnlineOptionsMenuDefaults();
 extern void GenOnlineMapSelectMenuApplyMap( const AsciiString& map );
 extern void GenOnlineUpdateLocalPlayerStats();
 extern void GenOnlineSetLookAtPlayer( int64_t id, UnicodeString nick );
+extern int64_t GenOnlineGetLookAtPlayer( UnicodeString *nick );	// Ronin @feature 04/12/2026 DX9: the RmlUi Communicator's profile
 extern void GenOnlinePopulatePlayerInfoWindows( AsciiString parentWindowName );
 extern Int GenOnlineCalculateRank( const PSPlayerStats& stats );
 extern Int GenOnlineGetFavoriteSide( const PSPlayerStats& stats );

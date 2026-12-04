@@ -148,6 +148,14 @@ void GenOnlineSetLookAtPlayer(int64_t id, UnicodeString nick)
 	lookAtPlayerName = to_utf8(nick.str());
 }
 
+// Ronin @feature 04/12/2026 DX9: the player Profile asked for, which the RmlUi Communicator shows in place of this popup.
+int64_t GenOnlineGetLookAtPlayer(UnicodeString *nick)
+{
+	if (nick != nullptr)
+		*nick = UnicodeString(from_utf8(lookAtPlayerName).c_str());
+	return lookAtPlayerID;
+}
+
 //	BATTLE_HONOR_LADDER_CHAMP		= 0x0000001,
 //	BATTLE_HONOR_STREAK					= 0x0000002,
 //	BATTLE_HONOR_STREAK_5				= 0x0000004,

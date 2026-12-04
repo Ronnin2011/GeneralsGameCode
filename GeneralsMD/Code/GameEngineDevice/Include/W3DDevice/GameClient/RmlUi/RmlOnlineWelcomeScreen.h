@@ -34,6 +34,7 @@
 namespace Rml { class Context; class DataModelConstructor; class ElementDocument; class Event; }
 class GameWindow;
 class PSPlayerStats;
+struct RmlGOPersona;
 
 //-------------------------------------------------------------------------------------------------
 class RmlOnlineWelcomeScreen
@@ -112,7 +113,7 @@ private:
 
 	// Ronin @feature 22/11/2026 DX9: My Persona as the hub's left panel: what GO's PopupPlayerInfo.wnd shows the player beyond the
 	// card - the battle honors, and Log Out (its Delete Account button, relabelled for the local player).
-	void fillHonors(const PSPlayerStats &stats);
+	void fillHonors(const RmlGOPersona &persona);
 	static void confirmedLogOut();
 
 	// Ronin @feature 22/11/2026 DX9: Quick Match as a tab of the hub, GenOnlineQuickMatchMenu.cpp's search without its screen.
