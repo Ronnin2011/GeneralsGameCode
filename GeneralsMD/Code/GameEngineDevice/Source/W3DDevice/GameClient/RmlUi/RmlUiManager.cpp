@@ -52,6 +52,7 @@
 #include "W3DDevice/GameClient/RmlUi/RmlGOMapSelect.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOPresenceMenu.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOSanctionBox.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOSignInBox.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOToast.h"
 #include "W3DDevice/GameClient/RmlUi/RmlInGamePopupScreen.h"
@@ -583,6 +584,15 @@ void RmlUiManager::registerScreens()
 	signInBox.back = [] { RmlGOSignInBox::instance().back(); };
 	RmlUiScreenRegistry::registerScreen("RmlUi/GOSignInBox", signInBox);
 
+	// Ronin @feature 04/12/2026 DX9: GO's staff sanction dialog, as the sign-in box: opened by RmlGOSanctionBox::tick() when GO's
+	// window appears, which it keeps driving; modal, Escape is its Cancel.
+	RmlUiScreenHooks sanctionBox;
+	sanctionBox.open = [] { RmlGOSanctionBox::instance().open(); };
+	sanctionBox.close = [] { RmlGOSanctionBox::instance().close(); };
+	sanctionBox.isVisible = [] { return RmlGOSanctionBox::instance().isVisible(); };
+	sanctionBox.back = [] { RmlGOSanctionBox::instance().back(); };
+	RmlUiScreenRegistry::registerScreen("RmlUi/GOSanctionBox", sanctionBox);
+
 	// Ronin @feature 22/11/2026 DX9: GO's Communicator over the hub, opened by RmlGOCommunicator::tick() while GO's buddy overlay is.
 	RmlUiScreenHooks communicator;
 	communicator.open = [] { RmlGOCommunicator::instance().open(); };
@@ -727,6 +737,7 @@ void RmlUiManager::shutdown()
 	RmlGOToast::instance().releaseRml();
 	RmlGOCameraMenu::instance().releaseRml();
 	RmlGOPlayerCard::instance().releaseRml();
+	RmlGOSanctionBox::instance().releaseRml();
 	for (int i = 0; i < RmlLoadScreen::KIND_COUNT; ++i)
 		RmlLoadScreen::instance((RmlLoadScreen::Kind)i).releaseRml();
 	RmlDropChatClears();
@@ -791,6 +802,7 @@ void RmlUiManager::update()
 	RmlGOToast::tick();				// and GO's buddy notification card
 	RmlGOCameraMenu::tick();		// Ronin @feature 04/12/2026 DX9: and its camera menu's live values in a match
 	RmlGOPlayerCard::tick();		// Ronin @feature 04/12/2026 DX9: and its hover card beside the mouse
+	RmlGOSanctionBox::tick();		// Ronin @feature 04/12/2026 DX9: and its staff sanction dialog, over the menu it came from
 	RmlUiMessageBoxHook::raise();	// a box stays above screens shown after it
 	if (!hasVisibleDocument() && !m_debuggerVisible)
 		return;
