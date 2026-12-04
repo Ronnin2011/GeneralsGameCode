@@ -14,6 +14,7 @@
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GUICallbacks.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/RmlUiScreenRegistry.h"	// Ronin @feature 04/12/2026 DX9: the RmlUi card
 #include "GameClient/Shell.h"
 #include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"
@@ -194,6 +195,9 @@ namespace
 		}
 	}
 
+	// Ronin @feature 04/12/2026 DX9: the RmlUi card registered for this menu (RmlGOCameraMenu); with none the .wnd shows.
+	const char* const RmlUiCardKey = "RmlUi/GOCameraMenu";
+
 	// The next match shows or hides the control bar itself, so only the flags reset here.
 	void resetMatchState()
 	{
@@ -206,6 +210,56 @@ namespace
 		{
 			TheWindowManager->winDestroy(parent);
 		}
+		RmlUiScreenRegistry::close(AsciiString(RmlUiCardKey));	// Ronin @feature 04/12/2026 DX9: and the RmlUi card
+	}
+
+	// Ronin @feature 04/12/2026 DX9: each button's action, for the .wnd's presses and the RmlUi card's (GenOnlineCameraMenuRun).
+	void runAction(GenOnlineCameraAction action)
+	{
+		View* view = TheTacticalView;
+		switch (action)
+		{
+		case GENONLINE_CAMERA_HEIGHT_DOWN:
+		case GENONLINE_CAMERA_HEIGHT_UP:
+			view->userZoom(action == GENONLINE_CAMERA_HEIGHT_UP ? HeightStep : -HeightStep);
+			break;
+		case GENONLINE_CAMERA_PITCH_DOWN:
+		case GENONLINE_CAMERA_PITCH_UP:
+			view->userSetPitch(view->getPitch() + DEG_TO_RADF(action == GENONLINE_CAMERA_PITCH_UP ? PitchStepDegrees : -PitchStepDegrees));
+			break;
+		case GENONLINE_CAMERA_ROTATION_DOWN:
+		case GENONLINE_CAMERA_ROTATION_UP:
+			view->userSetAngle(view->getAngle() + DEG_TO_RADF(action == GENONLINE_CAMERA_ROTATION_UP ? RotationStepDegrees : -RotationStepDegrees));
+			break;
+		case GENONLINE_CAMERA_JPEG_DOWN:
+		case GENONLINE_CAMERA_JPEG_UP:
+			setJpegQuality(TheGlobalData->m_jpegQuality + (action == GENONLINE_CAMERA_JPEG_UP ? JpegStep : -JpegStep));
+			break;
+		case GENONLINE_CAMERA_SAVE_DEFAULT:
+			GenOnlineServicesManager::Settings.Camera_SetDefaultView(view->getHeightAboveGround() / heightScale(), RAD_TO_DEGF(view->getPitch()),
+				normalizedDegrees(view->getAngle()));
+			TheInGameUI->messageNoFormat(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOCameraSaved", L"The camera view is the default for new matches"));
+			break;
+		case GENONLINE_CAMERA_RESET:
+			if (!GenOnlineCameraMenuApplyDefaultView())
+			{
+				view->userSetAngleToDefault();
+				view->userSetPitchToDefault();
+				view->userSetZoomToDefault();
+			}
+			break;
+		case GENONLINE_CAMERA_HIDE_INTERFACE:
+			setInterfaceHidden(TRUE);
+			break;
+		case GENONLINE_CAMERA_SCREENSHOT:
+			// The screenshot reads the last presented frame, so the interface stays hidden for two updates before the shot.
+			setInterfaceHidden(TRUE);
+			s_screenshotUpdates = 2;
+			break;
+		default:
+			return;
+		}
+		refreshValues();
 	}
 
 	WindowMsgHandledType cameraMenuSystem(GameWindow* window, UnsignedInt msg, WindowMsgData mData1, WindowMsgData mData2)
@@ -215,68 +269,24 @@ namespace
 			return MSG_IGNORED;
 		}
 
-		static const NameKeyType heightDown = windowKey("HeightDown");
-		static const NameKeyType heightUp = windowKey("HeightUp");
-		static const NameKeyType pitchDown = windowKey("PitchDown");
-		static const NameKeyType pitchUp = windowKey("PitchUp");
-		static const NameKeyType rotationDown = windowKey("RotationDown");
-		static const NameKeyType rotationUp = windowKey("RotationUp");
-		static const NameKeyType jpegDown = windowKey("JpegDown");
-		static const NameKeyType jpegUp = windowKey("JpegUp");
-		static const NameKeyType saveDefault = windowKey("ButtonSaveDefault");
-		static const NameKeyType reset = windowKey("ButtonReset");
-		static const NameKeyType hideInterface = windowKey("ButtonHideInterface");
-		static const NameKeyType screenshot = windowKey("ButtonScreenshot");
+		// The menu's buttons in GenOnlineCameraAction's order.
+		static const NameKeyType buttons[GENONLINE_CAMERA_ACTION_COUNT] =
+		{
+			windowKey("HeightDown"), windowKey("HeightUp"), windowKey("PitchDown"), windowKey("PitchUp"),
+			windowKey("RotationDown"), windowKey("RotationUp"), windowKey("JpegDown"), windowKey("JpegUp"),
+			windowKey("ButtonSaveDefault"), windowKey("ButtonReset"), windowKey("ButtonHideInterface"), windowKey("ButtonScreenshot"),
+		};
 
 		const NameKeyType id = static_cast<NameKeyType>(reinterpret_cast<GameWindow*>(mData1)->winGetWindowId());
-		View* view = TheTacticalView;
-		if (id == heightDown || id == heightUp)
+		for (Int i = 0; i < GENONLINE_CAMERA_ACTION_COUNT; ++i)
 		{
-			view->userZoom(id == heightUp ? HeightStep : -HeightStep);
-		}
-		else if (id == pitchDown || id == pitchUp)
-		{
-			view->userSetPitch(view->getPitch() + DEG_TO_RADF(id == pitchUp ? PitchStepDegrees : -PitchStepDegrees));
-		}
-		else if (id == rotationDown || id == rotationUp)
-		{
-			view->userSetAngle(view->getAngle() + DEG_TO_RADF(id == rotationUp ? RotationStepDegrees : -RotationStepDegrees));
-		}
-		else if (id == jpegDown || id == jpegUp)
-		{
-			setJpegQuality(TheGlobalData->m_jpegQuality + (id == jpegUp ? JpegStep : -JpegStep));
-		}
-		else if (id == saveDefault)
-		{
-			GenOnlineServicesManager::Settings.Camera_SetDefaultView(view->getHeightAboveGround() / heightScale(), RAD_TO_DEGF(view->getPitch()),
-				normalizedDegrees(view->getAngle()));
-			TheInGameUI->messageNoFormat(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOCameraSaved", L"The camera view is the default for new matches"));
-		}
-		else if (id == reset)
-		{
-			if (!GenOnlineCameraMenuApplyDefaultView())
+			if (id == buttons[i])
 			{
-				view->userSetAngleToDefault();
-				view->userSetPitchToDefault();
-				view->userSetZoomToDefault();
+				runAction(static_cast<GenOnlineCameraAction>(i));
+				return MSG_HANDLED;
 			}
 		}
-		else if (id == hideInterface)
-		{
-			setInterfaceHidden(TRUE);
-		}
-		else if (id == screenshot)
-		{
-			// The screenshot reads the last presented frame, so the interface stays hidden for two updates before the shot.
-			setInterfaceHidden(TRUE);
-			s_screenshotUpdates = 2;
-		}
-		else
-		{
-			return MSG_IGNORED;
-		}
-		refreshValues();
-		return MSG_HANDLED;
+		return MSG_IGNORED;
 	}
 }
 
@@ -290,6 +300,21 @@ void GenOnlineCameraMenuToggle()
 	{
 		s_screenshotUpdates = 0;
 		setInterfaceHidden(FALSE);
+		return;
+	}
+
+	// Ronin @feature 04/12/2026 DX9: the RmlUi card in place of the .wnd when the device registered one (ModernUI).
+	const AsciiString card(RmlUiCardKey);
+	if (RmlUiScreenRegistry::routesToRmlUi(card))
+	{
+		if (RmlUiScreenRegistry::isOpen(card))
+		{
+			RmlUiScreenRegistry::close(card);
+		}
+		else
+		{
+			RmlUiScreenRegistry::open(card);
+		}
 		return;
 	}
 
@@ -379,4 +404,26 @@ Bool GenOnlineCameraMenuApplyDefaultView()
 Bool GenOnlineCameraMenuIsInterfaceHidden()
 {
 	return s_interfaceHidden;
+}
+
+// Ronin @feature 04/12/2026 DX9: the RmlUi card's presses and values (RmlGOCameraMenu), as the .wnd's own.
+void GenOnlineCameraMenuRun(GenOnlineCameraAction action)
+{
+	if (isInMatch())
+	{
+		runAction(action);
+	}
+}
+
+Bool GenOnlineCameraMenuValues(Real& height, Real& pitch, Real& rotation, Int& jpegQuality)
+{
+	if (!isInMatch())
+	{
+		return FALSE;
+	}
+	height = TheTacticalView->getHeightAboveGround() / heightScale();
+	pitch = RAD_TO_DEGF(TheTacticalView->getPitch());
+	rotation = normalizedDegrees(TheTacticalView->getAngle());
+	jpegQuality = TheGlobalData->m_jpegQuality;
+	return TRUE;
 }

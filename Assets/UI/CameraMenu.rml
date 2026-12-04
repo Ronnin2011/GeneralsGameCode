@@ -1,0 +1,42 @@
+<rml>
+<head>
+	<title>CameraMenu</title>
+	<link type="text/rcss" href="common.rcss"/>
+	<link type="text/rcss" href="ShellCommon.rcss"/>
+	<style>
+		/* Ronin @feature 04/12/2026 DX9: GO's in-game camera menu (RmlGOCameraMenu, Insert) where GO put its .wnd, top right. The
+		   document is only the card, so the world around it keeps the mouse. */
+		body.screen.cam { box-sizing: border-box; left: auto; right: 14dp; top: 115dp; width: 380dp; height: auto; font-size: 18dp; }
+		.cam-card { display: block; box-sizing: border-box; padding: 12dp 16dp; background-color: #070A1AEB;
+			border: 1dp #4F86FF3A; border-top: 3dp #6191FA; }
+		.cam-card .overline { margin-bottom: 4dp; }
+		.cam-row { display: flex; flex-direction: row; align-items: center; height: 42dp; }
+		.cam-label { display: block; flex: 1 1 auto; font-family: "Noto Sans"; font-size: 17dp; color: #C9D6F2; white-space: nowrap; }
+		.cam-value { display: block; flex: 0 0 auto; width: 86dp; text-align: center; font-family: "Share Tech Mono"; font-size: 19dp;
+			color: #EEF3FF; }
+		.screen button.cam-step { display: block; flex: 0 0 auto; width: 36dp; height: 34dp; line-height: 32dp; padding: 0;
+			font-size: 20dp; text-align: center; }
+		.cam-actions { display: flex; flex-direction: row; margin-top: 10dp; }
+		.screen button.cam-btn { display: block; flex: 1 1 0; height: 38dp; line-height: 36dp; padding: 0 8dp; font-size: 15dp;
+			text-align: center; white-space: nowrap; }
+		.screen button.cam-btn + .cam-btn { margin-left: 8dp; }
+		.cam-section { display: block; margin-top: 14dp; padding-top: 10dp; border-top: 1dp #4F86FF30; }
+		.cam-hint { display: block; margin-top: 10dp; font-family: "Noto Sans"; font-size: 14dp; color: #8FA9D6; }
+	</style>
+</head>
+<body class="screen cam" data-model="cameramenu">
+	<div class="cam-card">
+		<div class="overline">{{title}}</div>
+		<div class="cam-row"><div class="cam-label">{{height_label}}</div><button class="cam-step" data-event-click="press('height_down')">&#8722;</button><div class="cam-value">{{height}}</div><button class="cam-step" data-event-click="press('height_up')">+</button></div>
+		<div class="cam-row"><div class="cam-label">{{pitch_label}}</div><button class="cam-step" data-event-click="press('pitch_down')">&#8722;</button><div class="cam-value">{{pitch}}</div><button class="cam-step" data-event-click="press('pitch_up')">+</button></div>
+		<div class="cam-row"><div class="cam-label">{{rotation_label}}</div><button class="cam-step" data-event-click="press('rotation_down')">&#8722;</button><div class="cam-value">{{rotation}}</div><button class="cam-step" data-event-click="press('rotation_up')">+</button></div>
+		<div class="cam-actions"><button class="cam-btn" data-event-click="press('save_default')">{{save_label}}</button><button class="cam-btn" data-event-click="press('reset')">{{reset_label}}</button></div>
+		<div class="cam-section">
+			<div class="overline">{{capture_label}}</div>
+			<div class="cam-row"><div class="cam-label">{{jpeg_label}}</div><button class="cam-step" data-event-click="press('jpeg_down')">&#8722;</button><div class="cam-value">{{jpeg}}</div><button class="cam-step" data-event-click="press('jpeg_up')">+</button></div>
+			<div class="cam-actions"><button class="cam-btn" data-event-click="press('hide_interface')">{{hide_label}}</button><button class="cam-btn" data-event-click="press('screenshot')">{{shot_label}}</button></div>
+		</div>
+		<div class="cam-hint">{{hint}}</div>
+	</div>
+</body>
+</rml>

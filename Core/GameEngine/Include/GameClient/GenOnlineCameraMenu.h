@@ -16,3 +16,27 @@ Bool GenOnlineCameraMenuApplyDefaultView();
 
 // TRUE while the menu hides the interface and the unit icons.
 Bool GenOnlineCameraMenuIsInterfaceHidden();
+
+// Ronin @feature 04/12/2026 DX9: the menu's buttons and values for the RmlUi card (RmlGOCameraMenu), which needs no .wnd.
+enum GenOnlineCameraAction
+{
+	GENONLINE_CAMERA_HEIGHT_DOWN,
+	GENONLINE_CAMERA_HEIGHT_UP,
+	GENONLINE_CAMERA_PITCH_DOWN,
+	GENONLINE_CAMERA_PITCH_UP,
+	GENONLINE_CAMERA_ROTATION_DOWN,
+	GENONLINE_CAMERA_ROTATION_UP,
+	GENONLINE_CAMERA_JPEG_DOWN,
+	GENONLINE_CAMERA_JPEG_UP,
+	GENONLINE_CAMERA_SAVE_DEFAULT,
+	GENONLINE_CAMERA_RESET,
+	GENONLINE_CAMERA_HIDE_INTERFACE,
+	GENONLINE_CAMERA_SCREENSHOT,
+	GENONLINE_CAMERA_ACTION_COUNT
+};
+
+// Runs a button's action as the menu's own press does; nothing outside a match.
+void GenOnlineCameraMenuRun(GenOnlineCameraAction action);
+
+// The values the menu shows: the height in 4:3 units, the pitch and rotation in degrees, the JPEG quality. FALSE outside a match.
+Bool GenOnlineCameraMenuValues(Real& height, Real& pitch, Real& rotation, Int& jpegQuality);

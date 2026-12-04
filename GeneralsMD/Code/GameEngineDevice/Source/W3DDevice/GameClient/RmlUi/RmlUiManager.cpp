@@ -44,6 +44,7 @@
 #include "W3DDevice/GameClient/RmlUi/RmlDisconnectScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlDownloadScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlEndGameOverlayScreen.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOCameraMenu.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOCommunicator.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOContextMenu.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOGamePopup.h"
@@ -94,6 +95,7 @@
 #include <vector>
 #include <windows.h>
 #ifdef GENONLINE
+#include "GameClient/GenOnlineCameraMenu.h"				// its hidden interface: the layer takes no mouse
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog: the fallback faces in GO's log
 #endif
 
@@ -627,6 +629,15 @@ void RmlUiManager::registerScreens()
 	presenceMenu.isVisible = [] { return RmlGOPresenceMenu::instance().isVisible(); };
 	presenceMenu.back = [] { RmlGOPresenceMenu::instance().close(); };
 	RmlUiScreenRegistry::registerScreen("RmlUi/GOPresenceMenu", presenceMenu);
+
+	// Ronin @feature 04/12/2026 DX9: GO's camera menu, a card over live play: GenOnlineCameraMenuToggle() opens it by this key.
+	RmlUiScreenHooks cameraMenu;
+	cameraMenu.open = [] { RmlGOCameraMenu::instance().open(); };
+	cameraMenu.close = [] { RmlGOCameraMenu::instance().close(); };
+	cameraMenu.isVisible = [] { return RmlGOCameraMenu::instance().isVisible(); };
+	cameraMenu.back = [] { RmlGOCameraMenu::instance().close(); };
+	cameraMenu.capturesInput = false;	// the mouse over the card only, no Escape: the match goes on around it
+	RmlUiScreenRegistry::registerScreen("RmlUi/GOCameraMenu", cameraMenu);
 }
 
 Rml::ElementDocument *RmlUiManager::loadScreen(const char *path)
@@ -705,6 +716,7 @@ void RmlUiManager::shutdown()
 	RmlGOCommunicator::instance().releaseRml();
 	RmlGOContextMenu::instance().releaseRml();
 	RmlGOToast::instance().releaseRml();
+	RmlGOCameraMenu::instance().releaseRml();
 	for (int i = 0; i < RmlLoadScreen::KIND_COUNT; ++i)
 		RmlLoadScreen::instance((RmlLoadScreen::Kind)i).releaseRml();
 	RmlDropChatClears();
@@ -767,6 +779,7 @@ void RmlUiManager::update()
 	RmlGOCommunicator::tick();		// and GO's Communicator over the hub
 	RmlGOContextMenu::tick();		// and its right-click menus
 	RmlGOToast::tick();				// and GO's buddy notification card
+	RmlGOCameraMenu::tick();		// Ronin @feature 04/12/2026 DX9: and its camera menu's live values in a match
 	RmlUiMessageBoxHook::raise();	// a box stays above screens shown after it
 	if (!hasVisibleDocument() && !m_debuggerVisible)
 		return;
@@ -1040,6 +1053,11 @@ bool RmlUiManager::wantsMouseInput(int x, int y) const
 {
 	if (!m_context || wndWindowAt(x, y))
 		return false;
+#ifdef GENONLINE
+	// Ronin @feature 04/12/2026 DX9: GO's camera menu hid the interface, so the layer is not drawn (W3DDisplay): it takes no mouse.
+	if (GenOnlineCameraMenuIsInterfaceHidden())
+		return false;
+#endif
 	if (screenUp())		// Ronin @feature 29/10/2026 DX9: a shell screen takes the whole mouse; nothing behind it is clicked
 		return true;
 	// Ronin @feature 31/10/2026 DX9: halted, the HUD takes no clicks; an overlay over the halt (the script popup) still does.
