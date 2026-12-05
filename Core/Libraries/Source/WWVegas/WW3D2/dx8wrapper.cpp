@@ -720,24 +720,40 @@ void Non_Fatal_Log_DX8_ErrorCode(unsigned res,const char * file,int line)
 }
 
 // TheSuperHackers @info helmutbuhler 14/04/2025
-#if defined(GENONLINE)
-// Ronin @feature 02/12/2026 DX9: GO's borderless fullscreen on our own Direct3D 9Ex device - a windowed swap chain over the
-// monitor (GO's d3d8to9 layer is not built here; its backend choice means nothing to a native D3D9 device).
-static bool s_genOnlineBorderless = false;
+// Ronin @feature 02/12/2026 DX9: borderless fullscreen on our own Direct3D 9Ex device - a windowed swap chain over the monitor;
+// 05/12/2026 in both builds (GO's settings pick it in its build).
+static bool s_borderless = false;
 
+void DX8Wrapper::Set_Borderless(bool borderless)
+{
+	s_borderless = borderless;
+}
+
+bool DX8Wrapper::Is_Borderless()
+{
+	return s_borderless;
+}
+
+bool DX8Wrapper::Is_Borderless_Running()
+{
+	return D3DDevice != nullptr && !IsWindowed && _PresentParameters.Windowed;
+}
+
+#if defined(GENONLINE)
+// Ronin @feature 02/12/2026 DX9: GO's d3d8to9 layer is not built here; its backend choice means nothing to a native D3D9 device.
 void DX8Wrapper::Set_GenOnline_Render_Backend(bool /*d3d9ex*/, bool borderless)
 {
-	s_genOnlineBorderless = borderless;
+	Set_Borderless(borderless);
 }
 
 void DX8Wrapper::Set_GenOnline_Borderless(bool borderless)
 {
-	s_genOnlineBorderless = borderless;
+	Set_Borderless(borderless);
 }
 
 bool DX8Wrapper::Is_GenOnline_Borderless()
 {
-	return s_genOnlineBorderless;
+	return Is_Borderless();
 }
 
 #endif
@@ -1799,9 +1815,9 @@ void DX8Wrapper::Get_Format_Name(unsigned int format, StringClass *tex_format)
 		}
 }
 
-#if defined(GENONLINE)
 // Sets the frame for the display mode and places fullscreen windows over their monitor, a windowed one is left to the caller.
-static bool GenOnlinePlaceWindowForMode(HWND hwnd, bool windowed, int width, int height)
+// Ronin @feature 05/12/2026 DX9: GO's GenOnlinePlaceWindowForMode, in both builds.
+static bool PlaceWindowForMode(HWND hwnd, bool windowed, int width, int height)
 {
 	const LONG_PTR frame = WS_CAPTION | WS_MINIMIZEBOX;
 	const LONG_PTR style = ::GetWindowLongPtr(hwnd, GWL_STYLE);
@@ -1817,7 +1833,7 @@ static bool GenOnlinePlaceWindowForMode(HWND hwnd, bool windowed, int width, int
 	}
 	MONITORINFO mi = {sizeof(MONITORINFO)};
 	::GetMonitorInfo(::MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
-	if (s_genOnlineBorderless)
+	if (s_borderless)
 	{
 		// The flip model scales the back buffer to the window, and the window must not stay topmost or other windows cannot come in front of it after an alt tab.
 		// Ronin @feature 02/12/2026 DX9: here a windowed swap chain's Present does the scaling.
@@ -1831,16 +1847,13 @@ static bool GenOnlinePlaceWindowForMode(HWND hwnd, bool windowed, int width, int
 	return true;
 }
 
-#endif
 void DX8Wrapper::Resize_And_Position_Window()
 {
-#if defined(GENONLINE)
 	// GenOnline @feature arcticdolphin 01/12/2026 The frame follows the display mode, so the mode can change while the game runs.
-	if (GenOnlinePlaceWindowForMode(_Hwnd, IsWindowed, ResolutionWidth, ResolutionHeight))
+	if (PlaceWindowForMode(_Hwnd, IsWindowed, ResolutionWidth, ResolutionHeight))
 	{
 		return;
 	}
-#endif
 	// Get the current dimensions of the 'render area' of the window
 	RECT rect = { 0 };
 	::GetClientRect (_Hwnd, &rect);
@@ -1969,12 +1982,8 @@ bool DX8Wrapper::Set_Render_Device(int dev, int width, int height, int bits, int
 	*/
 	::ZeroMemory(&_PresentParameters, sizeof(D3DPRESENT_PARAMETERS));
 
-#if defined(GENONLINE)
-	// Ronin @feature 02/12/2026 DX9: borderless fullscreen (GO's render.fullscreen_mode) is a windowed swap chain over the monitor.
-	const bool windowedChain = IsWindowed || s_genOnlineBorderless;
-#else
-	const bool windowedChain = IsWindowed;
-#endif
+	// Ronin @feature 02/12/2026 DX9: borderless fullscreen is a windowed swap chain over the monitor.
+	const bool windowedChain = IsWindowed || s_borderless;
 	_PresentParameters.BackBufferWidth = ResolutionWidth;
 	_PresentParameters.BackBufferHeight = ResolutionHeight;
 	_PresentParameters.BackBufferCount = windowedChain ? 1 : 2;
@@ -2241,9 +2250,10 @@ bool DX8Wrapper::Set_Device_Resolution(int width,int height,int bits,int windowe
 		if (height != -1) {
 			_PresentParameters.BackBufferHeight = ResolutionHeight = height;
 		}
-#if defined(GENONLINE)
 		// GenOnline @feature arcticdolphin 01/12/2026 A change between fullscreen and windowed needs new present parameters, so the device is set up again.
-		if (windowed != -1 && (windowed != 0) != IsWindowed)
+		// Ronin @bugfix 05/12/2026 DX9: so does fullscreen to borderless and back - a Reset keeps the old swap chain's kind.
+		const bool windowedNow = windowed != -1 ? windowed != 0 : IsWindowed;
+		if (windowedNow != IsWindowed || (windowedNow || s_borderless) != (_PresentParameters.Windowed != FALSE))
 		{
 			const bool changed = Set_Render_Device(-1, -1, -1, bits, windowed, resize_window, true, true);
 			// The device leaves exclusive fullscreen after the window was placed, which can move the window again.
@@ -2253,7 +2263,6 @@ bool DX8Wrapper::Set_Device_Resolution(int width,int height,int bits,int windowe
 			}
 			return changed;
 		}
-#endif
 		if (resize_window)
 		{
 			Resize_And_Position_Window();

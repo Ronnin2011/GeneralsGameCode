@@ -601,6 +601,11 @@ public:
 	static bool Init(void * hwnd, bool lite = false);
 	static void Shutdown();
 
+	// Ronin @feature 05/12/2026 DX9: borderless fullscreen (a windowed swap chain over the monitor) from the next mode change
+	// on, in both builds; Is_Borderless_Running: the swap chain the device has now.
+	static void Set_Borderless(bool borderless);
+	static bool Is_Borderless();
+	static bool Is_Borderless_Running();
 #if defined(GENONLINE)
 	// GenOnline @feature arcticdolphin 22/11/2026 Chooses the D3D9Ex backend and borderless fullscreen, read by Init and Set_Render_Device.
 	static void Set_GenOnline_Render_Backend(bool d3d9ex, bool borderless);

@@ -36,13 +36,10 @@
 #endif
 #include "Common/GlobalData.h"
 #include "Common/LocalFileSystem.h"
-#include "GameClient/GameClient.h"
-#if defined(GENONLINE)
 #include "GameClient/Display.h"
-#endif
+#include "GameClient/GameClient.h"
 #include "Win32Device/GameClient/Win32Mouse.h"
 #include "WinMain.h"
-
 
 // EXTERN /////////////////////////////////////////////////////////////////////////////////////////
 extern Win32Mouse *TheWin32Mouse;
@@ -342,7 +339,6 @@ void Win32Mouse::translateEvent( UnsignedInt eventIndex, MouseIO *result )
 
 	}
 
-#if defined(GENONLINE)
 	// GenOnline @feature arcticdolphin 22/11/2026 Borderless fullscreen stretches a smaller back buffer over the monitor, so window pixels map back to game pixels.
 	RECT client;
 	if (TheDisplay && ::GetClientRect(ApplicationHWnd, &client) && client.right > 0 && client.bottom > 0)
@@ -350,7 +346,6 @@ void Win32Mouse::translateEvent( UnsignedInt eventIndex, MouseIO *result )
 		result->pos.x = result->pos.x * (Int)TheDisplay->getWidth() / client.right;
 		result->pos.y = result->pos.y * (Int)TheDisplay->getHeight() / client.bottom;
 	}
-#endif
 
 }
 

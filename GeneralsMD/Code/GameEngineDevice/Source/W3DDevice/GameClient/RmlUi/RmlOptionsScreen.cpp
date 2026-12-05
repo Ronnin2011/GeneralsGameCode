@@ -81,7 +81,7 @@ namespace
 	// Ronin @feature 05/12/2026 DX9: the running display mode as GO's combo positions: Fullscreen, Borderless, Windowed
 	int runningDisplayMode()
 	{
-		return TheGlobalData->m_windowed ? 2 : (DX8Wrapper::Is_GenOnline_Borderless() ? 1 : 0);
+		return TheGlobalData->m_windowed ? 2 : (DX8Wrapper::Is_Borderless_Running() ? 1 : 0);
 	}
 
 	// Ronin @feature 05/12/2026 DX9: optionDesktopSize(): the size of the game's monitor, and its display mode (-1 for none)
