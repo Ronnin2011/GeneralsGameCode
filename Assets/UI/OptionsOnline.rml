@@ -36,6 +36,19 @@
 	</div>
 </div>
 
+<!-- slot: go_display_mode_row -->
+<!-- Ronin @feature 05/12/2026 DX9: GO's display mode (settings.client.json display.windowed, render.fullscreen_mode). -->
+<div class="opt-row">
+	<div class="opt-text"><div class="opt-label">Display Mode</div><div class="opt-desc">Fullscreen switches the monitor to the chosen resolution. Borderless covers the monitor at the desktop resolution. Windowed shows the chosen resolution in a window. -win or -fullscreen on the command line wins at start.</div></div>
+	<div class="opt-control">
+		<select id="select_display_mode" data-value="display_mode">
+			<option value="0">Fullscreen</option>
+			<option value="1">Borderless</option>
+			<option value="2">Windowed</option>
+		</select>
+	</div>
+</div>
+
 <!-- slot: go_display_rows -->
 <!-- Ronin @feature 04/12/2026 DX9: GO's settings (settings.client.json) on the pages rc.5 puts them; the lists filled in C++. -->
 <div class="opt-row">
