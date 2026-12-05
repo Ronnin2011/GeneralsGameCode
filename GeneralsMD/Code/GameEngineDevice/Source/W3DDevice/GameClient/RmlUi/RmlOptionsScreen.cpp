@@ -49,6 +49,7 @@
 #include <vector>
 
 extern void DoResolutionDialog();	// MainMenu.cpp: keep the new resolution, or go back
+extern HWND ApplicationHWnd;
 
 using namespace OptionsValues;
 
@@ -65,6 +66,29 @@ namespace
 	{
 		shown = saved > 0;
 		size = saved > 0 ? saved : fallback;
+	}
+
+	// Ronin @feature 05/12/2026 DX9: the running display mode as the row's positions: Fullscreen, Borderless, Windowed
+	int runningDisplayMode()
+	{
+		return TheGlobalData->m_windowed ? 2 : (DX8Wrapper::Is_Borderless_Running() ? 1 : 0);
+	}
+
+	// Ronin @feature 05/12/2026 DX9: GO's optionDesktopSize(): the size of the game's monitor, and its display mode (-1 for none)
+	Int desktopModeIndex(Int &width, Int &height)
+	{
+		MONITORINFO monitor = { sizeof(MONITORINFO) };
+		::GetMonitorInfo(::MonitorFromWindow(ApplicationHWnd, MONITOR_DEFAULTTOPRIMARY), &monitor);
+		width = monitor.rcMonitor.right - monitor.rcMonitor.left;
+		height = monitor.rcMonitor.bottom - monitor.rcMonitor.top;
+		for (Int i = 0; i < GetDisplayModeCount(); ++i)
+		{
+			Int w, h;
+			GetDisplayMode(i, w, h);
+			if (w == width && h == height)
+				return i;
+		}
+		return -1;
 	}
 
 	bool sameDetail(const DetailPresetValues &a, const DetailPresetValues &b)
@@ -102,6 +126,7 @@ void RmlOptionsScreen::load()
 		c.Bind("restricted", &m.restricted);
 		c.Bind("detail_controls_disabled", &m.detailLocked);
 		c.Bind("resolution_index", &m.resolution);
+		c.Bind("display_mode", &m.displayMode);		// Ronin @feature 05/12/2026 DX9
 		c.Bind("brightness", &m.brightness);
 		c.Bind("detail_level", &m.detailLevel);
 		c.Bind("texture_resolution", &m.textureResolution);
@@ -232,6 +257,8 @@ void RmlOptionsScreen::readCurrent()
 	m.restricted = IsOptionsRestrictedContext() != FALSE;
 
 	m.resolution = GetCurrentDisplayModeIndex();
+	m.displayMode = runningDisplayMode();	// Ronin @feature 05/12/2026 DX9: the mode running now (-win can start another than saved)
+	m_displayModeShown = m.displayMode;
 	m.brightness = GetCurrentBrightnessPercent(pref);
 
 	m.detailLevel = GetCurrentDetailLevel();
@@ -393,6 +420,14 @@ void RmlOptionsScreen::fillChoices()
 			res->Add(text, "-1");
 		}
 		res->SetSelection(wantResolution < 0 ? (int)modes : wantResolution);
+	}
+	if (Rml::ElementFormControlSelect *desktop = emptySelect(m_document, "select_desktop_size"))	// Ronin @feature 05/12/2026 DX9: Borderless's
+	{
+		Int w, h;
+		desktopModeIndex(w, h);
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "%d x %d", (int)w, (int)h);
+		desktop->Add(text, "0");
+		desktop->SetSelection(0);
 	}
 	const char *ipLists[] = { "select_lan_ip", "select_online_ip" };
 	for (const char *id : ipLists)
@@ -671,10 +706,15 @@ void RmlOptionsScreen::accept()
 	pref["DX9UseTerrainPOM"] = yesNo(m.pom);
 	pref["ModernUI"] = yesNo(m.modernUI);	// read once at start
 
+	// Ronin @feature 05/12/2026 DX9: the display mode first, at the running size (GO's Accept); with the new anti-aliasing
+	const bool modeChanged = m.displayMode != m_displayModeShown && applyDisplayModeChoice();
 	Bool resolutionChanged = FALSE;
 	if (!m.restricted)
-		resolutionChanged = ApplyDisplayMode(pref, m.resolution);
-	if (msaaChanged && !resolutionChanged)	// a mode change resets the device with the new level already
+	{
+		Int w, h;	// Ronin @feature 05/12/2026 DX9: Borderless, once running, moves to the desktop size (the locked list)
+		resolutionChanged = ApplyDisplayMode(pref, runningDisplayMode() == 1 ? desktopModeIndex(w, h) : m.resolution);
+	}
+	if (msaaChanged && !resolutionChanged && !modeChanged)	// a mode change resets the device with the new level already
 		TheDisplay->setDisplayMode(TheDisplay->getWidth(), TheDisplay->getHeight(), TheDisplay->getBitDepth(), TheDisplay->getWindowed());
 	if (textScaleChanged && !resolutionChanged)	// Ronin @feature 04/12/2026 DX9: a mode change rebuilt the screens already
 		RebuildForTextScale();
@@ -687,6 +727,28 @@ void RmlOptionsScreen::accept()
 	finish();
 	if (resolutionChanged && !overlay)
 		DoResolutionDialog();
+}
+
+// Ronin @feature 05/12/2026 DX9: GO's optionDisplayModeApply(), saved as Options.ini DisplayMode: the chosen mode at the
+// running size; a failed change puts the old one back.
+bool RmlOptionsScreen::applyDisplayModeChoice()
+{
+	static const char *const names[] = { "Fullscreen", "Borderless", "Windowed" };
+	const Bool oldWindowed = TheGlobalData->m_windowed;
+	const bool oldBorderless = DX8Wrapper::Is_Borderless();
+	const int mode = clampInt(m.displayMode, 0, 2);
+	const bool windowed = mode == 2;
+	if (!windowed)
+		DX8Wrapper::Set_Borderless(mode == 1);
+	TheWritableGlobalData->m_windowed = windowed;
+	if (!TheDisplay->setDisplayMode(TheDisplay->getWidth(), TheDisplay->getHeight(), TheDisplay->getBitDepth(), windowed))
+	{
+		TheWritableGlobalData->m_windowed = oldWindowed;
+		DX8Wrapper::Set_Borderless(oldBorderless);
+		return false;
+	}
+	(*m_pref)["DisplayMode"] = names[mode];
+	return true;
 }
 
 void RmlOptionsScreen::act(const Rml::String &what, const Rml::String &arg)

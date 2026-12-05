@@ -46,6 +46,7 @@ static void drawFramerateBar();
 #include "Common/FramePacer.h"
 #include "Common/ThingFactory.h"
 #include "Common/GlobalData.h"
+#include "Common/OptionPreferences.h"
 #include "Common/PerfTimer.h"
 #include "Common/FileSystem.h"
 #include "Common/LocalFileSystem.h"
@@ -113,6 +114,7 @@ static void drawFramerateBar();
 #include "WW3D2/meshmdl.h"
 #include "WW3D2/rddesc.h"
 #include "WW3D2/dx8instancing.h"
+#include "WW3D2/dx8wrapper.h"
 #include "WWLib/TARGA.h"
 
 #include "GameLogic/ScriptEngine.h"		// For TheScriptEngine - jkmcd
@@ -594,6 +596,7 @@ Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt
 	const UnsignedInt oldHeight = getHeight();
 	const UnsignedInt oldBitDepth = getBitDepth();
 	const Bool oldWindowed = getWindowed();
+	const bool oldBorderless = DX8Wrapper::Is_Borderless_Running();	// Ronin @feature 05/12/2026 DX9: put back if the change fails
 
 	if (WW3D_ERROR_OK == WW3D::Set_Device_Resolution(xres,yres,bitdepth,windowed,true))
 	{
@@ -605,10 +608,21 @@ Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt
 		// with a clean slate.
 		WW3DAssetManager::Get_Instance()->Free_All_FontChars_Glyph_Caches();
 
+		// GenOnline @feature arcticdolphin 01/12/2026 The window moved, so the cursor clip follows it, and a fullscreen display takes the gamma again.
+		setWindowed(windowed);
+		if (TheMouse != nullptr)
+		{
+			TheMouse->refreshCursorCapture();
+		}
+		if (!windowed)
+		{
+			setGamma(TheGlobalData->m_displayGamma, 0.0f, 1.0f, FALSE);
+		}
 		return TRUE;
 	}
 
 	//set back to the original mode.
+	DX8Wrapper::Set_Borderless(oldBorderless);
 	WW3D::Set_Device_Resolution(oldWidth, oldHeight, oldBitDepth, oldWindowed, true);
 	Render2DClass::Set_Screen_Resolution(RectClass(0, 0, oldWidth, oldHeight));
 	Display::setDisplayMode(oldWidth, oldHeight, oldBitDepth, oldWindowed);
@@ -863,6 +877,18 @@ void W3DDisplay::init()
 		// emulation it needs - set before the first texture exists.
 		TextureBaseClass::Set_Pool_Emulation(true);
 		DX8Wrapper::Set_Ex_Requested(true);
+#if !defined(GENONLINE)
+		// Ronin @feature 05/12/2026 DX9: Options.ini DisplayMode = Borderless, before the device exists (GO's build: its settings)
+		DX8Wrapper::Set_Borderless(OptionPreferences().getDisplayMode(0) == 1);
+#endif
+		// GenOnline @feature arcticdolphin 01/12/2026 Borderless runs at the desktop resolution of its monitor.
+		if (!TheGlobalData->m_windowed && DX8Wrapper::Is_Borderless())
+		{
+			MONITORINFO monitor = {sizeof(MONITORINFO)};
+			::GetMonitorInfo(::MonitorFromWindow(ApplicationHWnd, MONITOR_DEFAULTTOPRIMARY), &monitor);
+			TheWritableGlobalData->m_xResolution = monitor.rcMonitor.right - monitor.rcMonitor.left;
+			TheWritableGlobalData->m_yResolution = monitor.rcMonitor.bottom - monitor.rcMonitor.top;
+		}
 		if (WW3D::Init( ApplicationHWnd ) != WW3D_ERROR_OK)
 			throw ERROR_INVALID_D3D;	//failed to initialize.  User probably doesn't have DX 8.1
 

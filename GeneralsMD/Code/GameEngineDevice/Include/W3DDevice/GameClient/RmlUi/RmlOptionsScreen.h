@@ -55,6 +55,7 @@ private:
 	void showDetail(const OptionsValues::DetailPresetValues &values);
 	OptionsValues::DetailPresetValues shownDetail() const;
 	void act(const Rml::String &what, const Rml::String &arg);	// what his document's events ask for
+	bool applyDisplayModeChoice();			// Ronin @feature 05/12/2026 DX9: GO's optionDisplayModeApply(); false if it failed
 
 	Rml::ElementDocument *m_document = nullptr;
 	Rml::DataModelHandle m_model;
@@ -74,6 +75,7 @@ private:
 		bool detailLocked = false;			// restricted and not Custom: the switches cannot change
 
 		int resolution = 0;
+		int displayMode = 0;				// Ronin @feature 05/12/2026 DX9: Fullscreen, Borderless, Windowed; the running one
 		int brightness = 50;
 
 		int detailLevel = 0;
@@ -113,4 +115,5 @@ private:
 
 	OptionsValues::InterfaceValues m_interfaceLoaded;	// Options.ini's interface values on opening
 	int m_transitionShown = 10;		// Ronin @feature 04/12/2026 DX9: the slider's first place: a saved speed past 5.0 stays unless moved
+	int m_displayModeShown = 0;		// Ronin @feature 05/12/2026 DX9: the mode running on opening
 };

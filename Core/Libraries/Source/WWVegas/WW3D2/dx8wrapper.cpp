@@ -717,6 +717,25 @@ void Non_Fatal_Log_DX8_ErrorCode(unsigned res,const char * file,int line)
 }
 
 // TheSuperHackers @info helmutbuhler 14/04/2025
+// Ronin @feature 02/12/2026 DX9: borderless fullscreen on our own Direct3D 9Ex device - a windowed swap chain over the monitor;
+// 05/12/2026 in both builds (GO's settings pick it in its build).
+static bool s_borderless = false;
+
+void DX8Wrapper::Set_Borderless(bool borderless)
+{
+	s_borderless = borderless;
+}
+
+bool DX8Wrapper::Is_Borderless()
+{
+	return s_borderless;
+}
+
+bool DX8Wrapper::Is_Borderless_Running()
+{
+	return D3DDevice != nullptr && !IsWindowed && _PresentParameters.Windowed;
+}
+
 // Helper function that moves x and y such that the inner rect fits into the outer rect.
 // If the inner rect already is in the outer rect, then this does nothing.
 // If the inner rect is larger than the outer rect, then the inner rect will be aligned to the top left of the outer rect.
@@ -1737,8 +1756,45 @@ void DX8Wrapper::Get_Format_Name(unsigned int format, StringClass *tex_format)
 		}
 }
 
+// Sets the frame for the display mode and places fullscreen windows over their monitor, a windowed one is left to the caller.
+// Ronin @feature 05/12/2026 DX9: GO's GenOnlinePlaceWindowForMode, in both builds.
+static bool PlaceWindowForMode(HWND hwnd, bool windowed, int width, int height)
+{
+	const LONG_PTR frame = WS_CAPTION | WS_MINIMIZEBOX;
+	const LONG_PTR style = ::GetWindowLongPtr(hwnd, GWL_STYLE);
+	const LONG_PTR wanted = windowed ? (style | frame) : (style & ~frame);
+	if (wanted != style)
+	{
+		::SetWindowLongPtr(hwnd, GWL_STYLE, wanted);
+	}
+	if (windowed)
+	{
+		::SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+		return false;
+	}
+	MONITORINFO mi = {sizeof(MONITORINFO)};
+	::GetMonitorInfo(::MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
+	if (s_borderless)
+	{
+		// The flip model scales the back buffer to the window, and the window must not stay topmost or other windows cannot come in front of it after an alt tab.
+		// Ronin @feature 02/12/2026 DX9: here a windowed swap chain's Present does the scaling.
+		::SetWindowPos(hwnd, HWND_NOTOPMOST, mi.rcMonitor.left, mi.rcMonitor.top,
+			mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+	}
+	else
+	{
+		::SetWindowPos(hwnd, HWND_TOPMOST, mi.rcMonitor.left, mi.rcMonitor.top, width, height, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+	}
+	return true;
+}
+
 void DX8Wrapper::Resize_And_Position_Window()
 {
+	// GenOnline @feature arcticdolphin 01/12/2026 The frame follows the display mode, so the mode can change while the game runs.
+	if (PlaceWindowForMode(_Hwnd, IsWindowed, ResolutionWidth, ResolutionHeight))
+	{
+		return;
+	}
 	// Get the current dimensions of the 'render area' of the window
 	RECT rect = { 0 };
 	::GetClientRect (_Hwnd, &rect);
@@ -1840,19 +1896,21 @@ bool DX8Wrapper::Set_Render_Device(int dev, int width, int height, int bits, int
 	*/
 	::ZeroMemory(&_PresentParameters, sizeof(D3DPRESENT_PARAMETERS));
 
+	// Ronin @feature 02/12/2026 DX9: borderless fullscreen is a windowed swap chain over the monitor.
+	const bool windowedChain = IsWindowed || s_borderless;
 	_PresentParameters.BackBufferWidth = ResolutionWidth;
 	_PresentParameters.BackBufferHeight = ResolutionHeight;
-	_PresentParameters.BackBufferCount = IsWindowed ? 1 : 2;
+	_PresentParameters.BackBufferCount = windowedChain ? 1 : 2;
 
 	//I changed this to discard all the time (even when full-screen) since that the most efficient. 07-16-03 MW:
-	_PresentParameters.SwapEffect = IsWindowed ? D3DSWAPEFFECT_COPY : D3DSWAPEFFECT_DISCARD;
+	_PresentParameters.SwapEffect = windowedChain ? D3DSWAPEFFECT_COPY : D3DSWAPEFFECT_DISCARD;
 	_PresentParameters.hDeviceWindow = _Hwnd;
-	_PresentParameters.Windowed = IsWindowed;
+	_PresentParameters.Windowed = windowedChain;
 
 	_PresentParameters.EnableAutoDepthStencil = TRUE;				// Driver will attempt to match Z-buffer depth
 	_PresentParameters.Flags=0;											// We're not going to lock the backbuffer
 
-	_PresentParameters.PresentationInterval = IsWindowed ?
+	_PresentParameters.PresentationInterval = windowedChain ?
 		D3DPRESENT_INTERVAL_IMMEDIATE : D3DPRESENT_INTERVAL_ONE;  // Ronin @build 27/10/2025 DX9: Renamed from FullScreen_PresentationInterval
 	_PresentParameters.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
 
@@ -1861,7 +1919,7 @@ bool DX8Wrapper::Set_Render_Device(int dev, int width, int height, int bits, int
 	** - if in windowed mode, the backbuffer must use the current display format.
 	** - the depth buffer must use
 	*/
-	if (IsWindowed) {
+	if (windowedChain) {
 
 		D3DDISPLAYMODE desktop_mode;
 		::ZeroMemory(&desktop_mode, sizeof(D3DDISPLAYMODE));
@@ -2100,6 +2158,19 @@ bool DX8Wrapper::Set_Device_Resolution(int width,int height,int bits,int windowe
 		}
 		if (height != -1) {
 			_PresentParameters.BackBufferHeight = ResolutionHeight = height;
+		}
+		// GenOnline @feature arcticdolphin 01/12/2026 A change between fullscreen and windowed needs new present parameters, so the device is set up again.
+		// Ronin @bugfix 05/12/2026 DX9: so does fullscreen to borderless and back - a Reset keeps the old swap chain's kind.
+		const bool windowedNow = windowed != -1 ? windowed != 0 : IsWindowed;
+		if (windowedNow != IsWindowed || (windowedNow || s_borderless) != (_PresentParameters.Windowed != FALSE))
+		{
+			const bool changed = Set_Render_Device(-1, -1, -1, bits, windowed, resize_window, true, true);
+			// The device leaves exclusive fullscreen after the window was placed, which can move the window again.
+			if (changed && resize_window)
+			{
+				Resize_And_Position_Window();
+			}
+			return changed;
 		}
 		if (resize_window)
 		{
@@ -2690,7 +2761,7 @@ void DX8Wrapper::Flip_To_Primary()
 	// If we are fullscreen and the current frame is odd then we need
 	// to force a page flip to ensure that the first buffer in the flipping
 	// chain is the one visible.
-	if (!IsWindowed) {
+	if (!_PresentParameters.Windowed) {	// Ronin @feature 02/12/2026 DX9: borderless has no flip chain
 		DX8_Assert();
 
 		int numBuffers = (_PresentParameters.BackBufferCount + 1);
