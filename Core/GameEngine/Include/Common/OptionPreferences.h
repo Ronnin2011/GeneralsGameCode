@@ -142,6 +142,8 @@ public:
 	Bool getLightEffects(Bool dflt) const;
 	// Ronin @feature 21/10/2026 DX9: DX9HDR = yes|no, or `dflt` when absent.
 	Bool getHDR(Bool dflt) const;
+	// Ronin @feature 05/12/2026 DX9: DisplayMode = Fullscreen|Borderless|Windowed as 0, 1, 2, or `dflt` when absent.
+	Int getDisplayMode(Int dflt) const;
 
 	Int getParticleCap();
 

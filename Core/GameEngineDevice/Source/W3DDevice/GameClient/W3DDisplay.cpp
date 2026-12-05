@@ -50,6 +50,7 @@ static void drawFramerateBar();
 #endif
 #include "Common/ThingFactory.h"
 #include "Common/GlobalData.h"
+#include "Common/OptionPreferences.h"
 #include "Common/PerfTimer.h"
 #include "Common/FileSystem.h"
 #include "Common/LocalFileSystem.h"
@@ -942,6 +943,9 @@ void W3DDisplay::init()
 #if defined(GENONLINE)
 		// GenOnline @feature arcticdolphin 22/11/2026 The render settings of settings.client.json pick the Direct3D backend before it starts.
 		DX8Wrapper::Set_GenOnline_Render_Backend(GenOnlineServicesManager::Settings.Render_UseD3D9Ex(), GenOnlineServicesManager::Settings.Render_UseBorderless());
+#else
+		// Ronin @feature 05/12/2026 DX9: Options.ini DisplayMode = Borderless, before the device exists (GO's build: its settings)
+		DX8Wrapper::Set_Borderless(OptionPreferences().getDisplayMode(0) == 1);
 #endif
 		// GenOnline @feature arcticdolphin 01/12/2026 Borderless runs at the desktop resolution of its monitor.
 		if (!TheGlobalData->m_windowed && DX8Wrapper::Is_Borderless())

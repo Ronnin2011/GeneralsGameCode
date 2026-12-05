@@ -1312,6 +1312,19 @@ void GlobalData::reset()
 //-------------------------------------------------------------------------------------------------
 /** Parse GameData entry */
 //-------------------------------------------------------------------------------------------------
+#if !defined(GENONLINE)
+// Ronin @feature 05/12/2026 DX9: -win or -fullscreen on the command line (GenOnlineSettings::Display_CommandLineChoosesMode)
+static Bool commandLineChoosesDisplayMode()
+{
+	for (int arg = 1; arg < __argc; ++arg)
+	{
+		if (stricmp(__argv[arg], "-win") == 0 || stricmp(__argv[arg], "-fullscreen") == 0)
+			return TRUE;
+	}
+	return FALSE;
+}
+#endif
+
 void GlobalData::parseGameDataDefinition( INI* ini )
 {
 	if( TheWritableGlobalData && ini->getLoadType() != INI_LOAD_MULTIFILE)
@@ -1402,6 +1415,12 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_lightEffects = optionPref.getLightEffects(TheGlobalData->m_lightEffects);
 	// Ronin @feature 21/10/2026 DX9: HDR. Same rule.
 	TheWritableGlobalData->m_hdr = optionPref.getHDR(TheGlobalData->m_hdr);
+#if !defined(GENONLINE)
+	// Ronin @feature 05/12/2026 DX9: Options.ini DisplayMode windows the game, unless -win or -fullscreen (parsed before this)
+	// chose; as GO's display.windowed. GO's build reads its settings.client.json instead.
+	if (!commandLineChoosesDisplayMode())
+		TheWritableGlobalData->m_windowed = optionPref.getDisplayMode(TheGlobalData->m_windowed ? 2 : 0) == 2;
+#endif
 
 
 	Int val=optionPref.getGammaValue();

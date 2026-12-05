@@ -842,6 +842,21 @@ Bool OptionPreferences::getHDR(Bool dflt) const
 	return (stricmp(it->second.str(), "yes") == 0 || atoi(it->second.str()) != 0) ? TRUE : FALSE;
 }
 
+// Ronin @feature 05/12/2026 DX9: DisplayMode = Fullscreen|Borderless|Windowed as 0, 1, 2. Absent or unknown returns `dflt`.
+Int OptionPreferences::getDisplayMode(Int dflt) const
+{
+	OptionPreferences::const_iterator it = find("DisplayMode");
+	if (it == end())
+		return dflt;
+	if (stricmp(it->second.str(), "Fullscreen") == 0)
+		return 0;
+	if (stricmp(it->second.str(), "Borderless") == 0)
+		return 1;
+	if (stricmp(it->second.str(), "Windowed") == 0)
+		return 2;
+	return dflt;
+}
+
 // Ronin @feature 26/09/2026 DX9: DX9TAASharpness = 0..1, the CAS strength. Absent returns `dflt`.
 Real OptionPreferences::getTAASharpness(Real dflt) const
 {

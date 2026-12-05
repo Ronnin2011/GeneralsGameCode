@@ -94,7 +94,7 @@ private:
 		bool detailLocked = false;			// restricted and not Custom: the switches cannot change
 
 		int resolution = 0;
-		int displayMode = 0;				// Ronin @feature 05/12/2026 DX9: GO's Fullscreen, Borderless, Windowed; the running one
+		int displayMode = 0;				// Ronin @feature 05/12/2026 DX9: Fullscreen, Borderless, Windowed; the running one
 		int brightness = 50;
 
 		int detailLevel = 0;

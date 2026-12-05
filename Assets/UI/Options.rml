@@ -54,7 +54,17 @@
 							</select>
 						</div>
 					</div>
-					<div id="go_display_mode_row"></div>
+					<!-- Ronin @feature 05/12/2026 DX9: GO's display mode (Options.ini DisplayMode here, settings.client.json in its build) -->
+					<div class="opt-row">
+						<div class="opt-text"><div class="opt-label">Display Mode</div><div class="opt-desc">Fullscreen switches the monitor to the chosen resolution. Borderless covers the monitor at the desktop resolution. Windowed shows the chosen resolution in a window. -win or -fullscreen on the command line wins at start.</div></div>
+						<div class="opt-control">
+							<select id="select_display_mode" data-value="display_mode">
+								<option value="0">Fullscreen</option>
+								<option value="1">Borderless</option>
+								<option value="2">Windowed</option>
+							</select>
+						</div>
+					</div>
 					<!-- Ronin @feature 05/12/2026 DX9: GO's Borderless moves to the desktop size, shown locked; where the resolution is
 					     locked anyway, it keeps the running size -->
 					<div class="opt-row" data-class-disabled="restricted || display_mode == 1">
