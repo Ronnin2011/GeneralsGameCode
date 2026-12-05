@@ -192,6 +192,7 @@ Rml::String RmlOnlineDisplayName()
 
 // Ronin @bugfix 02/12/2026 DX9: GO's 01/12 service sends the count in its global stats (requestFactionStats() keeps it).
 static Int s_playersOnline = -1;
+static bool s_hubShown = false;	// Ronin @bugfix 05/12/2026 DX9: shown in this GO session, after GO's login hook (sessionTick())
 
 // The global stats' count; an older service's MOTD line "There are currently 1668 player(s) online."; 0 without either.
 Int RmlOnlinePlayersOnline()
@@ -384,6 +385,7 @@ void RmlOnlineWelcomeScreen::show()
 
 	++m_opening;
 	m_raiseBoxes = true;
+	s_hubShown = true;	// Ronin @bugfix 05/12/2026 DX9
 
 	m_motdRevision = -1;	// each opening asks for the MOTD's images again, as GO's Init does
 	fillMotd();
@@ -504,6 +506,17 @@ void RmlOnlineWelcomeScreen::leaveToMainMenu()
 	TheShell->pop();
 	if (services != nullptr)
 		TearDownGenOnline();
+}
+
+// Ronin @bugfix 05/12/2026 DX9: GameSpy's teardown sends the shell map's logout hook, GO's never did: after online, the main
+// menu kept the online sound level (effects at 5%). Sent once when GO's services end after the hub was shown.
+void RmlOnlineWelcomeScreen::sessionTick()
+{
+	if (s_hubShown && GenOnlineServicesManager::GetInstance() == nullptr)
+	{
+		s_hubShown = false;
+		SignalUIInteraction(SHELL_SCRIPT_HOOK_GENERALS_ONLINE_LOGOUT);
+	}
 }
 
 // GenOnlineWelcomeMenuUpdate(), and GenOnlineQuickMatchMenuUpdate()'s countdown and match-setup timeout.

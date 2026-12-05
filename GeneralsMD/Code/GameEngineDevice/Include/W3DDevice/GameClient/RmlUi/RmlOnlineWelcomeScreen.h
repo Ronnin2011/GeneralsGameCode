@@ -54,6 +54,8 @@ public:
 
 	// Ronin @feature 29/11/2026 DX9: Custom Match as this hub's tab over GO's lobby menu, which runs hidden (RmlOnlineWelcomeLobby.cpp).
 	static void lobbyTick();	// RmlUiManager::update(): follows GO's lobby menu while it is the shell's top
+	// Ronin @bugfix 05/12/2026 DX9: RmlUiManager::update(): the shell map's online logout hook, which GO never sends
+	static void sessionTick();
 	bool inLobby() const { return m_lobbyMode; }
 
 private:
