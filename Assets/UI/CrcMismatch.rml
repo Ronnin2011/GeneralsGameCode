@@ -1,0 +1,33 @@
+<rml>
+<head>
+	<title>CrcMismatch</title>
+	<link type="text/rcss" href="common.rcss"/>
+	<link type="text/rcss" href="ShellCommon.rcss"/>
+	<style>
+		/* Ronin @feature 06/12/2026 DX9: the band of EndGameOverlay.rml at the top of the battlefield, where the 2003 window sat;
+		   every click passes through, the game goes on until the match ends. Red rules: a fault, as defeat's. */
+		body { width: 100%; height: 100%; pointer-events: none; }
+		/* under the bar's top strip (ControlBar.rcss #cb-side: 6dp..38dp) */
+		.crc-band { display: block; position: absolute; left: 0; right: 0; top: 48dp; animation: 0.35s cubic-out crc-in; }
+		.crc-fade { display: block; position: absolute; top: 0; bottom: 0; width: 50%; }
+		.crc-fade.l { left: 0; decorator: horizontal-gradient(#070A1A00 #070A1AE0); }
+		.crc-fade.r { left: 50%; decorator: horizontal-gradient(#070A1AE0 #070A1A00); }
+		.crc-inner { display: block; position: relative; padding: 10dp 0; }	/* block, not flex: a flex column kept a wrapped line one line tall */
+		.crc-rule { display: block; width: 520dp; height: 2dp; margin: 0 auto; background-color: #FF5050; }
+		.crc-text { display: block; max-width: 760dp; margin: 10dp auto; padding: 0 24dp; font-size: 20dp; line-height: 28dp; text-align: center;
+			color: #FFFFFF; font-effect: glow(1dp 6dp 0dp 1dp #000000E0); }
+		@keyframes crc-in { from { opacity: 0; } to { opacity: 1; } }
+	</style>
+</head>
+<!-- Menus/CRCMismatch.wnd (RmlUiManager::showCrcMismatch): the game's own line, no button. -->
+<body class="screen">
+	<div class="crc-band">
+		<div class="crc-fade l"></div><div class="crc-fade r"></div>
+		<div class="crc-inner">
+			<div class="crc-rule"></div>
+			<div class="crc-text"><gametext key="GUI:CRCMismatch"/></div>
+			<div class="crc-rule"></div>
+		</div>
+	</div>
+</body>
+</rml>

@@ -47,6 +47,10 @@ public:
 	Rml::ElementDocument *loadScreen(const char *path);
 	void showScreen(Rml::ElementDocument *document);
 
+	// Ronin @feature 06/12/2026 DX9: a match's CRC mismatch banner (Menus/CRCMismatch.wnd, routed): Data/UI/CrcMismatch.rml.
+	void showCrcMismatch(bool on);
+	bool crcMismatchShown() const;
+
 	// The panel's `ui` command.
 	void toggleTestDocument();
 	void reloadDocuments();		// every document and style sheet from disk again, as they were shown
@@ -83,6 +87,7 @@ private:
 	void hideTooltip();
 	Rml::Element *m_tooltipElement = nullptr;			// the element the pointer rests on that carries a tip
 	Rml::ElementDocument *m_tooltipDocument = nullptr;
+	Rml::ElementDocument *m_crcMismatch = nullptr;		// Ronin @feature 06/12/2026 DX9: loaded at the first mismatch
 	double m_tooltipSince = 0.0;						// when the pointer came to it
 	bool m_tooltipShown = false;
 
