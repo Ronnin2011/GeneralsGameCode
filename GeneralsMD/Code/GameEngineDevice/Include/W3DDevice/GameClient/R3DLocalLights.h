@@ -190,6 +190,14 @@ public:
 	static void  setShaftDust(float v);		// Ronin @feature 23/10/2026 DX9: the dust in the shafts, its strength (0 = none)
 	static float getShaftDust(void);
 	static void  drawShaftDust(void);		// ... drawn by R3DTaa::noteOpaqueDone, after its copy of the frame before the effects
+	static void  setDriftShare(float v);		// Ronin @feature 06/12/2026 DX9: the share of its dim specks that drift (0 = none)
+	static float getDriftShare(void);
+	static void  setDustCount(float v);		// Ronin @tweak 06/12/2026 DX9: the share of its motes shown, places unchanged
+	static float getDustCount(void);
+	static void  setGlintSize(float v);		// Ronin @tweak 06/12/2026 DX9: a flash's size (1 = 23/10's)
+	static float getGlintSize(void);
+	static void  setDriftSpeed(float v);		// ... and their speed, units a second
+	static float getDriftSpeed(void);
 	// Ronin @feature 15/10/2026 DX9: how far each time of day is "day" for the local lights, 0..1: the sun up full, dusk half, the
 	// moon none. 1 = `daysun` / `dayshade` in full; 0 = the lights at full strength and `sunerase` in full.
 	static void  setSunTime(Int timeOfDay, float v);		// 1 morning, 2 afternoon, 3 evening, 4 night

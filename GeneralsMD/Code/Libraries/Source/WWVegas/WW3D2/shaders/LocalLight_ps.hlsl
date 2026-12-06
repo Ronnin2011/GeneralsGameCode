@@ -54,6 +54,14 @@ sampler2D g_CloudMap : register(s10);       // the ground's cloud shadow texture
 float4 g_ShaftTexel : register(c41);        // Ronin @feature 22/10/2026 DX9: xy = 1 / the beams' half-size buffer, zw = 1 / the frame
 sampler2D g_ShaftBuf : register(s11);       // ... that buffer: r = the lit air in hundreds of units, g = the depth; POINT, CLAMP
 // Ronin @feature 23/10/2026 DX9: the shafts' dust - c35.w = its strength (`shaftdust`), c36.w = the clock in seconds (its glints).
+// Ronin @feature 06/12/2026 DX9: some dim specks drift - x = their share (`driftshare`, 0 = none), y = speed in units a second;
+// z = the share of all motes shown (`dustcount`), w = a flash's size (`glintsize`, 1 = 23/10's).
+float4 g_Drift      : register(c59);
+// Ronin @feature 06/12/2026 DX9: the wind they drift on: the clouds' way (W3DShaderManager slides their map -0.02, -0.03 a second).
+static const float2 DRIFT_WIND = float2(0.5547f, 0.8321f);
+// Ronin @feature 06/12/2026 DX9: a cell's odds of a drifting speck each cycle, per unit of share: the still set's dim specks (0.14 x
+// 0.35) over the share of its cycle one shows (~2.6 of 6 s), so as many show as left the still set.
+static const float DRIFT_ODDS = 0.049f * 2.3f;
 
 // Ronin @feature 23/10/2026 DX9: a hash without sine (Hoskins): cells stay distinct thousands of units out.
 float2 hash22(float2 p)
@@ -564,13 +572,20 @@ PS_OUTPUT main(float2 uv : TEXCOORD0)
             float2 c0    = floor(Xw.xy * 0.25f - 0.5f);
             float  bestWhite = 0.0f;
             float  bestWarm  = 0.0f;
-            [unroll]
+            // Ronin @bugfix 06/12/2026 DX9: a real loop over the cells - unrolled with the drift, the shader passed D3D9's 4096 slots (RTX
+            // 3080 Ti) and was refused. The sheets stay unrolled: their sun-map lookup needs its derivatives.
+            [loop]
             for (int j = 0; j < 4; ++j)
             {
                 float2 c  = c0 + float2((j == 1 || j == 3) ? 1.0f : 0.0f, (j >= 2) ? 1.0f : 0.0f);
                 float2 hs = hash22(c + 131.0f * sheet);
                 float2 hn = hash22(c * 1.7f + 53.0f + 7.0f * sheet);
                 float2 mw = (c + 0.15f + 0.7f * float2(hs.y, saturate(hs.x / 0.14f))) * 4.0f;
+                // Ronin @tweak 06/12/2026 DX9: `dustcount` keeps this share of the motes, picked apart from their places, which stay.
+                float  on    = (hs.x < 0.14f && hash22(c * 0.71f + 97.0f + 13.0f * sheet).x < g_Drift.z) ? 1.0f : 0.0f;
+                float  speck = (frac(hn.x * 13.7f + hn.y * 7.1f) < 0.35f) ? 0.25f : 0.0f;
+                // Ronin @feature 06/12/2026 DX9: some dim specks (`driftshare`) leave the still set: they drift, drawn below.
+                float  still = on * ((speck > 0.0f && frac(hn.x * 5.3f + hn.y * 11.9f) < g_Drift.x) ? 0.0f : 1.0f);
                 float3 dW = float3(mw - Xw.xy, 0.0f);
                 float3 Mv = Xv + float3(dot(float3(g_CamX.x, g_CamY.x, g_CamZ.x), dW), dot(float3(g_CamX.y, g_CamY.y, g_CamZ.y), dW),
                                         dot(float3(g_CamX.z, g_CamY.z, g_CamZ.z), dW));
@@ -584,11 +599,40 @@ PS_OUTPUT main(float2 uv : TEXCOORD0)
                 // Ronin @feature 23/10/2026 DX9: a flash is a white-hot core, a tight gold halo and a short four-point star; between flashes
                 // only a third of the motes keep a dim speck.
                 float  d2    = dot(s, s);
-                float  on    = (hs.x < 0.14f) ? 1.0f : 0.0f;
-                float  speck = (frac(hn.x * 13.7f + hn.y * 7.1f) < 0.35f) ? 0.25f : 0.0f;
-                float  ray   = exp(-abs(s.x) / 1.8f) * exp(-s.y * s.y / 0.3f) + exp(-abs(s.y) / 1.8f) * exp(-s.x * s.x / 0.3f);
-                bestWhite = max(bestWhite, on * exp(-d2 * (1.0f / 1.44f)) * (speck + 2.0f * gl));
-                bestWarm  = max(bestWarm, on * gl * (0.6f * exp(-d2 * 0.25f) + 0.8f * ray));
+                // Ronin @tweak 06/12/2026 DX9: a flash at `glintsize` - its core, halo and star length; the star's arms keep their width
+                // (thinner than a pixel would flicker). The dim speck keeps its size.
+                float2 f     = s / max(g_Drift.w, 0.25f);
+                float  f2    = dot(f, f);
+                float  ray   = exp(-abs(f.x) / 1.8f) * exp(-s.y * s.y / 0.3f) + exp(-abs(f.y) / 1.8f) * exp(-s.x * s.x / 0.3f);
+                bestWhite = max(bestWhite, still * (speck * exp(-d2 * (1.0f / 1.44f)) + 2.0f * gl * exp(-f2 * (1.0f / 1.44f))));
+                bestWarm  = max(bestWarm, still * gl * (0.6f * exp(-f2 * 0.25f) + 0.8f * ray));
+            }
+            // Ronin @feature 06/12/2026 DX9: the DRIFTING specks, on a grid the clouds' wind slides at `driftspeed`: a cell's speck shows for
+            // 2.2-3 s of its 4.5-7.5 s cycle, then takes a new place. As many on screen as left the still set; their look, no flash.
+            if (g_Drift.x > 0.0f)
+            {
+                float2 Q  = Xw.xy - DRIFT_WIND * (g_Drift.y * g_ShaftCloud.w);     // the crossing, in the sliding grid
+                float2 d0 = floor(Q * 0.25f - 0.5f);
+                [loop]
+                for (int j = 0; j < 4; ++j)
+                {
+                    float2 c    = d0 + float2((j == 1 || j == 3) ? 1.0f : 0.0f, (j >= 2) ? 1.0f : 0.0f);
+                    float2 hc   = hash22(c + 211.0f + 17.0f * sheet);
+                    float  per  = 4.5f + 3.0f * hc.x;
+                    float  u    = g_ShaftCloud.w / per + hc.y;
+                    float  cyc  = floor(u);
+                    float  age  = (u - cyc) * per;                              // seconds into this cycle
+                    float2 hp   = hash22(c * 0.37f + cyc * 7.13f + 29.0f * sheet);
+                    float2 hq   = hash22(c * 2.3f + cyc * 1.91f + 11.0f * sheet);
+                    float  life = 2.2f + 0.8f * hp.y;
+                    float  env  = (hp.x < DRIFT_ODDS * g_Drift.x * g_Drift.z && age < life)
+                                  ? smoothstep(0.0f, 0.6f, age) * (1.0f - smoothstep(life - 0.8f, life, age)) : 0.0f;
+                    float3 dW   = float3((c + 0.15f + 0.7f * hq) * 4.0f - Q, 0.0f);
+                    float3 Mv   = Xv + float3(dot(float3(g_CamX.x, g_CamY.x, g_CamZ.x), dW), dot(float3(g_CamX.y, g_CamY.y, g_CamZ.y), dW),
+                                              dot(float3(g_CamX.z, g_CamY.z, g_CamZ.z), dW));
+                    float2 s    = (Mv.xy / -Mv.z - Xv.xy / -Xv.z) / pxAt1;
+                    bestWhite = max(bestWhite, env * 0.25f * exp(-dot(s, s) * (1.0f / 1.44f)));
+                }
             }
             // Ronin @feature 23/10/2026 DX9: lit where the sun reaches the crossing - past the casters, through a cloud gap.
             float4 clip  = mul(float4(Xv, 1.0f), g_SunFar);

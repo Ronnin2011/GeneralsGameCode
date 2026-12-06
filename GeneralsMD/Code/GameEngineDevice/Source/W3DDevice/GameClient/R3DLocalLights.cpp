@@ -2400,6 +2400,20 @@ void  R3DLocalLights::setShaftLayer(float v)	{ s_shaftLayer = (v < 20.0f) ? 20.0
 float R3DLocalLights::getShaftLayer(void)	{ return s_shaftLayer; }
 void  R3DLocalLights::setShaftDust(float v)	{ s_shaftDust = (v < 0.0f) ? 0.0f : ((v > 4.0f) ? 4.0f : v); }
 float R3DLocalLights::getShaftDust(void)		{ return s_shaftDust; }
+// Ronin @feature 06/12/2026 DX9: some of the dust's dim specks drift (LocalLight_ps view 13, c59) - `driftshare` the share of them
+// (0 = none), `driftspeed` units a second on the clouds' wind.
+static float					s_driftSpeed    = 4.0f;
+static float					s_driftShare    = 0.4f;
+static float					s_dustCount     = 0.4f;		// Ronin @tweak 06/12/2026 DX9: `dustcount`, the share of the motes shown (his: 0.4)
+static float					s_glintSize     = 0.75f;	// Ronin @tweak 06/12/2026 DX9: `glintsize`, a flash's size (1 = 23/10's; his: a bit smaller)
+void  R3DLocalLights::setDriftSpeed(float v)	{ s_driftSpeed = (v < 0.0f) ? 0.0f : ((v > 10.0f) ? 10.0f : v); }
+float R3DLocalLights::getDriftSpeed(void)	{ return s_driftSpeed; }
+void  R3DLocalLights::setDriftShare(float v)	{ s_driftShare = (v < 0.0f) ? 0.0f : ((v > 1.0f) ? 1.0f : v); }
+float R3DLocalLights::getDriftShare(void)	{ return s_driftShare; }
+void  R3DLocalLights::setDustCount(float v)	{ s_dustCount = (v < 0.0f) ? 0.0f : ((v > 1.0f) ? 1.0f : v); }
+float R3DLocalLights::getDustCount(void)	{ return s_dustCount; }
+void  R3DLocalLights::setGlintSize(float v)	{ s_glintSize = (v < 0.5f) ? 0.5f : ((v > 1.5f) ? 1.5f : v); }
+float R3DLocalLights::getGlintSize(void)	{ return s_glintSize; }
 
 // Ronin @feature 12/10/2026 DX9: THE LIGHTS' INI. Every `lights` knob by its name, in the panel's order: one table for the panel
 // (set, print) and for DX9Lights.ini, a modder's file. A knob added here is tunable and kept, with nothing else to touch.
@@ -2456,6 +2470,10 @@ static const R3DLocalLights::Knob s_knobs[] =
 	LIGHT_REAL("shaftgaps", setShaftGaps, getShaftGaps),
 	LIGHT_REAL("shaftlayer", setShaftLayer, getShaftLayer),
 	LIGHT_REAL("shaftdust", setShaftDust, getShaftDust),
+	LIGHT_REAL("dustcount", setDustCount, getDustCount),		// Ronin @tweak 06/12/2026 DX9: how many motes, not how bright
+	LIGHT_REAL("glintsize", setGlintSize, getGlintSize),		// ... and how big a flash
+	LIGHT_REAL("driftshare", setDriftShare, getDriftShare),		// Ronin @feature 06/12/2026 DX9: the dust's drifting specks
+	LIGHT_REAL("driftspeed", setDriftSpeed, getDriftSpeed),
 	{ "sunmorning", FALSE, TRUE, [](float v) { R3DLocalLights::setSunTime(1, v); }, []() -> float { return R3DLocalLights::getSunTime(1); } },
 	{ "sunafternoon", FALSE, TRUE, [](float v) { R3DLocalLights::setSunTime(2, v); }, []() -> float { return R3DLocalLights::getSunTime(2); } },
 	{ "sunevening", FALSE, TRUE, [](float v) { R3DLocalLights::setSunTime(3, v); }, []() -> float { return R3DLocalLights::getSunTime(3); } },
@@ -3375,9 +3393,10 @@ static void drawSunShafts(IDirect3DDevice9 *dev, IDirect3DTexture9 *depthTex, co
 	dev->GetRenderState(D3DRS_DESTBLEND,        &destBlend);
 	D3DVIEWPORT9 oldVP;
 	const Bool haveVP = SUCCEEDED(dev->GetViewport(&oldVP));
-	float keep0[4 * 4], keep15[4], keep32[4], keep34[8 * 4];
+	float keep0[4 * 4], keep15[4], keep32[4], keep34[8 * 4], keep59[4];
 	const Bool kept = (SUCCEEDED(dev->GetPixelShaderConstantF(0, keep0, 4)) && SUCCEEDED(dev->GetPixelShaderConstantF(15, keep15, 1)) &&
-					   SUCCEEDED(dev->GetPixelShaderConstantF(32, keep32, 1)) && SUCCEEDED(dev->GetPixelShaderConstantF(34, keep34, 8))) ? TRUE : FALSE;
+					   SUCCEEDED(dev->GetPixelShaderConstantF(32, keep32, 1)) && SUCCEEDED(dev->GetPixelShaderConstantF(34, keep34, 8)) &&
+					   SUCCEEDED(dev->GetPixelShaderConstantF(59, keep59, 1))) ? TRUE : FALSE;		// Ronin @feature 06/12/2026 DX9: + the drift's c59
 	dev->SetRenderState(D3DRS_ZENABLE, FALSE);
 	dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
 	dev->SetRenderState(D3DRS_SRCBLEND,  D3DBLEND_ONE);
@@ -3392,6 +3411,9 @@ static void drawSunShafts(IDirect3DDevice9 *dev, IDirect3DTexture9 *depthTex, co
 	dev->SetPixelShaderConstantF(15, c15, 1);
 	dev->SetPixelShaderConstantF(32, c32, 1);
 	dev->SetPixelShaderConstantF(34, c34, 7);
+	// Ronin @feature 06/12/2026 DX9: the dust's drifting specks - their share, their speed (units a second).
+	const float c59[4] = { s_driftShare, s_driftSpeed, s_dustCount, s_glintSize };		// ... the share of the motes shown, a flash's size
+	dev->SetPixelShaderConstantF(59, c59, 1);
 	dev->SetPixelShaderConstantF(84, c84, 12);
 	dev->SetTexture(10, cloudsOn ? clouds->Peek_D3D_Texture() : NULL);
 	dev->SetSamplerState(10, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
@@ -3498,6 +3520,7 @@ static void drawSunShafts(IDirect3DDevice9 *dev, IDirect3DTexture9 *depthTex, co
 		dev->SetPixelShaderConstantF(15, keep15, 1);
 		dev->SetPixelShaderConstantF(32, keep32, 1);
 		dev->SetPixelShaderConstantF(34, keep34, 8);
+		dev->SetPixelShaderConstantF(59, keep59, 1);
 	}
 	if (haveVP)
 		dev->SetViewport(&oldVP);
