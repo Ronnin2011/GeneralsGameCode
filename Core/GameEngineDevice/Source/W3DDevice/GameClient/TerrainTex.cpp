@@ -70,9 +70,10 @@
 /** Constructor. Calls parent constructor to create a 16 bit per pixel D3D
 texture of the desired height and mip level. */
 //=============================================================================
+// Ronin @feature 06/12/2026 DX9: a 32-bit page - 16-bit kept 5 bits of each sheet colour.
 TerrainTextureClass::TerrainTextureClass(int height) :
 	TextureClass(TEXTURE_WIDTH, height,
-		WW3D_FORMAT_A1R5G5B5, MIP_LEVELS_3 )
+		WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_3 )
 {
 }
 
@@ -120,9 +121,11 @@ int TerrainTextureClass::update(WorldHeightMap* htMap, Int texturePage)
 #ifdef RTS_DEBUG
 	DEBUG_ASSERTCRASH((Int)surface_desc.Width >= TEXTURE_WIDTH, ("Bitmap too small."));
 #endif
-	if (surface_desc.Format == D3DFMT_A1R5G5B5) {
+	// Ronin @feature 06/12/2026 DX9: 32-bit pages (a sheet's full colour, an HD sheet's fine shading); the 16-bit copy stays.
+	const Bool is32 = (surface_desc.Format == D3DFMT_A8R8G8B8);
+	if (is32 || surface_desc.Format == D3DFMT_A1R5G5B5) {
 		Int tileNdx;
-		Int pixelBytes = 2;
+		Int pixelBytes = is32 ? 4 : 2;
 		for (tileNdx = 0; tileNdx < htMap->m_numBitmapTiles; tileNdx++) {
 			TileData* pTile = htMap->getSourceTile(tileNdx);
 			if (!pTile) continue;
@@ -143,7 +146,10 @@ int TerrainTextureClass::update(WorldHeightMap* htMap, Int texturePage)
 				Int column = position.x;
 				pBGRX += column * pixelBytes;
 				for (i = 0; i < tilePixelExtent; i++) {
-					*((Short*)pBGRX) = 0x8000 + ((pBGR[2] >> 3) << 10) + ((pBGR[1] >> 3) << 5) + (pBGR[0] >> 3);
+					if (is32)
+						*((UnsignedInt*)pBGRX) = 0xFF000000u | ((UnsignedInt)pBGR[2] << 16) | ((UnsignedInt)pBGR[1] << 8) | pBGR[0];
+					else
+						*((Short*)pBGRX) = 0x8000 + ((pBGR[2] >> 3) << 10) + ((pBGR[1] >> 3) << 5) + (pBGR[0] >> 3);
 					pBGRX += pixelBytes;
 					pBGR += TILE_BYTES_PER_PIXEL;
 				}
