@@ -492,6 +492,22 @@ void RmlUiManager::registerScreens()
 	disconnect.capturesInput = false;
 	RmlUiScreenRegistry::registerScreen("Menus/DisconnectScreen.wnd", disconnect);
 
+	// Ronin @feature 06/12/2026 DX9: a match's CRC mismatch (Network::setSawCRCMismatch, main's build): the 2003 banner's line at the
+	// top of the battlefield until the match ends; no button, no input.
+	RmlUiScreenHooks crcMismatch;
+	crcMismatch.open = [] { TheRmlUiManager->showCrcMismatch(true); };
+	crcMismatch.close = [] { TheRmlUiManager->showCrcMismatch(false); };
+	crcMismatch.isVisible = [] { return TheRmlUiManager->crcMismatchShown(); };
+	crcMismatch.capturesInput = false;
+	RmlUiScreenRegistry::registerScreen("Menus/CRCMismatch.wnd", crcMismatch);
+
+	// Ronin @feature 06/12/2026 DX9: our control bar counts as an open screen (no input, Escape, open or close), so a message box
+	// over it is RmlUi's too - GO's CRC mismatch box. It only changes RmlUiScreenRegistry::anyOpen().
+	RmlUiScreenHooks controlBar;
+	controlBar.isVisible = [] { return RmlControlBarScreen::instance().isVisible(); };
+	controlBar.capturesInput = false;
+	RmlUiScreenRegistry::registerScreen("RmlUi/ControlBar", controlBar);
+
 	RmlUiScreenHooks download;
 	download.open = &OpenRmlDownloadScreen;
 	download.close = &CloseRmlDownloadScreen;
@@ -682,6 +698,27 @@ void RmlUiManager::showScreen(Rml::ElementDocument *document)
 	document->PullToFront();
 }
 
+// Ronin @feature 06/12/2026 DX9: shown without the keyboard, behind nothing; its <gametext> fetches GUI:CRCMismatch.
+void RmlUiManager::showCrcMismatch(bool on)
+{
+	if (on && !m_crcMismatch)
+		m_crcMismatch = loadScreen("Data/UI/CrcMismatch.rml");
+	if (!m_crcMismatch)
+		return;
+	if (on && !m_crcMismatch->IsVisible())
+	{
+		m_crcMismatch->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+		m_crcMismatch->PullToFront();	// over the control bar's panels
+	}
+	else if (!on && m_crcMismatch->IsVisible())
+		m_crcMismatch->Hide();
+}
+
+bool RmlUiManager::crcMismatchShown() const
+{
+	return m_crcMismatch && m_crcMismatch->IsVisible();
+}
+
 // Ronin @feature 31/10/2026 DX9: a capturing screen or a message box; overlays over live play do not count.
 bool RmlUiManager::screenUp() const
 {
@@ -748,6 +785,7 @@ void RmlUiManager::shutdown()
 	}
 	m_testDocument = nullptr;
 	m_tooltipDocument = nullptr;	// went with the context
+	m_crcMismatch = nullptr;		// Ronin @feature 06/12/2026 DX9: likewise
 	m_tooltipElement = nullptr;
 	m_tooltipShown = false;
 	Rml::Shutdown();
@@ -971,8 +1009,8 @@ void RmlUiManager::reloadDocuments()
 	for (int i = m_context->GetNumDocuments() - 1; i >= 0; --i)
 	{
 		Rml::ElementDocument *doc = m_context->GetDocument(i);
-		if (!doc || doc == bar || doc == m_tooltipDocument || doc->GetSourceURL().rfind(RmlUiRoot, 0) != 0)
-			continue;
+		if (!doc || doc == bar || doc == m_tooltipDocument || doc == m_crcMismatch || doc->GetSourceURL().rfind(RmlUiRoot, 0) != 0)
+			continue;	// Ronin @feature 06/12/2026 DX9: the mismatch banner kept, as the tooltip: its pointer would go stale
 		bool screen = false;	// the shell screens reload themselves below, keeping their models
 		for (int s = 0; s < kShellScreenCount; ++s)
 			screen = screen || doc == shellScreen(s)->document();
