@@ -1335,10 +1335,19 @@ namespace
 		if (argc == 2 && stricmp(argv[1].str(), "default") == 0)
 			TheTacticalView->userSetPitchToDefault();
 		else if (argc == 2)
+		{
+#if defined(GENONLINE)
+			// Ronin @feature 06/12/2026 DX9: below GO's match floor (37.5) outside LAN/online matches; in them it holds.
+			ViewUserSetPitchUnfloored(TheTacticalView, DEG_TO_RADF((Real)atof(argv[1].str())));
+			if (TheGameLogic != nullptr && TheGameLogic->isInMultiplayerGame() && atof(argv[1].str()) < 37.5)
+				printAscii(AsciiString("campitch: GO holds 37.5 or more in LAN/online matches"), TRUE);
+#else
 			TheTacticalView->userSetPitch(DEG_TO_RADF((Real)atof(argv[1].str())));
+#endif
+		}
 		else if (argc != 1)
 		{
-			printAscii(AsciiString("usage: campitch [degrees | default]   (0.1..89.9; a middle click resets it)"), TRUE);
+			printAscii(AsciiString("usage: campitch [degrees | default]   (0.1..89.9, 37.5 up in LAN/online matches; a middle click resets it)"), TRUE);
 			return;
 		}
 		AsciiString line;

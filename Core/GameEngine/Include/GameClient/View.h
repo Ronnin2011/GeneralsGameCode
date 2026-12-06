@@ -459,3 +459,8 @@ public:
 
 // EXTERNALS //////////////////////////////////////////////////////////////////////////////////////
 extern View *TheTacticalView;		///< the main tactical interface to the game world
+
+#if defined(GENONLINE)
+// Ronin @feature 06/12/2026 DX9: the debug panel's campitch - userSetPitch with GO's match floor lifted, outside LAN/online matches.
+Bool ViewUserSetPitchUnfloored(View *view, Real radians);
+#endif

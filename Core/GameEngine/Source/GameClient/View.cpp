@@ -166,6 +166,19 @@ void View::setAngle( Real radians )
 }
 
 #define CLAMP_VIEW_PITCH 1
+#if defined(GENONLINE)
+// Ronin @feature 06/12/2026 DX9: set only inside ViewUserSetPitchUnfloored (the debug panel's campitch); setPitch reads it.
+static Bool s_pitchUnfloored = FALSE;
+
+Bool ViewUserSetPitchUnfloored(View *view, Real radians)
+{
+	s_pitchUnfloored = TRUE;
+	const Bool done = view->userSetPitch(radians);
+	s_pitchUnfloored = FALSE;
+	return done;
+}
+#endif
+
 /**
  * Rotate the view around the horizontal (X) axis to the given angle.
  */
@@ -175,7 +188,9 @@ void View::setPitch( Real radians )
 #if defined(GENONLINE)
 	// Raised floor in matches prevents flat-camera sightlines; relaxed in replays.
 	const Bool inReplay = TheGameLogic != nullptr && TheGameLogic->isInReplayGame();
-	const Real minPitchDegrees = inReplay ? 16.5f : 37.5f;
+	// Ronin @feature 06/12/2026 DX9: campitch goes below it outside LAN/online matches (skirmish, campaign, replays).
+	const Bool unfloored = s_pitchUnfloored && TheGameLogic != nullptr && !TheGameLogic->isInMultiplayerGame();
+	const Real minPitchDegrees = unfloored ? 0.1f : inReplay ? 16.5f : 37.5f;
 	m_pitch = clamp(DEG_TO_RADF(minPitchDegrees), radians, DEG_TO_RADF(89.9f));
 #else
 	m_pitch = clamp(DEG_TO_RADF(0.1f), radians, DEG_TO_RADF(89.9f));
