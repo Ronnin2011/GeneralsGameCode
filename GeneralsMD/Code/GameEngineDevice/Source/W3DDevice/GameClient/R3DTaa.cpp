@@ -1335,7 +1335,11 @@ void R3DTaa::noteMesh(MeshClass *mesh)
 	if (R3DLocalLights::beamsHiddenIn(mesh))
 		f &= (UnsignedByte)~(TAA_MF_TIMEVAR | TAA_MF_TRANSL);
 	if (f & TAA_MF_TRANSL)
+	{
 		sl->boxOK = FALSE;		// Ronin @bugfix 09/10/2026 DX9: a translucent mesh that goes (a muzzle flash) is the reactive mask's, not a box reset
+		// Ronin @bugfix 06/12/2026 DX9: and no selection flash - its triangles cover its see-through texels too (a rotor's whole disc flashed).
+		flash[0] = flash[1] = flash[2] = flash[3] = 0.0f;
+	}
 	// Ronin @bugfix 26/09/2026 DX9: translucent at RUNTIME - an opacity override draws an opaque model through the alpha shader
 	// (the build-placement preview, fading units); the model's shaders cannot say so. Moving, it is a GHOST (27/09).
 	// Get_Alpha_Override is last frame's: Render sets it from rinfo after this note - one frame late at a change, no more.
