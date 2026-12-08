@@ -20,7 +20,7 @@
 //   c68..c75 = g_slotEnableMask[8] -- 32 floats, one enable value per active slot
 //   c76      = g_variationParams = (varFreqX, varFreqY, varStrength, 0)
 //                varStrength = 0 disables the variation lookup entirely.
-//   c77      = g_normalParams = (numNormalPages, strength, 0, 0)
+//   c77      = g_normalParams = (numNormalPages, strength, this pass's atlas page, 0)
 //   c78      = g_lightDir -- direction TOWARD the sun, world space
 //   c79      = g_sunColor  (declared; unused in production -- N3.1 revision)
 //   c80      = g_ambientCol (declared; unused in production -- N3.1 revision)
@@ -59,6 +59,7 @@ float4 g_variationParams : register(c76);
 // @feature Ronin 10/05/2026 Normal-map N2: c77 = (numNormalPages, strength, 0, 0).
 //   .x  > 0 => sample the normal atlas at all
 //   .y      => Lambert-delta strength scalar (1.0 = full effect, 0 = no perturbation)
+// Ronin @bugfix 08/12/2026 DX9: .z = this pass's atlas page; normals and POM heights read that normal page.
 float4 g_normalParams : register(c77);
 
 // @feature Ronin 11/05/2026 Normal-map N3: per-pixel terrain lighting constants.
@@ -231,6 +232,10 @@ float3 applyTerrainNoiseLayers(float3 color, float2 worldXY)
 // @feature Ronin 10/05/2026 Normal-map N2: per-page sampler dispatch for the normal atlas.
 float4 sampleNormalPage(int page, float2 uv, float2 dudx, float2 dudy)
 {
+    // Ronin @bugfix 08/12/2026 DX9: a page with no normal page bound (not built, or past s15) reads flat, height 1;
+    // page 3 by name - any other index fell into it.
+    if (page >= (int)(g_normalParams.x + 0.5f) || page > 3)
+        return float4(0.5f, 0.5f, 1.0f, 1.0f);
     if (page == 0)
         return tex2Dgrad(normalPage0, uv, dudx, dudy);
     if (page == 1)
@@ -270,19 +275,10 @@ n;
 // @feature Ronin 12/05/2026 Normal-map N6: weighted height sample for POM raymarch.
 //
 // Returns the blended terrain height [0,1] at (worldXY_h, controlUV_h), where
-// height = weighted average of the A channel of normalPage0 across all enabled slots.
+// height = weighted average of the A channel of this pass's normal page across all enabled slots.
 //
-// IMPORTANT -- page-0 limitation (v1):
-//   All slots, regardless of which diffuse/normal atlas page they live on, are sampled
-//   from normalPage0. This is consistent with the existing `activeNormalPage = 0` in
-//   sampleNormalForSlot() (N3 v1 limitation). For terrain page 0 passes this is exact.
-//   For page 1+ passes, slots whose art lives on page 1+ sample from page 0 with
-//   those slots' atlas-region UVs -- which addresses the wrong sub-rect in page 0 and
-//   gives approximate height. In practice: most terrain maps have <= 8 active materials
-//   (all on page 0), and materials without authored _NRM have A=1 (full-surface default)
-//   baked in by ensurePerMaterialNormalAtlasTextures(), so the approximation is safe.
-//   Fix: pass current terrainPage in g_normalParams.z (currently 0) and dispatch to the
-//   correct normalPage sampler -- deferred as a follow-up to keep v1 scope small.
+// Ronin @bugfix 08/12/2026 DX9: heights come from this pass's normal page (c77.z), as the normals do; page 1+
+// slots read page 0 at their own coordinates before (another sheet's heights).
 //
 // Budget: 1 weight-atlas tap + up to activeCount normal-atlas taps per call.
 // POM uses 16 linear + 4 binary calls = 20 total. With typical activeCount 4-8,
@@ -321,7 +317,7 @@ float sampleHeightWeighted(
                     fracUV = lerp(kEdgeInset.xx, (1.0f - kEdgeInset).xx, fracUV);
                     float2 uv = regA.xy + fracUV * regA.zw;
 
-                    float h = tex2Dgrad(normalPage0, uv, dudx, dudy).a;
+                    float h = sampleNormalPage((int)(g_normalParams.z + 0.5f), uv, dudx, dudy).a;
                     weightedH += w * h;
                     totalWeight += w;
                 }
@@ -510,15 +506,9 @@ float4 main(PSInput input) : COLOR0
     float3 nSum = float3(0, 0, 0);
     bool sampleNormals = (g_normalParams.x > 0.5f);
 
-    // Active terrain page = the same page the diffuse atlas is bound for. The current
-    // pass renders one terrain page at a time (HeightMap.cpp's outer loop), and for the
-    // normal atlas we use the matching page index. Because slots that don't live on
-    // this page are masked out by g_slotEnableMask, we can pass terrainPage = 0 for
-    // any slot that is enabled (the per-slot region table already addresses the right
-    // sub-rect). For multi-page support the host code should pass a per-pass page
-    // index in g_normalParams.z (reserved); v1 only supports normal page 0 actively
-    // sampling and assumes 1:1 with the bound diffuse page.
-    int activeNormalPage = 0;
+    // Ronin @bugfix 08/12/2026 DX9: the normal page = this pass's diffuse page (c77.z, set per page by HeightMap). It was
+    // always 0: a page 1+ sheet took page 0's normals at its own coordinates (another sheet's bumps).
+    int activeNormalPage = (int)(g_normalParams.z + 0.5f);
 
 #if DEBUG_VIZ_MODE == 2
     float wSum = 0.0f;
