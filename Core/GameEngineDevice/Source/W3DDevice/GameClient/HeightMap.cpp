@@ -3267,11 +3267,12 @@ void HeightMapRenderObjClass::renderPrimaryBlendControlPass()
 				// + strength scalar (consumed by N3 Lambert delta).
 				//   .x = numNormalPages (>0 => sample normals at all)
 				//   .y = strength       (0..1+; 0 disables Lambert delta, 1 = full effect)
+				// Ronin @bugfix 08/12/2026 DX9: .z = this pass's atlas page - the shader read normal page 0 for every page.
 				{
 					const float pmNormalParams[4] = {
 						(float)normalPageCount,
 						1.0f,
-						0.0f,
+						(float)terrainPage,
 						0.0f
 					};
 					pPmDev->SetPixelShaderConstantF(77, pmNormalParams, 1);
