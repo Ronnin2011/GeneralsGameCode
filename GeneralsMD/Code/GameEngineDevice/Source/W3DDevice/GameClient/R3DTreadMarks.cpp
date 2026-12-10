@@ -26,7 +26,8 @@ static Bool						s_triedShaders = FALSE;
 static Bool						s_open     = FALSE;
 // Ronin @bugfix 10/11/2026 DX9: the pieces laid this frame, for the TAA - new marks on still ground carry no other evidence.
 static Bool  s_markClosed  = TRUE;	// beginRelief ends a frame's tracks: the next track starts a new set
-static const float				RELIEF_STRENGTH = 1.0f;		// how strongly the sun shades the grooves (0..3)
+// Ronin @tweak 10/12/2026 DX9: 1.4 (was 1) - the ruts against the HD terrain's stronger bumps, picked in game.
+static const float				RELIEF_STRENGTH = 1.4f;		// how strongly the sun shades the grooves (0..3)
 static const float				RELIEF_GROOVE   = 0.25f;	// how much darker the rut's floor is (0..1)
 
 // The relief map of each track texture, by name (four in the game); NULL = it has none.
