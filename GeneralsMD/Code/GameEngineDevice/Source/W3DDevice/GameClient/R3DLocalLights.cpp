@@ -3664,6 +3664,16 @@ static IDirect3DTexture9 *ensureGroundNormals(IDirect3DDevice9 *dev)
 	return s_groundTex;
 }
 
+// Ronin @feature 09/12/2026 DX9: the terrain's bump light reads the same normals (HeightMap's per-material pass, s11).
+IDirect3DTexture9 *R3DLocalLights::groundNormalsForTerrain(Int *w, Int *h)
+{
+	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
+	IDirect3DTexture9 *tex = (dev != NULL) ? ensureGroundNormals(dev) : NULL;
+	*w = (tex != NULL) ? s_groundW : 0;
+	*h = (tex != NULL) ? s_groundH : 0;
+	return tex;
+}
+
 void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 {
 	if (!s_active || s_passDone || scene == NULL)

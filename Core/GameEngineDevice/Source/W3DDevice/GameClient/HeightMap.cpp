@@ -3341,12 +3341,33 @@ void HeightMapRenderObjClass::renderPrimaryBlendControlPass()
 						pPmDev->SetPixelShaderConstantF(83, pmPomParams, 1);
 				}
 
-				// @feature Ronin 12/05/2026 Normal-map N3 (revised): no longer pushing
-				// c79 (sun) / c80 (ambient). The revised PS rides the per-vertex Gouraud
-				// in input.color.rgb (which TOD-modulates via the CPU updateVB path) and
-				// uses the sampled normal only for a per-pixel multiplicative delta on
-				// top of that. The TOD-aware terms are therefore already in the vertex
-				// color stream; no PS-side sun/ambient constant needed.
+				// Ronin @feature 09/12/2026 DX9: the bumps lit on the ground's own slope - R3DLocalLights' ground normals on s11, c76 = their
+				// mapping (0 = none: flat ground), c79 / c80 = the sun and ambient as doTheLight takes them.
+				{
+					Int groundW = 0, groundH = 0;
+					IDirect3DTexture9* groundTex = R3DLocalLights::groundNormalsForTerrain(&groundW, &groundH);
+					const Bool groundOn = (groundTex != nullptr && groundW > 0 && groundH > 0);
+					const float border = (float)m_map->getBorderSizeInline();
+					const float pmGroundMap[4] = {
+						groundOn ? 1.0f / (MAP_XY_FACTOR * (float)groundW) : 0.0f,
+						groundOn ? 1.0f / (MAP_XY_FACTOR * (float)groundH) : 0.0f,
+						groundOn ? (border + 0.5f) / (float)groundW : 0.0f,
+						groundOn ? (border + 0.5f) / (float)groundH : 0.0f
+					};
+					const RGBColor& sun = TheGlobalData->m_terrainDiffuse[0];
+					const RGBColor& amb = TheGlobalData->m_terrainAmbient[0];
+					const float pmSunColor[4] = { sun.red, sun.green, sun.blue, 0.0f };
+					const float pmAmbient[4] = { amb.red, amb.green, amb.blue, 0.0f };
+					pPmDev->SetPixelShaderConstantF(76, pmGroundMap, 1);
+					pPmDev->SetPixelShaderConstantF(79, pmSunColor, 1);
+					pPmDev->SetPixelShaderConstantF(80, pmAmbient, 1);
+					pPmDev->SetTexture(11, groundTex);
+					pPmDev->SetSamplerState(11, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+					pPmDev->SetSamplerState(11, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+					pPmDev->SetSamplerState(11, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+					pPmDev->SetSamplerState(11, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+					pPmDev->SetSamplerState(11, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+				}
 
 				if (useMultiPageAccumulation) {
 					if (!drewAnyContribution) {
@@ -3413,6 +3434,7 @@ void HeightMapRenderObjClass::renderPrimaryBlendControlPass()
 		for (Int n = 0; n < 4; ++n) {
 			pCleanupDev->SetTexture(12 + n, nullptr);
 		}
+		pCleanupDev->SetTexture(11, nullptr);	// Ronin @feature 09/12/2026 DX9: the ground's normals
 	}
 	}
 
