@@ -7,7 +7,7 @@
 //   s1..s8   = weight atlas pages 0..7
 //   s9       = cloud texture (optional)
 //   s10      = light/noise texture (optional)
-//   s11      = low-frequency macro variation texture (optional, Route 2 / Appendix C.2)
+//   s11      = the ground's normals, a texel per height point (R3DLocalLights) - the sun per pixel on its slope
 //   s12..s15 = per-material normal atlas pages 0..3 (Normal-map N2)
 //
 // Constant layout:
@@ -18,12 +18,11 @@
 //   c66      = g_noiseParams0 = (cloudScaleX, cloudScaleY, cloudOffsetX, cloudOffsetY)
 //   c67      = g_noiseParams1 = (lightScaleX, lightScaleY, useCloud, useLight)
 //   c68..c75 = g_slotEnableMask[8] -- 32 floats, one enable value per active slot
-//   c76      = g_variationParams = (varFreqX, varFreqY, varStrength, 0)
-//                varStrength = 0 disables the variation lookup entirely.
+//   c76      = g_groundMap = s11's mapping: world xy * .xy + .zw = its uv
 //   c77      = g_normalParams = (numNormalPages, strength, this pass's atlas page, 0)
 //   c78      = g_lightDir -- direction TOWARD the sun, world space
-//   c79      = g_sunColor  (declared; unused in production -- N3.1 revision)
-//   c80      = g_ambientCol (declared; unused in production -- N3.1 revision)
+//   c79      = g_sunColor   = the terrain sun's diffuse (rgb)
+//   c80      = g_ambientCol = the terrain ambient (rgb), as doTheLight takes it
 //   c81      = (reserved gap between N3 and N6)
 //   c82      = g_cameraPosWorld = (x, y, z, 0) -- N6 POM
 //   c83      = g_pomParams = (heightScale, fadeStart, fadeEnd, enableFlag) -- N6 POM
@@ -55,7 +54,8 @@ float4 g_activeCount : register(c65);
 float4 g_noiseParams0 : register(c66);
 float4 g_noiseParams1 : register(c67);
 float4 g_slotEnableMask[8] : register(c68);
-float4 g_variationParams : register(c76);
+// Ronin @feature 09/12/2026 DX9: s11's mapping (the variation map it held was never bound; c76 was another pass's - F5).
+float4 g_groundMap : register(c76);
 // @feature Ronin 10/05/2026 Normal-map N2: c77 = (numNormalPages, strength, 0, 0).
 //   .x  > 0 => sample the normal atlas at all
 //   .y      => Lambert-delta strength scalar (1.0 = full effect, 0 = no perturbation)
@@ -64,9 +64,11 @@ float4 g_normalParams : register(c77);
 
 // @feature Ronin 11/05/2026 Normal-map N3: per-pixel terrain lighting constants.
 //   c78 = direction TOWARD the primary terrain sun, world-space, unit length.
-//   c79 = g_sunColor  (declared; pushed but not used in production after N3.1 revision)
-//   c80 = g_ambientCol (declared; pushed but not used in production after N3.1 revision)
+// Ronin @feature 09/12/2026 DX9: c79 = the sun's diffuse, c80 = the ambient (HeightMap.cpp), for the bump light.
 float4 g_lightDir : register(c78);
+// Ronin @feature 09/12/2026 DX9: the bump's tilt x this before the light - the maps' strong ambient leaves the sun ~1/3 of flat
+// ground's light, so 1 showed half the old ratio's depth; 3.5 matches it (depthsim.py, TMGras09a).
+static const float TERRAIN_BUMP_GAIN = 3.5f;
 float4 g_sunColor : register(c79);
 float4 g_ambientCol : register(c80);
 
@@ -95,7 +97,7 @@ sampler2D weightPage6 : register(s7);
 sampler2D weightPage7 : register(s8);
 sampler2D cloudSampler : register(s9);
 sampler2D lightSampler : register(s10);
-sampler2D variationSampler : register(s11);
+sampler2D groundSampler : register(s11);  // Ronin @feature 09/12/2026 DX9: rgb = the ground's normal; LINEAR, CLAMP
 // @feature Ronin 10/05/2026 Normal-map N2: per-material normal atlas pages. One page
 // per diffuse atlas page; same dimensions, same per-source-tile rectangles, so the
 // existing g_atlasRegionA/B tables address these without modification.
@@ -215,15 +217,6 @@ float3 applyTerrainNoiseLayers(float3 color, float2 worldXY)
     {
         float2 lightUV = worldXY * g_noiseParams1.xy;
         color *= tex2D(lightSampler, lightUV).rgb;
-    }
-
-    // @feature Ronin 05/05/2026 Splat S20 / Appendix C.2: low-frequency macro variation map.
-    if (g_variationParams.z > 0.001f)
-    {
-        float2 varUV = worldXY * g_variationParams.xy;
-        float3 variation = tex2D(variationSampler, varUV).rgb;
-        variation = lerp(float3(1.0f, 1.0f, 1.0f), variation * 2.0f, g_variationParams.z);
-        color *= variation;
     }
 
     return color;
@@ -600,18 +593,19 @@ float4 main(PSInput input) : COLOR0
         N.xy *= g_normalParams.y;
         N = normalize(N);
 
-        float NdotL_flat = saturate(dot(float3(0.0f, 0.0f, 1.0f), g_lightDir.xyz));
-        float NdotL_pert = saturate(dot(N, g_lightDir.xyz));
-
-        // Floor on the divisor so a flat normal pointing away from the light
-        // doesn't blow the ratio up. 0.15 corresponds to ~80 deg from the light.
-        float ratio = NdotL_pert / max(NdotL_flat, 0.15f);
-
-        // Clamp the correction range: 0.5x..1.6x. Keeps the effect visible without
-        // crushing shadows to black or blowing highlights to pure white.
-        ratio = clamp(ratio, 0.5f, 1.6f);
-
-        finalColor *= ratio;
+        // Ronin @feature 09/12/2026 DX9: the bump turned onto the ground's own slope (s11, the vertex light's normal; flat with
+        // none) and lit as doTheLight lights, ambient + sun x N.L, over the slope's own - no clamp.
+        float3 G = float3(0.0f, 0.0f, 1.0f);
+        if (g_groundMap.x > 0.0f)
+            G = normalize(tex2Dlod(groundSampler, float4(input.worldXY * g_groundMap.xy + g_groundMap.zw, 0.0f, 0.0f)).rgb
+                          * (255.0f / 127.5f) - (128.0f / 127.5f));
+        float3 T = normalize(float3(G.z, 0.0f, -G.x));
+        float3 Nb = normalize(float3(N.xy * TERRAIN_BUMP_GAIN, N.z));
+        float3 Nw = normalize(T * Nb.x + cross(G, T) * Nb.y + G * Nb.z);
+        float3 L = normalize(g_lightDir.xyz);
+        float sunI = dot(g_sunColor.rgb, float3(0.299f, 0.587f, 0.114f));
+        float ambI = dot(g_ambientCol.rgb, float3(0.299f, 0.587f, 0.114f));
+        finalColor *= (ambI + sunI * saturate(dot(Nw, L))) / max(ambI + sunI * saturate(dot(G, L)), 0.05f);
     }
 
     // Cloud / light / variation applied against the UNDISPLACED worldXY intentionally:

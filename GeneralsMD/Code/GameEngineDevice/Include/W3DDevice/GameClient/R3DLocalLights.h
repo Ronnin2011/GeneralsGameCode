@@ -16,6 +16,7 @@
 class CameraClass;
 class RTS3DScene;
 class MeshClass;
+struct IDirect3DTexture9;
 
 class R3DLocalLights
 {
@@ -168,6 +169,9 @@ public:
 	// before); their strength by the view's angle (`fresnel`, 0 = off); `ssr`: screen-space reflections from last frame.
 	static void  setReflectGround(float v);
 	static float getReflectGround(void);
+	// Ronin @feature 09/12/2026 DX9: the terrain's bump light on the ground's own slope (HeightMap, s11): the ground's normals,
+	// made or refreshed as the lights' pass does (NULL = no map; w / h in height points).
+	static IDirect3DTexture9 *groundNormalsForTerrain(Int *w, Int *h);
 	static void  setFresnel(float v);
 	static float getFresnel(void);
 	static void  setSsr(Bool on);
