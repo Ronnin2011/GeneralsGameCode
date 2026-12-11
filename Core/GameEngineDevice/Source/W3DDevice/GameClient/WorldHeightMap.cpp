@@ -2058,17 +2058,23 @@ Bool WorldHeightMap::readTiles(InputStream* pStr, TileData** tiles, Int numRows,
 
 namespace
 {
+	// @feature Ronin 11/12/2026 A page's skyline for the gap-filling packer: runs of columns left to right, each with
+	// the y where its free space begins; together they span the page width.
+	struct TextureAtlasSkylineSegment
+	{
+		Int x;
+		Int width;
+		Int y;
+	};
+
 	struct TextureAtlasPackPageState
 	{
-		Int cursorX;
-		Int cursorY;
-		Int rowHeight;
+		std::vector<TextureAtlasSkylineSegment> skyline;
 
-		TextureAtlasPackPageState() :
-			cursorX(0),
-			cursorY(0),
-			rowHeight(0)
+		TextureAtlasPackPageState()
 		{
+			const TextureAtlasSkylineSegment wholePage = { 0, TEXTURE_WIDTH, 0 };
+			skyline.push_back(wholePage);
 		}
 	};
 }
@@ -2158,15 +2164,32 @@ Int WorldHeightMap::updateTileTexturePositions(Int* edgeHeight)
 
 				Bool placed = false;
 				for (Int page = 0; page < maxPages; ++page) {
-					TextureAtlasPackPageState& state = pages[page];
+					std::vector<TextureAtlasSkylineSegment>& sky = pages[page].skyline;
 
-					if (state.cursorX != 0 && state.cursorX + classPixelSize > TEXTURE_WIDTH) {
-						state.cursorX = 0;
-						state.cursorY += state.rowHeight;
-						state.rowHeight = 0;
+					// @feature Ronin 11/12/2026 Gap-filling packer: each sheet takes the free spot with the smallest y on the page,
+					// then the smallest x - smaller sheets fill the space beside and under bigger ones instead of opening new rows.
+					Int bestX = -1;
+					Int bestY = -1;
+					for (size_t seg = 0; seg < sky.size(); ++seg) {
+						const Int x = sky[seg].x;
+						if (x + classPixelSize > TEXTURE_WIDTH) {
+							break;
+						}
+						Int y = 0;
+						Int span = 0;
+						for (size_t under = seg; under < sky.size() && span < classPixelSize; ++under) {
+							if (y < sky[under].y) {
+								y = sky[under].y;
+							}
+							span += sky[under].width;
+						}
+						if (y + classPixelSize <= TEXTURE_WIDTH && (bestY < 0 || y < bestY)) {
+							bestX = x;
+							bestY = y;
+						}
 					}
 
-					if (state.cursorY + classPixelSize > TEXTURE_WIDTH) {
+					if (bestY < 0) {
 						continue;
 					}
 
@@ -2174,8 +2197,8 @@ Int WorldHeightMap::updateTileTexturePositions(Int* edgeHeight)
 						usedPages = page + 1;
 					}
 
-					const Int xOrigin = state.cursorX + TILE_OFFSET / 2;
-					const Int yOrigin = state.cursorY + TILE_OFFSET / 2;
+					const Int xOrigin = bestX + TILE_OFFSET / 2;
+					const Int yOrigin = bestY + TILE_OFFSET / 2;
 					textureClass.texturePage = page;
 					textureClass.positionInTexture.x = xOrigin;
 					textureClass.positionInTexture.y = yOrigin;
@@ -2200,10 +2223,29 @@ Int WorldHeightMap::updateTileTexturePositions(Int* edgeHeight)
 						}
 					}
 
-					state.cursorX += classPixelSize;
-					if (state.rowHeight < classPixelSize) {
-						state.rowHeight = classPixelSize;
+					// @feature Ronin 11/12/2026 The sheet's columns are free only past its far edge now (y + size): the runs it
+					// covers are trimmed to its sides, and one run at that y takes their place.
+					std::vector<TextureAtlasSkylineSegment> raised;
+					const Int cutEnd = bestX + classPixelSize;
+					Bool inserted = false;
+					for (size_t seg = 0; seg < sky.size(); ++seg) {
+						const TextureAtlasSkylineSegment run = sky[seg];
+						if (run.x + run.width <= bestX) {
+							raised.push_back(run);
+							continue;
+						}
+						if (!inserted) {
+							const TextureAtlasSkylineSegment top = { bestX, classPixelSize, bestY + classPixelSize };
+							raised.push_back(top);
+							inserted = true;
+						}
+						if (run.x + run.width > cutEnd) {
+							const Int start = (run.x > cutEnd) ? run.x : cutEnd;
+							const TextureAtlasSkylineSegment rest = { start, run.x + run.width - start, run.y };
+							raised.push_back(rest);
+						}
 					}
+					sky.swap(raised);
 
 					placed = true;
 					break;
