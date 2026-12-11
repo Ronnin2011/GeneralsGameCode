@@ -594,7 +594,8 @@ float4 main(PSInput input) : COLOR0
 
     if (sampleNormals && g_normalParams.y > 0.001f)
     {
-        float3 N = normalize(nSum + float3(0.0f, 0.0f, 1.0f));
+        // Ronin @bugfix 08/12/2026 DX9: the summed normal itself - adding (0,0,1) halved every tilt (theta / 2).
+        float3 N = (dot(nSum, nSum) > 1e-6f) ? normalize(nSum) : float3(0.0f, 0.0f, 1.0f);
 
         N.xy *= g_normalParams.y;
         N = normalize(N);
