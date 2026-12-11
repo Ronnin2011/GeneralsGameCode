@@ -7,7 +7,8 @@
 //   s1..s8   = weight atlas pages 0..7
 //   s9       = cloud texture (optional)
 //   s10      = light/noise texture (optional)
-//   s11      = the ground's normals, a texel per height point (R3DLocalLights) - the sun per pixel on its slope
+//   s11      = the ground's normals, a texel per height point (R3DLocalLights) - the sun per pixel on its slope, and
+//              which way steep ground faces (its side mapping)
 //   s12..s15 = per-material normal atlas pages 0..3 (Normal-map N2)
 //
 // Constant layout:
@@ -265,6 +266,26 @@ float3 n;
 n;
 }
 
+// Ronin @feature 11/12/2026 DX9: the ground's own normal at a world xy (s11, the vertex light's; flat with none).
+float3 groundNormalAt(float2 worldXY)
+{
+    if (g_groundMap.x <= 0.0f)
+        return float3(0.0f, 0.0f, 1.0f);
+    return normalize(tex2Dlod(groundSampler, float4(worldXY * g_groundMap.xy + g_groundMap.zw, 0.0f, 0.0f)).rgb
+                     * (255.0f / 127.5f) - (128.0f / 127.5f));
+}
+
+// Ronin @feature 11/12/2026 DX9: a side-mapped sheet's bump in world space - its u along world axis U, its v down the
+// face, both laid onto the ground's plane (G); scaled as the top-down bump is.
+float3 sideBumpWorld(float3 n, float3 G, float3 U)
+{
+    float2 t = n.xy * (g_normalParams.y * TERRAIN_BUMP_GAIN);
+    float3 Nb = normalize(float3(t, n.z));
+    float3 T = normalize(U - G * dot(G, U));
+    float3 B = normalize(float3(0.0f, 0.0f, -1.0f) + G * G.z);
+    return T * Nb.x + B * Nb.y + G * Nb.z;
+}
+
 // @feature Ronin 12/05/2026 Normal-map N6: weighted height sample for POM raymarch.
 //
 // Returns the blended terrain height [0,1] at (worldXY_h, controlUV_h), where
@@ -333,6 +354,10 @@ float4 main(PSInput input) : COLOR0
     float2 dControlUVdx = dWorldXYdx * g_controlParams.xy;
     float2 dControlUVdy = dWorldXYdy * g_controlParams.xy;
 
+    // Ronin @feature 11/12/2026 DX9: steep ground mapped from the side it faces - top-down below 35 deg, the side above 55,
+    // blended between (POM below needs the top-down weight). Top-down stretched a cliff 1/cos(slope).
+    float wTop = saturate((groundNormalAt(input.worldXY).z - 0.574f) / (0.819f - 0.574f));
+
     // @feature Ronin 12/05/2026 Normal-map N6: Parallax Occlusion Mapping.
     //
     // UV displacement is computed BEFORE any albedo or normal sampling so that all
@@ -373,9 +398,10 @@ float4 main(PSInput input) : COLOR0
 
         // 3-D camera distance drives the distance fade.
         float distToCamera = length(input.worldPos - g_cameraPosWorld.xyz);
+        // Ronin @feature 11/12/2026 DX9: x wTop - POM's heights are top-down; none on side-mapped ground.
         float fadeFactor = saturate(
             (g_pomParams.z - distToCamera) /
-            max(g_pomParams.z - g_pomParams.y, 1.0f));
+            max(g_pomParams.z - g_pomParams.y, 1.0f)) * wTop;
 
         if (fadeFactor > 0.001f)
         {
@@ -499,6 +525,15 @@ float4 main(PSInput input) : COLOR0
     float3 nSum = float3(0, 0, 0);
     bool sampleNormals = (g_normalParams.x > 0.5f);
 
+    // Ronin @feature 11/12/2026 DX9: x-facing ground on the y-z plane, y-facing on x-z; z's screen gradients from the
+    // ground's slope (dz = -(G.x dx + G.y dy) / G.z) - a ddx here would sink into the branches that use it.
+    float3 G = groundNormalAt(input.worldXY);
+    float wSX = (1.0f - wTop) * saturate((abs(G.x) - abs(G.y)) * 2.5f + 0.5f);
+    float wSY = (1.0f - wTop) - wSX;
+    float dZdx = -(G.x * dWorldXYdx.x + G.y * dWorldXYdx.y) / max(G.z, 0.1f);
+    float dZdy = -(G.x * dWorldXYdy.x + G.y * dWorldXYdy.y) / max(G.z, 0.1f);
+    float3 nSide = float3(0, 0, 0);	// the side mappings' bumps, world space, weighted
+
     // Ronin @bugfix 08/12/2026 DX9: the normal page = this pass's diffuse page (c77.z, set per page by HeightMap). It was
     // always 0: a page 1+ sheet took page 0's normals at its own coordinates (another sheet's bumps).
     int activeNormalPage = (int)(g_normalParams.z + 0.5f);
@@ -534,12 +569,34 @@ float4 main(PSInput input) : COLOR0
                 if (w > (1.0f / 255.0f))
                 {
                     // @feature Ronin 12/05/2026 Normal-map N6: diffuse + normal at displaced UV.
-                    color += w * sampleAtlasForSlot(s, displacedWorldXY, dWorldXYdx, dWorldXYdy);
-
-                    if (sampleNormals)
+                    // Ronin @feature 11/12/2026 DX9: x wTop; the side mappings read only where they have weight.
+                    if (wTop > 0.0f)
                     {
-                        nSum += w * sampleNormalForSlot(s, activeNormalPage,
-                            displacedWorldXY, dWorldXYdx, dWorldXYdy);
+                        color += (w * wTop) * sampleAtlasForSlot(s, displacedWorldXY, dWorldXYdx, dWorldXYdy);
+
+                        if (sampleNormals)
+                        {
+                            nSum += (w * wTop) * sampleNormalForSlot(s, activeNormalPage,
+                                displacedWorldXY, dWorldXYdx, dWorldXYdy);
+                        }
+                    }
+                    [branch] if (wSX > 0.001f)
+                    {
+                        float2 c = float2(input.worldPos.y, -input.worldPos.z);
+                        float2 cdx = float2(dWorldXYdx.y, -dZdx), cdy = float2(dWorldXYdy.y, -dZdy);
+                        color += (w * wSX) * sampleAtlasForSlot(s, c, cdx, cdy);
+                        if (sampleNormals)
+                            nSide += (w * wSX) * sideBumpWorld(sampleNormalForSlot(s, activeNormalPage, c, cdx, cdy), G,
+                                                               float3(0.0f, 1.0f, 0.0f));
+                    }
+                    [branch] if (wSY > 0.001f)
+                    {
+                        float2 c = float2(input.worldPos.x, -input.worldPos.z);
+                        float2 cdx = float2(dWorldXYdx.x, -dZdx), cdy = float2(dWorldXYdy.x, -dZdy);
+                        color += (w * wSY) * sampleAtlasForSlot(s, c, cdx, cdy);
+                        if (sampleNormals)
+                            nSide += (w * wSY) * sideBumpWorld(sampleNormalForSlot(s, activeNormalPage, c, cdx, cdy), G,
+                                                               float3(1.0f, 0.0f, 0.0f));
                     }
                 }
             }
@@ -595,13 +652,12 @@ float4 main(PSInput input) : COLOR0
 
         // Ronin @feature 09/12/2026 DX9: the bump turned onto the ground's own slope (s11, the vertex light's normal; flat with
         // none) and lit as doTheLight lights, ambient + sun x N.L, over the slope's own - no clamp.
-        float3 G = float3(0.0f, 0.0f, 1.0f);
-        if (g_groundMap.x > 0.0f)
-            G = normalize(tex2Dlod(groundSampler, float4(input.worldXY * g_groundMap.xy + g_groundMap.zw, 0.0f, 0.0f)).rgb
-                          * (255.0f / 127.5f) - (128.0f / 127.5f));
         float3 T = normalize(float3(G.z, 0.0f, -G.x));
         float3 Nb = normalize(float3(N.xy * TERRAIN_BUMP_GAIN, N.z));
         float3 Nw = normalize(T * Nb.x + cross(G, T) * Nb.y + G * Nb.z);
+        // Ronin @feature 11/12/2026 DX9: side-mapped ground: the side bumps (each in its own frame) blended in by weight.
+        if (wTop < 1.0f)
+            Nw = (dot(nSide, nSide) > 1e-6f || wTop > 0.0f) ? normalize(Nw * wTop + nSide) : G;
         float3 L = normalize(g_lightDir.xyz);
         float sunI = dot(g_sunColor.rgb, float3(0.299f, 0.587f, 0.114f));
         float ambI = dot(g_ambientCol.rgb, float3(0.299f, 0.587f, 0.114f));
