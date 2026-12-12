@@ -880,16 +880,18 @@ void WorldHeightMapEdit::saveToFile(DataChunkOutput &chunkWriter)
 			chunkWriter.writeInt(m_blendedTiles[i].customBlendEdgeClass);
 			chunkWriter.writeInt(flag);
 		}
+		// @feature Ronin 11/12/2026 Cliff UVs saved in MAP_CLIFF_UV_TEXTURE_WIDTH units, as the shipped maps hold them.
+		const Real cliffUVScale = (Real)TEXTURE_WIDTH / MAP_CLIFF_UV_TEXTURE_WIDTH;
 		for (i=1; i<m_numCliffInfo; i++) {
 			chunkWriter.writeInt(m_cliffInfo[i].tileIndex);
-			chunkWriter.writeReal(m_cliffInfo[i].u0);
-			chunkWriter.writeReal(m_cliffInfo[i].v0);
-			chunkWriter.writeReal(m_cliffInfo[i].u1);
-			chunkWriter.writeReal(m_cliffInfo[i].v1);
-			chunkWriter.writeReal(m_cliffInfo[i].u2);
-			chunkWriter.writeReal(m_cliffInfo[i].v2);
-			chunkWriter.writeReal(m_cliffInfo[i].u3);
-			chunkWriter.writeReal(m_cliffInfo[i].v3);
+			chunkWriter.writeReal(m_cliffInfo[i].u0 * cliffUVScale);
+			chunkWriter.writeReal(m_cliffInfo[i].v0 * cliffUVScale);
+			chunkWriter.writeReal(m_cliffInfo[i].u1 * cliffUVScale);
+			chunkWriter.writeReal(m_cliffInfo[i].v1 * cliffUVScale);
+			chunkWriter.writeReal(m_cliffInfo[i].u2 * cliffUVScale);
+			chunkWriter.writeReal(m_cliffInfo[i].v2 * cliffUVScale);
+			chunkWriter.writeReal(m_cliffInfo[i].u3 * cliffUVScale);
+			chunkWriter.writeReal(m_cliffInfo[i].v3 * cliffUVScale);
 			chunkWriter.writeByte(m_cliffInfo[i].flip);
 			chunkWriter.writeByte(m_cliffInfo[i].mutant);
 		}
