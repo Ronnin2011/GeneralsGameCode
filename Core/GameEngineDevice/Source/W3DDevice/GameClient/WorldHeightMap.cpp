@@ -1554,16 +1554,18 @@ Bool WorldHeightMap::ParseBlendTileData(DataChunkInput &file, DataChunkInfo *inf
 		}
 	}
 	if (info->version >= K_BLEND_TILE_VERSION_5) {
+		// @feature Ronin 11/12/2026 Cliff UVs come in MAP_CLIFF_UV_TEXTURE_WIDTH units; held in TEXTURE_WIDTH's.
+		const Real cliffUVScale = (Real)MAP_CLIFF_UV_TEXTURE_WIDTH / TEXTURE_WIDTH;
 		for (i=1; i<m_numCliffInfo; i++) {
 			m_cliffInfo[i].tileIndex = file.readInt();
-			m_cliffInfo[i].u0 = file.readReal();
-			m_cliffInfo[i].v0 = file.readReal();
-			m_cliffInfo[i].u1 = file.readReal();
-			m_cliffInfo[i].v1 = file.readReal();
-			m_cliffInfo[i].u2 = file.readReal();
-			m_cliffInfo[i].v2 = file.readReal();
-			m_cliffInfo[i].u3 = file.readReal();
-			m_cliffInfo[i].v3 = file.readReal();
+			m_cliffInfo[i].u0 = file.readReal() * cliffUVScale;
+			m_cliffInfo[i].v0 = file.readReal() * cliffUVScale;
+			m_cliffInfo[i].u1 = file.readReal() * cliffUVScale;
+			m_cliffInfo[i].v1 = file.readReal() * cliffUVScale;
+			m_cliffInfo[i].u2 = file.readReal() * cliffUVScale;
+			m_cliffInfo[i].v2 = file.readReal() * cliffUVScale;
+			m_cliffInfo[i].u3 = file.readReal() * cliffUVScale;
+			m_cliffInfo[i].v3 = file.readReal() * cliffUVScale;
 			m_cliffInfo[i].flip = file.readByte();
 			m_cliffInfo[i].mutant = file.readByte();
 		}

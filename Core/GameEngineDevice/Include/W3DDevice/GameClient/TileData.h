@@ -57,7 +57,10 @@ typedef struct {
 #define TILE_PIXEL_EXTENT_MIP4 4
 #define TILE_PIXEL_EXTENT_MIP5 2
 #define TILE_PIXEL_EXTENT_MIP6 1
-#define TEXTURE_WIDTH 2048 // was 1024 jba
+// @feature Ronin 11/12/2026 Atlas pages 4096 wide (2048 before): a map's HD sheets on one page, one terrain pass.
+#define TEXTURE_WIDTH 4096 // was 1024 jba
+// @feature Ronin 11/12/2026 Map files keep cliff UVs in this width's units (the shipped tools'); load and save convert.
+#define MAP_CLIFF_UV_TEXTURE_WIDTH 2048
 
 /** This class holds the bitmap data from the .tga texture files.  It is used to
 create the D3D texture in the game and 3d windows, and to create DIB data for the
