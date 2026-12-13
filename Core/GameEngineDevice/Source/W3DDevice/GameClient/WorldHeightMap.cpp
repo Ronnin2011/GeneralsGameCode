@@ -65,6 +65,8 @@
 // @feature Ronin 05/04/2026 Support HD terrain replacements without changing logical terrain coverage.
 #include <algorithm>
 #include <vector>
+#include <Utility/algorithm_adapter.h>
+
 
 #define K_OBSOLETE_HEIGHT_MAP_VERSION 8
 

@@ -54,6 +54,8 @@
 #include "GameClient/GUI/GUICallbacks/Menus/DownloadMenuActions.h"
 #include "GameClient/GUI/GUICallbacks/Menus/DownloadMenuData.h"
 
+#include <Utility/algorithm_adapter.h>
+
 // PRIVATE DATA ///////////////////////////////////////////////////////////////////////////////////
 static NameKeyType buttonCancelID = NAMEKEY_INVALID;
 static NameKeyType staticTextSizeID = NAMEKEY_INVALID;

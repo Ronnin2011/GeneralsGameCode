@@ -127,6 +127,8 @@ static void drawFramerateBar();
 #include "WinMain.h"
 #include "WW3D2/statistics.h"   // Ronin @diagnostic 02/08/2026: per-subsystem draw attribution ([DRAW])
 
+#include <Utility/algorithm_adapter.h>
+
 
 // DEFINE AND ENUMS ///////////////////////////////////////////////////////////
 
@@ -3070,10 +3072,10 @@ void W3DDisplay::drawImage( const Image *image, Int startX, Int startY,
 				//	Clip the polygons to the specified area
 				//
 
-				clipped_rect.Left		= __max (screen_rect.Left, m_clipRegion.lo.x);
-				clipped_rect.Right	= __min (screen_rect.Right, m_clipRegion.hi.x);
-				clipped_rect.Top		= __max (screen_rect.Top, m_clipRegion.lo.y);
-				clipped_rect.Bottom	= __min (screen_rect.Bottom, m_clipRegion.hi.y);
+				clipped_rect.Left		= std::max<float> (m_clipRegion.lo.x, screen_rect.Left);
+				clipped_rect.Right	= std::min<float> (m_clipRegion.hi.x, screen_rect.Right);
+				clipped_rect.Top		= std::max<float> (m_clipRegion.lo.y, screen_rect.Top);
+				clipped_rect.Bottom	= std::min<float> (m_clipRegion.hi.y, screen_rect.Bottom);
 
 				//
 				//	Clip the texture to the specified area
@@ -3099,10 +3101,10 @@ void W3DDisplay::drawImage( const Image *image, Int startX, Int startY,
 				//	Clip the polygons to the specified area
 				//
 
-				clipped_rect.Left		= __max (screen_rect.Left, m_clipRegion.lo.x);
-				clipped_rect.Right	= __min (screen_rect.Right, m_clipRegion.hi.x);
-				clipped_rect.Top		= __max (screen_rect.Top, m_clipRegion.lo.y);
-				clipped_rect.Bottom	= __min (screen_rect.Bottom, m_clipRegion.hi.y);
+				clipped_rect.Left		= std::max<float> (m_clipRegion.lo.x, screen_rect.Left);
+				clipped_rect.Right	= std::min<float> (m_clipRegion.hi.x, screen_rect.Right);
+				clipped_rect.Top		= std::max<float> (m_clipRegion.lo.y, screen_rect.Top);
+				clipped_rect.Bottom	= std::min<float> (m_clipRegion.hi.y, screen_rect.Bottom);
 
 				//
 				//	Clip the texture to the specified area

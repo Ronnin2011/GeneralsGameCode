@@ -40,6 +40,8 @@
 
 #include <ctime>
 
+#include <Utility/algorithm_adapter.h>
+
 namespace DownloadMenuActions
 {
 
@@ -106,7 +108,7 @@ static UnicodeString timeLeftText( Int seconds )
 	if (seconds)
 	{
 		DEBUG_ASSERTCRASH(seconds > 0, ("Time left is negative!"));
-		seconds = max(1, seconds);
+		seconds = std::max(seconds, 1);
 		Int takenHour, takenMin, takenSec;
 		takenHour = seconds / 60 / 60;
 		takenMin = seconds / 60;
