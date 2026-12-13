@@ -64,6 +64,7 @@
 #include "W3DDevice/GameClient/WorldHeightMap.h"
 #include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "W3DDevice/GameClient/R3DRoads.h"	// Ronin @feature 12/12/2026 DX9: roads on their shader, with relief maps
+#include "W3DDevice/GameClient/R3DRoadArc.h"	// Ronin @feature 12/12/2026 DX9: smooth bends
 #include "WW3D2/camera.h"
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/Renderer.h"
@@ -1146,14 +1147,14 @@ void W3DRoadBuffer::loadCurve(RoadSegment *pRoad, Vector2 loc1, Vector2 loc2, Re
 //=============================================================================
 /** Loads a road segment into the vertex buffer for drawing. */
 //=============================================================================
-void W3DRoadBuffer::preloadRoadSegment(RoadSegment *pRoad)
+void W3DRoadBuffer::preloadRoadSegment(RoadSegment *pRoad, Real uOffset)
 {
 
 	Vector2 roadVector = pRoad->m_pt2.loc-pRoad->m_pt1.loc;
 	Vector2 roadNormal(-roadVector.Y, roadVector.X);
 //	Real roadLen = roadVector.Length();
 
-	Real uOffset = 0.0f;
+	// Ronin @feature 12/12/2026 DX9: uOffset = where the texture is along the road here (0 = 2003's: every segment from 0).
 	Real vOffset = (85.0f/512.0f);
 
 	Real roadHeight = pRoad->m_widthInTexture*pRoad->m_scale/2.0f;
@@ -1171,6 +1172,91 @@ void W3DRoadBuffer::preloadRoadSegment(RoadSegment *pRoad)
 }
 
 //=============================================================================
+// W3DRoadBuffer::loadArc
+//=============================================================================
+/** Ronin @feature 12/12/2026 DX9: a smooth bend (insertArcAt) into its vertex buffer - a column of 2 vertices every 5 degrees
+or less, u by the distance along the arc; its heights from R3DRoads::arcHeights. */
+//=============================================================================
+void W3DRoadBuffer::loadArc(RoadSegment *pRoad, Real uOffset)
+{
+	if (m_map==nullptr) {
+		return;
+	}
+	const Real FLOAT_AMOUNT = MAP_HEIGHT_SCALE/8;
+	const Real vOffset = (85.0f/512.0f);
+	const Real halfWidth = pRoad->m_widthInTexture*pRoad->m_scale/2.0f;
+	const Real perUnit = 1.0f/(4.0f*pRoad->m_scale);	// texture per world unit, along and across (as uScale, vScale x 4)
+	Vector2 leftStart = pRoad->m_pt1.top - pRoad->m_pt1.loc;
+	leftStart.Normalize();
+	R3DRoadArc arc;
+	const Int pieces = R3DRoadArcFromEnds(arc, pRoad->m_pt1.loc, leftStart, pRoad->m_pt2.loc, pRoad->m_curveRadius, PI/36.0f);
+	if (pieces == 0) {
+		preloadRoadSegment(pRoad, uOffset);
+		return;
+	}
+	// Ronin @feature 12/12/2026 DX9: the edges; the first and last exactly the straights' ends.
+	Vector2 top[R3DRoadArc::MAX_PIECES+1];
+	Vector2 bottom[R3DRoadArc::MAX_PIECES+1];
+	Int k;
+	for (k=0; k<=pieces; k++) {
+		top[k] = arc.loc[k] + arc.left[k]*halfWidth;
+		bottom[k] = arc.loc[k] - arc.left[k]*halfWidth;
+	}
+	top[0] = pRoad->m_pt1.top;
+	bottom[0] = pRoad->m_pt1.bottom;
+	top[pieces] = pRoad->m_pt2.top;
+	bottom[pieces] = pRoad->m_pt2.bottom;
+
+	// Ronin @feature 12/12/2026 DX9: heights - R3DRoads::arcHeights: the ends as the straights' end columns, the rest the
+	// terrain's own surface, lifted as the straights float, ironed.
+	Real z[R3DRoadArc::MAX_PIECES+1];
+	R3DRoads::arcHeights(top, bottom, pieces, halfWidth, z);
+
+	VertexFormatXYZDUV1 vb[2*(R3DRoadArc::MAX_PIECES+1)];
+	UnsignedShort ib[6*R3DRoadArc::MAX_PIECES];
+	const Real arcLength = arc.radius*arc.turn;
+	for (k=0; k<=pieces; k++) {
+		const Real u = uOffset + arcLength*k/pieces*perUnit;
+		VertexFormatXYZDUV1 &b = vb[2*k];
+		b.x = bottom[k].X;
+		b.y = bottom[k].Y;
+		b.z = z[k]+FLOAT_AMOUNT;
+		b.diffuse = 0;
+		b.u1 = u;
+		b.v1 = vOffset + halfWidth*perUnit;
+		VertexFormatXYZDUV1 &t = vb[2*k+1];
+		t.x = top[k].X;
+		t.y = top[k].Y;
+		t.z = z[k]+FLOAT_AMOUNT;
+		t.diffuse = 0;
+		t.u1 = u;
+		t.v1 = vOffset - halfWidth*perUnit;
+	}
+	for (k=0; k<pieces; k++) {	// Ronin @feature 12/12/2026 DX9: as loadFloat4PtSection's columns: 2 triangles a step
+		ib[6*k+0] = (UnsignedShort)(2*k+1);
+		ib[6*k+1] = (UnsignedShort)(2*k);
+		ib[6*k+2] = (UnsignedShort)(2*k+2);
+		ib[6*k+3] = (UnsignedShort)(2*k+1);
+		ib[6*k+4] = (UnsignedShort)(2*k+2);
+		ib[6*k+5] = (UnsignedShort)(2*k+3);
+	}
+	TRoadSegInfo info;
+	info.loc = pRoad->m_pt1.loc;
+	info.roadNormal = leftStart*halfWidth;
+	info.roadVector = pRoad->m_pt2.loc - pRoad->m_pt1.loc;
+	info.corners[bottomLeft] = bottom[0];
+	info.corners[bottomRight] = bottom[pieces];
+	info.corners[topLeft] = top[0];
+	info.corners[topRight] = top[pieces];
+	info.uOffset = uOffset;
+	info.vOffset = vOffset;
+	info.scale = pRoad->m_scale;
+	pRoad->SetRoadSegInfo(&info);
+	pRoad->SetVertexBuffer(vb, 2*(pieces+1));
+	pRoad->SetIndexBuffer(ib, 6*pieces);
+}
+
+//=============================================================================
 // W3DRoadBuffer::preloadRoadsInVertexAndIndexBuffers
 //=============================================================================
 /** Loads the roads into the vertex buffer for drawing. */
@@ -1183,23 +1269,37 @@ void W3DRoadBuffer::preloadRoadsInVertexAndIndexBuffers()
 
 	Int curRoad;
 
+	// Ronin @feature 12/12/2026 DX9: smooth bends - the texture runs on along each road, each bend one arc (loadArc); off =
+	// 2003's (every segment from u 0, curve tiles).
+	Real *uStart = nullptr;
+	if (R3DRoads::smoothBends() && m_numRoads > 0) {
+		uStart = NEW Real[m_numRoads];
+		chainTextureStarts(uStart);
+	}
 	// Do road segments.
 	for (curRoad=0; curRoad<m_numRoads; curRoad++) {
 		if (m_roads[curRoad].m_type == SEGMENT) {
-			preloadRoadSegment(&m_roads[curRoad]);
+			preloadRoadSegment(&m_roads[curRoad], uStart ? uStart[curRoad] : 0.0f);
 		}
 	}
 	// Do curves.
 	for (curRoad=0; curRoad<m_numRoads; curRoad++) {
 		if (m_roads[curRoad].m_type == CURVE) {
-			loadCurve(&m_roads[curRoad], m_roads[curRoad].m_pt1.loc, m_roads[curRoad].m_pt2.loc, m_roads[curRoad].m_scale);
+			if (uStart) {
+				loadArc(&m_roads[curRoad], uStart[curRoad]);
+			} else {
+				loadCurve(&m_roads[curRoad], m_roads[curRoad].m_pt1.loc, m_roads[curRoad].m_pt2.loc, m_roads[curRoad].m_scale);
+			}
 		}
 	}
+	delete[] uStart;
 	// Do tees.
 	for (curRoad=0; curRoad<m_numRoads; curRoad++) {
 		if (m_roads[curRoad].m_type == THREE_WAY_Y) {
 			loadY(&m_roads[curRoad], m_roads[curRoad].m_pt1.loc, m_roads[curRoad].m_pt2.loc,
 				m_roads[curRoad].m_scale);
+			R3DRoads::noteJoint(m_roads[curRoad].m_pt1.loc.X, m_roads[curRoad].m_pt1.loc.Y, R3DRoads::JOINT_TILE_Y, 0.0f, 0.0f,
+				m_roads[curRoad].m_uniqueID);	// Ronin @feature 12/12/2026 DX9: `roads joints`
 		}
 	}
 	// Do tees.
@@ -1207,6 +1307,8 @@ void W3DRoadBuffer::preloadRoadsInVertexAndIndexBuffers()
 		if (m_roads[curRoad].m_type == THREE_WAY_H || m_roads[curRoad].m_type == THREE_WAY_H_FLIP) {
 			loadH(&m_roads[curRoad], m_roads[curRoad].m_pt1.loc, m_roads[curRoad].m_pt2.loc,
 				m_roads[curRoad].m_type == THREE_WAY_H_FLIP, m_roads[curRoad].m_scale);
+			R3DRoads::noteJoint(m_roads[curRoad].m_pt1.loc.X, m_roads[curRoad].m_pt1.loc.Y, R3DRoads::JOINT_TILE_SWITCH, 0.0f, 0.0f,
+				m_roads[curRoad].m_uniqueID);	// Ronin @feature 12/12/2026 DX9: `roads joints`
 		}
 	}
 	// Do tees.
@@ -1214,6 +1316,9 @@ void W3DRoadBuffer::preloadRoadsInVertexAndIndexBuffers()
 		if (m_roads[curRoad].m_type == TEE || m_roads[curRoad].m_type == FOUR_WAY) {
 			loadTee(&m_roads[curRoad], m_roads[curRoad].m_pt1.loc, m_roads[curRoad].m_pt2.loc,
 				(m_roads[curRoad].m_type == FOUR_WAY), m_roads[curRoad].m_scale);
+			R3DRoads::noteJoint(m_roads[curRoad].m_pt1.loc.X, m_roads[curRoad].m_pt1.loc.Y,
+				(m_roads[curRoad].m_type == FOUR_WAY) ? R3DRoads::JOINT_TILE_CROSS : R3DRoads::JOINT_TILE_TEE, 0.0f, 0.0f,
+				m_roads[curRoad].m_uniqueID);	// Ronin @feature 12/12/2026 DX9: `roads joints`
 		}
 	}
 	// Do joins.
@@ -1224,6 +1329,74 @@ void W3DRoadBuffer::preloadRoadsInVertexAndIndexBuffers()
 		}
 	}
 	updateLighting();
+}
+
+//=============================================================================
+// W3DRoadBuffer::chainTextureStarts
+//=============================================================================
+/** Ronin @feature 12/12/2026 DX9: each straight segment's and arc's texture u where it starts - the distance along its
+road from the road's first piece / (4 x scale), so the texture runs on through joints and bends. */
+//=============================================================================
+void W3DRoadBuffer::chainTextureStarts(Real *uStart)
+{
+	Bool *done = NEW Bool[m_numRoads];
+	Int i, j;
+	for (i=0; i<m_numRoads; i++) {
+		uStart[i] = 0.0f;
+		done[i] = (m_roads[i].m_type != SEGMENT && m_roads[i].m_type != CURVE);
+	}
+	// Ronin @feature 12/12/2026 DX9: pass 0 starts at each road's first piece (none of it ends there); pass 1 takes closed loops.
+	for (Int pass=0; pass<2; pass++) {
+		for (i=0; i<m_numRoads; i++) {
+			if (done[i]) continue;
+			Bool hasBefore = false;
+			for (j=0; pass==0 && j<m_numRoads && !hasBefore; j++) {
+				hasBefore = j != i && (m_roads[j].m_type == SEGMENT || m_roads[j].m_type == CURVE) &&
+					m_roads[j].m_uniqueID == m_roads[i].m_uniqueID && m_roads[j].m_pt2.loc == m_roads[i].m_pt1.loc;
+			}
+			if (hasBefore) continue;
+			Real u = 0.0f;
+			Int cur = i;
+			Bool backwards = false;
+			R3DRoads::noteJoint(m_roads[i].m_pt1.loc.X, m_roads[i].m_pt1.loc.Y, R3DRoads::JOINT_TEXTURE_START, 0.0f, 0.0f, m_roads[i].m_uniqueID);
+			while (cur >= 0) {
+				done[cur] = true;
+				Vector2 along = m_roads[cur].m_pt2.loc - m_roads[cur].m_pt1.loc;
+				Real length = along.Length();
+				if (m_roads[cur].m_type == CURVE && m_roads[cur].m_curveRadius > 0.0f) {	// Ronin @feature 12/12/2026 DX9: an arc's length, not its chord
+					const Real half = length/(2.0f*m_roads[cur].m_curveRadius);
+					length = 2.0f*m_roads[cur].m_curveRadius*WWMath::Asin(half < 1.0f ? half : 1.0f);
+				}
+				// Ronin @feature 12/12/2026 DX9: walked backwards (entered at its pt2), its u ends here and starts length before.
+				const Real du = length/(4.0f*m_roads[cur].m_scale);
+				if (backwards) {
+					u -= du;
+					u -= WWMath::Floorf(u);
+					uStart[cur] = u;
+				} else {
+					uStart[cur] = u;
+					u += du;
+					u -= WWMath::Floorf(u);
+				}
+				const Vector2 end = backwards ? m_roads[cur].m_pt1.loc : m_roads[cur].m_pt2.loc;
+				Int next = -1;
+				backwards = false;
+				for (j=0; j<m_numRoads && next<0; j++) {
+					if (!done[j] && m_roads[j].m_uniqueID == m_roads[cur].m_uniqueID && m_roads[j].m_pt1.loc == end) {
+						next = j;
+					}
+				}
+				for (j=0; j<m_numRoads && next<0; j++) {	// Ronin @feature 12/12/2026 DX9: or one ending here too
+					if (!done[j] && m_roads[j].m_uniqueID == m_roads[cur].m_uniqueID && m_roads[j].m_pt2.loc == end) {
+						next = j;
+						backwards = true;
+					}
+				}
+				cur = next;
+			}
+		}
+	}
+	delete[] done;
 }
 
 //=============================================================================
@@ -2836,6 +3009,7 @@ void W3DRoadBuffer::insertCrossTypeJoins()
 		m_roads[m_numRoads].m_widthInTexture = m_roads[i].m_scale * scaleAdjustment;
 		m_roads[m_numRoads].m_pt1.count = 0;
 		m_roads[m_numRoads].m_type = ALPHA_JOIN;
+		R3DRoads::noteJoint(loc1.X, loc1.Y, R3DRoads::JOINT_FADE_CAP, 0.0f, 0.0f, m_roads[i].m_uniqueID);	// Ronin @feature 12/12/2026 DX9: `roads joints`
 		m_roads[m_numRoads].m_uniqueID = m_roads[i].m_uniqueID;
 		m_numRoads++;
 	}
@@ -2879,6 +3053,92 @@ void W3DRoadBuffer::miter(Int ndx1, Int ndx2)
 }
 
 //=============================================================================
+// W3DRoadBuffer::insertArcAt
+//=============================================================================
+/** Ronin @feature 12/12/2026 DX9: a bend laid as one circular arc (R3DRoadArc.h): a CURVE segment from where it leaves the road
+in to where it joins the road out, drawn by loadArc in steps of 5 degrees or less. ndx2 arrives at the corner. */
+//=============================================================================
+void W3DRoadBuffer::insertArcAt(Int ndx1, Int ndx2)
+{
+	// Ronin @feature 12/12/2026 DX9: roadIn's pt2 and roadOut's pt1 are the corner.
+	RoadSegment &roadIn = m_roads[ndx2];
+	RoadSegment &roadOut = m_roads[ndx1];
+	const Vector2 corner = roadOut.m_pt1.loc;
+	Vector2 dirIn = corner - roadIn.m_pt1.loc;
+	Vector2 dirOut = roadOut.m_pt2.loc - corner;
+	const Real lenIn = dirIn.Length();
+	const Real lenOut = dirOut.Length();
+	if (lenIn < MIN_ROAD_SEGMENT || lenOut < MIN_ROAD_SEGMENT) {
+		R3DRoads::noteJoint(corner.X, corner.Y, R3DRoads::JOINT_MITRE_SHORT, 0.0f, 0.0f, roadOut.m_uniqueID);
+		miter(ndx1, ndx2);
+		return;
+	}
+	dirIn = dirIn/lenIn;
+	dirOut = dirOut/lenOut;
+	Real cosTurn = Vector2::Dot_Product(dirIn, dirOut);
+	if (cosTurn > 1.0f) cosTurn = 1.0f;
+	if (cosTurn < -1.0f) cosTurn = -1.0f;
+	const Real turnDeg = WWMath::Acos(cosTurn)*180.0f/PI;
+	// Ronin @feature 12/12/2026 DX9: as 2003, a corner marked angled stays sharp from 27 deg (2003's curves); under that 2003
+	// mitred every bend, marked or not: those become arcs.
+	if (roadOut.m_pt1.isAngled && turnDeg >= 27.0f) {
+		R3DRoads::noteJoint(corner.X, corner.Y, R3DRoads::JOINT_MITRE_ANGLED, turnDeg, 0.0f, roadOut.m_uniqueID);
+		miter(ndx1, ndx2);
+		return;
+	}
+	const Real halfWidth = roadOut.m_scale*roadOut.m_widthInTexture/2.0f;
+	R3DRoadArc arc;
+	const Int pieces = R3DRoadArcBuild(arc, corner, dirIn, dirOut, lenIn, lenOut, roadOut.m_curveRadius*roadOut.m_scale,
+		halfWidth, PI/36.0f);
+	// Ronin @feature 12/12/2026 DX9: no arc (straight on, a hairpin, no room) or no room in the road buffer (64 kept for the
+	// joins): sharp, as 2003.
+	if (pieces == 0 || m_numRoads + 1 + 64 >= m_maxRoadSegments) {
+		Int kind = R3DRoads::JOINT_MITRE_FULL;
+		if (pieces == 0) {
+			kind = (arc.why == R3DRoadArc::STRAIGHT_ON) ? R3DRoads::JOINT_STRAIGHT_ON :
+				(arc.why == R3DRoadArc::HAIRPIN) ? R3DRoads::JOINT_MITRE_HAIRPIN : R3DRoads::JOINT_MITRE_NO_ROOM;
+		}
+		R3DRoads::noteJoint(corner.X, corner.Y, kind, turnDeg, 0.0f, roadOut.m_uniqueID);
+		miter(ndx1, ndx2);
+		return;
+	}
+
+	// Ronin @feature 12/12/2026 DX9: the straights end where the arc starts, square; each keeps the side its top is on.
+	const Real inSide = (Vector2::Dot_Product(roadIn.m_pt2.top - roadIn.m_pt2.loc, arc.left[0]) >= 0.0f) ? halfWidth : -halfWidth;
+	roadIn.m_pt2.loc = arc.loc[0];
+	roadIn.m_pt2.top = arc.loc[0] + arc.left[0]*inSide;
+	roadIn.m_pt2.bottom = arc.loc[0] - arc.left[0]*inSide;
+	const Real outSide = (Vector2::Dot_Product(roadOut.m_pt1.top - roadOut.m_pt1.loc, arc.left[pieces]) >= 0.0f) ? halfWidth : -halfWidth;
+	roadOut.m_pt1.loc = arc.loc[pieces];
+	roadOut.m_pt1.top = arc.loc[pieces] + arc.left[pieces]*outSide;
+	roadOut.m_pt1.bottom = arc.loc[pieces] - arc.left[pieces]*outSide;
+
+	// Ronin @feature 12/12/2026 DX9: the arc, one segment inside the road (count 1, no join); its top on the left of travel.
+	RoadSegment &bend = m_roads[m_numRoads];
+	TRoadPt pt;
+	pt.count = 1;
+	pt.last = true;
+	pt.multi = false;
+	pt.isAngled = false;
+	pt.isJoin = false;
+	pt.loc = arc.loc[0];
+	pt.top = arc.loc[0] + arc.left[0]*halfWidth;
+	pt.bottom = arc.loc[0] - arc.left[0]*halfWidth;
+	bend.m_pt1 = pt;
+	pt.loc = arc.loc[pieces];
+	pt.top = arc.loc[pieces] + arc.left[pieces]*halfWidth;
+	pt.bottom = arc.loc[pieces] - arc.left[pieces]*halfWidth;
+	bend.m_pt2 = pt;
+	bend.m_type = CURVE;
+	bend.m_curveRadius = arc.radius;
+	bend.m_scale = roadOut.m_scale;
+	bend.m_widthInTexture = roadOut.m_widthInTexture;
+	bend.m_uniqueID = roadOut.m_uniqueID;
+	m_numRoads++;
+	R3DRoads::noteJoint(corner.X, corner.Y, R3DRoads::JOINT_ARC, turnDeg, arc.radius, roadOut.m_uniqueID);
+}
+
+//=============================================================================
 // W3DRoadBuffer::insertCurveSegmentAt
 //=============================================================================
 /** Inserts curves at the corner of 2 segments. */
@@ -2894,6 +3154,10 @@ void W3DRoadBuffer::insertCurveSegmentAt(Int ndx1, Int ndx2)
 	Vector2 *pr1, *pr2, *pr3, *pr4;
 
 	if (m_roads[ndx1].m_uniqueID != m_roads[ndx2].m_uniqueID) {
+		return;
+	}
+	if (R3DRoads::smoothBends()) {	// Ronin @feature 12/12/2026 DX9: a smooth arc, not 30-degree curve tiles or a sharp small bend
+		insertArcAt(ndx1, ndx2);
 		return;
 	}
 	Real curSin = Vector3::Dot_Product(line1.Get_Dir(), line2.Get_Dir());
@@ -3074,6 +3338,7 @@ void W3DRoadBuffer::rotateAbout(Vector2 *ptP, Vector2 center, Real angle)
 //=============================================================================
 W3DRoadBuffer::~W3DRoadBuffer()
 {
+	R3DRoads::forgetRoadBuffer(this);	// Ronin @feature 12/12/2026 DX9: the panel's live rebuild
 	freeRoadBuffers();
 	REF_PTR_RELEASE(m_map);
 }
@@ -3216,6 +3481,7 @@ void W3DRoadBuffer::loadRoads()
 	}
 	// Free any existing road segments.
 	clearAllRoads();
+	R3DRoads::clearJoints();	// Ronin @feature 12/12/2026 DX9: noted afresh as the roads are laid
 	//Int ticks = ::GetTickCount();
 	addMapObjects();
 	updateCountsAndFlags();
@@ -3224,6 +3490,7 @@ void W3DRoadBuffer::loadRoads()
 	insertCrossTypeJoins();
 	preloadRoadsInVertexAndIndexBuffers();
 	m_updateBuffers = true;
+	R3DRoads::setRoadBuffer(this);	// Ronin @feature 12/12/2026 DX9: the panel's `roads bends` lays them again
 	//ticks = ::GetTickCount() - ticks;
 	//char buf[256];
 	//sprintf(buf, "%d road segs, %d milisec.\n", m_numRoads, ticks);

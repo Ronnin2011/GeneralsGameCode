@@ -239,6 +239,7 @@ protected:
 	Int findCrossTypeJoinVector(Vector2 loc, Vector2 *joinVector, Int uniqueID);
 	void flipTheRoad(RoadSegment *pRoad) {TRoadPt tmp=pRoad->m_pt1; pRoad->m_pt1 = pRoad->m_pt2; pRoad->m_pt2 = tmp;}; ///< Flips the loc1 and loc2 info.
 	void insertCurveSegmentAt(Int ndx1, Int ndx2);
+	void insertArcAt(Int ndx1, Int ndx2);	///< Ronin @feature 12/12/2026 DX9: a bend as a smooth arc.
 	void insertCrossTypeJoins();
 	void insertJoinAt(Int ndx);
 	void miter(Int ndx1, Int ndx2);
@@ -257,7 +258,9 @@ protected:
 	void offsetY(TRoadPt *pc1, TRoadPt *pc2, TRoadPt *pc3, Vector2 loc, Vector2 upVector, Real widthInTexture);
 	void offsetH(TRoadPt *pc1, TRoadPt *pc2, TRoadPt *pc3, Vector2 loc, Vector2 upVector, Vector2 teeVector, Bool flip, Bool mirror, Real widthInTexture);
 	void preloadRoadsInVertexAndIndexBuffers(); ///< Fills the index and vertex buffers for drawing.
-	void preloadRoadSegment(RoadSegment *pRoad); ///< Fills the index and vertex buffers for drawing 1 segment.
+	void preloadRoadSegment(RoadSegment *pRoad, Real uOffset); ///< Fills the index and vertex buffers for drawing 1 segment.
+	void loadArc(RoadSegment *pRoad, Real uOffset);	///< Ronin @feature 12/12/2026 DX9: a smooth bend, one segment.
+	void chainTextureStarts(Real *uStart);	///< Ronin @feature 12/12/2026 DX9: each piece's texture u along its road.
 	void loadCurve(RoadSegment *pRoad, Vector2 loc1, Vector2 loc2, Real scale); ///< Fills the index and vertex buffers for drawing 1 fade.
 	void loadTee(RoadSegment *pRoad, Vector2 loc1, Vector2 loc2, Bool is4way, Real scale); ///< Fills the index and vertex buffers for drawing 1 tee intersection.
 	void loadY(RoadSegment *pRoad, Vector2 loc1, Vector2 loc2, Real scale); ///< Fills the index and vertex buffers for drawing 1 Y intersection.

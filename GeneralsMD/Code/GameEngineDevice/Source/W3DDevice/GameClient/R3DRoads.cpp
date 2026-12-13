@@ -16,6 +16,10 @@
 #include "Common/GlobalData.h"
 #include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "W3DDevice/GameClient/R3DRoads.h"
+#include "W3DDevice/GameClient/W3DRoadBuffer.h"	// Ronin @feature 12/12/2026 DX9: the live rebuild
+#include "W3DDevice/GameClient/BaseHeightMap.h"	// Ronin @feature 12/12/2026 DX9: the ground under a bend
+#include "W3DDevice/GameClient/R3DRoadArc.h"
+#include "Common/MapObject.h"
 #include <d3dx9.h>
 #include <cstring>
 
@@ -25,6 +29,14 @@ static Bool						s_triedShaders = FALSE;
 static Bool						s_open = FALSE;
 static Bool						s_enabled = TRUE;
 static float					s_flags[4];	// c216: clouds, light map, this draw's relief map
+static Bool						s_smoothBends = TRUE;	// Ronin @feature 12/12/2026 DX9: arcs for every bend (the panel's `roads bends`)
+static W3DRoadBuffer			*s_roadBuffer = NULL;	// the map's roads, for the live rebuild
+
+// Ronin @feature 12/12/2026 DX9: the joints the roads were laid with, for the panel's `roads joints`.
+enum { MAX_JOINTS = 4096 };
+struct JointEntry { Real x, y, turnDeg, radius; Int kind, roadID; };
+static JointEntry	s_joints[MAX_JOINTS];
+static Int			s_jointCount = 0;
 
 // The relief map of each road texture, by name (a map uses a handful of road types); NULL = it has none.
 enum { RELIEF_CACHE = 64 };
@@ -277,6 +289,124 @@ void R3DRoads::setEnabled(Bool on) { s_enabled = on; }
 Bool R3DRoads::isEnabled(void) { return s_enabled; }
 Bool R3DRoads::isLoaded(void) { return (s_vs != NULL && s_ps != NULL) ? TRUE : FALSE; }
 Int R3DRoads::reliefCount(void) { return s_reliefCount; }
+
+Bool R3DRoads::smoothBends(void) { return s_smoothBends; }
+void R3DRoads::setSmoothBends(Bool on) { s_smoothBends = on; }
+
+// Ronin @feature 12/12/2026 DX9: the highest ground along bottom-top - its cells' highest corners every 10 units (as 2003's
+// straights), or the terrain's own surface (the triangles drawn) every 5.
+static Real lineHeight(const Vector2 &bottom, const Vector2 &top, Real halfWidth, Bool surface)
+{
+	Int n = (Int)(2.0f * halfWidth / (surface ? 0.5f * MAP_XY_FACTOR : MAP_XY_FACTOR)) + 1;
+	if (n < 2)
+		n = 2;
+	Real best = -1.0e30f;
+	for (Int j = 0; j < n; ++j)
+	{
+		const Vector2 p = bottom + (top - bottom) * ((Real)j / (n - 1));
+		const Real h = surface ? TheTerrainRenderObject->getHeightMapHeight(p.X, p.Y, NULL)
+			: TheTerrainRenderObject->getMaxCellHeight(p.X, p.Y);
+		if (h > best)
+			best = h;
+	}
+	return best;
+}
+
+void R3DRoads::arcHeights(const Vector2 *top, const Vector2 *bottom, Int pieces, Real halfWidth, Real *z)
+{
+	// Ronin @feature 12/12/2026 DX9: each column over its own line, inner ones also over the lines halfway to their neighbours.
+	Real cellMax[R3DRoadArc::MAX_PIECES + 1];
+	Real surface[R3DRoadArc::MAX_PIECES + 1];
+	Int k;
+	for (k = 0; k <= pieces; ++k)
+	{
+		const Bool end = (k == 0 || k == pieces);
+		cellMax[k] = -1.0e30f;
+		surface[k] = -1.0e30f;
+		for (Int line = (end ? 0 : -1); line <= (end ? 0 : 1); ++line)
+		{
+			const Vector2 lineTop = (line == 0) ? top[k] : (top[k] + top[k + line]) * 0.5f;
+			const Vector2 lineBottom = (line == 0) ? bottom[k] : (bottom[k] + bottom[k + line]) * 0.5f;
+			const Real c = lineHeight(lineBottom, lineTop, halfWidth, FALSE);
+			const Real s = lineHeight(lineBottom, lineTop, halfWidth, TRUE);
+			if (c > cellMax[k])
+				cellMax[k] = c;
+			if (s > surface[k])
+				surface[k] = s;
+		}
+	}
+	// Ronin @feature 12/12/2026 DX9: the ends = the straights' end columns (cell maxima); between, the terrain's own shape, lifted
+	// as high as the straights float at each end (their cell maxima over the surface), blended along the bend: no step at the joins.
+	z[0] = cellMax[0];
+	z[pieces] = cellMax[pieces];
+	const Real lift0 = (cellMax[0] > surface[0]) ? cellMax[0] - surface[0] : 0.0f;
+	const Real lift1 = (cellMax[pieces] > surface[pieces]) ? cellMax[pieces] - surface[pieces] : 0.0f;
+	for (k = 1; k < pieces; ++k)
+		z[k] = surface[k] + lift0 + (lift1 - lift0) * (Real)k / (Real)pieces;
+	R3DRoadArcHeights(z, pieces + 1, MAP_HEIGHT_SCALE * 1.1f);	// as loadFloat4PtSection's MAX_ERROR
+}
+
+void R3DRoads::setRoadBuffer(W3DRoadBuffer *roads) { s_roadBuffer = roads; }
+
+void R3DRoads::forgetRoadBuffer(W3DRoadBuffer *roads)
+{
+	if (s_roadBuffer == roads)
+		s_roadBuffer = NULL;
+}
+
+Bool R3DRoads::reloadRoads(void)
+{
+	if (s_roadBuffer == NULL)
+		return FALSE;
+	s_roadBuffer->loadRoads();
+	return TRUE;
+}
+
+void R3DRoads::clearJoints(void)
+{
+	s_jointCount = 0;
+}
+Int R3DRoads::jointCount(void) { return s_jointCount; }
+
+void R3DRoads::noteJoint(Real x, Real y, Int kind, Real turnDeg, Real radius, Int roadID)
+{
+	if (s_jointCount >= MAX_JOINTS)
+		return;
+	JointEntry &j = s_joints[s_jointCount++];
+	j.x = x;
+	j.y = y;
+	j.kind = kind;
+	j.turnDeg = turnDeg;
+	j.radius = radius;
+	j.roadID = roadID;
+}
+
+Bool R3DRoads::getJoint(Int i, Real *x, Real *y, Int *kind, Real *turnDeg, Real *radius, Int *roadID)
+{
+	if (i < 0 || i >= s_jointCount)
+		return FALSE;
+	const JointEntry &j = s_joints[i];
+	*x = j.x;
+	*y = j.y;
+	*kind = j.kind;
+	*turnDeg = j.turnDeg;
+	*radius = j.radius;
+	*roadID = j.roadID;
+	return TRUE;
+}
+
+const char *R3DRoads::jointKindName(Int kind)
+{
+	static const char *names[JOINT_KINDS] = {
+		"smooth arc", "straight on, no bend", "SHARP: a straight too short", "SHARP: marked angled (27 deg and up)",
+		"SHARP: a hairpin (over 162 deg)", "SHARP: no room for an arc (straights too short)", "SHARP: road buffer full",
+		"TEXTURE STARTS AGAIN (a road's first piece)", "FADE CAP (a road ending on another)",
+		"JUNCTION TILE: Y (2003's painted piece, texture centre top)",
+		"JUNCTION TILE: SWITCH / slanted T (2003's painted piece, texture centre bottom)",
+		"JUNCTION TILE: T (2003's painted piece, texture right top)",
+		"JUNCTION TILE: crossing (2003's painted piece, texture right bottom)" };
+	return (kind >= 0 && kind < JOINT_KINDS) ? names[kind] : "?";
+}
 
 const char *R3DRoads::reliefName(Int i, Bool *found, Int *verts, Int *indices)
 {
