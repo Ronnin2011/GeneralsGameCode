@@ -23,13 +23,22 @@
 #include "GameClient/TerrainRoads.h"	// Ronin @feature 12/12/2026 DX9: a road type's texture, for its _RAILS map
 #include <d3dx9.h>
 #include <cstring>
+#include <vector>
 
 static IDirect3DVertexShader9	*s_vs = NULL;
 static IDirect3DPixelShader9	*s_ps = NULL;
 static Bool						s_triedShaders = FALSE;
 static Bool						s_open = FALSE;
 static Bool						s_enabled = TRUE;
-static float					s_flags[4];	// c216: clouds, light map, this draw's relief map
+static float					s_flags[4];	// c216: clouds, light map, this draw's relief map, v per u on a straight
+// Ronin @bugfix 13/12/2026 DX9: the rails overlay's strip: +-0.25 x scale across holds the whole _RAILS map (v 0..1), along u
+// as the road (1 / (4 x scale)) - v is 0.5 x 4 / 0.25 = 8 times as dense; Road_ps's POM and bump read that ratio.
+static const float				RAILS_HALF_WIDTH = 0.25f;
+static const float				RAILS_V_PER_U = 0.5f * 4.0f / RAILS_HALF_WIDTH;
+// Ronin @feature 13/12/2026 DX9: POM on the road relief - a _NRM's alpha 1 = 1/56 of its texture's width above alpha 0 (the
+// rule terrainhd `track` draws to: 41 cm on TRTrainTrack); x the panel's `roads pom` scale.
+static const float				ROAD_RELIEF_DEPTH = 1.0f / 56.0f;
+static float					s_pomScale = 1.0f;
 static Bool						s_smoothBends = TRUE;	// Ronin @feature 12/12/2026 DX9: arcs for every bend (the panel's `roads bends`)
 static W3DRoadBuffer			*s_roadBuffer = NULL;	// the map's roads, for the live rebuild
 
@@ -47,6 +56,7 @@ struct ReliefEntry
 	TextureClass *relief;
 	Int verts, indices;					// Ronin @feature 12/12/2026 DX9: the last draw's size
 	TextureClass *rails;				// its _RAILS map
+	TextureClass *railsRelief;			// Ronin @feature 13/12/2026 DX9: the rails overlay's own relief (_RAILS_NRM)
 	Bool edgesRead;
 	Real edgeAbove, edgeBelow;			// its straight strip's visible edges, in v from its centre (0 = unreadable)
 };
@@ -61,6 +71,16 @@ enum { MAX_RAIL_BUFFERS = 32 };
 struct RailsRange { DX8VertexBufferClass *vb; Int indices; };
 static RailsRange	s_railRanges[MAX_RAIL_BUFFERS];
 static Int			s_railRangeCount = 0;
+// Ronin @bugfix 13/12/2026 DX9: each vertex's across direction in plan, a second stream for Road_ps's POM - per triangle it
+// turned with each 5-degree piece of a bend and stepped the rails. A bend's pairs share u: the line between them is the across.
+struct FramesEntry { DX8VertexBufferClass *vb; IDirect3DVertexBuffer9 *gpu; Int cap, count; };
+static FramesEntry	s_frames[MAX_RAIL_BUFFERS];
+static Int			s_framesCount = 0;
+static Int			s_framesNext = 0;		// the slot a new buffer takes once all are used
+static std::vector<float> s_frameCpu;		// x, y a vertex: the road type being loaded
+static Int			s_frameFill = 0;
+static IDirect3DVertexDeclaration9 *s_frameDecl = NULL;
+static const FramesEntry *framesFor(DX8VertexBufferClass *vb);
 // Ronin @feature 12/12/2026 DX9: each built switch by its pieces: its branch's texture turned round (its straight runs into it)
 // and, a road merge's, where its top layer covers the main road's edge band (s: along the main road from the corner).
 enum { MAX_SWITCHES = 256 };
@@ -109,6 +129,15 @@ static void ensureShaders(IDirect3DDevice9 *dev)
 			s_ps = NULL;
 		HeapFree(GetProcessHeap(), 0, blob);
 	}
+	// Ronin @bugfix 13/12/2026 DX9: the road vertex (XYZ, DIFFUSE, UV1) + its across direction from stream 1 (Road_vs TEXCOORD1)
+	static const D3DVERTEXELEMENT9 FRAME_DECL[] = {
+		{ 0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0 },
+		{ 0, 12, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0 },
+		{ 0, 16, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
+		{ 1, 0, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1 },
+		D3DDECL_END() };
+	if (FAILED(dev->CreateVertexDeclaration(FRAME_DECL, &s_frameDecl)))
+		s_frameDecl = NULL;
 }
 
 // "TRTrainTrack.tga" + "_NRM" -> "TRTrainTrack_NRM.tga" (a .dds of that name first, as every texture); NULL = none.
@@ -148,6 +177,7 @@ static ReliefEntry *mapsFor(const char *name)
 	e.indices = 0;
 	e.relief = loadSidecar(name, "_NRM");
 	e.rails = loadSidecar(name, "_RAILS");
+	e.railsRelief = (e.rails != NULL) ? loadSidecar(name, "_RAILS_NRM") : NULL;
 	e.edgesRead = FALSE;
 	e.edgeAbove = 0.0f;
 	e.edgeBelow = 0.0f;
@@ -207,6 +237,16 @@ Bool R3DRoads::begin(TextureClass *clouds, TextureClass *lightMap)
 	dev->SetPixelShaderConstantF(218, sunCol, 1);
 	dev->SetPixelShaderConstantF(219, ambCol, 1);
 
+	// Ronin @feature 13/12/2026 DX9: POM - c220 = the relief's height, the terrain's fade and switch; c221 = the camera (the view's
+	// inverse; the road buffer is in world space).
+	D3DXMATRIX viewInv;
+	D3DXMatrixInverse(&viewInv, NULL, &view);
+	const float eye[4] = { viewInv._41, viewInv._42, viewInv._43, 0.0f };
+	const float pom[4] = { ROAD_RELIEF_DEPTH * s_pomScale, TheGlobalData->m_terrainPOMFadeStart, TheGlobalData->m_terrainPOMFadeEnd,
+		(TheGlobalData->m_useTerrainPOM && s_pomScale > 0.0f) ? 1.0f : 0.0f };
+	dev->SetPixelShaderConstantF(220, pom, 1);
+	dev->SetPixelShaderConstantF(221, eye, 1);
+
 	// The clouds and the light map as the ground's (TerrainPerMaterialShader::set): world xy x 1 / (31.5 cells), clouds drifting.
 	float cloudScale = 0.0f, cloudX = 0.0f, cloudY = 0.0f;
 	W3DShaderManager::getCloudMapState(&cloudScale, &cloudX, &cloudY);
@@ -260,6 +300,18 @@ void R3DRoads::draw(TextureClass *roadTexture, DX8VertexBufferClass *vb, DX8Inde
 	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 
 	// RoadType::applyTexture bound the 2003 layout, which clears the vertex shader: bind ours after it.
+	// Ronin @bugfix 13/12/2026 DX9: with the type's across directions as stream 1 when loaded (c223.x = 1), else the 2003 FVF.
+	const FramesEntry *frames = framesFor(vb);
+	const Bool haveFrames = (frames != NULL && frames->gpu != NULL && frames->count >= numVertices && s_frameDecl != NULL);
+	if (haveFrames)
+	{
+		DX8Wrapper::BindLayoutDecl(s_frameDecl, "R3DRoads::draw");
+		dev->SetStreamSource(1, frames->gpu, 0, 2 * sizeof(float));
+	}
+	else
+		DX8Wrapper::BindLayoutFVF(DX8_FVF_XYZDUV1, "R3DRoads::draw");
+	const float frameOn[4] = { haveFrames ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
+	dev->SetPixelShaderConstantF(223, frameOn, 1);
 	dev->SetVertexShader(s_vs);
 	dev->SetPixelShader(s_ps);
 	dev->SetStreamSource(0, vb->Get_DX8_Vertex_Buffer(), 0, sizeof(VertexFormatXYZDUV1));
@@ -280,6 +332,7 @@ void R3DRoads::draw(TextureClass *roadTexture, DX8VertexBufferClass *vb, DX8Inde
 	IDirect3DBaseTexture9 *reliefTex = (relief != NULL) ? relief->Peek_D3D_Texture() : NULL;
 	dev->SetTexture(3, reliefTex);
 	s_flags[2] = (reliefTex != NULL) ? 1.0f : 0.0f;
+	s_flags[3] = 1.0f;	// Ronin @bugfix 13/12/2026 DX9: a road's texels are square: v as dense as u
 	dev->SetPixelShaderConstantF(216, s_flags, 1);
 
 	dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, numVertices, 0, numIndices / 3);
@@ -305,8 +358,14 @@ void R3DRoads::draw(TextureClass *roadTexture, DX8VertexBufferClass *vb, DX8Inde
 		return;
 	dev->SetTexture(0, rails->Peek_D3D_Texture());
 	rails->Get_Filter().Apply(0);
-	dev->SetTexture(3, NULL);
-	s_flags[2] = 0.0f;
+	// Ronin @feature 13/12/2026 DX9: the rails lit as the track's own when the overlay has its relief (_RAILS_NRM), flat without
+	TextureClass *railsRelief = maps->railsRelief;
+	if (railsRelief != NULL && !railsRelief->Is_Initialized())
+		railsRelief->Init();
+	IDirect3DBaseTexture9 *railsReliefTex = (railsRelief != NULL) ? railsRelief->Peek_D3D_Texture() : NULL;
+	dev->SetTexture(3, railsReliefTex);
+	s_flags[2] = (railsReliefTex != NULL) ? 1.0f : 0.0f;
+	s_flags[3] = RAILS_V_PER_U;
 	dev->SetPixelShaderConstantF(216, s_flags, 1);
 	dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, numVertices, numIndices, railIndices / 3);
 }
@@ -319,6 +378,7 @@ void R3DRoads::end(void)
 	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 	for (DWORD st = 0; st < 4; ++st)
 		dev->SetTexture(st, NULL);
+	dev->SetStreamSource(1, NULL, 0, 0);	// Ronin @bugfix 13/12/2026 DX9: the across directions' stream
 	dev->SetVertexShader(NULL);
 	dev->SetPixelShader(NULL);
 	for (Int i = 0; i < ROAD_STATE_COUNT; ++i)
@@ -336,9 +396,24 @@ void R3DRoads::shutdown(void)
 	{
 		REF_PTR_RELEASE(s_reliefs[i].relief);
 		REF_PTR_RELEASE(s_reliefs[i].rails);
+		REF_PTR_RELEASE(s_reliefs[i].railsRelief);
 	}
 	s_reliefCount = 0;
 	s_railRangeCount = 0;
+	for (Int i = 0; i < s_framesCount; ++i)	// Ronin @bugfix 13/12/2026 DX9: the across directions' buffers and layout
+	{
+		if (s_frames[i].gpu != NULL)
+			s_frames[i].gpu->Release();
+		s_frames[i].gpu = NULL;
+		s_frames[i].vb = NULL;
+	}
+	s_framesCount = 0;
+	s_framesNext = 0;
+	if (s_frameDecl != NULL)
+	{
+		s_frameDecl->Release();
+		s_frameDecl = NULL;
+	}
 	if (s_vs != NULL)
 	{
 		s_vs->Release();
@@ -354,6 +429,8 @@ void R3DRoads::shutdown(void)
 
 void R3DRoads::setEnabled(Bool on) { s_enabled = on; }
 Bool R3DRoads::isEnabled(void) { return s_enabled; }
+void R3DRoads::setPomScale(Real k) { s_pomScale = (k > 0.0f) ? k : 0.0f; }
+Real R3DRoads::pomScale(void) { return s_pomScale; }
 Bool R3DRoads::isLoaded(void) { return (s_vs != NULL && s_ps != NULL) ? TRUE : FALSE; }
 Int R3DRoads::reliefCount(void) { return s_reliefCount; }
 
@@ -438,8 +515,153 @@ void R3DRoads::setBuiltSwitches(Bool on) { s_builtSwitches = on; }
 Real R3DRoads::switchRadius(void) { return s_switchRadius; }
 void R3DRoads::setSwitchRadius(Real radius) { s_switchRadius = (radius > 0.0f) ? radius : 0.0f; }
 
+// Ronin @bugfix 13/12/2026 DX9: a segment's vertices' across directions: an edge along which u stays (a bend's pair, a strip's
+// end) gives it exactly; else the average of its triangles' v gradients. Oriented toward +v; Road_ps re-signs per triangle.
+void R3DRoads::addFrames(RoadSegment *pRoad, Int firstVertex)
+{
+	if (firstVertex == 0)
+		s_frameFill = 0;
+	const Int nv = (pRoad != NULL) ? pRoad->GetNumVertex() : 0;
+	const Int ni = (pRoad != NULL) ? pRoad->GetNumIndex() : 0;
+	if (nv <= 0 || ni < 3 || firstVertex < 0)
+		return;
+	static std::vector<VertexFormatXYZDUV1> verts;
+	static std::vector<UnsignedShort> idx;
+	static std::vector<float> iso, tri;
+	verts.resize(nv);
+	idx.resize(ni);
+	iso.assign(2 * nv, 0.0f);
+	tri.assign(2 * nv, 0.0f);
+	pRoad->GetVertices(&verts[0], nv);
+	pRoad->GetIndices(&idx[0], ni, 0);
+	for (Int t = 0; t + 2 < ni; t += 3)
+	{
+		const Int k[3] = { idx[t], idx[t + 1], idx[t + 2] };
+		if (k[0] >= nv || k[1] >= nv || k[2] >= nv)
+			continue;
+		for (Int e = 0; e < 3; ++e)
+		{
+			const VertexFormatXYZDUV1 &p = verts[k[e]];
+			const VertexFormatXYZDUV1 &q = verts[k[(e + 1) % 3]];
+			const Real du = q.u1 - p.u1;
+			const Real dv = q.v1 - p.v1;
+			const Real dx = q.x - p.x;
+			const Real dy = q.y - p.y;
+			const Real len = sqrtf(dx * dx + dy * dy);
+			if (len < 1e-4f || fabsf(dv) < 1e-6f || fabsf(du) * 64.0f > fabsf(dv))
+				continue;
+			const Real s = ((dv > 0.0f) ? 1.0f : -1.0f) / len;
+			iso[2 * k[e]] += dx * s;
+			iso[2 * k[e] + 1] += dy * s;
+			iso[2 * k[(e + 1) % 3]] += dx * s;
+			iso[2 * k[(e + 1) % 3] + 1] += dy * s;
+		}
+		const VertexFormatXYZDUV1 &a = verts[k[0]];
+		const VertexFormatXYZDUV1 &b = verts[k[1]];
+		const VertexFormatXYZDUV1 &c = verts[k[2]];
+		const Real e1x = b.x - a.x, e1y = b.y - a.y, e2x = c.x - a.x, e2y = c.y - a.y;
+		const Real det = e1x * e2y - e1y * e2x;
+		if (fabsf(det) < 1e-8f)
+			continue;
+		const Real d1 = b.v1 - a.v1, d2 = c.v1 - a.v1;
+		Real gx = (d1 * e2y - d2 * e1y) / det;
+		Real gy = (d2 * e1x - d1 * e2x) / det;
+		const Real gl = sqrtf(gx * gx + gy * gy);
+		if (gl < 1e-12f)
+			continue;
+		gx /= gl;
+		gy /= gl;
+		for (Int j = 0; j < 3; ++j)
+		{
+			tri[2 * k[j]] += gx;
+			tri[2 * k[j] + 1] += gy;
+		}
+	}
+	if ((Int)s_frameCpu.size() < 2 * (firstVertex + nv))
+		s_frameCpu.resize(2 * (firstVertex + nv) + 2048);
+	for (Int i = 0; i < nv; ++i)
+	{
+		Real x = iso[2 * i], y = iso[2 * i + 1];
+		Real l = sqrtf(x * x + y * y);
+		if (l < 1e-6f)
+		{
+			x = tri[2 * i];
+			y = tri[2 * i + 1];
+			l = sqrtf(x * x + y * y);
+		}
+		const Real inv = (l < 1e-6f) ? 0.0f : 1.0f / l;	// (0, 0): Road_ps takes the triangle's own
+		s_frameCpu[2 * (firstVertex + i)] = x * inv;
+		s_frameCpu[2 * (firstVertex + i) + 1] = y * inv;
+	}
+	if (firstVertex + nv > s_frameFill)
+		s_frameFill = firstVertex + nv;
+}
+
+// Ronin @bugfix 13/12/2026 DX9: the road type's across directions into its stream-1 buffer (the wrapper's pool: kept over a reset).
+static void commitFrames(DX8VertexBufferClass *vb)
+{
+	const Int n = s_frameFill;
+	s_frameFill = 0;
+	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
+	if (vb == NULL || dev == NULL)
+		return;
+	FramesEntry *e = NULL;
+	for (Int i = 0; i < s_framesCount && e == NULL; ++i)
+		if (s_frames[i].vb == vb)
+			e = &s_frames[i];
+	if (e == NULL)
+	{
+		if (n <= 0)
+			return;
+		if (s_framesCount < MAX_RAIL_BUFFERS)
+			e = &s_frames[s_framesCount++];
+		else
+		{
+			e = &s_frames[s_framesNext];
+			s_framesNext = (s_framesNext + 1) % MAX_RAIL_BUFFERS;
+		}
+		e->vb = vb;
+	}
+	e->count = 0;
+	if (n <= 0)
+		return;
+	if (e->gpu != NULL && e->cap < n)
+	{
+		e->gpu->Release();
+		e->gpu = NULL;
+	}
+	// Ronin @bugfix 13/12/2026 DX9: the wrapper's pool - 9Ex refuses MANAGED (default + dynamic there, kept over its reset)
+	DWORD usage = D3DUSAGE_WRITEONLY;
+	const D3DPOOL pool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &usage);
+	if (e->gpu == NULL)
+	{
+		const Int cap = (TheGlobalData != NULL && TheGlobalData->m_maxRoadVertex + 4 > n) ? TheGlobalData->m_maxRoadVertex + 4 : n;
+		if (FAILED(dev->CreateVertexBuffer(cap * 2 * sizeof(float), usage, 0, pool, &e->gpu, NULL)))
+		{
+			e->gpu = NULL;
+			return;
+		}
+		e->cap = cap;
+	}
+	void *p = NULL;
+	if (FAILED(e->gpu->Lock(0, n * 2 * sizeof(float), &p, (usage & D3DUSAGE_DYNAMIC) ? D3DLOCK_DISCARD : 0)) || p == NULL)
+		return;
+	memcpy(p, &s_frameCpu[0], n * 2 * sizeof(float));
+	e->gpu->Unlock();
+	e->count = n;
+}
+
+static const FramesEntry *framesFor(DX8VertexBufferClass *vb)
+{
+	for (Int i = 0; i < s_framesCount; ++i)
+		if (s_frames[i].vb == vb)
+			return &s_frames[i];
+	return NULL;
+}
+
 void R3DRoads::setRails(DX8VertexBufferClass *vb, Int numIndices)
 {
+	commitFrames(vb);	// Ronin @bugfix 13/12/2026 DX9: called once a type's buffers are loaded: its across directions too
 	for (Int i = 0; i < s_railRangeCount; ++i)
 		if (s_railRanges[i].vb == vb)
 		{
@@ -949,7 +1171,7 @@ void R3DRoads::loadSwitch(RoadSegment *pRoad, Real uOffset, Bool topLayer)
 	arcHeights(top, bottom, n - 1, halfWidth, z);	// the whole width's ground, the rails' too: both lie the same
 
 	// the gravel strip as the road's (v 85/512), or the rails alone: the _RAILS map's 64 rows across +-0.25 x scale
-	const Real drawHalf = rails ? 0.25f * pRoad->m_scale : halfWidth;
+	const Real drawHalf = rails ? RAILS_HALF_WIDTH * pRoad->m_scale : halfWidth;
 	const Real vCentre = rails ? 0.5f : 85.0f / 512.0f;
 	const Real vHalf = rails ? 0.5f : halfWidth * perUnit;
 	// the branch's straight runs into it: u and v both the other way, as that straight's (u still meets it at the end)

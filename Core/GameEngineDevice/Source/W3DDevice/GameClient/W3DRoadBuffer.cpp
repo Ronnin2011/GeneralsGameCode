@@ -1556,6 +1556,7 @@ void W3DRoadBuffer::loadRoadSegment(UnsignedShort *ib, VertexFormatXYZDUV1 *vb, 
 	Int curVertex = m_curNumRoadVertices;
 	if (curVertex+pRoad->GetNumVertex() >= m_maxRoadVertex) return;
 	if (m_curNumRoadIndices+pRoad->GetNumIndex() >= m_maxRoadIndex) return;
+	R3DRoads::addFrames(pRoad, curVertex);	// Ronin @bugfix 13/12/2026 DX9: its vertices' across directions for the road shader's POM
 	m_curNumRoadVertices += pRoad->GetVertices(vb+curVertex, pRoad->GetNumVertex());
 	m_curNumRoadIndices += pRoad->GetIndices(ib+m_curNumRoadIndices, pRoad->GetNumIndex(), curVertex);
 

@@ -27,6 +27,8 @@ public:
 	static void shutdown(void);		// frees the shaders and the relief maps while the device exists
 
 	static void setEnabled(Bool on);	// the panel's `roads on|off`: off = the 2003 passes (not saved)
+	static void setPomScale(Real k);	// Ronin @feature 13/12/2026 DX9: the panel's `roads pom k` - the relief's parallax x k, 0 = off
+	static Real pomScale(void);
 	static Bool isEnabled(void);
 	static Bool isLoaded(void);			// both shaders created
 	static Int reliefCount(void);		// road textures looked up so far, and
@@ -51,6 +53,9 @@ public:
 	static void loadSwitch(RoadSegment *pRoad, Real uOffset, Bool topLayer);	// its vertices: the branch, or its top layer
 	static Real switchLength(RoadSegment *pRoad);							// along its centre line (the texture runs on past it)
 	static void setRails(DX8VertexBufferClass *vb, Int numIndices);		// a road type's overlay indices, after its others
+	// Ronin @bugfix 13/12/2026 DX9: each vertex's across direction for POM (a second stream), from W3DRoadBuffer::loadRoadSegment
+	// as each segment goes in at firstVertex; setRails uploads the type's set.
+	static void addFrames(RoadSegment *pRoad, Int firstVertex);
 	static Bool builtSwitches(void);
 	static void setBuiltSwitches(Bool on);
 	static Real switchRadius(void);					// 0 = 3 road widths

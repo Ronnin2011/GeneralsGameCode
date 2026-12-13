@@ -1546,11 +1546,27 @@ namespace
 			printAscii(state, FALSE);
 			return;
 		}
+		// Ronin @feature 13/12/2026 DX9: `roads pom [k]` - the road relief's parallax depth x k (1 = the _NRM's real height, 0 = off);
+		// it also needs the terrain's POM on (UseTerrainPOM).
+		if (argc >= 2 && argv[1].compareNoCase("pom") == 0)
+		{
+			if (argc == 3)
+				R3DRoads::setPomScale((Real)atof(argv[2].str()));
+			else if (argc != 2)
+			{
+				printAscii(AsciiString("usage: roads pom [k]  (1 = the relief's real height, 0 = off)"), TRUE);
+				return;
+			}
+			AsciiString state;
+			state.format("roads pom: x %.2f%s", R3DRoads::pomScale(), (TheGlobalData != NULL && TheGlobalData->m_useTerrainPOM) ? "" : "  (off: the terrain's POM is off)");
+			printAscii(state, FALSE);
+			return;
+		}
 		if (argc == 2 && parseOnOff(argv[1].str(), &on))
 			R3DRoads::setEnabled(on);
 		else if (argc != 1)
 		{
-			printAscii(AsciiString("usage: roads [on|off] | bends [on|off] | switches [on|off|radius N] | joints [radius]"), TRUE);
+			printAscii(AsciiString("usage: roads [on|off] | bends [on|off] | switches [on|off|radius N] | pom [k] | joints [radius]"), TRUE);
 			return;
 		}
 		AsciiString state;
@@ -4093,7 +4109,7 @@ void R3DDebugPanel::update(void)
 		registerCommand("credits", "credits [amount] - add money to your player; single player only", cmdCredits);
 		registerCommand("power", "power [0|1] - unlimited power for your player, 0 = your real output; single player only", cmdPower);
 		registerCommand("mapvision", "mapvision [on|off] - the whole map revealed for your player; single player only", cmdMapVision);
-		registerCommand("roads", "roads [on|off] | bends [on|off] | switches [on|off|radius N] | joints [radius] - roads drawn by their shader, a road texture's <name>_NRM lit by the sun; off = the 2003 passes; bends: smooth arcs or 2003's, laid again at once (not saved); switches: track switches and road merges built from parts or 2003's tile; joints: what each joint near the screen's centre became (300); lists each road texture and its relief map", cmdRoads);
+		registerCommand("roads", "roads [on|off] | bends [on|off] | switches [on|off|radius N] | pom [k] | joints [radius] - roads drawn by their shader, a road texture's <name>_NRM lit by the sun; off = the 2003 passes; bends: smooth arcs or 2003's, laid again at once (not saved); switches: track switches and road merges built from parts or 2003's tile; pom: the relief's parallax x k (0 = off); joints: what each joint near the screen's centre became (300); lists each road texture and its relief map", cmdRoads);
 		registerCommand("parts", "parts [on|off] - additive model parts (rocket flames, muzzle flashes) drawn instanced after the effects; off = depth-sorted as in 2003 (not saved)", cmdParts);
 		registerCommand("pool", "pool - the device (9Ex or plain) and the managed-pool emulation: textures with a system-memory copy, their memory, uploads since the last `pool`, the most uploaded", cmdPool);
 		registerCommand("snow", "snow [on|off] | wind <degrees it blows to> <units/s> [gusts 0..1] - the snow's or rain's wind, live (a map's own: Weather SnowWind* in its map.ini); on|off shows the weather on any map", cmdSnow);
