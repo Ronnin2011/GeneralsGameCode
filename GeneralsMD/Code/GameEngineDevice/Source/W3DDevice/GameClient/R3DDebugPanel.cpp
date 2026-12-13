@@ -61,6 +61,7 @@
 #include "W3DDevice/GameClient/R3DWaterSeaIni.h"	// Ronin @feature 04/10/2026 DX9: `water save` / `water load`
 #include "W3DDevice/GameClient/R3DSkyCube.h"		// Ronin @feature 12/10/2026 DX9: `sky`
 #include "W3DDevice/GameClient/R3DRoads.h"		// Ronin @feature 12/12/2026 DX9: `roads`
+#include "GameClient/TerrainRoads.h"				// Ronin @feature 12/12/2026 DX9: `roads joints` names the roads
 #include "GameClient/ParticleSys.h"				// Ronin @diagnostic 15/10/2026 DX9: `glowfx`
 #include "GameClient/Snow.h"					// Ronin @feature 10/11/2026 DX9: `snow`
 // Ronin @feature 28/09/2026 DX9: the readouts moved in from W3DDisplay.cpp.
@@ -1431,15 +1432,101 @@ namespace
 		printAscii(state, FALSE);
 	}
 
+	Bool screenCentreOnTerrain(Coord3D *out);	// Ronin @feature 12/12/2026 DX9: below; `roads joints` measures from it
+
+	// Ronin @feature 12/12/2026 DX9: `roads joints [radius]` - what each road joint near the screen's centre became, nearest first.
+	void listRoadJoints(Real radius)
+	{
+		Coord3D centre;
+		if (!screenCentreOnTerrain(&centre))
+		{
+			printAscii(AsciiString("roads joints: the screen's centre is not on the ground"), TRUE);
+			return;
+		}
+		enum { SHOWN = 24 };
+		Int order[SHOWN];
+		Real dist[SHOWN];
+		Int shown = 0, inRange = 0;
+		for (Int i = 0; i < R3DRoads::jointCount(); ++i)
+		{
+			Real x, y, turn, r;
+			Int kind, id;
+			R3DRoads::getJoint(i, &x, &y, &kind, &turn, &r, &id);
+			const Real d = sqrtf((x - centre.x) * (x - centre.x) + (y - centre.y) * (y - centre.y));
+			if (d > radius)
+				continue;
+			++inRange;
+			Int at = shown;		// insertion into the nearest SHOWN
+			while (at > 0 && dist[at - 1] > d)
+				--at;
+			if (at >= SHOWN)
+				continue;
+			for (Int k = (shown < SHOWN ? shown : SHOWN - 1); k > at; --k)
+			{
+				order[k] = order[k - 1];
+				dist[k] = dist[k - 1];
+			}
+			order[at] = i;
+			dist[at] = d;
+			if (shown < SHOWN)
+				++shown;
+		}
+		AsciiString head;
+		head.format("roads joints within %.0f of the screen's centre: %d (bends: %s)", radius, inRange,
+			R3DRoads::smoothBends() ? "smooth" : "2003's - only joints laid smooth are noted");
+		printAscii(head, FALSE);
+		for (Int s = 0; s < shown; ++s)
+		{
+			Real x, y, turn, r;
+			Int kind, id;
+			R3DRoads::getJoint(order[s], &x, &y, &kind, &turn, &r, &id);
+			const char *road = "?";
+			for (TerrainRoadType *t = TheTerrainRoads ? TheTerrainRoads->firstRoad() : nullptr; t != nullptr; t = TheTerrainRoads->nextRoad(t))
+				if ((Int)t->getID() == id)
+					road = t->getName().str();
+			AsciiString line;
+			if (kind == R3DRoads::JOINT_ARC)
+				line.format("  %4.0f away  %s: %s, turn %.0f deg, radius %.0f", dist[s], road, R3DRoads::jointKindName(kind), turn, r);
+			else if (turn > 0.0f)
+				line.format("  %4.0f away  %s: %s, turn %.0f deg", dist[s], road, R3DRoads::jointKindName(kind), turn);
+			else
+				line.format("  %4.0f away  %s: %s", dist[s], road, R3DRoads::jointKindName(kind));
+			printAscii(line, FALSE);
+		}
+	}
+
 	// Ronin @feature 12/12/2026 DX9: `roads on|off` - the roads drawn by their shader (R3DRoads: relief maps) or the 2003 passes.
 	void cmdRoads(Int argc, const AsciiString *argv)
 	{
+		if (argc >= 2 && argv[1].compareNoCase("joints") == 0)
+		{
+			listRoadJoints((argc >= 3) ? (Real)atof(argv[2].str()) : 300.0f);
+			return;
+		}
 		Bool on = FALSE;
+		// Ronin @feature 12/12/2026 DX9: `roads bends on|off` - smooth arcs or 2003's bends, the map's roads laid again at once.
+		if (argc >= 2 && argv[1].compareNoCase("bends") == 0)
+		{
+			if (argc == 3 && parseOnOff(argv[2].str(), &on))
+			{
+				R3DRoads::setSmoothBends(on);
+				if (!R3DRoads::reloadRoads())
+					printAscii(AsciiString("roads bends: no roads loaded - it applies to the next map"), FALSE);
+			}
+			else if (argc != 2)
+			{
+				printAscii(AsciiString("usage: roads bends [on|off]"), TRUE);
+				return;
+			}
+			printAscii(AsciiString(R3DRoads::smoothBends() ? "bends: smooth arcs (5-degree pieces, the texture runs on along each road)"
+				: "bends: 2003's (30-degree curve tiles, sharp under 27 degrees)"), FALSE);
+			return;
+		}
 		if (argc == 2 && parseOnOff(argv[1].str(), &on))
 			R3DRoads::setEnabled(on);
 		else if (argc != 1)
 		{
-			printAscii(AsciiString("usage: roads [on|off]"), TRUE);
+			printAscii(AsciiString("usage: roads [on|off] | bends [on|off] | joints [radius]"), TRUE);
 			return;
 		}
 		AsciiString state;
@@ -3982,7 +4069,7 @@ void R3DDebugPanel::update(void)
 		registerCommand("credits", "credits [amount] - add money to your player; single player only", cmdCredits);
 		registerCommand("power", "power [0|1] - unlimited power for your player, 0 = your real output; single player only", cmdPower);
 		registerCommand("mapvision", "mapvision [on|off] - the whole map revealed for your player; single player only", cmdMapVision);
-		registerCommand("roads", "roads [on|off] - roads drawn by their shader, a road texture's <name>_NRM lit by the sun; off = the 2003 passes; lists each road texture and its relief map", cmdRoads);
+		registerCommand("roads", "roads [on|off] | bends [on|off] | joints [radius] - roads drawn by their shader, a road texture's <name>_NRM lit by the sun; off = the 2003 passes; bends: smooth arcs or 2003's, laid again at once (not saved); joints: what each joint near the screen's centre became (300); lists each road texture and its relief map", cmdRoads);
 		registerCommand("parts", "parts [on|off] - additive model parts (rocket flames, muzzle flashes) drawn instanced after the effects; off = depth-sorted as in 2003 (not saved)", cmdParts);
 		registerCommand("pool", "pool - the device (9Ex or plain) and the managed-pool emulation: textures with a system-memory copy, their memory, uploads since the last `pool`, the most uploaded", cmdPool);
 		registerCommand("snow", "snow [on|off] | wind <degrees it blows to> <units/s> [gusts 0..1] - the snow's or rain's wind, live (a map's own: Weather SnowWind* in its map.ini); on|off shows the weather on any map", cmdSnow);
