@@ -44,6 +44,8 @@
 #include <cstdio>
 #include <windows.h>
 
+#include <Utility/algorithm_adapter.h>
+
 //-------------------------------------------------------------------------------------------------
 static Rml::String rgbToHex(UnsignedInt rgb)
 {
@@ -352,7 +354,7 @@ void RmlSkirmishSetupScreen::show()
 	// Ronin @feature 10/11/2026 DX9: the game speed, 15-60 logic frames a second (0.5x-2x) in steps of 3 (0.1x); 2003's
 	// "unlimited" notch (61) reads as normal speed.
 	const Int savedSpeed = prefs.getInt("FPS", LOGICFRAMES_PER_SECOND);
-	const Int speed = (savedSpeed > 60) ? LOGICFRAMES_PER_SECOND : max(15, savedSpeed);
+	const Int speed = (savedSpeed > 60) ? LOGICFRAMES_PER_SECOND : std::max(15, savedSpeed);
 	m_model.gameSpeedSliderPos = 15 + ((speed - 15 + 1) / 3) * 3;
 	if (m_modelHandle)
 		m_modelHandle.DirtyVariable("game_speed_slider_pos");
@@ -510,7 +512,7 @@ void RmlSkirmishSetupScreen::onStartPositionMarkerMouseDown(Rml::DataModelHandle
 void RmlSkirmishSetupScreen::onStartingCashChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
 {
 	Money money;
-	money.setStartingCash((UnsignedInt)max(0, m_model.startingCash));
+	money.setStartingCash((UnsignedInt)std::max(0, m_model.startingCash));
 	SkirmishSetupActions::setStartingCash(TheSkirmishGameInfo, money);
 }
 
@@ -548,7 +550,7 @@ void RmlSkirmishSetupScreen::onStart(Rml::DataModelHandle, Rml::Event &, const R
 		case SkirmishSetupActions::STARTVALIDATION_READY:
 		{
 			// Ronin @feature 10/11/2026 DX9: the game speed, logic frames a second 15-60 (GameLogic::onNewGame); no "unlimited" any more.
-			const Int maxFPS = max(15, min(60, m_model.gameSpeedSliderPos));
+			const Int maxFPS = std::max(15, std::min(60, m_model.gameSpeedSliderPos));
 			SkirmishSetupActions::startGame(TheSkirmishGameInfo, maxFPS);
 			break;
 		}

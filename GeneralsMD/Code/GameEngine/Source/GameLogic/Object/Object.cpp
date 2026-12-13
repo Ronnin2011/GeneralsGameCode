@@ -119,6 +119,8 @@
 #include "Common/AudioEventInfo.h"
 #include "Common/DynamicAudioEventInfo.h"
 
+#include <Utility/algorithm_adapter.h>
+
 
 #ifdef DEBUG_OBJECT_ID_EXISTS
 ObjectID TheObjectIDToDebug = INVALID_ID;
@@ -1935,7 +1937,7 @@ void Object::attemptDamage( DamageInfo *damageInfo )
 		{
 			// Calculate the shockwave taperoff amount due to distance from ground zero
 			Real shockWaveScalar = damageInfo->in.m_shockWaveVector.length();
-			Real distanceFromCenter = min(1.0f, shockWaveScalar / damageInfo->in.m_shockWaveRadius);
+			Real distanceFromCenter = std::min(shockWaveScalar / damageInfo->in.m_shockWaveRadius, 1.0f);
 			Real distanceTaper = (distanceFromCenter) * (1.0f - damageInfo->in.m_shockWaveTaperOff);
 			Real shockTaperMult = 1.0f - distanceTaper;
 
@@ -3529,7 +3531,7 @@ Bool Object::getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth)
 		//enforce healthBoxHeightMinimum/Maximum
 		healthBoxHeight = min(defaultHealthBoxHeight, max(5.0f, maxHP/50));
 		//enforce healthBoxWidthMinimum/Maximum
-		healthBoxWidth = min(150.0f, max(100.0f, maxHP/10));
+		healthBoxWidth = std::min(std::max(maxHP/10, 100.0f), 150.0f);
 		return true;
 	}
 	else if ( isKindOf(KINDOF_MOB_NEXUS) )
@@ -3537,7 +3539,7 @@ Bool Object::getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth)
 		//enforce healthBoxHeightMinimum/Maximum
 		healthBoxHeight = min(defaultHealthBoxHeight, max(5.0f, maxHP/50));
 		//enforce healthBoxWidthMinimum/Maximum
-		healthBoxWidth = min(100.0f, max(66.0f, maxHP/10));
+		healthBoxWidth = std::min(std::max(maxHP/10, 66.0f), 100.0f);
 		return true;
 	}
 	else if ( isKindOf( KINDOF_IGNORED_IN_GUI ) )
@@ -3551,7 +3553,7 @@ Bool Object::getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth)
 		//enforce healthBoxHeightMinimum/Maximum
 		healthBoxHeight = min(defaultHealthBoxHeight, max(5.0f, maxHP/50));
 		//enforce healthBoxWidthMinimum/Maximum
-		healthBoxWidth = min(150.0f, max(35.0f, maxHP/10));
+		healthBoxWidth = std::min(std::max(maxHP/10, 35.0f), 150.0f);
 		return true;
 	}
 #else

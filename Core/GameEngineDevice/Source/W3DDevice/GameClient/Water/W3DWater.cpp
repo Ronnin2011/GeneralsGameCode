@@ -35,6 +35,7 @@
 #include "WW3D2/dx8todx9.h"
 #include <cmath>  // For fabsf, sqrt, sin, cos, acos, etc.
 #include <vector>	// Ronin @feature 02/10/2026 DX9: phase 4 - drawRiverWater's flow per cross-section
+#include <Utility/algorithm_adapter.h>
 
 #include "W3DDevice/GameClient/W3DWater.h"
 #include "W3DDevice/GameClient/HeightMap.h"
@@ -3414,7 +3415,7 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 	DX8Wrapper::Set_DX8_Render_State(D3DRS_CULLMODE, D3DCULL_NONE);
 
 	if (wireframeForDebug) {
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_FILLMODE, D3DFILL_WIREFRAME);
+		Renderer::Set_Fill_Mode(RenderFillMode_Wireframe);
 	}
 	// Ronin @bugfix 15/09/2026 DX9: same stale-layout bug as drawTrapezoidWater — rivers use the same dynamic VB path.
 	DX8Wrapper::BindLayoutFVF(vb_access.FVF_Info().Get_FVF(), "WaterRenderObjClass::drawRiverWater");
@@ -3443,7 +3444,7 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 	DX8Wrapper::Set_DX8_Texture_Stage_State(2, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
 	*/
 	if (wireframeForDebug) {
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_FILLMODE, D3DFILL_SOLID);
+		Renderer::Set_Fill_Mode(RenderFillMode_Solid);
 	}
 
 	// Ronin @feature 28/09/2026 DX9: reflective draw - back to fixed function, texture references dropped.
@@ -3591,8 +3592,8 @@ void WaterRenderObjClass::bindWaterSea(IDirect3DBaseTexture9 *water, IDirect3DBa
 	WaterSeaInputs in;
 	in.bump             = m_pBumpTexture[(Int)m_fBumpFrame];
 	in.reflection       = m_pReflectionTexture->Peek_D3D_Texture();
-	in.mirrorInvW       = 1.0f / (Real)max(1, (Int)m_pReflectionTexture->Get_Width());	// Ronin @feature 08/10/2026 DX9: `mirrorsoft`
-	in.mirrorInvH       = 1.0f / (Real)max(1, (Int)m_pReflectionTexture->Get_Height());
+	in.mirrorInvW       = 1.0f / (Real)std::max(1, (Int)m_pReflectionTexture->Get_Width());	// Ronin @feature 08/10/2026 DX9: `mirrorsoft`
+	in.mirrorInvH       = 1.0f / (Real)std::max(1, (Int)m_pReflectionTexture->Get_Height());
 	in.water            = water;
 	in.edge             = edge;
 	in.normals          = (m_waterNormalTexture != nullptr) ? m_waterNormalTexture->Peek_D3D_Texture() : nullptr;
@@ -5128,11 +5129,11 @@ void WaterRenderObjClass::drawTrapezoidWater(Vector3 points[4])
 
 
 	if (false) {
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_FILLMODE, D3DFILL_WIREFRAME);
+		Renderer::Set_Fill_Mode(RenderFillMode_Wireframe);
 		m_pDev->SetRenderState(D3DRS_ALPHABLENDENABLE , false);
 		Renderer::Draw_Triangles(	0,rectangleCount*2, 0,	(rectangleCount+1)*2);
 		m_pDev->SetRenderState(D3DRS_ALPHABLENDENABLE , true);
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_FILLMODE,D3DFILL_SOLID);
+		Renderer::Set_Fill_Mode(RenderFillMode_Solid);
 	}
 
 	// Ronin @feature 28/09/2026 DX9: reflective draw - fixed function again for the shroud pass below.

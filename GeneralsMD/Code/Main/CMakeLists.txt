@@ -1,12 +1,19 @@
 add_executable(z_generals WIN32)
 include(${CMAKE_SOURCE_DIR}/GenOnline/cmake/zerohour-main.cmake)
 
-# Use a binary name that doesn't conflict with original game.
-if("${CMAKE_SYSTEM}" MATCHES "Windows")
-    set_target_properties(z_generals PROPERTIES OUTPUT_NAME "generalszh${RTS_BUILD_OUTPUT_SUFFIX}")
-else()
-    set_target_properties(z_generals PROPERTIES OUTPUT_NAME "generalszh${RTS_BUILD_OUTPUT_SUFFIX}")
+# RTS.RC is compiled only with MSVC, see below. Other compilers get the generated FileInfo.rc on its own.
+if(MSVC)
+    set(rts_rc_file RC_FILE RTS.RC)
 endif()
+
+# Use a binary name that doesn't conflict with original game.
+set_target_file_info(z_generals
+    OUTPUT_NAME generalszh
+    OUTPUT_SUFFIX
+    DESCRIPTION "Game App"
+    ${rts_rc_file}
+    VERSION_HEADERS
+)
 
 target_link_libraries(z_generals PRIVATE
     comctl32
@@ -15,26 +22,6 @@ target_link_libraries(z_generals PRIVATE
     winmm
     z_gameenginedevice
     zi_always
-)
-
-# TODO Originally referred to build host and user, replace with git info perhaps?
-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/GeneratedVersion.h
-"#pragma once
-
-#define VERSION_LOCALBUILDNUM 0
-#define VERSION_BUILDUSER \"\"
-#define VERSION_BUILDLOC \"\"
-"
-)
-
-# Based on original binary values for these variables.
-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/BuildVersion.h
-"#pragma once
-
-#define VERSION_MAJOR 1
-#define VERSION_MINOR 4
-#define VERSION_BUILDNUM 601
-"
 )
 
 if(MSVC)
@@ -46,7 +33,6 @@ endif()
 
 target_include_directories(z_generals PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_BINARY_DIR}
 )
 
 target_sources(z_generals PRIVATE
@@ -55,7 +41,7 @@ target_sources(z_generals PRIVATE
         ${CMAKE_SOURCE_DIR}/Core/GameEngine/Source/Common/GpuPreferenceExports.cpp
 )
 
-# RC files optional for MinGW builds
+# RTS.RC is optional for MinGW builds
 # Icon: LoadIcon() handles missing resource gracefully (uses default system icon)
 # Manifest: DPI awareness metadata (nice to have but not essential)
 if(MSVC)

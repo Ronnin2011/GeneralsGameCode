@@ -129,6 +129,8 @@
 #include "Common/LocalApiReaders.h"
 #include "Common/LocalApiLive.h"
 #endif
+#include <Utility/algorithm_adapter.h>
+
 
 //-------------------------------------------------------------------------------------------------
 
@@ -780,7 +782,7 @@ Bool GameEngine::canUpdateRegularGameLogic(UnsignedInt logicTimeQueryFlags)
 		const Real maxCredit = targetFrameTime * catchUpFrames;
 		m_logicTimeAccumulator = min(m_logicTimeAccumulator + min(TheFramePacer->getUpdateTime(), maxCredit), maxCredit + targetFrameTime);
 #else
-		m_logicTimeAccumulator += min(TheFramePacer->getUpdateTime(), targetFrameTime);
+		m_logicTimeAccumulator += std::min(targetFrameTime, TheFramePacer->getUpdateTime());
 #endif
 
 		if (m_logicTimeAccumulator >= targetFrameTime)

@@ -836,7 +836,7 @@ void DisconnectManager::sendKeepAlive(ConnectionManager *conMgr) {
 		if (DoesCommandRequireACommandID(msg->getNetCommandType()) == TRUE) {
 			msg->setID(GenerateNextCommandID());
 		}
-		conMgr->sendLocalCommandDirect(msg, 0xff ^ (1 << msg->getPlayerID()));
+		conMgr->sendLocalCommandDirect(msg, ALL_SLOTS ^ (1 << msg->getPlayerID()));
 		msg->detach();
 
 		m_lastKeepAliveSendTime = curTime;
@@ -1025,7 +1025,7 @@ void DisconnectManager::sendVoteCommand(Int slot, ConnectionManager *conMgr) {
 		msg->setID(GenerateNextCommandID());
 	}
 
-	conMgr->sendLocalCommandDirect(msg, 0xff & ~(1 << conMgr->getLocalPlayerID()));
+	conMgr->sendLocalCommandDirect(msg, ALL_SLOTS & ~(1 << conMgr->getLocalPlayerID()));
 
 	msg->detach();
 }

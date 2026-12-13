@@ -87,6 +87,8 @@ static Int runAheadCap(const NetworkSettings &settings)
 }
 #endif
 
+#include <Utility/algorithm_adapter.h>
+
 static Bool hasValidTransferFileExtension(const AsciiString& filePath)
 {
 	static const char* const validExtensions[] = {
@@ -1596,7 +1598,7 @@ Bool ConnectionManager::processNetCommand(NetCommandRef *ref) {
 			processFrameInfo((NetFrameCommandMsg *)msg);
 			// need to set the relay so we don't send it to ourselves.
 			UnsignedByte relay = ref->getRelay();
-			relay = relay & (0xff ^ (1 << m_localSlot));
+			relay = relay & (ALL_SLOTS ^ (1 << m_localSlot));
 			ref->setRelay(relay);
 			return FALSE;
 		}
@@ -1606,7 +1608,7 @@ Bool ConnectionManager::processNetCommand(NetCommandRef *ref) {
 			processProgress((NetProgressCommandMsg *) msg);
 			// need to set the relay so we don't send it to ourselves.
 			UnsignedByte relay = ref->getRelay();
-			relay = relay & (0xff ^ (1 << m_localSlot));
+			relay = relay & (ALL_SLOTS ^ (1 << m_localSlot));
 			ref->setRelay(relay);
 			return FALSE;
 		}
@@ -1715,7 +1717,7 @@ void ConnectionManager::processWrapper(NetCommandRef *ref)
 			DEBUG_LOG_LEVEL(DEBUG_LEVEL_NET, ("ConnectionManager::processWrapper() - sending a NetFileProgressCommandMsg"));
 			s_fileProgressMap[m_localSlot][commandID] = newProgress;
 
-			Int progressMask = 0xff ^ (1 << m_localSlot);
+			Int progressMask = ALL_SLOTS ^ (1 << m_localSlot);
 			NetFileProgressCommandMsg *msg = newInstance(NetFileProgressCommandMsg);
 			msg->setPlayerID(m_localSlot);
 			msg->setID(0);
@@ -2026,7 +2028,7 @@ void ConnectionManager::processFile(NetFileCommandMsg *msg)
 
 	s_fileProgressMap[m_localSlot][commandID] = newProgress;
 
-	Int progressMask = 0xff ^ (1 << m_localSlot);
+	Int progressMask = ALL_SLOTS ^ (1 << m_localSlot);
 	NetFileProgressCommandMsg *progressMsg = newInstance(NetFileProgressCommandMsg);
 	progressMsg->setPlayerID(m_localSlot);
 	progressMsg->setID(0);
@@ -2078,7 +2080,7 @@ void ConnectionManager::processFileProgress(NetFileProgressCommandMsg *msg)
 	}
 	const UnsignedShort fileID = msg->getFileID();
 	const Int oldProgress = s_fileProgressMap[playerID][fileID];
-	s_fileProgressMap[playerID][fileID] = max(oldProgress, msg->getProgress());
+	s_fileProgressMap[playerID][fileID] = std::max(msg->getProgress(), oldProgress);
 }
 
 void ConnectionManager::processProgress( NetProgressCommandMsg *msg )
@@ -2797,7 +2799,7 @@ void ConnectionManager::updateRunAhead(Int oldRunAhead, Int frameRate, Bool didS
 
 #endif
 			//DEBUG_LOG(("ConnectionManager::updateRunAhead - new run ahead = %d, new frame rate = %d, execution frame %d", newRunAhead, minFps, msg->getExecutionFrame()));
-			sendLocalCommand(msg, 0xff ^ (1 << minFpsPlayer)); // Send the packet to everyone but the lowest FPS player.
+			sendLocalCommand(msg, ALL_SLOTS ^ (1 << minFpsPlayer)); // Send the packet to everyone but the lowest FPS player.
 
 			NetRunAheadCommandMsg *msg2 = newInstance(NetRunAheadCommandMsg);
 			msg2->setPlayerID(m_localSlot);
@@ -3397,7 +3399,7 @@ void ConnectionManager::processFrameTick(UnsignedInt frame) {
 	signLocalFrame(msg);
 #endif
 
-	sendLocalCommand(msg, 0xff & ~(1 << m_localSlot));
+	sendLocalCommand(msg, ALL_SLOTS & ~(1 << m_localSlot));
 #if defined(GENONLINE)
 	m_lastFrameInfoSent = frame;
 #endif
@@ -3460,7 +3462,7 @@ void ConnectionManager::sendLocalGameMessage(GameMessage *msg, UnsignedInt frame
  * This is a NetCommandMsg that originated on the local computer. Send this to everyone specified
  * in the relay field.  Commands sent in this way go through the packet router.
  */
-void ConnectionManager::sendLocalCommand(NetCommandMsg *msg, UnsignedByte relay /* = 0xff by default*/) {
+void ConnectionManager::sendLocalCommand(NetCommandMsg *msg, UnsignedByte relay /* = ALL_SLOTS by default*/) {
 	if (CommandRequiresDirectSend(msg) || (m_packetRouterSlot < 0) || (m_packetRouterSlot >= MAX_SLOTS) || (m_connections[m_packetRouterSlot] == nullptr)) {
 		sendLocalCommandDirect(msg, relay);
 		return;
@@ -3850,7 +3852,7 @@ void ConnectionManager::quitGame() {
 	signLeaveNotice(disconnectMsg); // lets the peers pass the notice on
 #endif
 	//DEBUG_LOG(("ConnectionManager::disconnectLocalPlayer - about to send disconnect command"));
-	sendLocalCommandDirect(disconnectMsg, 0xff ^ (1 << m_localSlot));
+	sendLocalCommandDirect(disconnectMsg, ALL_SLOTS ^ (1 << m_localSlot));
 
 	//DEBUG_LOG(("ConnectionManager::disconnectLocalPlayer - about to flush connections"));
 	flushConnections(); // need to do this so our packet actually gets sent before the connections are deleted.
@@ -4185,7 +4187,7 @@ void ConnectionManager::sendChat(UnicodeString text, Int playerMask, UnsignedInt
 	}
 	DEBUG_LOG_LEVEL(DEBUG_LEVEL_NET, ("Chat message has ID of %d, mask of %8.8X, text of %ls", msg->getID(), msg->getPlayerMask(), msg->getText().str()));
 
-	sendLocalCommand(msg, 0xff ^ (1 << m_localSlot));
+	sendLocalCommand(msg, ALL_SLOTS ^ (1 << m_localSlot));
 #if defined(GENONLINE)
 	signLocalChat(msg);
 #endif
@@ -4210,7 +4212,7 @@ void ConnectionManager::sendDisconnectChat(UnicodeString text) {
 	}
 	msg->setText(text);
 
-	sendLocalCommandDirect(msg, 0xff ^ (1 << m_localSlot));
+	sendLocalCommandDirect(msg, ALL_SLOTS ^ (1 << m_localSlot));
 	processDisconnectChat(msg);
 
 	msg->detach();
@@ -4241,7 +4243,7 @@ UnsignedShort ConnectionManager::sendFileAnnounce(AsciiString path, UnsignedByte
 
 	theFile->close();
 
-	Int announceMask = 0xff ^ (1 << m_localSlot);
+	Int announceMask = ALL_SLOTS ^ (1 << m_localSlot);
 	NetFileAnnounceCommandMsg *announceMsg = newInstance(NetFileAnnounceCommandMsg);
 	announceMsg->setPlayerID(m_localSlot);
 	if (DoesCommandRequireACommandID(announceMsg->getNetCommandType()) == TRUE) {
@@ -4387,7 +4389,7 @@ void ConnectionManager::updateLoadProgress( Int progress )
 		msg->setID(GenerateNextCommandID());
 	}
 	processProgress(msg);
-	sendLocalCommand(msg, 0xff ^ (1 << m_localSlot));
+	sendLocalCommand(msg, ALL_SLOTS ^ (1 << m_localSlot));
 
 	msg->detach();
 }
@@ -4400,7 +4402,7 @@ void ConnectionManager::loadProgressComplete()
 		msg->setID(GenerateNextCommandID());
 	}
 	processLoadComplete(msg);
-	sendLocalCommand(msg, 0xff ^ (1 << m_localSlot));
+	sendLocalCommand(msg, ALL_SLOTS ^ (1 << m_localSlot));
 
 	msg->detach();
 }
@@ -4413,7 +4415,7 @@ void ConnectionManager::sendTimeOutGameStart()
 		msg->setID(GenerateNextCommandID());
 	}
 	processTimeOutGameStart(msg);
-	sendLocalCommand(msg, 0xff ^ (1 << m_localSlot));
+	sendLocalCommand(msg, ALL_SLOTS ^ (1 << m_localSlot));
 
 	msg->detach();
 }
@@ -4496,7 +4498,7 @@ void ConnectionManager::notifyOthersOfCurrentFrame(Int frame) {
 	}
 
 	DEBUG_LOG_LEVEL(DEBUG_LEVEL_NET, ("ConnectionManager::notifyOthersOfCurrentFrame - sending disconnect frame of %d, command ID = %d", frame, msg->getID()));
-	sendLocalCommandDirect(msg, 0xff ^ (1 << m_localSlot));
+	sendLocalCommandDirect(msg, ALL_SLOTS ^ (1 << m_localSlot));
 	NetCommandRef *ref = NEW_NETCOMMANDREF(msg);
 	ref->setRelay(1 << m_localSlot);
 	m_disconnectManager->processDisconnectCommand(ref, this);
@@ -4519,7 +4521,7 @@ void ConnectionManager::notifyOthersOfNewFrame(UnsignedInt frame) {
 		msg->setID(GenerateNextCommandID());
 	}
 
-	sendLocalCommandDirect(msg, 0xff ^ (1 << m_localSlot));
+	sendLocalCommandDirect(msg, ALL_SLOTS ^ (1 << m_localSlot));
 	NetCommandRef *ref = NEW_NETCOMMANDREF(msg);
 	ref->setRelay(1 << m_localSlot);
 	m_disconnectManager->processDisconnectCommand(ref, this);

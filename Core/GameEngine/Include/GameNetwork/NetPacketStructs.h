@@ -21,6 +21,8 @@
 #include "GameNetwork/NetworkDefs.h"
 #include "Utility/stringex.h"
 
+#include <Utility/algorithm_adapter.h>
+
 class AsciiString;
 class UnicodeString;
 class GameMessage;
@@ -90,7 +92,7 @@ public:
 
 	NetPacketBuf offset(size_t size) const
 	{
-		const size_t safeSize = min(size, m_size);
+		const size_t safeSize = std::min(m_size, size);
 		return NetPacketBuf(m_data + safeSize, m_size - safeSize);
 	}
 
@@ -109,21 +111,21 @@ namespace network
 template<typename T>
 size_t readObject(T &value, NetPacketBuf src)
 {
-	const size_t readLen = min(sizeof(value), src.size());
+	const size_t readLen = std::min(src.size(), sizeof(value));
 	memcpy(&value, src.data(), readLen);
 	return readLen;
 }
 
 inline size_t readBytes(UnsignedByte *dest, size_t destLen, NetPacketBuf src)
 {
-	const size_t readLen = min(destLen, src.size());
+	const size_t readLen = std::min(src.size(), destLen);
 	memcpy(dest, src.data(), readLen);
 	return readLen;
 }
 
 inline size_t readStringWithoutNull(UnicodeString &str, size_t maxStrLen, NetPacketBuf src)
 {
-	const size_t strLen = min(maxStrLen, src.size() / sizeof(WideChar));
+	const size_t strLen = std::min(src.size() / sizeof(WideChar), maxStrLen);
 	const size_t cpyLen = strLen * sizeof(WideChar);
 
 	if (strLen > 0)
@@ -138,7 +140,7 @@ inline size_t readStringWithoutNull(UnicodeString &str, size_t maxStrLen, NetPac
 inline size_t readStringWithNull(AsciiString &str, size_t maxStrLen, NetPacketBuf src)
 {
 	const size_t realStrLen = strnlen(reinterpret_cast<const char*>(src.data()), src.size());
-	const size_t usedStrLen = min(realStrLen, maxStrLen);
+	const size_t usedStrLen = std::min(maxStrLen, realStrLen);
 	const size_t realCpyLen = realStrLen * sizeof(char);
 	const size_t usedCpyLen = usedStrLen * sizeof(char);
 

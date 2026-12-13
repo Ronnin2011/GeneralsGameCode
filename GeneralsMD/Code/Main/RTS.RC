@@ -1,3 +1,8 @@
+// Ronin @build 13/12/2026 DX9: GO builds carry GO's own version resource (genonline_version.rc); two do not link
+#if !defined(GENONLINE)
+#include "FileInfo.rc"
+#endif
+
 //Microsoft Developer Studio generated resource script.
 //
 #include "resource.h"

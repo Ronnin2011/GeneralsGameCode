@@ -82,6 +82,8 @@
 #if defined(GENONLINE)
 UnsignedInt GetTeamUiColor(Int teamNumber);
 #endif
+#include <Utility/algorithm_adapter.h>
+
 
 SkirmishGameInfo *TheSkirmishGameInfo = nullptr;
 
@@ -1471,7 +1473,7 @@ void SkirmishGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	// Skirmish.ini holds the retail frame rate, so a missing value is the retail normal speed.
 	Int sliderPos = max(15,min(61,prefs.getInt("FPS", BaseFps)));
 #else
-	Int sliderPos = max(15,min(61,prefs.getInt("FPS", TheGlobalData->m_framesPerSecondLimit)));
+	Int sliderPos = std::max(std::min(prefs.getInt("FPS", TheGlobalData->m_framesPerSecondLimit), 61), 15);
 #endif
 	GadgetSliderSetPosition( sliderGameSpeed, sliderPos );
 #if defined(GENONLINE)

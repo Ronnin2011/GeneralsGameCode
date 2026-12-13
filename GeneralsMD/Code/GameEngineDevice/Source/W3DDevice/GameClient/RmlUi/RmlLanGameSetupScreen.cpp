@@ -50,6 +50,8 @@
 #include <map>
 #include <windows.h>
 
+#include <Utility/algorithm_adapter.h>
+
 //-------------------------------------------------------------------------------------------------
 static Rml::String rgbToHex(UnsignedInt rgb)
 {
@@ -643,7 +645,7 @@ void RmlLanGameSetupScreen::onStartingCashChanged(Rml::DataModelHandle, Rml::Eve
 	if (!TheLAN)
 		return;
 	Money money;
-	money.deposit((UnsignedInt)max(0, m_model.startingCash), FALSE, FALSE);
+	money.deposit((UnsignedInt)std::max(0, m_model.startingCash), FALSE, FALSE);
 	LanGameSetupActions::setStartingCash(TheLAN->GetMyGame(), money, FALSE);
 	refreshFromGameState();
 }

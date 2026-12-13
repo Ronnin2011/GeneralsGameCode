@@ -41,7 +41,6 @@
 #include "dx8wrapper.h"
 #include "WWMath/vector2i.h"
 #include "colorspace.h"
-#include "WWLib/bound.h"
 #include "texture.h"	// Ronin @feature 08/11/2026 DX9Ex: the pool emulation's owner texture
 #include <d3dx9.h>  // Native DX9 extensions
 
@@ -841,9 +840,9 @@ void SurfaceClass::Hue_Shift(const Vector3 &hsv_shift)
 		{
 			Convert_Pixel(rgb,sd,&bits[x*size]);
 			Recolor(rgb,hsv_shift);
-			rgb.X=Bound(rgb.X,0.0f,1.0f);
-			rgb.Y=Bound(rgb.Y,0.0f,1.0f);
-			rgb.Z=Bound(rgb.Z,0.0f,1.0f);
+			rgb.X=clamp(0.0f,rgb.X,1.0f);
+			rgb.Y=clamp(0.0f,rgb.Y,1.0f);
+			rgb.Z=clamp(0.0f,rgb.Z,1.0f);
 			Convert_Pixel(&bits[x*size],sd,rgb);
 		}
 		bits+=pitch;

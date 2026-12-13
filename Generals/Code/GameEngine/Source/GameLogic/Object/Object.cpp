@@ -110,6 +110,8 @@
 #include "Common/CRCDebug.h"
 #include "Common/MiscAudio.h"
 
+#include <Utility/algorithm_adapter.h>
+
 
 #ifdef DEBUG_OBJECT_ID_EXISTS
 ObjectID TheObjectIDToDebug = INVALID_ID;
@@ -3186,7 +3188,7 @@ Bool Object::getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth)
 		//enforce healthBoxHeightMinimum/Maximum
 		healthBoxHeight = min(defaultHealthBoxHeight, max(5.0f, maxHP/50));
 		//enforce healthBoxWidthMinimum/Maximum
-		healthBoxWidth = min(150.0f, max(100.0f, maxHP/10));
+		healthBoxWidth = std::min(std::max(maxHP/10, 100.0f), 150.0f);
 		return true;
 	}
 	else if ( isKindOf(KINDOF_MOB_NEXUS) )
@@ -3194,7 +3196,7 @@ Bool Object::getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth)
 		//enforce healthBoxHeightMinimum/Maximum
 		healthBoxHeight = min(defaultHealthBoxHeight, max(5.0f, maxHP/50));
 		//enforce healthBoxWidthMinimum/Maximum
-		healthBoxWidth = min(100.0f, max(66.0f, maxHP/10));
+		healthBoxWidth = std::min(std::max(maxHP/10, 66.0f), 100.0f);
 		return true;
 	}
 	else if ( isKindOf( KINDOF_IGNORED_IN_GUI ) )
@@ -3208,7 +3210,7 @@ Bool Object::getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth)
 		//enforce healthBoxHeightMinimum/Maximum
 		healthBoxHeight = min(defaultHealthBoxHeight, max(5.0f, maxHP/50));
 		//enforce healthBoxWidthMinimum/Maximum
-		healthBoxWidth = min(150.0f, max(35.0f, maxHP/10));
+		healthBoxWidth = std::min(std::max(maxHP/10, 35.0f), 150.0f);
 		return true;
 	}
 #else

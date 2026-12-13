@@ -26,11 +26,14 @@
 #error max is defined
 #endif
 
+#if defined(GENONLINE)
+// Ronin @build 13/12/2026 DX9: GO's code still calls the global min and max that upstream #3741 removed; out once GO has #3741
 template <typename T>
 inline T min(T a, T b) { return (a < b) ? a : b; }
 
 template <typename T>
 inline T max(T a, T b) { return (a > b) ? a : b; }
+#endif
 
 template <typename NUM>
 inline NUM clamp(NUM lo, NUM val, NUM hi)

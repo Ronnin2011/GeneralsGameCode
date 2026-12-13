@@ -81,6 +81,8 @@
 
 #include "WW3D2/ww3d.h"
 
+#include <Utility/algorithm_adapter.h>
+
 #define VERY_TRANSPARENT_HEATVISION (0.001f)
 #define HEATVISION_FADE_SCALAR (0.8f)
 
