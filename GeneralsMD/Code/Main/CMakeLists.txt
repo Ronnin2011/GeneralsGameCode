@@ -197,6 +197,13 @@ if(MSVC)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/TreadRelief.pso"
             "${ZEROHOUR_INSTALL_PATH}/shaders/TreadRelief.pso"
+        # Ronin @build 12/12/2026 Roads on a shader - the road textures and their relief maps (R3DRoads).
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/Road.vso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/Road.vso"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/Road.pso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/Road.pso"
         # Ronin @build 09/11/2026 Waypoint ribbons - the waypoint and rally lines (R3DWaypointLines).
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/WaypointRibbon.vso"
