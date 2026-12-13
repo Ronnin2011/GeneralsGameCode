@@ -60,6 +60,7 @@
 #include "W3DDevice/GameClient/R3DWaterSeaTuning.h"	// Ronin @feature 29/09/2026 DX9: the WaterSea look knobs
 #include "W3DDevice/GameClient/R3DWaterSeaIni.h"	// Ronin @feature 04/10/2026 DX9: `water save` / `water load`
 #include "W3DDevice/GameClient/R3DSkyCube.h"		// Ronin @feature 12/10/2026 DX9: `sky`
+#include "W3DDevice/GameClient/R3DRoads.h"		// Ronin @feature 12/12/2026 DX9: `roads`
 #include "GameClient/ParticleSys.h"				// Ronin @diagnostic 15/10/2026 DX9: `glowfx`
 #include "GameClient/Snow.h"					// Ronin @feature 10/11/2026 DX9: `snow`
 // Ronin @feature 28/09/2026 DX9: the readouts moved in from W3DDisplay.cpp.
@@ -1428,6 +1429,33 @@ namespace
 		AsciiString state;
 		state.format("clouds: %s%s", set ? "on" : "off", (set && night) ? "  (not drawn: it is night)" : "");
 		printAscii(state, FALSE);
+	}
+
+	// Ronin @feature 12/12/2026 DX9: `roads on|off` - the roads drawn by their shader (R3DRoads: relief maps) or the 2003 passes.
+	void cmdRoads(Int argc, const AsciiString *argv)
+	{
+		Bool on = FALSE;
+		if (argc == 2 && parseOnOff(argv[1].str(), &on))
+			R3DRoads::setEnabled(on);
+		else if (argc != 1)
+		{
+			printAscii(AsciiString("usage: roads [on|off]"), TRUE);
+			return;
+		}
+		AsciiString state;
+		state.format("roads: %s  shader: %s", R3DRoads::isEnabled() ? "on (shader, relief maps)" : "off (the 2003 passes)",
+			R3DRoads::isLoaded() ? "loaded" : "not loaded yet / MISSING (Road.vso, Road.pso)");
+		printAscii(state, FALSE);
+		for (Int i = 0; i < R3DRoads::reliefCount(); ++i)
+		{
+			Bool found = FALSE;
+			Int verts = 0, indices = 0;
+			const char *name = R3DRoads::reliefName(i, &found, &verts, &indices);
+			AsciiString line;
+			line.format("  %s: %s, %d / %d vertices, %d / %d indices", name, found ? "relief map" : "no relief map", verts,
+				TheGlobalData ? TheGlobalData->m_maxRoadVertex : 0, indices, TheGlobalData ? TheGlobalData->m_maxRoadIndex : 0);
+			printAscii(line, FALSE);
+		}
 	}
 
 	// Ronin @perf 07/11/2026 DX9: `parts on|off` - additive model parts (rocket flames, muzzle flashes) drawn instanced after the
@@ -3954,6 +3982,7 @@ void R3DDebugPanel::update(void)
 		registerCommand("credits", "credits [amount] - add money to your player; single player only", cmdCredits);
 		registerCommand("power", "power [0|1] - unlimited power for your player, 0 = your real output; single player only", cmdPower);
 		registerCommand("mapvision", "mapvision [on|off] - the whole map revealed for your player; single player only", cmdMapVision);
+		registerCommand("roads", "roads [on|off] - roads drawn by their shader, a road texture's <name>_NRM lit by the sun; off = the 2003 passes; lists each road texture and its relief map", cmdRoads);
 		registerCommand("parts", "parts [on|off] - additive model parts (rocket flames, muzzle flashes) drawn instanced after the effects; off = depth-sorted as in 2003 (not saved)", cmdParts);
 		registerCommand("pool", "pool - the device (9Ex or plain) and the managed-pool emulation: textures with a system-memory copy, their memory, uploads since the last `pool`, the most uploaded", cmdPool);
 		registerCommand("snow", "snow [on|off] | wind <degrees it blows to> <units/s> [gusts 0..1] - the snow's or rain's wind, live (a map's own: Weather SnowWind* in its map.ini); on|off shows the weather on any map", cmdSnow);

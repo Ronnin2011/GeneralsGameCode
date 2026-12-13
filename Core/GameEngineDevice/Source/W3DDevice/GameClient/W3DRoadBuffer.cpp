@@ -63,6 +63,7 @@
 #include "W3DDevice/GameClient/W3DDynamicLight.h"
 #include "W3DDevice/GameClient/WorldHeightMap.h"
 #include "W3DDevice/GameClient/W3DShaderManager.h"
+#include "W3DDevice/GameClient/R3DRoads.h"	// Ronin @feature 12/12/2026 DX9: roads on their shader, with relief maps
 #include "WW3D2/camera.h"
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/Renderer.h"
@@ -3332,6 +3333,9 @@ void W3DRoadBuffer::drawRoads(CameraClass * camera, TextureClass *cloudTexture, 
 	}
 	m_updateBuffers = false;
 
+	// Ronin @feature 12/12/2026 DX9: roads on their shader (R3DRoads: the 2003 look + each road texture's _NRM relief map);
+	// FALSE = the 2003 passes below draw them.
+	const Bool shaderRoads = !wireframe && R3DRoads::begin(cloudTexture, noiseTexture);
 	for (stacking=0; stacking <= maxStacking; stacking++) {
 		for (i=0; i<m_maxRoadTypes; i++) {
 			if (stacking != m_roadTypes[i].getStacking()) {
@@ -3346,6 +3350,11 @@ void W3DRoadBuffer::drawRoads(CameraClass * camera, TextureClass *cloudTexture, 
 				Renderer::Set_Texture(0,nullptr);
 			} else {
 				m_roadTypes[i].applyTexture();
+			}
+			if (shaderRoads) {	// Ronin @feature 12/12/2026 DX9: applyTexture put this type's texture in shader slot 0
+				R3DRoads::draw(W3DShaderManager::getShaderTexture(0), m_roadTypes[i].getVB(), m_roadTypes[i].getIB(),
+					m_roadTypes[i].getNumVertices(), m_roadTypes[i].getNumIndices());
+				continue;
 			}
 	#ifdef RTS_DEBUG
 			//DX8Wrapper::Set_Shader(detailShader); // shows clipping.
@@ -3365,6 +3374,8 @@ void W3DRoadBuffer::drawRoads(CameraClass * camera, TextureClass *cloudTexture, 
  				W3DShaderManager::resetShader(st);
 		}
 	}
+	if (shaderRoads)
+		R3DRoads::end();	// Ronin @feature 12/12/2026 DX9: the device's states back
 #ifdef LOG_STATS
 	if (loadBuffers) {
 		DEBUG_LOG(("Road poly count %d", polys));
