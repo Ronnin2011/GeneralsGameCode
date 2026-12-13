@@ -117,6 +117,18 @@ the ground in: alpha 0 is the deepest point, 3 world units down. It fades out be
 units from the camera, and works only on ground mapped from above, not on steep faces (section 5). One depth serves
 every sheet, so a sheet's alpha range is its relief: a lawn's alpha stays near the top, a rock field's goes deep.
 
+To give a sheet parallax:
+
+1. Make a greyscale height map of the sheet, the same size: white = the highest point (a rock's top), darker = lower
+   (the soil between). Take it from the same source as the normal map - a scan's displacement, a sculpt, or heights
+   integrated from the normal map - never from the picture's brightness (section 4).
+2. Squeeze its range to the depth you want: white stays 255; the lowest point at 128 is 1.5 units deep, at 204 about
+   0.6 (a lawn).
+3. Put it in the normal map's alpha and save as a 32-bit TGA or a DXT5 DDS (a 24-bit TGA or DXT1 has no alpha, so no
+   parallax).
+
+The same sheet with Terrain Relief off draws with its normal map alone, so players without it lose nothing else.
+
 ## 7. When it does not work
 
 A debug build logs every sheet a map loads:
