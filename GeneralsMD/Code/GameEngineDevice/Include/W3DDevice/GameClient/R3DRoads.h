@@ -14,6 +14,7 @@ class DX8IndexBufferClass;
 class TextureClass;
 class W3DRoadBuffer;
 class Vector2;
+class RoadSegment;
 
 class R3DRoads
 {
@@ -42,10 +43,23 @@ public:
 	static void forgetRoadBuffer(W3DRoadBuffer *roads);
 	static Bool reloadRoads(void);		// lays the map's roads again; FALSE = none loaded
 
+	// Ronin @feature 12/12/2026 DX9: switches and merges built from parts, in place of 2003's slanted-T tile: the main road
+	// unbroken, the branch on an arc off it and drawn under it (SWITCH_UNDER), then a top layer (SWITCH_RAILS): a track's rails
+	// from its <texture>_RAILS map, or a road's: the main road's edge band across the mouth in its own texture. FALSE = not built
+	// (the caller lays the tile). roads = W3DRoadBuffer's; ndxA, ndxB = the main road, ndxC = the branch.
+	static Bool buildSwitch(RoadSegment *roads, Int *numRoads, Int maxRoads, const Vector2 &loc, Int ndxA, Int ndxB, Int ndxC);
+	static void loadSwitch(RoadSegment *pRoad, Real uOffset, Bool topLayer);	// its vertices: the branch, or its top layer
+	static Real switchLength(RoadSegment *pRoad);							// along its centre line (the texture runs on past it)
+	static void setRails(DX8VertexBufferClass *vb, Int numIndices);		// a road type's overlay indices, after its others
+	static Bool builtSwitches(void);
+	static void setBuiltSwitches(Bool on);
+	static Real switchRadius(void);					// 0 = 3 road widths
+	static void setSwitchRadius(Real radius);
+
 	// Ronin @feature 12/12/2026 DX9: what each joint of the map's roads became (noted as roads load), for `roads joints`.
 	enum JointKind { JOINT_ARC, JOINT_STRAIGHT_ON, JOINT_MITRE_SHORT, JOINT_MITRE_ANGLED, JOINT_MITRE_HAIRPIN, JOINT_MITRE_NO_ROOM,
 		JOINT_MITRE_FULL, JOINT_TEXTURE_START, JOINT_FADE_CAP, JOINT_TILE_Y, JOINT_TILE_SWITCH, JOINT_TILE_TEE, JOINT_TILE_CROSS,
-		JOINT_KINDS };
+		JOINT_SWITCH_BUILT, JOINT_MERGE_BUILT, JOINT_KINDS };
 	static void clearJoints(void);
 	static void noteJoint(Real x, Real y, Int kind, Real turnDeg, Real radius, Int roadID);
 	static Int jointCount(void);

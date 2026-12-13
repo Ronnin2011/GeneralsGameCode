@@ -110,6 +110,8 @@ enum TCorner CPP_11(: Int)
 	THREE_WAY_H,
 	THREE_WAY_H_FLIP,
 	ALPHA_JOIN,
+	SWITCH_UNDER,	// Ronin @feature 12/12/2026 DX9: a switch built from parts (R3DRoads::buildSwitch): the branch under the
+	SWITCH_RAILS,	// main track, and its rails over it
 	NUM_JOINS
 };
 

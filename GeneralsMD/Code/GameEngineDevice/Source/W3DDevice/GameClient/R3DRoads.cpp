@@ -20,6 +20,7 @@
 #include "W3DDevice/GameClient/BaseHeightMap.h"	// Ronin @feature 12/12/2026 DX9: the ground under a bend
 #include "W3DDevice/GameClient/R3DRoadArc.h"
 #include "Common/MapObject.h"
+#include "GameClient/TerrainRoads.h"	// Ronin @feature 12/12/2026 DX9: a road type's texture, for its _RAILS map
 #include <d3dx9.h>
 #include <cstring>
 
@@ -45,9 +46,38 @@ struct ReliefEntry
 	char name[64];
 	TextureClass *relief;
 	Int verts, indices;					// Ronin @feature 12/12/2026 DX9: the last draw's size
+	TextureClass *rails;				// its _RAILS map
+	Bool edgesRead;
+	Real edgeAbove, edgeBelow;			// its straight strip's visible edges, in v from its centre (0 = unreadable)
 };
 static ReliefEntry	s_reliefs[RELIEF_CACHE];
 static Int			s_reliefCount = 0;
+
+// Ronin @feature 12/12/2026 DX9: switches built from parts (the panel's `roads switches`), and each road type's rails overlay
+// (its vertex buffer's last indices), set as the buffers load.
+static Bool			s_builtSwitches = TRUE;
+static Real			s_switchRadius = 0.0f;
+enum { MAX_RAIL_BUFFERS = 32 };
+struct RailsRange { DX8VertexBufferClass *vb; Int indices; };
+static RailsRange	s_railRanges[MAX_RAIL_BUFFERS];
+static Int			s_railRangeCount = 0;
+// Ronin @feature 12/12/2026 DX9: each built switch by its pieces: its branch's texture turned round (its straight runs into it)
+// and, a road merge's, where its top layer covers the main road's edge band (s: along the main road from the corner).
+enum { MAX_SWITCHES = 256 };
+struct BuiltSwitch
+{
+	const RoadSegment *under, *top;
+	Bool rails, reversed, merge;
+	RoadSegment *armFrom, *armTo;				// the main road: the arm the branch leaves, the arm it heads along
+	Vector2 corner, dirFrom, dirTo, nFrom, nTo;	// dirFrom into the corner, dirTo out of it; n toward the branch
+	Real sMouth, sGore, overlap, halfWidth;
+	Vector2 goreLinePt, goreLineDir;			// the branch's inner edge line, half a band in: the patch's gore end follows it
+};
+static BuiltSwitch	s_switches[MAX_SWITCHES];
+static Int			s_switchCount = 0;
+static const Real	MERGE_BAND = 0.12f;	// the patch: the outer 12% of the half width (TwoLane's edge line + its dark row: 9%)
+static const Real	MERGE_TAPER = 2.0f;	// over which the patch draws in to the texture's edge at the mouth and the gore
+static const Real	MERGE_READ = 0.2f;	// how far back the patch reads across (1 = a mirror): the light band beside the line
 
 // The device states this pass changes, and what they were.
 static const D3DRENDERSTATETYPE ROAD_STATES[] = {
@@ -102,7 +132,7 @@ static TextureClass *loadSidecar(const char *name, const char *suffix)
 	return tex;
 }
 
-// A road texture's maps by its name, loaded once: its relief map (_NRM).
+// A road texture's maps by its name, loaded once: its relief map (_NRM) and its rails overlay (_RAILS).
 static ReliefEntry *mapsFor(const char *name)
 {
 	if (name == NULL || name[0] == 0)
@@ -117,6 +147,16 @@ static ReliefEntry *mapsFor(const char *name)
 	e.verts = 0;
 	e.indices = 0;
 	e.relief = loadSidecar(name, "_NRM");
+	e.rails = loadSidecar(name, "_RAILS");
+	e.edgesRead = FALSE;
+	e.edgeAbove = 0.0f;
+	e.edgeBelow = 0.0f;
+	if (e.rails != NULL)	// Ronin @feature 12/12/2026 DX9: filtered and wrapped as the road texture (RoadType::loadTexture)
+	{
+		e.rails->Get_Filter().Set_Mip_Mapping(TextureFilterClass::FILTER_TYPE_BEST);
+		e.rails->Get_Filter().Set_U_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_REPEAT);
+		e.rails->Get_Filter().Set_V_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_REPEAT);
+	}
 	return &e;
 }
 
@@ -244,6 +284,31 @@ void R3DRoads::draw(TextureClass *roadTexture, DX8VertexBufferClass *vb, DX8Inde
 
 	dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, numVertices, 0, numIndices / 3);
 
+	// Ronin @feature 12/12/2026 DX9: built switches' top layer, over everything of this type: a track's rails from its _RAILS map
+	// (no relief), a road merge's cut branch from the road's own texture.
+	Int railIndices = 0;
+	for (Int i = 0; i < s_railRangeCount; ++i)
+		if (s_railRanges[i].vb == vb)
+			railIndices = s_railRanges[i].indices;
+	ReliefEntry *maps = mapsFor(roadTexture->Get_Texture_Name().str());
+	TextureClass *rails = (maps != NULL) ? maps->rails : NULL;
+	if (railIndices < 3)
+		return;
+	if (rails == NULL)	// road merges' top layer: the road's own texture and relief, as bound
+	{
+		dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, numVertices, numIndices, railIndices / 3);
+		return;
+	}
+	if (!rails->Is_Initialized())
+		rails->Init();
+	if (rails->Peek_D3D_Texture() == NULL)
+		return;
+	dev->SetTexture(0, rails->Peek_D3D_Texture());
+	rails->Get_Filter().Apply(0);
+	dev->SetTexture(3, NULL);
+	s_flags[2] = 0.0f;
+	dev->SetPixelShaderConstantF(216, s_flags, 1);
+	dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, numVertices, numIndices, railIndices / 3);
 }
 
 void R3DRoads::end(void)
@@ -270,8 +335,10 @@ void R3DRoads::shutdown(void)
 	for (Int i = 0; i < s_reliefCount; ++i)
 	{
 		REF_PTR_RELEASE(s_reliefs[i].relief);
+		REF_PTR_RELEASE(s_reliefs[i].rails);
 	}
 	s_reliefCount = 0;
+	s_railRangeCount = 0;
 	if (s_vs != NULL)
 	{
 		s_vs->Release();
@@ -362,9 +429,584 @@ Bool R3DRoads::reloadRoads(void)
 	return TRUE;
 }
 
+// Ronin @feature 12/12/2026 DX9: track switches built from parts (R3DRoads.h, docs/Terrain_HD_Work.md 2q).
+static const Real ROAD_STEP = 3.14159265f / 36.0f;		// a bend's steps: 5 degrees at most
+static const Real RAD_TO_DEG = 180.0f / 3.14159265f;
+
+Bool R3DRoads::builtSwitches(void) { return s_builtSwitches; }
+void R3DRoads::setBuiltSwitches(Bool on) { s_builtSwitches = on; }
+Real R3DRoads::switchRadius(void) { return s_switchRadius; }
+void R3DRoads::setSwitchRadius(Real radius) { s_switchRadius = (radius > 0.0f) ? radius : 0.0f; }
+
+void R3DRoads::setRails(DX8VertexBufferClass *vb, Int numIndices)
+{
+	for (Int i = 0; i < s_railRangeCount; ++i)
+		if (s_railRanges[i].vb == vb)
+		{
+			s_railRanges[i].indices = numIndices;
+			return;
+		}
+	if (numIndices > 0 && s_railRangeCount < MAX_RAIL_BUFFERS)
+	{
+		s_railRanges[s_railRangeCount].vb = vb;
+		s_railRanges[s_railRangeCount].indices = numIndices;
+		++s_railRangeCount;
+	}
+}
+
+// A road type has a rails overlay: its texture's <name>_RAILS (Art/Textures) - the switches of it are built from parts.
+static Bool railsForRoad(Int uniqueID)
+{
+	if (TheTerrainRoads == NULL)
+		return FALSE;
+	for (TerrainRoadType *t = TheTerrainRoads->firstRoad(); t != NULL; t = TheTerrainRoads->nextRoad(t))
+		if ((Int)t->getID() == uniqueID)
+		{
+			ReliefEntry *e = mapsFor(t->getTexture().str());
+			return (e != NULL && e->rails != NULL) ? TRUE : FALSE;
+		}
+	return FALSE;
+}
+
+// The end of seg at loc, and its far end; FALSE = neither end is there.
+static Bool endAt(RoadSegment &seg, const Vector2 &loc, TRoadPt **at, TRoadPt **other)
+{
+	if (seg.m_pt1.loc == loc)
+	{
+		*at = &seg.m_pt1;
+		*other = &seg.m_pt2;
+		return TRUE;
+	}
+	if (seg.m_pt2.loc == loc)
+	{
+		*at = &seg.m_pt2;
+		*other = &seg.m_pt1;
+		return TRUE;
+	}
+	return FALSE;
+}
+
+// An end moved to at, square across its road (dir: along it, either way), its top kept on the side it was.
+static void squareEnd(TRoadPt &pt, const Vector2 &at, const Vector2 &dir, Real halfWidth)
+{
+	const Vector2 n(-dir.Y, dir.X);
+	const Real side = (Vector2::Dot_Product(pt.top - pt.loc, n) >= 0.0f) ? halfWidth : -halfWidth;
+	pt.loc = at;
+	pt.top = at + n * side;
+	pt.bottom = at - n * side;
+	pt.count = 0;
+	pt.last = true;
+}
+
+// A piece laid here, its tops left of travel: like = the road it belongs to.
+static void newPiece(RoadSegment &piece, const RoadSegment &like, TCorner type, const Vector2 &start, const Vector2 &leftStart,
+	const Vector2 &end, const Vector2 &leftEnd, Real radius, Real halfWidth)
+{
+	TRoadPt pt;
+	pt.count = 0;
+	pt.last = true;
+	pt.multi = false;
+	pt.isAngled = false;
+	pt.isJoin = false;
+	pt.loc = start;
+	pt.top = start + leftStart * halfWidth;
+	pt.bottom = start - leftStart * halfWidth;
+	piece.m_pt1 = pt;
+	pt.loc = end;
+	pt.top = end + leftEnd * halfWidth;
+	pt.bottom = end - leftEnd * halfWidth;
+	piece.m_pt2 = pt;
+	piece.m_type = type;
+	piece.m_curveRadius = radius;
+	piece.m_scale = like.m_scale;
+	piece.m_widthInTexture = like.m_widthInTexture;
+	piece.m_uniqueID = like.m_uniqueID;
+}
+
+// How far p lies along the main road from the corner: - on the arm the branch leaves, + on the other.
+static Real alongMain(const BuiltSwitch &w, const Vector2 &p)
+{
+	const Vector2 r = p - w.corner;
+	const Real to = Vector2::Dot_Product(r, w.dirTo);
+	return (to >= 0.0f) ? to : Vector2::Dot_Product(r, w.dirFrom);
+}
+
+Bool R3DRoads::buildSwitch(RoadSegment *roads, Int *numRoads, Int maxRoads, const Vector2 &loc, Int ndxA, Int ndxB, Int ndxC)
+{
+	if (!s_smoothBends || !s_builtSwitches || roads == NULL || *numRoads + 3 + 64 >= maxRoads || s_switchCount >= MAX_SWITCHES)
+		return FALSE;
+	if (ndxA == ndxB || ndxA == ndxC || ndxB == ndxC)	// a road looping back onto itself
+		return FALSE;
+	RoadSegment &segC = roads[ndxC];
+	const Bool rails = railsForRoad(segC.m_uniqueID);	// a track: its rails on top; a road: a merge
+	TRoadPt *atA = NULL, *farA = NULL, *atB = NULL, *farB = NULL, *atC = NULL, *farC = NULL;
+	if (!endAt(roads[ndxA], loc, &atA, &farA) || !endAt(roads[ndxB], loc, &atB, &farB) || !endAt(segC, loc, &atC, &farC))
+		return FALSE;
+	Vector2 vA = farA->loc - loc;
+	Vector2 vB = farB->loc - loc;
+	Vector2 c = farC->loc - loc;
+	const Real lenA = vA.Length();
+	const Real lenB = vB.Length();
+	const Real lenC = c.Length();
+	if (lenA < MIN_ROAD_SEGMENT || lenB < MIN_ROAD_SEGMENT || lenC < MIN_ROAD_SEGMENT)
+		return FALSE;
+	vA /= lenA;
+	vB /= lenB;
+	c /= lenC;
+	const Real halfWidth = segC.m_scale * segC.m_widthInTexture / 2.0f;
+
+	// The branch heads along the main arm nearer its own direction; it leaves the main track on the other one, before the
+	// corner, on an arc (3 road widths unless the panel says).
+	const Bool headsAlongA = Vector2::Dot_Product(vA, c) >= Vector2::Dot_Product(vB, c);
+	const Vector2 vFrom = headsAlongA ? vB : vA;
+	const Real lenFrom = headsAlongA ? lenB : lenA;
+	const Real radius = (s_switchRadius > 0.0f) ? s_switchRadius : 6.0f * halfWidth;
+	R3DRoadArc arc;
+	const Int pieces = R3DRoadArcBuild(arc, loc, -vFrom, c, lenFrom, lenC, radius, halfWidth, ROAD_STEP);
+	if (pieces == 0)
+		return FALSE;
+	// then straight on until it clears the main track (half the branch's straight at most: the rest is its far bend's)
+	const Vector2 arcEnd = arc.loc[pieces];
+	const Real tail = R3DRoadClearance(arcEnd, c, loc, farA->loc, farB->loc, 2.0f * halfWidth,
+		0.5f * lenC - (arcEnd - loc).Length());
+	const Vector2 clear = arcEnd + c * tail;
+
+	// The main track through the corner, A in and B out: an arc as any bend, or straight on; bending hard = 2003's tile.
+	R3DRoadArc mainArc;
+	const Int mainPieces = R3DRoadArcBuild(mainArc, loc, -vA, vB, lenA, lenB, roads[ndxA].m_curveRadius * roads[ndxA].m_scale,
+		halfWidth, ROAD_STEP);
+	if (mainPieces == 0 && mainArc.why != R3DRoadArc::STRAIGHT_ON)
+		return FALSE;
+	if (!rails && mainPieces > 0 && mainArc.turn * RAD_TO_DEG > 10.0f)	// a merge's band follows the main road's line
+		return FALSE;
+
+	squareEnd(*atC, clear, c, halfWidth);
+	if (mainPieces > 0)
+	{
+		squareEnd(*atA, mainArc.loc[0], vA, halfWidth);
+		squareEnd(*atB, mainArc.loc[mainPieces], vB, halfWidth);
+		newPiece(roads[(*numRoads)++], roads[ndxA], CURVE, mainArc.loc[0], mainArc.left[0], mainArc.loc[mainPieces],
+			mainArc.left[mainPieces], mainArc.radius, halfWidth);
+		noteJoint(loc.X, loc.Y, JOINT_ARC, mainArc.turn * RAD_TO_DEG, mainArc.radius, roads[ndxA].m_uniqueID);
+	}
+	else
+	{
+		squareEnd(*atA, loc, vA, halfWidth);
+		squareEnd(*atB, loc, vB, halfWidth);
+	}
+	const Vector2 leftEnd(-c.Y, c.X);
+	BuiltSwitch &w = s_switches[s_switchCount++];
+	w.under = &roads[*numRoads];
+	newPiece(roads[(*numRoads)++], segC, SWITCH_UNDER, arc.loc[0], arc.left[0], clear, leftEnd, arc.radius, halfWidth);
+	w.top = &roads[*numRoads];
+	newPiece(roads[(*numRoads)++], segC, SWITCH_RAILS, arc.loc[0], arc.left[0], clear, leftEnd, arc.radius, halfWidth);
+	w.rails = rails;
+	w.reversed = (atC == &segC.m_pt2) ? TRUE : FALSE;	// the branch's straight runs into the switch: u and v the other way
+	w.merge = FALSE;
+	w.armFrom = &roads[headsAlongA ? ndxB : ndxA];
+	w.armTo = &roads[headsAlongA ? ndxA : ndxB];
+	w.corner = loc;
+	w.dirFrom = -vFrom;
+	w.dirTo = headsAlongA ? vA : vB;
+	w.nFrom.Set(-w.dirFrom.Y, w.dirFrom.X);
+	if (Vector2::Dot_Product(w.nFrom, c) < 0.0f)
+		w.nFrom = -w.nFrom;
+	w.nTo.Set(-w.dirTo.Y, w.dirTo.X);
+	if (Vector2::Dot_Product(w.nTo, w.nFrom) < 0.0f)
+		w.nTo = -w.nTo;
+	w.halfWidth = halfWidth;
+	w.overlap = (mainPieces > 0) ? halfWidth * tanf(mainArc.turn) + 1.0f : 0.0f;	// a bent main road: its strips overlap
+	R3DRoadPath path;
+	Vector2 mouth, gore;
+	if (!rails && R3DRoadSwitchPath(path, arc.loc[0], arc.left[0], clear, leftEnd, arc.radius, ROAD_STEP, MAP_XY_FACTOR) > 0 &&
+		R3DRoadEdgeCrossing(path, halfWidth, loc, w.nFrom, w.dirTo, w.nTo, true, 1.1f * halfWidth, mouth) > 0)
+	{
+		// a road: the main road's edge band covered from the mouth (the branch's outer edge off it) to the gore (its inner edge)
+		const Int kg = R3DRoadEdgeCrossing(path, halfWidth, loc, w.nFrom, w.dirTo, w.nTo, false, halfWidth, gore);	// 0: its end
+		const Int kc = (kg > 0) ? kg : path.columns - 1;
+		const Vector2 e1 = path.loc[kc] + path.left[kc] * halfWidth;
+		const Vector2 e2 = path.loc[kc] - path.left[kc] * halfWidth;
+		const Bool innerLeft = (R3DRoadOffMain(e1, loc, w.nFrom, w.dirTo, w.nTo) < R3DRoadOffMain(e2, loc, w.nFrom, w.dirTo, w.nTo))
+			? TRUE : FALSE;
+		w.goreLineDir.Set(path.left[kc].Y, -path.left[kc].X);
+		w.goreLinePt = gore + path.left[kc] * ((innerLeft ? -0.5f : 0.5f) * MERGE_BAND * halfWidth);	// into the branch
+		w.sMouth = alongMain(w, mouth);
+		w.sGore = alongMain(w, gore);
+		w.merge = (w.sGore > w.sMouth) ? TRUE : FALSE;
+	}
+	noteJoint(loc.X, loc.Y, rails ? JOINT_SWITCH_BUILT : JOINT_MERGE_BUILT, arc.turn * RAD_TO_DEG, arc.radius, segC.m_uniqueID);
+	return TRUE;
+}
+
+// A built switch's branch from its piece: the arc from its start, then straight to its end.
+static Int switchPath(RoadSegment *pRoad, R3DRoadPath &path)
+{
+	Vector2 leftStart = pRoad->m_pt1.top - pRoad->m_pt1.loc;
+	Vector2 leftEnd = pRoad->m_pt2.top - pRoad->m_pt2.loc;
+	leftStart.Normalize();
+	leftEnd.Normalize();
+	return R3DRoadSwitchPath(path, pRoad->m_pt1.loc, leftStart, pRoad->m_pt2.loc, leftEnd, pRoad->m_curveRadius, ROAD_STEP,
+		MAP_XY_FACTOR);
+}
+
+Real R3DRoads::switchLength(RoadSegment *pRoad)
+{
+	R3DRoadPath path;
+	return (pRoad != NULL && switchPath(pRoad, path) > 0) ? path.length : 0.0f;
+}
+
+// Ronin @feature 12/12/2026 DX9: a row of the texture at least half opaque, on average.
+static Bool rowOpaque(const D3DLOCKED_RECT &lock, UINT width, Int row)
+{
+	const DWORD *px = (const DWORD *)((const char *)lock.pBits + row * lock.Pitch);
+	UINT sum = 0;
+	for (UINT x = 0; x < width; ++x)
+		sum += px[x] >> 24;
+	return (sum >= 128 * width) ? TRUE : FALSE;
+}
+
+// Ronin @feature 12/12/2026 DX9: how far a road texture's straight strip (v 85/512) stays opaque above and below its centre:
+// the road's visible edges (TRTwoLane: 57 rows of 512, its half width 57.6). Read through the lockable copy, as R3DSkyCube.
+static void readStripEdges(ReliefEntry &e)
+{
+	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
+	WW3DAssetManager *assets = WW3DAssetManager::Get_Instance();
+	TextureClass *tex = (dev != NULL && assets != NULL) ? assets->Get_Texture(e.name) : NULL;
+	if (tex == NULL)
+		return;
+	if (!tex->Is_Initialized())
+		tex->Init();
+	IDirect3DTexture9 *d3d = tex->Is_Missing_Texture() ? NULL : tex->Peek_Lockable_Texture(false);
+	IDirect3DSurface9 *src = NULL, *plain = NULL;
+	D3DSURFACE_DESC desc;
+	D3DLOCKED_RECT lock;
+	if (d3d != NULL && SUCCEEDED(d3d->GetSurfaceLevel(0, &src)) && SUCCEEDED(src->GetDesc(&desc)) &&
+		SUCCEEDED(dev->CreateOffscreenPlainSurface(desc.Width, desc.Height, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &plain, NULL)) &&
+		SUCCEEDED(D3DXLoadSurfaceFromSurface(plain, NULL, NULL, src, NULL, NULL, D3DX_FILTER_NONE, 0)) &&
+		SUCCEEDED(plain->LockRect(&lock, NULL, D3DLOCK_READONLY)))
+	{
+		const Int rows = (Int)desc.Height;
+		const Int centre = (Int)(85.0f / 512.0f * (Real)rows);	// the row the centre line starts
+		Int r = centre - 1;
+		while (r >= 0 && rowOpaque(lock, desc.Width, r))
+			--r;
+		e.edgeAbove = 85.0f / 512.0f - (Real)(r + 1) / (Real)rows;
+		r = centre;
+		while (r < rows && rowOpaque(lock, desc.Width, r))
+			++r;
+		e.edgeBelow = (Real)r / (Real)rows - 85.0f / 512.0f;
+		plain->UnlockRect();
+	}
+	if (plain != NULL)
+		plain->Release();
+	if (src != NULL)
+		src->Release();
+	REF_PTR_RELEASE(tex);
+}
+
+// A road type's strip edges (v from its centre), read once a texture; FALSE = unreadable.
+static Bool stripEdges(Int uniqueID, Real *above, Real *below)
+{
+	ReliefEntry *e = NULL;
+	if (TheTerrainRoads != NULL)
+		for (TerrainRoadType *t = TheTerrainRoads->firstRoad(); t != NULL && e == NULL; t = TheTerrainRoads->nextRoad(t))
+			if ((Int)t->getID() == uniqueID)
+				e = mapsFor(t->getTexture().str());
+	if (e == NULL)
+		return FALSE;
+	if (!e->edgesRead)
+	{
+		e->edgesRead = TRUE;
+		readStripEdges(*e);
+	}
+	*above = e->edgeAbove;
+	*below = e->edgeBelow;
+	return (e->edgeAbove > 0.0f && e->edgeBelow > 0.0f) ? TRUE : FALSE;
+}
+
+// Ronin @feature 12/12/2026 DX9: an arm of the main road as W3DRoadBuffer::loadFloat4PtSection laid it: its texture mapping and
+// its columns (a bottom and a top vertex each, by U), for a merge's patch.
+enum { ARM_COLUMNS = MAX_SEG_VERTEX / 2 };
+struct ArmMap
+{
+	TRoadSegInfo info;
+	Vector2 along, across;	// unit: the arm's U and V
+	Int columns;
+	Real ub[ARM_COLUMNS], vb[ARM_COLUMNS], ut[ARM_COLUMNS], vt[ARM_COLUMNS], z[ARM_COLUMNS];
+};
+
+static Bool armMap(RoadSegment *arm, ArmMap &m)
+{
+	m.columns = 0;
+	if (arm == NULL || arm->m_type != SEGMENT)
+		return FALSE;
+	arm->GetRoadSegInfo(&m.info);
+	m.along = m.info.roadVector;
+	m.across = m.info.roadNormal;
+	if (m.along.Length() < 0.01f || m.across.Length() < 0.01f)
+		return FALSE;
+	m.along.Normalize();
+	m.across.Normalize();
+	static VertexFormatXYZDUV1 verts[MAX_SEG_VERTEX];
+	const Int n = arm->GetVertices(verts, arm->GetNumVertex());
+	for (Int k = 0; 2 * k + 1 < n; ++k)
+	{
+		const Vector2 bottom(verts[2 * k].x - m.info.loc.X, verts[2 * k].y - m.info.loc.Y);
+		const Vector2 top(verts[2 * k + 1].x - m.info.loc.X, verts[2 * k + 1].y - m.info.loc.Y);
+		m.ub[k] = Vector2::Dot_Product(bottom, m.along);
+		m.vb[k] = Vector2::Dot_Product(bottom, m.across);
+		m.ut[k] = Vector2::Dot_Product(top, m.along);
+		m.vt[k] = Vector2::Dot_Product(top, m.across);
+		m.z[k] = verts[2 * k].z;
+		m.columns = k + 1;
+	}
+	return (m.columns >= 2) ? TRUE : FALSE;
+}
+
+// Column k's U where it crosses V (a column leans where the arm's far end is mitred).
+static Real columnU(const ArmMap &m, Int k, Real v)
+{
+	const Real dv = m.vt[k] - m.vb[k];
+	return (fabsf(dv) > 0.001f) ? m.ub[k] + (m.ut[k] - m.ub[k]) * (v - m.vb[k]) / dv : 0.5f * (m.ub[k] + m.ut[k]);
+}
+
+// The main road's height at (u, v) as drawn: between its columns; past its ends, the end column's.
+static Real armHeight(const ArmMap &m, Real u, Real v)
+{
+	Real prevU = columnU(m, 0, v);
+	if (u <= prevU)
+		return m.z[0];
+	for (Int k = 1; k < m.columns; ++k)
+	{
+		const Real cu = columnU(m, k, v);
+		if (u <= cu)
+			return (cu - prevU > 0.001f) ? m.z[k - 1] + (m.z[k] - m.z[k - 1]) * (u - prevU) / (cu - prevU) : m.z[k];
+		prevU = cu;
+	}
+	return m.z[m.columns - 1];
+}
+
+// t into the ascending columns s, between its ends: the count after.
+static Int insertColumn(Real *s, Int cols, Int maxCols, Real t)
+{
+	if (cols >= maxCols || t <= s[0] || t >= s[cols - 1])
+		return cols;
+	Int k = cols;
+	while (s[k - 1] > t)	// s[0] < t: stops by k = 1
+	{
+		s[k] = s[k - 1];
+		--k;
+	}
+	s[k] = t;
+	return cols + 1;
+}
+
+// Where the line along dir at offset y (from the corner, toward n) crosses the branch's gore line; fallback if near parallel.
+static Real alongGoreLine(const BuiltSwitch &w, const Vector2 &dir, const Vector2 &n, Real y, Real fallback)
+{
+	const Vector2 r = w.goreLinePt - w.corner - n * y;
+	const Real den = dir.X * w.goreLineDir.Y - dir.Y * w.goreLineDir.X;
+	if (fabsf(den) < 0.05f)
+		return fallback;
+	return (r.X * w.goreLineDir.Y - r.Y * w.goreLineDir.X) / den;
+}
+
+// A merge's patch along one arm, s0 to s1 (along dir from the corner): MERGE_BAND in to the half width toward n (the line's soft
+// fringe too), drawn in to the texture's edge (v) over MERGE_TAPER at the mouth and gore; its gore end along the branch's line.
+static void mergeStrip(const ArmMap &m, const BuiltSwitch &w, const Vector2 &dir, const Vector2 &n, Real s0, Real s1,
+	Real edgeAbove, Real edgeBelow, VertexFormatXYZDUV1 *vb, Int &numVb, UnsignedShort *ib, Int &numIb)
+{
+	enum { MAX_STRIP = 80 };
+	if (s1 - s0 < 0.01f || m.columns < 2)
+		return;
+	const Bool taper0 = (s0 <= w.sMouth + 0.01f) ? TRUE : FALSE;	// the mouth and the gore, not where two strips meet
+	const Bool taper1 = (s1 >= w.sGore - 0.01f) ? TRUE : FALSE;
+	const Real inner = w.halfWidth * (1.0f - MERGE_BAND);
+	const Real side = (Vector2::Dot_Product(m.across, n) >= 0.0f) ? 1.0f : -1.0f;
+	const Bool outerLeft = (n.Y * dir.X - n.X * dir.Y >= 0.0f) ? TRUE : FALSE;	// n against left of travel (-dir.Y, dir.X)
+	const Real perUnit = 1.0f / (4.0f * m.info.scale);
+	const Real edgeV = (side > 0.0f) ? edgeAbove : edgeBelow;	// toward n: the rows above the centre (smaller v) or below
+	const Real edge = (edgeV > 0.0f && edgeV / perUnit < w.halfWidth) ? edgeV / perUnit : w.halfWidth;
+	// the gore end slants along the branch's inner line, so the main road's edge line runs on into it
+	Real endIn = s1, endOut = s1;
+	if (taper1)
+	{
+		endIn = alongGoreLine(w, dir, n, inner, s1);
+		endOut = alongGoreLine(w, dir, n, edge, s1);
+		if (endIn < s0 + 0.01f || endIn > s1 + w.halfWidth || endOut < s0 + 0.01f || endOut > s1 + w.halfWidth)
+			endIn = endOut = s1;
+	}
+	const Real last = (endIn < endOut) ? endIn : endOut;
+	Real s[MAX_STRIP];
+	Int cols = 0;
+	s[cols++] = s0;
+	const Bool forward = (Vector2::Dot_Product(m.along, dir) >= 0.0f) ? TRUE : FALSE;
+	for (Int i = 0; i < m.columns && cols < MAX_STRIP - 3; ++i)
+	{
+		const Int k = forward ? i : m.columns - 1 - i;
+		const Vector2 mid = m.info.loc + m.along * (0.5f * (m.ub[k] + m.ut[k])) + m.across * (0.5f * (m.vb[k] + m.vt[k]));
+		const Real sk = Vector2::Dot_Product(mid - w.corner, dir);
+		if (sk > s[cols - 1] + 0.5f && sk < last - 0.5f)
+			s[cols++] = sk;
+	}
+	s[cols++] = last;
+	if (taper0)
+		cols = insertColumn(s, cols, MAX_STRIP, s0 + MERGE_TAPER);
+	if (taper1)
+		cols = insertColumn(s, cols, MAX_STRIP, last - MERGE_TAPER);
+	if (numVb + 2 * cols > MAX_SEG_VERTEX || numIb + 6 * (cols - 1) > MAX_SEG_INDEX)
+		return;
+	const Int base = numVb;
+	Int k;
+	for (k = 0; k < cols; ++k)
+	{
+		Real f = 1.0f;	// 0 at a tapered end: the texture's edge; 1: the half width
+		if (taper0 && (s[k] - s0) / MERGE_TAPER < f)
+			f = (s[k] - s0) / MERGE_TAPER;
+		if (taper1 && (last - s[k]) / MERGE_TAPER < f)
+			f = (last - s[k]) / MERGE_TAPER;
+		const Real outer = edge + (w.halfWidth - edge) * f;
+		for (Int e = 0; e < 2; ++e)	// as loadSwitch: right of travel, then left
+		{
+			const Bool isOuter = ((e == 1) == (outerLeft != FALSE)) ? TRUE : FALSE;
+			const Real sv = (taper1 && k == cols - 1) ? (isOuter ? endOut : endIn) : s[k];
+			const Vector2 p = w.corner + dir * sv + n * (isOuter ? outer : inner);
+			const Real u = Vector2::Dot_Product(p - m.info.loc, m.along);
+			const Real v = Vector2::Dot_Product(p - m.info.loc, m.across);
+			VertexFormatXYZDUV1 &out = vb[numVb++];
+			out.x = p.X;
+			out.y = p.Y;
+			out.z = armHeight(m, u, v);
+			out.diffuse = 0;
+			out.u1 = m.info.uOffset + u * perUnit;
+			out.v1 = m.info.vOffset - (side * inner * (1.0f + MERGE_READ) - MERGE_READ * v) * perUnit;	// seamless at inner
+		}
+	}
+	for (k = 0; k + 1 < cols; ++k)
+	{
+		ib[numIb++] = (UnsignedShort)(base + 2 * k + 1);
+		ib[numIb++] = (UnsignedShort)(base + 2 * k);
+		ib[numIb++] = (UnsignedShort)(base + 2 * k + 2);
+		ib[numIb++] = (UnsignedShort)(base + 2 * k + 1);
+		ib[numIb++] = (UnsignedShort)(base + 2 * k + 2);
+		ib[numIb++] = (UnsignedShort)(base + 2 * k + 3);
+	}
+}
+
+// A road merge's top layer: the main road's edge band from the mouth to the gore in its own texture - the edge line opens
+// where the branch (under the main road) joins. A strip on each arm the stretch reaches.
+static void loadMerge(RoadSegment *pRoad, const BuiltSwitch &w)
+{
+	static ArmMap from, to;
+	static VertexFormatXYZDUV1 vb[MAX_SEG_VERTEX];
+	static UnsignedShort ib[MAX_SEG_INDEX];
+	Int numVb = 0, numIb = 0;
+	Real above = 0.0f, below = 0.0f;
+	stripEdges(pRoad->m_uniqueID, &above, &below);	// unreadable: the half width
+	if (w.merge && w.sMouth < 0.0f && armMap(w.armFrom, from))
+		mergeStrip(from, w, w.dirFrom, w.nFrom, w.sMouth, (w.sGore < w.overlap) ? w.sGore : w.overlap, above, below, vb, numVb,
+			ib, numIb);
+	if (w.merge && w.sGore > 0.0f && armMap(w.armTo, to))
+		mergeStrip(to, w, w.dirTo, w.nTo, (w.sMouth > -w.overlap) ? w.sMouth : -w.overlap, w.sGore, above, below, vb, numVb,
+			ib, numIb);
+	if (w.armFrom != NULL)
+	{
+		TRoadSegInfo info;
+		w.armFrom->GetRoadSegInfo(&info);
+		pRoad->SetRoadSegInfo(&info);
+	}
+	pRoad->SetVertexBuffer(vb, numVb);
+	pRoad->SetIndexBuffer(ib, numIb);
+}
+
+void R3DRoads::loadSwitch(RoadSegment *pRoad, Real uOffset, Bool topLayer)
+{
+	const BuiltSwitch *w = NULL;
+	for (Int i = 0; pRoad != NULL && i < s_switchCount && w == NULL; ++i)
+		if (s_switches[i].under == pRoad || s_switches[i].top == pRoad)
+			w = &s_switches[i];
+	if (topLayer && w != NULL && !w->rails)
+	{
+		loadMerge(pRoad, *w);
+		return;
+	}
+	const Bool rails = topLayer;	// a track's top layer: the rails alone
+	R3DRoadPath path;
+	const Int n = (pRoad != NULL) ? switchPath(pRoad, path) : 0;
+	if (n < 2)
+		return;
+	const Real halfWidth = pRoad->m_widthInTexture * pRoad->m_scale / 2.0f;
+	const Real perUnit = 1.0f / (4.0f * pRoad->m_scale);	// texture per world unit (W3DRoadBuffer::loadArc)
+	Vector2 top[R3DRoadPath::MAX_COLUMNS];
+	Vector2 bottom[R3DRoadPath::MAX_COLUMNS];
+	Real z[R3DRoadPath::MAX_COLUMNS];
+	Int k;
+	for (k = 0; k < n; ++k)
+	{
+		top[k] = path.loc[k] + path.left[k] * halfWidth;
+		bottom[k] = path.loc[k] - path.left[k] * halfWidth;
+	}
+	arcHeights(top, bottom, n - 1, halfWidth, z);	// the whole width's ground, the rails' too: both lie the same
+
+	// the gravel strip as the road's (v 85/512), or the rails alone: the _RAILS map's 64 rows across +-0.25 x scale
+	const Real drawHalf = rails ? 0.25f * pRoad->m_scale : halfWidth;
+	const Real vCentre = rails ? 0.5f : 85.0f / 512.0f;
+	const Real vHalf = rails ? 0.5f : halfWidth * perUnit;
+	// the branch's straight runs into it: u and v both the other way, as that straight's (u still meets it at the end)
+	const Bool reversed = (w != NULL && w->reversed) ? TRUE : FALSE;
+	const Real vSign = reversed ? -1.0f : 1.0f;
+	const Real FLOAT_AMOUNT = MAP_HEIGHT_SCALE / 8;
+	VertexFormatXYZDUV1 vb[2 * R3DRoadPath::MAX_COLUMNS];
+	UnsignedShort ib[6 * R3DRoadPath::MAX_COLUMNS];
+	for (k = 0; k < n; ++k)
+	{
+		const Real u = uOffset + (reversed ? 2.0f * path.length - path.along[k] : path.along[k]) * perUnit;
+		const Vector2 lo = path.loc[k] - path.left[k] * drawHalf;
+		const Vector2 hi = path.loc[k] + path.left[k] * drawHalf;
+		VertexFormatXYZDUV1 &b = vb[2 * k];
+		b.x = lo.X;
+		b.y = lo.Y;
+		b.z = z[k] + FLOAT_AMOUNT;
+		b.diffuse = 0;
+		b.u1 = u;
+		b.v1 = vCentre + vSign * vHalf;
+		VertexFormatXYZDUV1 &t = vb[2 * k + 1];
+		t.x = hi.X;
+		t.y = hi.Y;
+		t.z = z[k] + FLOAT_AMOUNT;
+		t.diffuse = 0;
+		t.u1 = u;
+		t.v1 = vCentre - vSign * vHalf;
+	}
+	for (k = 0; k < n - 1; ++k)	// as W3DRoadBuffer::loadArc: 2 triangles a step
+	{
+		ib[6 * k + 0] = (UnsignedShort)(2 * k + 1);
+		ib[6 * k + 1] = (UnsignedShort)(2 * k);
+		ib[6 * k + 2] = (UnsignedShort)(2 * k + 2);
+		ib[6 * k + 3] = (UnsignedShort)(2 * k + 1);
+		ib[6 * k + 4] = (UnsignedShort)(2 * k + 2);
+		ib[6 * k + 5] = (UnsignedShort)(2 * k + 3);
+	}
+	TRoadSegInfo info;
+	info.loc = pRoad->m_pt1.loc;
+	info.roadNormal = path.left[0] * halfWidth;
+	info.roadVector = pRoad->m_pt2.loc - pRoad->m_pt1.loc;
+	info.corners[bottomLeft] = bottom[0];
+	info.corners[bottomRight] = bottom[n - 1];
+	info.corners[topLeft] = top[0];
+	info.corners[topRight] = top[n - 1];
+	info.uOffset = uOffset;
+	info.vOffset = vCentre;
+	info.scale = pRoad->m_scale;
+	pRoad->SetRoadSegInfo(&info);
+	pRoad->SetVertexBuffer(vb, 2 * n);
+	pRoad->SetIndexBuffer(ib, 6 * (n - 1));
+}
+
 void R3DRoads::clearJoints(void)
 {
 	s_jointCount = 0;
+	s_switchCount = 0;
 }
 Int R3DRoads::jointCount(void) { return s_jointCount; }
 
@@ -404,7 +1046,9 @@ const char *R3DRoads::jointKindName(Int kind)
 		"JUNCTION TILE: Y (2003's painted piece, texture centre top)",
 		"JUNCTION TILE: SWITCH / slanted T (2003's painted piece, texture centre bottom)",
 		"JUNCTION TILE: T (2003's painted piece, texture right top)",
-		"JUNCTION TILE: crossing (2003's painted piece, texture right bottom)" };
+		"JUNCTION TILE: crossing (2003's painted piece, texture right bottom)",
+		"SWITCH BUILT from parts (the branch's arc)",
+		"MERGE BUILT from parts (the branch's arc)" };
 	return (kind >= 0 && kind < JOINT_KINDS) ? names[kind] : "?";
 }
 
