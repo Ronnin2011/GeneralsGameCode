@@ -3740,7 +3740,8 @@ Int WorldHeightMap::getSplatAtlasRegionsForActiveSet(float* outRegionA, float* o
 
 		outRegionB[s * 4 + 0] = invPeriod;
 		outRegionB[s * 4 + 1] = invPeriod;
-		outRegionB[s * 4 + 2] = 0.0f;
+		// Ronin @bugfix 13/12/2026 DX9: .z = one texel of the sheet in its 0..1 wrap (the PS's edge inset).
+		outRegionB[s * 4 + 2] = 1.0f / (float)(width * pixExt);
 		outRegionB[s * 4 + 3] = 0.0f;
 	}
 	return n;
@@ -3814,7 +3815,8 @@ Int WorldHeightMap::getSplatAtlasRegionsForActiveSetPage(
 
 		outRegionB[s * 4 + 0] = invPeriod;
 		outRegionB[s * 4 + 1] = invPeriod;
-		outRegionB[s * 4 + 2] = 0.0f;
+		// Ronin @bugfix 13/12/2026 DX9: .z = one texel of the sheet in its 0..1 wrap (the PS's edge inset).
+		outRegionB[s * 4 + 2] = 1.0f / (float)(width * pixExt);
 		outRegionB[s * 4 + 3] = 0.0f;
 
 		outSlotEnableMask[s] = 1.0f;
@@ -3863,6 +3865,8 @@ Int WorldHeightMap::buildSplatRegionTable(UnsignedInt64 presentMask, Int terrain
 		outRegionA[slot * 4 + 3] = (float)(width * pixExt) * invAtlasH;
 		outRegionB[slot * 4 + 0] = (worldPeriod > 0.0f) ? (1.0f / worldPeriod) : 0.0f;
 		outRegionB[slot * 4 + 1] = outRegionB[slot * 4 + 0];
+		// Ronin @bugfix 13/12/2026 DX9: .z = one texel of the sheet in its 0..1 wrap (the PS's edge inset).
+		outRegionB[slot * 4 + 2] = 1.0f / (float)(width * pixExt);
 		outSlotEnableMask[slot] = 1.0f;
 		++enabled;
 	}

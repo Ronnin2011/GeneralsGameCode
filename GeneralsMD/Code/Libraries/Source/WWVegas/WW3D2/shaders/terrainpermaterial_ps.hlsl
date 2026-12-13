@@ -154,6 +154,16 @@ float splat_value_noise(float2 p)
     return lerp(lerp(a, b, w.x), lerp(c, d, w.x), w.y);
 }
 
+// Ronin @bugfix 13/12/2026 DX9: a sheet's atlas uv, kept inside its wrap by half its texel (regB.z = 1 / its texels) or the
+// pixel's footprint (the mip sampled) if larger - the fixed 0.008 cut 12 texels of a 768 sheet at every repeat.
+float2 atlasWrapUV(float4 regA, float4 regB, float2 worldXY, float2 dWorldXYdx, float2 dWorldXYdy)
+{
+    float inset = max(0.5f * regB.z, max(length(dWorldXYdx * regB.xy), length(dWorldXYdy * regB.xy)));
+    inset = min(inset, 0.25f);
+    float2 fracUV = clamp(frac(worldXY * regB.xy), inset.xx, (1.0f - inset).xx);
+    return regA.xy + fracUV * regA.zw;
+}
+
 float3 sampleAtlasForSlot(int slot, float2 worldXY, float2 dWorldXYdx, float2 dWorldXYdy)
 {
     float4 regA = g_atlasRegionA[slot];
@@ -163,12 +173,7 @@ float3 sampleAtlasForSlot(int slot, float2 worldXY, float2 dWorldXYdx, float2 dW
     float2 dudx = dWorldXYdx * uvScale;
     float2 dudy = dWorldXYdy * uvScale;
 
-    float2 fracUV = frac(worldXY * regB.xy);
-
-    const float kEdgeInset = 0.008f;
-    fracUV = lerp(kEdgeInset.xx, (1.0f - kEdgeInset).xx, fracUV);
-
-    float2 uv = regA.xy + fracUV * regA.zw;
+    float2 uv = atlasWrapUV(regA, regB, worldXY, dWorldXYdx, dWorldXYdy);
     return tex2Dgrad(atlasSampler, uv, dudx, dudy).rgb;
 }
 
@@ -250,11 +255,7 @@ float2 uvScale = regB.xy * regA.zw;
 float2 dudx = dWorldXYdx * uvScale;
 float2 dudy = dWorldXYdy * uvScale;
 
-float2 fracUV = frac(worldXY * regB.xy);
-const float kEdgeInset = 0.008f;
-    fracUV = lerp(kEdgeInset.xx, (1.0f - kEdgeInset).xx, fracUV);
-
-float2 uv = regA.xy + fracUV * regA.zw;
+float2 uv = atlasWrapUV(regA, regB, worldXY, dWorldXYdx, dWorldXYdy);
 
 float4 packed = sampleNormalPage(terrainPage, uv, dudx, dudy);
 
@@ -326,10 +327,7 @@ float sampleHeightWeighted(
                     float2 dudx = dWorldXYdx_h * uvScale;
                     float2 dudy = dWorldXYdy_h * uvScale;
 
-                    const float kEdgeInset = 0.008f;
-                    float2 fracUV = frac(worldXY_h * regB.xy);
-                    fracUV = lerp(kEdgeInset.xx, (1.0f - kEdgeInset).xx, fracUV);
-                    float2 uv = regA.xy + fracUV * regA.zw;
+                    float2 uv = atlasWrapUV(regA, regB, worldXY_h, dWorldXYdx_h, dWorldXYdy_h);
 
                     float h = sampleNormalPage((int)(g_normalParams.z + 0.5f), uv, dudx, dudy).a;
                     weightedH += w * h;
