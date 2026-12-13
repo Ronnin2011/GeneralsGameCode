@@ -1494,7 +1494,7 @@ namespace
 				if ((Int)t->getID() == id)
 					road = t->getName().str();
 			AsciiString line;
-			if (kind == R3DRoads::JOINT_ARC)
+			if (kind == R3DRoads::JOINT_ARC || kind == R3DRoads::JOINT_SWITCH_BUILT || kind == R3DRoads::JOINT_MERGE_BUILT)
 				line.format("  %4.0f away  %s: %s, turn %.0f deg, radius %.0f", dist[s], road, R3DRoads::jointKindName(kind), turn, r);
 			else if (turn > 0.0f)
 				line.format("  %4.0f away  %s: %s, turn %.0f deg", dist[s], road, R3DRoads::jointKindName(kind), turn);
@@ -1531,11 +1531,35 @@ namespace
 				: "bends: 2003's (30-degree curve tiles, sharp under 27 degrees)"), FALSE);
 			return;
 		}
+		// Ronin @feature 12/12/2026 DX9: `roads switches on|off | radius N` - switches and merges built from parts or 2003's tile, and
+		// the branch's arc (0 = 3 road widths); laid again at once.
+		if (argc >= 2 && argv[1].compareNoCase("switches") == 0)
+		{
+			if (argc == 4 && argv[2].compareNoCase("radius") == 0)
+				R3DRoads::setSwitchRadius((Real)atof(argv[3].str()));
+			else if (argc == 3 && parseOnOff(argv[2].str(), &on))
+				R3DRoads::setBuiltSwitches(on);
+			else if (argc != 2)
+			{
+				printAscii(AsciiString("usage: roads switches [on|off] | radius <units, 0 = 3 road widths>"), TRUE);
+				return;
+			}
+			if (argc > 2 && !R3DRoads::reloadRoads())
+				printAscii(AsciiString("roads switches: no roads loaded - it applies to the next map"), FALSE);
+			AsciiString state;
+			AsciiString radius("3 road widths");
+			if (R3DRoads::switchRadius() > 0.0f)
+				radius.format("%.0f", R3DRoads::switchRadius());
+			state.format("switches: %s; the branch's arc radius %s", R3DRoads::builtSwitches() ?
+				"built from parts (tracks: the rails on top, from <texture>_RAILS; roads: merges)" : "2003's painted tile", radius.str());
+			printAscii(state, FALSE);
+			return;
+		}
 		if (argc == 2 && parseOnOff(argv[1].str(), &on))
 			R3DRoads::setEnabled(on);
 		else if (argc != 1)
 		{
-			printAscii(AsciiString("usage: roads [on|off] | bends [on|off] | joints [radius]"), TRUE);
+			printAscii(AsciiString("usage: roads [on|off] | bends [on|off] | switches [on|off|radius N] | joints [radius]"), TRUE);
 			return;
 		}
 		AsciiString state;
@@ -4078,7 +4102,7 @@ void R3DDebugPanel::update(void)
 		registerCommand("credits", "credits [amount] - add money to your player; single player only", cmdCredits);
 		registerCommand("power", "power [0|1] - unlimited power for your player, 0 = your real output; single player only", cmdPower);
 		registerCommand("mapvision", "mapvision [on|off] - the whole map revealed for your player; single player only", cmdMapVision);
-		registerCommand("roads", "roads [on|off] | bends [on|off] | joints [radius] - roads drawn by their shader, a road texture's <name>_NRM lit by the sun; off = the 2003 passes; bends: smooth arcs or 2003's, laid again at once (not saved); joints: what each joint near the screen's centre became (300); lists each road texture and its relief map", cmdRoads);
+		registerCommand("roads", "roads [on|off] | bends [on|off] | switches [on|off|radius N] | joints [radius] - roads drawn by their shader, a road texture's <name>_NRM lit by the sun; off = the 2003 passes; bends: smooth arcs or 2003's, laid again at once (not saved); switches: track switches and road merges built from parts or 2003's tile; joints: what each joint near the screen's centre became (300); lists each road texture and its relief map", cmdRoads);
 		registerCommand("parts", "parts [on|off] - additive model parts (rocket flames, muzzle flashes) drawn instanced after the effects; off = depth-sorted as in 2003 (not saved)", cmdParts);
 		registerCommand("pool", "pool - the device (9Ex or plain) and the managed-pool emulation: textures with a system-memory copy, their memory, uploads since the last `pool`, the most uploaded", cmdPool);
 		registerCommand("snow", "snow [on|off] | wind <degrees it blows to> <units/s> [gusts 0..1] - the snow's or rain's wind, live (a map's own: Weather SnowWind* in its map.ini); on|off shows the weather on any map", cmdSnow);

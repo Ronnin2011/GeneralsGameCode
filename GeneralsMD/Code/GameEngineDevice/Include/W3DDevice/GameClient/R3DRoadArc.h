@@ -124,6 +124,141 @@ inline int R3DRoadArcFromEnds(R3DRoadArc &arc, const Vector2 &start, const Vecto
 	return pieces;
 }
 
+// Ronin @feature 12/12/2026 DX9: a track switch built from parts (R3DRoads::buildSwitch): the branch leaves the main track on an
+// arc, then runs straight on to where it clears the main track - one path of columns.
+struct R3DRoadPath
+{
+	enum { MAX_COLUMNS = R3DRoadArc::MAX_PIECES + 1 };	// as a bend's (R3DRoads::arcHeights)
+	int		columns;
+	float	length;							// along the centre line, first column to last
+	Vector2	loc[MAX_COLUMNS];				// the centre line
+	Vector2	left[MAX_COLUMNS];				// unit, left of travel
+	float	along[MAX_COLUMNS];				// each column's distance from the first
+};
+
+inline float R3DRoadDistToSegment(const Vector2 &p, const Vector2 &a, const Vector2 &b)
+{
+	const Vector2 ab = b - a;
+	const float len2 = ab.X * ab.X + ab.Y * ab.Y;
+	float t = (len2 > 1.0e-6f) ? ((p.X - a.X) * ab.X + (p.Y - a.Y) * ab.Y) / len2 : 0.0f;
+	if (t < 0.0f)
+		t = 0.0f;
+	if (t > 1.0f)
+		t = 1.0f;
+	return (p - (a + ab * t)).Length();
+}
+
+// How far past end (heading dir) a branch's centre runs before it lies clearDist from both main arms' centre lines
+// (corner-armA, corner-armB); maxTail at most.
+inline float R3DRoadClearance(const Vector2 &end, const Vector2 &dir, const Vector2 &corner, const Vector2 &armA,
+	const Vector2 &armB, float clearDist, float maxTail)
+{
+	for (float d = 0.0f; d < maxTail; d += 1.0f)
+	{
+		const Vector2 q = end + dir * d;
+		if (R3DRoadDistToSegment(q, corner, armA) >= clearDist && R3DRoadDistToSegment(q, corner, armB) >= clearDist)
+			return d;
+	}
+	return (maxTail > 0.0f) ? maxTail : 0.0f;
+}
+
+// The branch again from its ends: start and end, each with the unit left of travel there; the arc's radius. The arc (steps
+// of maxStep or less), then straight to end (steps of tailStep or less). Returns the columns (0 = none).
+inline int R3DRoadSwitchPath(R3DRoadPath &path, const Vector2 &start, const Vector2 &leftStart, const Vector2 &end,
+	const Vector2 &leftEnd, float radius, float maxStep, float tailStep)
+{
+	path.columns = 0;
+	path.length = 0.0f;
+	const Vector2 dirIn(leftStart.Y, -leftStart.X);		// left = (-dir.y, dir.x)
+	const Vector2 dirOut(leftEnd.Y, -leftEnd.X);
+	float c = dirIn.X * dirOut.X + dirIn.Y * dirOut.Y;
+	if (c > 1.0f)
+		c = 1.0f;
+	if (c < -1.0f)
+		c = -1.0f;
+	const float turn = acosf(c);
+	int k = 1;
+	path.loc[0] = start;
+	path.left[0] = leftStart;
+	path.along[0] = 0.0f;
+	if (turn >= 0.0087f && radius > 0.0f)
+	{
+		const float side = (dirIn.X * dirOut.Y - dirIn.Y * dirOut.X >= 0.0f) ? 1.0f : -1.0f;
+		const int pieces = R3DRoadArcSteps(turn, maxStep);
+		if (pieces + 1 >= R3DRoadPath::MAX_COLUMNS)
+			return 0;
+		R3DRoadArc arc;
+		R3DRoadArcPoints(arc, start + leftStart * (side * radius), side, atan2f(dirIn.Y, dirIn.X), turn, radius, pieces);
+		for (k = 1; k <= pieces; ++k)
+		{
+			path.loc[k] = arc.loc[k];
+			path.left[k] = arc.left[k];
+			path.along[k] = radius * turn * (float)k / (float)pieces;
+		}
+		path.left[pieces] = leftEnd;
+		k = pieces + 1;
+	}
+	const Vector2 arcEnd = path.loc[k - 1];
+	const float tail = (end.X - arcEnd.X) * dirOut.X + (end.Y - arcEnd.Y) * dirOut.Y;
+	if (tail > 0.01f)
+	{
+		int steps = (int)ceilf(tail / tailStep - 0.001f);
+		if (steps < 1)
+			steps = 1;
+		if (k + steps > R3DRoadPath::MAX_COLUMNS)
+			steps = R3DRoadPath::MAX_COLUMNS - k;
+		const float along0 = path.along[k - 1];
+		for (int s = 1; s <= steps; ++s, ++k)
+		{
+			path.loc[k] = arcEnd + dirOut * (tail * (float)s / (float)steps);
+			path.left[k] = leftEnd;
+			path.along[k] = along0 + tail * (float)s / (float)steps;
+		}
+	}
+	path.loc[k - 1] = end;									// exact: the branch's straight starts on it
+	path.columns = k;
+	path.length = path.along[k - 1];
+	return (k >= 2) ? k : 0;
+}
+
+// Ronin @feature 12/12/2026 DX9: a merging road's branch against the main road. The main road: two arms from corner - its
+// normals nFrom (the arm the branch leaves) and nTo (the other, running dirTo away from the corner), both toward the branch.
+// A point's offset from the main road's centre line, toward the branch:
+inline float R3DRoadOffMain(const Vector2 &p, const Vector2 &corner, const Vector2 &nFrom, const Vector2 &dirTo, const Vector2 &nTo)
+{
+	const Vector2 r = p - corner;
+	return (r.X * dirTo.X + r.Y * dirTo.Y >= 0.0f) ? r.X * nTo.X + r.Y * nTo.Y : r.X * nFrom.X + r.Y * nFrom.Y;
+}
+
+// Where one edge of the branch (outer = the one further off the main road, else the nearer) first reaches offset: point =
+// that spot on the edge. Returns the column it is reached by (0 = never: point = that edge at the path's end). The mouth:
+// the outer edge past the main road's edge; the gore: the inner edge reaching it.
+inline int R3DRoadEdgeCrossing(const R3DRoadPath &path, float halfWidth, const Vector2 &corner, const Vector2 &nFrom,
+	const Vector2 &dirTo, const Vector2 &nTo, bool outer, float offset, Vector2 &point)
+{
+	float prev = 0.0f;
+	Vector2 prevEdge(0.0f, 0.0f);
+	for (int k = 0; k < path.columns; ++k)
+	{
+		const Vector2 e1 = path.loc[k] + path.left[k] * halfWidth;
+		const Vector2 e2 = path.loc[k] - path.left[k] * halfWidth;
+		const float d1 = R3DRoadOffMain(e1, corner, nFrom, dirTo, nTo);
+		const float d2 = R3DRoadOffMain(e2, corner, nFrom, dirTo, nTo);
+		const bool first = outer ? (d1 >= d2) : (d1 < d2);
+		const float d = first ? d1 : d2;
+		const Vector2 edge = first ? e1 : e2;
+		if (k > 0 && d >= offset && prev < offset)
+		{
+			point = prevEdge + (edge - prevEdge) * ((offset - prev) / (d - prev));
+			return k;
+		}
+		prev = d;
+		prevEdge = edge;
+	}
+	point = prevEdge;
+	return 0;
+}
+
 // Ronin @feature 12/12/2026 DX9: z = evenly spaced column heights (the ground's highest under each), ironed as 2003's straights
 // (loadFloat4PtSection): a column goes if the line over it runs above it by under maxError; never under; the ends stay.
 inline void R3DRoadArcHeights(float *z, int count, float maxError)

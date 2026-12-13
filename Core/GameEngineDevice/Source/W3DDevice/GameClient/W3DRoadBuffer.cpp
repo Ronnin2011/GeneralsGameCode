@@ -1292,6 +1292,14 @@ void W3DRoadBuffer::preloadRoadsInVertexAndIndexBuffers()
 			}
 		}
 	}
+	// Ronin @feature 12/12/2026 DX9: built switches (R3DRoads::buildSwitch): the branch, and its rails with the branch's u.
+	for (curRoad=0; curRoad<m_numRoads; curRoad++) {
+		const Bool rails = (m_roads[curRoad].m_type == SWITCH_RAILS);
+		if (rails || m_roads[curRoad].m_type == SWITCH_UNDER) {
+			const Int twin = (rails && curRoad > 0) ? curRoad-1 : curRoad;
+			R3DRoads::loadSwitch(&m_roads[curRoad], uStart ? uStart[twin] : 0.0f, rails);
+		}
+	}
 	delete[] uStart;
 	// Do tees.
 	for (curRoad=0; curRoad<m_numRoads; curRoad++) {
@@ -1334,8 +1342,8 @@ void W3DRoadBuffer::preloadRoadsInVertexAndIndexBuffers()
 //=============================================================================
 // W3DRoadBuffer::chainTextureStarts
 //=============================================================================
-/** Ronin @feature 12/12/2026 DX9: each straight segment's and arc's texture u where it starts - the distance along its
-road from the road's first piece / (4 x scale), so the texture runs on through joints and bends. */
+/** Ronin @feature 12/12/2026 DX9: each straight segment's, arc's and switch branch's texture u where it starts - the distance
+along its road from the road's first piece / (4 x scale), so the texture runs on through joints, bends and switches. */
 //=============================================================================
 void W3DRoadBuffer::chainTextureStarts(Real *uStart)
 {
@@ -1343,7 +1351,7 @@ void W3DRoadBuffer::chainTextureStarts(Real *uStart)
 	Int i, j;
 	for (i=0; i<m_numRoads; i++) {
 		uStart[i] = 0.0f;
-		done[i] = (m_roads[i].m_type != SEGMENT && m_roads[i].m_type != CURVE);
+		done[i] = (m_roads[i].m_type != SEGMENT && m_roads[i].m_type != CURVE && m_roads[i].m_type != SWITCH_UNDER);
 	}
 	// Ronin @feature 12/12/2026 DX9: pass 0 starts at each road's first piece (none of it ends there); pass 1 takes closed loops.
 	for (Int pass=0; pass<2; pass++) {
@@ -1351,7 +1359,7 @@ void W3DRoadBuffer::chainTextureStarts(Real *uStart)
 			if (done[i]) continue;
 			Bool hasBefore = false;
 			for (j=0; pass==0 && j<m_numRoads && !hasBefore; j++) {
-				hasBefore = j != i && (m_roads[j].m_type == SEGMENT || m_roads[j].m_type == CURVE) &&
+				hasBefore = j != i && (m_roads[j].m_type == SEGMENT || m_roads[j].m_type == CURVE || m_roads[j].m_type == SWITCH_UNDER) &&
 					m_roads[j].m_uniqueID == m_roads[i].m_uniqueID && m_roads[j].m_pt2.loc == m_roads[i].m_pt1.loc;
 			}
 			if (hasBefore) continue;
@@ -1366,6 +1374,9 @@ void W3DRoadBuffer::chainTextureStarts(Real *uStart)
 				if (m_roads[cur].m_type == CURVE && m_roads[cur].m_curveRadius > 0.0f) {	// Ronin @feature 12/12/2026 DX9: an arc's length, not its chord
 					const Real half = length/(2.0f*m_roads[cur].m_curveRadius);
 					length = 2.0f*m_roads[cur].m_curveRadius*WWMath::Asin(half < 1.0f ? half : 1.0f);
+				}
+				if (m_roads[cur].m_type == SWITCH_UNDER) {	// Ronin @feature 12/12/2026 DX9: a switch branch: its arc and on
+					length = R3DRoads::switchLength(&m_roads[cur]);
 				}
 				// Ronin @feature 12/12/2026 DX9: walked backwards (entered at its pt2), its u ends here and starts length before.
 				const Real du = length/(4.0f*m_roads[cur].m_scale);
@@ -1428,16 +1439,25 @@ void W3DRoadBuffer::loadRoadsInVertexAndIndexBuffers()
 	Int curRoad;
 
 	// Do road segments.
-	TCorner corner;
-	for (corner = SEGMENT; corner < NUM_JOINS; corner = (TCorner)(corner+1)) {
+	// Ronin @feature 12/12/2026 DX9: a built switch's branch first (under the main track), its rails last (over it): R3DRoads
+	// draws those after the rest, from the _RAILS map; the 2003 passes leave them out.
+	const TCorner order[] = { SWITCH_UNDER, SEGMENT, CURVE, TEE, FOUR_WAY, THREE_WAY_Y, THREE_WAY_H, THREE_WAY_H_FLIP, ALPHA_JOIN,
+		SWITCH_RAILS };
+	const Int numOrder = (Int)(sizeof(order)/sizeof(order[0]));
+	Int railsStart = 0;
+	for (Int o=0; o<numOrder; o++) {
+		if (order[o] == SWITCH_RAILS) {
+			railsStart = m_curNumRoadIndices;
+		}
 		for (curRoad=0; curRoad<m_numRoads; curRoad++) {
-			if (m_roads[curRoad].m_type == corner) {
+			if (m_roads[curRoad].m_type == order[o]) {
 				loadRoadSegment(ib, vb, &m_roads[curRoad]);
 			}
 		}
 	}
 	this->m_roadTypes[m_curRoadType].setNumVertices(m_curNumRoadVertices);
-	this->m_roadTypes[m_curRoadType].setNumIndices(m_curNumRoadIndices);
+	this->m_roadTypes[m_curRoadType].setNumIndices(railsStart);
+	R3DRoads::setRails(m_roadTypes[m_curRoadType].getVB(), m_curNumRoadIndices - railsStart);
 }
 
 //=============================================================================
@@ -2063,6 +2083,12 @@ void W3DRoadBuffer::insertTee(Vector2 loc, Int index1, Real scale)
 	const Real cos60 = 0.5f;
 	Real dot = fabs(Vector2::Dot_Product(upVector, decider));
 	if (dot > cos60) {
+		// Ronin @feature 12/12/2026 DX9: a track with a <texture>_RAILS map: the switch built from parts (R3DRoads), not the
+		// tile below. The main track = the pair heading most opposite, the branch = the third.
+		if (R3DRoads::buildSwitch(m_roads, &m_numRoads, m_maxRoadSegments, loc, do32 ? index3 : index1, do13 ? index3 : index2,
+				do12 ? index3 : (do13 ? index2 : index1))) {
+			return;
+		}
 		// The arm of the tee is slanted, so do a slant tee.
 		Real angle = (PI/2); // 90 degrees.
 		Real xpdct = Vector3::Cross_Product_Z(Vector3(upVector.X,upVector.Y,0), Vector3(decider.X, decider.Y,0));
