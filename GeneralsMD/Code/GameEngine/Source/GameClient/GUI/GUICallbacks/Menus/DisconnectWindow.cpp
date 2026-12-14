@@ -87,46 +87,14 @@ static GameWindow *packetRouterTimeoutLabelWindow = nullptr;
 static UnsignedInt shownVersion = 0;
 static UnsignedInt shownChatVersion = 0;
 
-// Names of the per-player controls in the window, one per slot.
-static const char *const playerNameControlNames[SLOTS] = {
-	"DisconnectScreen.wnd:StaticPlayer1Name",
-	"DisconnectScreen.wnd:StaticPlayer2Name",
-	"DisconnectScreen.wnd:StaticPlayer3Name",
-	"DisconnectScreen.wnd:StaticPlayer4Name",
-	"DisconnectScreen.wnd:StaticPlayer5Name",
-	"DisconnectScreen.wnd:StaticPlayer6Name",
-	"DisconnectScreen.wnd:StaticPlayer7Name"
-};
-
-static const char *const playerTimeoutControlNames[SLOTS] = {
-	"DisconnectScreen.wnd:StaticPlayer1Timeout",
-	"DisconnectScreen.wnd:StaticPlayer2Timeout",
-	"DisconnectScreen.wnd:StaticPlayer3Timeout",
-	"DisconnectScreen.wnd:StaticPlayer4Timeout",
-	"DisconnectScreen.wnd:StaticPlayer5Timeout",
-	"DisconnectScreen.wnd:StaticPlayer6Timeout",
-	"DisconnectScreen.wnd:StaticPlayer7Timeout"
-};
-
-static const char *const playerVoteButtonControlNames[SLOTS] = {
-	"DisconnectScreen.wnd:ButtonKickPlayer1",
-	"DisconnectScreen.wnd:ButtonKickPlayer2",
-	"DisconnectScreen.wnd:ButtonKickPlayer3",
-	"DisconnectScreen.wnd:ButtonKickPlayer4",
-	"DisconnectScreen.wnd:ButtonKickPlayer5",
-	"DisconnectScreen.wnd:ButtonKickPlayer6",
-	"DisconnectScreen.wnd:ButtonKickPlayer7"
-};
-
-static const char *const playerVoteCountControlNames[SLOTS] = {
-	"DisconnectScreen.wnd:StaticPlayer1Votes",
-	"DisconnectScreen.wnd:StaticPlayer2Votes",
-	"DisconnectScreen.wnd:StaticPlayer3Votes",
-	"DisconnectScreen.wnd:StaticPlayer4Votes",
-	"DisconnectScreen.wnd:StaticPlayer5Votes",
-	"DisconnectScreen.wnd:StaticPlayer6Votes",
-	"DisconnectScreen.wnd:StaticPlayer7Votes"
-};
+// Names of the per-player controls in the window, one per slot: StaticPlayer1Name and on.
+// Ronin @bugfix 14/12/2026 GO: made from GO's formats - the 12 row layout runs to 11, beyond the old 7 names
+static AsciiString playerControlName( const char *format, Int i )
+{
+	AsciiString name;
+	name.format( format, i + 1 );
+	return name;
+}
 
 static const char *const packetRouterTimeoutControlName = "DisconnectScreen.wnd:StaticPacketRouterTimeout";
 static const char *const packetRouterTimeoutLabelControlName = "DisconnectScreen.wnd:StaticPacketRouterTimeoutLabel";
@@ -158,11 +126,11 @@ static void InitDisconnectWindow() {
 	buttonQuitWindow = TheWindowManager->winGetWindowFromId(nullptr, buttonQuitID);
 
 	for (Int i = 0; i < SLOTS; ++i) {
-		buttonVotePlayerID[i] = TheNameKeyGenerator->nameToKey( playerVoteButtonControlNames[i] );
+		buttonVotePlayerID[i] = TheNameKeyGenerator->nameToKey( playerControlName( "DisconnectScreen.wnd:ButtonKickPlayer%d", i ) );
 		buttonVotePlayerWindow[i] = TheWindowManager->winGetWindowFromId(nullptr, buttonVotePlayerID[i]);
-		playerNameWindow[i] = findWindow( playerNameControlNames[i] );
-		playerTimeoutWindow[i] = findWindow( playerTimeoutControlNames[i] );
-		playerVotesWindow[i] = findWindow( playerVoteCountControlNames[i] );
+		playerNameWindow[i] = findWindow( playerControlName( "DisconnectScreen.wnd:StaticPlayer%dName", i ).str() );
+		playerTimeoutWindow[i] = findWindow( playerControlName( "DisconnectScreen.wnd:StaticPlayer%dTimeout", i ).str() );
+		playerVotesWindow[i] = findWindow( playerControlName( "DisconnectScreen.wnd:StaticPlayer%dVotes", i ).str() );
 	}
 
 	packetRouterTimeoutWindow = findWindow( packetRouterTimeoutControlName );
@@ -190,6 +158,8 @@ void SyncDisconnectWindow()
 		for( Int i = 0; i < SLOTS; ++i )
 		{
 			const DisconnectMenuData::Player &player = data.m_players[i];
+			if( playerNameWindow[i] == nullptr || playerTimeoutWindow[i] == nullptr || playerVotesWindow[i] == nullptr || buttonVotePlayerWindow[i] == nullptr )
+				continue;	// Ronin @bugfix 14/12/2026 GO: the 8 row layout has no rows past 7
 
 			if( !player.m_name.isEmpty() )
 				GadgetStaticTextSetText( playerNameWindow[i], player.m_name );
