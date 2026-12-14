@@ -43,9 +43,26 @@
 #include "GameClient/GUI/GUICallbacks/Menus/DisconnectMenuActions.h"
 #include "GameClient/GUI/GUICallbacks/Menus/DisconnectMenuData.h"
 #include "Common/NameKeyGenerator.h"
+#include "GameNetwork/GameInfo.h"
 
 // Private Data -----------------------------
 static WindowLayout *disconnectMenuLayout;
+#if defined(GENONLINE)
+static AsciiString disconnectMenuLayoutName;
+
+// GenOnline @feature arcticdolphin 28/11/2026 A 12 slot game uses the 12 row layout, so a layout of the other width is made again.
+static void dropOtherDisconnectLayout()
+{
+	const AsciiString name = GenOnlineLayoutForGame("Menus/DisconnectScreen.wnd", TheGameInfo);
+	if (disconnectMenuLayout != nullptr && name.compare(disconnectMenuLayoutName) != 0)
+	{
+		disconnectMenuLayout->destroyWindows();
+		deleteInstance(disconnectMenuLayout);
+		disconnectMenuLayout = nullptr;
+	}
+	disconnectMenuLayoutName = name;
+}
+#endif
 
 static const Int SLOTS = DisconnectMenuData::PLAYER_SLOTS;
 
@@ -214,11 +231,18 @@ void ShowDisconnectWindow()
 {
 
 	// load the quit menu from the layout file if needed
+#if defined(GENONLINE)
+	dropOtherDisconnectLayout();
+#endif
 	if( disconnectMenuLayout == nullptr )
 	{
 
 		// load layout from disk
+#if defined(GENONLINE)
+		disconnectMenuLayout = TheWindowManager->winCreateLayout( disconnectMenuLayoutName );
+#else
 		disconnectMenuLayout = TheWindowManager->winCreateLayout( "Menus/DisconnectScreen.wnd" );
+#endif
 
 		// init it
 		if( !routedToRmlUi() )
@@ -247,11 +271,18 @@ void HideDisconnectWindow()
 {
 
 	// load the quit menu from the layout file if needed
+#if defined(GENONLINE)
+	dropOtherDisconnectLayout();
+#endif
 	if( disconnectMenuLayout == nullptr )
 	{
 
 		// load layout from disk
+#if defined(GENONLINE)
+		disconnectMenuLayout = TheWindowManager->winCreateLayout( disconnectMenuLayoutName );
+#else
 		disconnectMenuLayout = TheWindowManager->winCreateLayout( "Menus/DisconnectScreen.wnd" );
+#endif
 
 		// init it
 		if( !routedToRmlUi() )

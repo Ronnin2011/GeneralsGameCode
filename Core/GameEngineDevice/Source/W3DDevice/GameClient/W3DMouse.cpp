@@ -33,6 +33,7 @@
 
 #include "Common/GameMemory.h"
 #include "WW3D2/dx8wrapper.h"
+#include "WW3D2/Renderer.h"
 #include "WW3D2/rendobj.h"
 #include "WW3D2/hanim.h"
 #include "WW3D2/camera.h"
@@ -135,24 +136,20 @@ W3DMouse::~W3DMouse()
     // finish before returning, preventing a use-after-free when we release
     // D3D/W3D resources below.
     thread.Stop();
-#else
-	LPDIRECT3DDEVICE8 m_pDev=DX8Wrapper::_Get_D3D_Device8();
 #endif
 
-#if defined(GENONLINE)
-    LPDIRECT3DDEVICE8 m_pDev = DX8Wrapper::_Get_D3D_Device8();
-#else
-	if (m_pDev)
+#if !defined(GENONLINE)
+	if (Renderer::Has_Device())
 	{
-		m_pDev->ShowCursor(FALSE);	//kill DX8 cursor
+		Renderer::Show_Hardware_Cursor(false);	//kill DX8 cursor
 		Win32Mouse::setCursor(ARROW); //enable default windows cursor
 	}
 #endif
 
 #if defined(GENONLINE)
-    if (m_pDev)
+    if (Renderer::Has_Device())
     {
-        m_pDev->ShowCursor(FALSE);	//kill DX8 cursor
+        Renderer::Show_Hardware_Cursor(false);	//kill DX8 cursor
         Win32Mouse::setCursor(ARROW); //enable default windows cursor
     }
 #else
@@ -437,12 +434,11 @@ void W3DMouse::setCursor( MouseCursor cursor )
 	{
 		SetCursor(nullptr);	//Kill Windows Cursor
 
-		LPDIRECT3DDEVICE8 m_pDev=DX8Wrapper::_Get_D3D_Device8();
 		Bool doImageChange=FALSE;
 
-		if (m_pDev != nullptr)
+		if (Renderer::Has_Device())
 		{
-			m_pDev->ShowCursor(FALSE);	//disable DX8 cursor
+			Renderer::Show_Hardware_Cursor(false);	//disable DX8 cursor
 			if (cursor != m_currentD3DCursor)
 			{	if (!isThread)
 				{	releaseD3DCursorTextures(m_currentD3DCursor);
@@ -458,12 +454,11 @@ void W3DMouse::setCursor( MouseCursor cursor )
 		//it didn't change.  This is needed to prevent the cursor from flickering.
 		if (doImageChange)
 		{
-			HRESULT res;
 			m_currentHotSpot = m_cursorInfo[cursor].hotSpotPosition;
 			m_currentFMS = m_cursorInfo[cursor].fps/1000.0f;
 			m_currentAnimFrame = 0;	//reset animation when cursor changes
-			res = m_pDev->SetCursorProperties(m_currentHotSpot.x,m_currentHotSpot.y,m_currentD3DSurface[(Int)m_currentAnimFrame]->Peek_D3D_Surface());
-			m_pDev->ShowCursor(TRUE);	//Enable DX8 cursor
+			Renderer::Set_Hardware_Cursor_Image(m_currentHotSpot.x,m_currentHotSpot.y,m_currentD3DSurface[(Int)m_currentAnimFrame]);
+			Renderer::Show_Hardware_Cursor(true);	//Enable DX8 cursor
 			m_currentD3DFrame=(Int)m_currentAnimFrame;
 			m_currentD3DCursor = cursor;
 			m_lastAnimTime=timeGetTime();
@@ -533,9 +528,8 @@ void W3DMouse::draw()
 	{
 		//called from update thread or rendering loop.  Tells D3D where
 		//to draw the mouse cursor.
-		LPDIRECT3DDEVICE8 m_pDev=DX8Wrapper::_Get_D3D_Device8();
-		if (m_pDev)
-		{	m_pDev->ShowCursor(TRUE);	//Enable DX8 cursor
+		if (Renderer::Has_Device())
+		{	Renderer::Show_Hardware_Cursor(true);	//Enable DX8 cursor
 
 			if (TheDisplay && !TheDisplay->getWindowed())
 			{
@@ -544,7 +538,7 @@ void W3DMouse::draw()
 
 				GetCursorPos( &ptCursor );
 				ScreenToClient( ApplicationHWnd, &ptCursor );
-				m_pDev->SetCursorPosition( ptCursor.x, ptCursor.y, D3DCURSOR_IMMEDIATE_UPDATE);
+				Renderer::Set_Hardware_Cursor_Position( ptCursor.x, ptCursor.y);
 			}
 			//Check if animated cursor and new frame
 			if (m_currentFrames > 1)
@@ -557,7 +551,7 @@ void W3DMouse::draw()
 				if ((Int)m_currentAnimFrame != m_currentD3DFrame)
 				{
 					m_currentD3DFrame=(Int)m_currentAnimFrame;
-					m_pDev->SetCursorProperties(m_currentHotSpot.x,m_currentHotSpot.y,m_currentD3DSurface[m_currentD3DFrame]->Peek_D3D_Surface());
+					Renderer::Set_Hardware_Cursor_Image(m_currentHotSpot.x,m_currentHotSpot.y,m_currentD3DSurface[m_currentD3DFrame]);
 				}
 			}
 		}

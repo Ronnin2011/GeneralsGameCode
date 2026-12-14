@@ -330,6 +330,20 @@ Int WaterTracksObj::render(DX8VertexBufferClass* vertexBuffer, Int batchStart)
 	Real	widthFrac;
 	Real	heightFrac;
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	if (batchStart >= (WATER_VB_PAGES*WATER_STRIP_X*WATER_STRIP_Y-m_x*m_y))
+	{
+		batchStart=0;
+	}
+	vb=static_cast<VertexFormatXYZDUV1 *>(vertexBuffer->Lock_CPU_Buffer_Data(
+		batchStart*vertexBuffer->FVF_Info().Get_FVF_Size(),
+		m_x*m_y*vertexBuffer->FVF_Info().Get_FVF_Size()));
+	if (vb == nullptr)
+	{
+		return batchStart;
+	}
+	VertexFormatXYZDUV1 *vbStart=vb;
+#else
 	const int maxVertices = WATER_VB_PAGES * WATER_STRIP_X * WATER_STRIP_Y;
 	const int remainingSpace = maxVertices - batchStart;
 
@@ -358,6 +372,7 @@ Int WaterTracksObj::render(DX8VertexBufferClass* vertexBuffer, Int batchStart)
 			return batchStart;
 		batchStart=0;	//reset start of page to first vertex
 	}*/
+#endif
 
 	//Adjust wave position in a non-linear way so that it slows down as it hits the target.  Using 1/4 sine wave
 	//seems to work okay since it maxes out at 1.0 at our final position.
@@ -524,7 +539,11 @@ Int WaterTracksObj::render(DX8VertexBufferClass* vertexBuffer, Int batchStart)
 	vb->v1=1.0f;
 	vb++;
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	Renderer::Upload_Vertex_Buffer_Sub_Range(vertexBuffer, vbStart, batchStart, m_x*m_y*vertexBuffer->FVF_Info().Get_FVF_Size());
+#else
 	vertexBuffer->Get_DX8_Vertex_Buffer()->Unlock();
+#endif
 
 	Int idxCount=(m_y-1)*(m_x*2+2) - 2;	//index count
 
@@ -966,6 +985,7 @@ void WaterTracksRenderSystem::flush(RenderInfoClass& rinfo)
 
 	//Force apply of render states so we can override them.
 	Renderer::Apply_Render_State_Changes();
+	Renderer::Begin_Water_Overlay();
 
 	if (TheTerrainRenderObject->getShroud())
 	{
@@ -973,10 +993,10 @@ void WaterTracksRenderSystem::flush(RenderInfoClass& rinfo)
 		W3DShaderManager::setShader(W3DShaderManager::ST_SHROUD_TEXTURE, 1);
 
 		//modulate with shroud texture
-		DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_COLORARG1, D3DTA_TEXTURE);	//stage 1 texture
-		DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_COLORARG2, D3DTA_CURRENT);	//previous stage texture
-		DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_COLOROP, D3DTOP_MODULATE);
-		DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+		Renderer::Set_Texture_Color_Argument(1, 1, RenderTextureArg_Texture);	//stage 1 texture
+		Renderer::Set_Texture_Color_Argument(1, 2, RenderTextureArg_Current);	//previous stage texture
+		Renderer::Set_Texture_Color_Operation(1, RenderTextureOp_Modulate);
+		Renderer::Set_Texture_Alpha_Operation(1, RenderTextureOp_Modulate);
 
 		//Shroud shader uses z-compare of EQUAL which wouldn't work on water because it doesn't
 		//write to the zbuffer. Change to LESSEQUAL only for the wave draw.
@@ -1004,11 +1024,12 @@ void WaterTracksRenderSystem::flush(RenderInfoClass& rinfo)
 
 	DX8Wrapper::Set_DX8_Render_State(D3DRS_DEPTHBIAS, 0);
 	DX8Wrapper::Set_DX8_Render_State(D3DRS_SLOPESCALEDEPTHBIAS, 0);
+	Renderer::End_Water_Overlay();
 
 	if (TheTerrainRenderObject->getShroud())
 	{
 		//we used the shroud shader, so reset it.
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC, D3DCMP_EQUAL);
+		Renderer::Set_Depth_Compare(RenderCompare_Equal);
 		W3DShaderManager::resetShader(W3DShaderManager::ST_SHROUD_TEXTURE);
 	}
 }

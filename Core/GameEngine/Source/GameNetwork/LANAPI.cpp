@@ -28,6 +28,7 @@
 #include "Common/GameState.h"
 #include "Common/Registry.h"
 #include "GameNetwork/LANAPI.h"
+#include "GameNetwork/LANAPICallbacks.h"
 #include "GameNetwork/networkutil.h"
 #if defined(GENONLINE)
 #include "GameNetwork/UDPTransport.h"
@@ -116,6 +117,7 @@ void LANAPI::init()
 	m_transport->reset();
 	m_transport->init(m_localIP, lobbyPort);
 	m_transport->allowBroadcasts(true);
+
 
 	m_pendingAction = ACT_NONE;
 	m_expiration = 0;
@@ -368,8 +370,6 @@ void LANAPI::update()
 			}
 
 			LANMessage *msg = (LANMessage *)(m_transport->m_inBuffer[i].data);
-			//DEBUG_LOG(("LAN message type %s from %ls (%s@%s)", GetMessageTypeString(msg->messageType).str(),
-			//	msg->name, msg->userName, msg->hostName));
 			switch (msg->messageType)
 			{
 				// Location specification
@@ -536,7 +536,7 @@ void LANAPI::update()
 			LANMessage msg;
 			fillInLANMessage( &msg );
 			msg.messageType = LANMessage::MSG_REQUEST_GAME_LEAVE;
-			wcslcpy(msg.name, m_currentGame->getPlayerName(0).str(), ARRAY_SIZE(msg.name));
+			lanWideStrCopy(msg.name, m_currentGame->getPlayerName(0).str(), ARRAY_SIZE(msg.name));
 			handleRequestGameLeave(&msg, m_currentGame->getIP(0));
 			UnicodeString text;
 			text = TheGameText->fetch("LAN:HostNotResponding");
@@ -554,7 +554,7 @@ void LANAPI::update()
 					UnicodeString theStr;
 					theStr.format(TheGameText->fetch("LAN:PlayerDropped"), m_currentGame->getPlayerName(p).str());
 					msg.messageType = LANMessage::MSG_REQUEST_GAME_LEAVE;
-					wcslcpy(msg.name, m_currentGame->getPlayerName(p).str(), ARRAY_SIZE(msg.name));
+					lanWideStrCopy(msg.name, m_currentGame->getPlayerName(p).str(), ARRAY_SIZE(msg.name));
 					handleRequestGameLeave(&msg, m_currentGame->getIP(p));
 					OnChat(UnicodeString::TheEmptyString, m_localIP, theStr, LANCHAT_SYSTEM);
 				}
@@ -685,7 +685,7 @@ void LANAPI::RequestGameJoinDirectConnect(UnsignedInt ipaddress)
 	msg.messageType = LANMessage::MSG_REQUEST_GAME_INFO;
 	fillInLANMessage(&msg);
 	msg.PlayerInfo.ip = GetLocalIP();
-	wcslcpy(msg.PlayerInfo.playerName, m_name.str(), ARRAY_SIZE(msg.PlayerInfo.playerName));
+	lanWideStrCopy(msg.PlayerInfo.playerName, m_name.str(), ARRAY_SIZE(msg.PlayerInfo.playerName));
 
 	sendMessage(&msg, ipaddress);
 
@@ -693,12 +693,50 @@ void LANAPI::RequestGameJoinDirectConnect(UnsignedInt ipaddress)
 	m_expiration = timeGetTime() + m_actionTimeout;
 }
 
+#if defined(GENONLINE)
+void LANAPI::KeepOut( UnsignedInt ip )
+{
+	if (AmIHost() && ip != m_localIP)
+		m_keptOut.push_back(ip);
+}
+
+// The host is whoever holds slot 0, to every client old and new, so the hand-over is a trade of slots sent as the last options of the old host.
+void LANAPI::MakeHost( Int slot )
+{
+	if (!AmIHost() || m_currentGame->isGameInProgress() || slot <= 0 || slot >= MAX_SLOTS || !m_currentGame->getLANSlot(slot)->isHuman())
+		return;
+
+	const LANGameSlot mine = *m_currentGame->getLANSlot(0);
+	m_currentGame->setSlot(0, *m_currentGame->getLANSlot(slot));
+	m_currentGame->setSlot(slot, mine);
+	m_currentGame->resetAccepted();
+	m_currentGame->setLastHeard(timeGetTime());
+	m_keptOut.clear();
+	// shortcut: sent twice because a client that misses it waits out the old host, make it an acknowledged message if that shows
+	RequestGameOptions(GenerateGameOptionsString(), true);
+	RequestGameOptions(GenerateGameOptionsString(), true);
+	m_transport->update();
+	lanApplyRole();
+}
+#endif
+
 void LANAPI::RequestGameLeave()
 {
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 11/12/2026 A host who leaves hands the game to the next player instead of ending it.
+	for (Int next = 1; AmIHost() && !m_currentGame->isGameInProgress() && next < MAX_SLOTS; ++next)
+	{
+		if (m_currentGame->getLANSlot(next)->isHuman())
+		{
+			MakeHost(next);
+			break;
+		}
+	}
+#endif
 	LANMessage msg;
 	msg.messageType = LANMessage::MSG_REQUEST_GAME_LEAVE;
 	fillInLANMessage( &msg );
-	wcslcpy(msg.PlayerInfo.playerName, m_name.str(), ARRAY_SIZE(msg.PlayerInfo.playerName));
+	lanWideStrCopy(msg.PlayerInfo.playerName, m_name.str(), ARRAY_SIZE(msg.PlayerInfo.playerName));
 	sendMessage(&msg);
 	m_transport->update();  // Send immediately, before OnPlayerLeave below resets everything.
 
@@ -736,7 +774,7 @@ void LANAPI::RequestGameAnnounce()
 			reply.messageType = LANMessage::MSG_GAME_ANNOUNCE;
 
 			strlcpy(reply.GameInfo.options,gameOpts.str(), ARRAY_SIZE(reply.GameInfo.options));
-			wcslcpy(reply.GameInfo.gameName, m_currentGame->getName().str(), ARRAY_SIZE(reply.GameInfo.gameName));
+			lanWideStrCopy(reply.GameInfo.gameName, m_currentGame->getName().str(), ARRAY_SIZE(reply.GameInfo.gameName));
 			reply.GameInfo.inProgress = m_currentGame->isGameInProgress();
 			reply.GameInfo.isDirectConnect = m_currentGame->getIsDirectConnect();
 
@@ -754,7 +792,13 @@ void LANAPI::RequestAccept()
 	fillInLANMessage( &msg );
 	msg.messageType = LANMessage::MSG_SET_ACCEPT;
 	msg.Accept.isAccepted = true;
-	wcslcpy(msg.Accept.gameName, m_currentGame->getName().str(), ARRAY_SIZE(msg.Accept.gameName));
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 11/12/2026 A player who accepted takes it back with the same button, to change the slot again.
+	const Int localSlot = m_currentGame->getLocalSlotNum();
+	if (!AmIHost() && localSlot >= 0)
+		msg.Accept.isAccepted = !m_currentGame->getLANSlot(localSlot)->isAccepted();
+#endif
+	lanWideStrCopy(msg.Accept.gameName, m_currentGame->getName().str(), ARRAY_SIZE(msg.Accept.gameName));
 	sendMessage(&msg);
 }
 
@@ -767,7 +811,7 @@ void LANAPI::RequestHasMap()
 	fillInLANMessage( &msg );
 	msg.messageType = LANMessage::MSG_MAP_AVAILABILITY;
 	msg.MapStatus.hasMap = m_currentGame->getSlot(m_currentGame->getLocalSlotNum())->hasMap();
-	wcslcpy(msg.MapStatus.gameName, m_currentGame->getName().str(), ARRAY_SIZE(msg.MapStatus.gameName));
+	lanWideStrCopy(msg.MapStatus.gameName, m_currentGame->getName().str(), ARRAY_SIZE(msg.MapStatus.gameName));
 	CRC mapNameCRC;
 //mapNameCRC.computeCRC(m_currentGame->getMap().str(), m_currentGame->getMap().getLength());
 	AsciiString portableMapName = TheGameState->realMapPathToPortableMapPath(m_currentGame->getMap());
@@ -809,10 +853,10 @@ void LANAPI::RequestChat( UnicodeString message, ChatType format )
 {
 	LANMessage msg;
 	fillInLANMessage( &msg );
-	wcslcpy(msg.Chat.gameName, (m_currentGame) ? m_currentGame->getName().str() : L"", ARRAY_SIZE(msg.Chat.gameName));
+	lanWideStrCopy(msg.Chat.gameName, (m_currentGame) ? m_currentGame->getName().str() : L"", ARRAY_SIZE(msg.Chat.gameName));
 	msg.messageType = LANMessage::MSG_CHAT;
 	msg.Chat.chatType = format;
-	wcslcpy(msg.Chat.message, message.str(), ARRAY_SIZE(msg.Chat.message));
+	lanWideStrCopy(msg.Chat.message, message.str(), ARRAY_SIZE(msg.Chat.message));
 	sendMessage(&msg);
 
 	OnChat(m_name, m_localIP, message, format);
@@ -894,6 +938,9 @@ void LANAPI::RequestGameCreate( UnicodeString gameName, Bool isDirectConnect )
 	// No games of the same name should exist...  Ignore that for now.
 	/// @todo: make sure LAN games with identical names don't crash things like in RA2.
 
+#if defined(GENONLINE)
+	m_keptOut.clear();
+#endif
 	if ((!m_inLobby || m_currentGame) && !isDirectConnect)
 	{
 		DEBUG_ASSERTCRASH(m_inLobby && m_currentGame, ("Can't create a game while in one!"));
@@ -910,6 +957,10 @@ void LANAPI::RequestGameCreate( UnicodeString gameName, Bool isDirectConnect )
 	// Create the local game object
 	m_inLobby = false;
 	LANGameInfo *myGame = NEW LANGameInfo;
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 11/12/2026 A host with the 12 slot permission hosts a 12 slot game.
+	myGame->setSlotCount(GenOnlineHostSlotCount());
+#endif
 
 	myGame->setSeed(GetTickCount());
 
@@ -963,7 +1014,7 @@ void LANAPI::RequestGameCreate( UnicodeString gameName, Bool isDirectConnect )
 	//RequestSlotList();
 /*
 	LANMessage msg;
-	wcslcpy(msg.name, m_name.str(), ARRAY_SIZE(msg.name));
+	lanWideStrCopy(msg.name, m_name.str(), ARRAY_SIZE(msg.name));
 	wcscpy(msg.GameInfo.gameName, myGame->getName().str());
 	for (player=0; player<MAX_SLOTS; ++player)
 	{
@@ -1034,15 +1085,15 @@ void LANAPI::RequestSlotList()
 
 	LANMessage reply;
 	reply.messageType = LANMessage::MSG_GAME_ANNOUNCE;
-	wcslcpy(reply.name, m_name.str(), ARRAY_SIZE(reply.name));
+	lanWideStrCopy(reply.name, m_name.str(), ARRAY_SIZE(reply.name));
 	int player;
 	for (player = 0; player < MAX_SLOTS; ++player)
 	{
-		wcslcpy(reply.GameInfo.name[player], m_currentGame->getPlayerName(player).str(), ARRAY_SIZE(reply.GameInfo.name[player]));
+		lanWideStrCopy(reply.GameInfo.name[player], m_currentGame->getPlayerName(player).str(), ARRAY_SIZE(reply.GameInfo.name[player]));
 		reply.GameInfo.ip[player] = m_currentGame->getIP(player);
 		reply.GameInfo.playerAccepted[player] = m_currentGame->getSlot(player)->isAccepted();
 	}
-	wcslcpy(reply.GameInfo.gameName, m_currentGame->getName().str(), ARRAY_SIZE(reply.GameInfo.gameName));
+	lanWideStrCopy(reply.GameInfo.gameName, m_currentGame->getName().str(), ARRAY_SIZE(reply.GameInfo.gameName));
 	reply.GameInfo.inProgress = m_currentGame->isGameInProgress();
 
 	sendMessage(&reply);
@@ -1098,7 +1149,7 @@ void LANAPI::fillInLANMessage( LANMessage *msg )
 	if (!msg)
 		return;
 
-	wcslcpy(msg->name, m_name.str(), ARRAY_SIZE(msg->name));
+	lanWideStrCopy(msg->name, m_name.str(), ARRAY_SIZE(msg->name));
 	strlcpy(msg->userName, m_userName.str(), ARRAY_SIZE(msg->userName));
 	strlcpy(msg->hostName, m_hostName.str(), ARRAY_SIZE(msg->hostName));
 }

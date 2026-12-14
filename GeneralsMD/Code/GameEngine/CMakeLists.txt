@@ -275,6 +275,7 @@ set(GAMEENGINE_SRC
     Include/GameLogic/FiringTracker.h
     Include/GameLogic/FPUControl.h
     Include/GameLogic/GameLogic.h
+    Include/GameLogic/GenOnlineBotBridge.h
     Include/GameLogic/GhostObject.h
     Include/GameLogic/Locomotor.h
     Include/GameLogic/LocomotorSet.h
@@ -683,7 +684,6 @@ set(GAMEENGINE_SRC
     Source/Common/System/SaveGame/GameState.cpp
     Source/Common/System/SaveGame/GameStateMap.cpp
 #    Source/Common/System/Snapshot.cpp
-    Source/Common/System/StackDump.cpp
 #    Source/Common/System/StreamingArchiveFile.cpp
 #    Source/Common/System/SubsystemInterface.cpp
 #    Source/Common/System/UnicodeString.cpp
@@ -1134,6 +1134,7 @@ set(GAMEENGINE_SRC
 #    Source/GameLogic/System/CrateSystem.cpp
 #    Source/GameLogic/System/Damage.cpp
     Source/GameLogic/System/GameLogic.cpp
+    Source/GameLogic/System/GenOnlineBotBridge.cpp
 #    Source/GameLogic/System/GameLogicDispatch.cpp
 #    Source/GameLogic/System/RankInfo.cpp
 #    Source/GameNetwork/Connection.cpp
@@ -1186,6 +1187,12 @@ set(GAMEENGINE_SRC
 )
 include(${CMAKE_SOURCE_DIR}/GenOnline/cmake/zerohour-gameengine.cmake)
 
+if(WIN32)
+    list(APPEND GAMEENGINE_SRC
+        Source/Common/System/StackDump.cpp
+    )
+endif()
+
 
 add_library(z_gameengine STATIC)
 
@@ -1198,6 +1205,14 @@ target_include_directories(z_gameengine PUBLIC
 target_include_directories(z_gameengine PRIVATE
     Include/Precompiled
 )
+
+# Force win32 compat shims to the
+# front of the include path so our stub <dinput.h> wins over the dx8 SDK one.
+if(NOT WIN32)
+    target_include_directories(z_gameengine BEFORE PRIVATE
+        ${CMAKE_SOURCE_DIR}/Core/Libraries/Source/WWVegas/compat/win32_shims
+    )
+endif()
 
 target_link_libraries(z_gameengine PRIVATE
     corei_gameengine_private

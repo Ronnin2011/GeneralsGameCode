@@ -353,6 +353,9 @@ void WaypointMap::update()
 }
 
 const char *const MapCache::m_mapCacheName = "MapCache.ini";
+#if defined(GENONLINE)
+const char *const MapCache::m_genOnlineMapCacheName = "MapCache_GenOnline.ini";
+#endif
 
 #if defined(GENONLINE)
 AsciiString MapCache::getMapDir(bool bCustomMapDebug) const
@@ -431,7 +434,12 @@ void MapCache::writeCacheINI( const AsciiString &mapDir )
 			fprintf(fp, "  isOfficial = %s\n", (md.m_isOfficial)?"yes":"no");
 
 			fprintf(fp, "  isMultiplayer = %s\n", (md.m_isMultiplayer)?"yes":"no");
+#if defined(GENONLINE)
+			// GenOnline @tweak arcticdolphin 27/11/2026 Retail builds reject more than eight players, so mapcache.json holds the other starts.
+			fprintf(fp, "  numPlayers = %d\n", min(md.m_numPlayers, (Int)MAP_CACHE_INI_MAX_PLAYERS));
+#else
 			fprintf(fp, "  numPlayers = %d\n", md.m_numPlayers);
+#endif
 
 			fprintf(fp, "  extentMin = X:%2.2f Y:%2.2f Z:%2.2f\n", md.m_extent.lo.x, md.m_extent.lo.y, md.m_extent.lo.z);
 			fprintf(fp, "  extentMax = X:%2.2f Y:%2.2f Z:%2.2f\n", md.m_extent.hi.x, md.m_extent.hi.y, md.m_extent.hi.z);
@@ -447,6 +455,11 @@ void MapCache::writeCacheINI( const AsciiString &mapDir )
 			WaypointMap::const_iterator itw = md.m_waypoints.begin();
 			for (; itw != md.m_waypoints.end(); ++itw)
 			{
+#if defined(GENONLINE)
+				Int startNumber = 0;
+				if (sscanf(itw->first.str(), "Player_%d_Start", &startNumber) == 1 && startNumber > MAP_CACHE_INI_MAX_PLAYERS)
+					continue;
+#endif
 				pos = itw->second;
 				fprintf(fp, "  %s = X:%2.2f Y:%2.2f Z:%2.2f\n", itw->first.str(), pos.x, pos.y, pos.z);
 			}
@@ -526,14 +539,23 @@ void MapCache::updateCache()
 	// Load user map cache first.
 	if (m_doLoadUserMapCacheINI)
 	{
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 04/12/2026 The user map cache lives in mapcache.json only, the user MapCache.ini is never read or written.
+		loadUserMapsFromMapCacheJson(*this);
+#else
 		loadMapsFromMapCacheINI(userMapDir);
+#endif
 		m_doLoadUserMapCacheINI = FALSE;
 	}
 
 	// Load user maps from disk and update any discrepancies from the map cache.
 	if (loadMapsFromDisk(userMapDir, FALSE))
 	{
+#if defined(GENONLINE)
+		markMapCacheJsonDirty();
+#else
 		writeCacheINI(userMapDir);
+#endif
 		m_doLoadStandardMapCacheINI = TRUE;
 	}
 
@@ -542,13 +564,14 @@ void MapCache::updateCache()
 	if (m_doLoadStandardMapCacheINI)
 	{
 		loadMapsFromMapCacheINI(mapDir);
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 28/11/2026 The maps of the GenOnline data pack have their own cache, read after the retail one.
+		loadGenOnlineMapCacheINI(mapDir);
+#endif
 		m_doLoadStandardMapCacheINI = FALSE;
 	}
 #if defined(GENONLINE)
-
-#endif
-#if defined(GENONLINE)
-	// GenOnline @feature arcticdolphin 08/11/2026 Restore typed objects the INI loads dropped and save new ones to mapcache.json.
+	// GenOnline @feature arcticdolphin 08/11/2026 Drop the standard maps of mapcache.json that no MapCache.ini lists and save the changes to mapcache.json.
 	syncMapCacheJson(*this);
 #endif
 }
@@ -623,6 +646,26 @@ void MapCache::loadMapsFromMapCacheINI( const AsciiString &mapDir )
 #endif
 }
 
+#if defined(GENONLINE)
+void MapCache::loadGenOnlineMapCacheINI( const AsciiString &mapDir )
+{
+	AsciiString fname = mapDir;
+	FileSystem::ensureTrailingPathSeparatorInPath(fname);
+	fname.concat(m_genOnlineMapCacheName);
+	if (!TheFileSystem->doesFileExist(fname.str()))
+		return;
+	INI ini;
+	try
+	{
+		ini.load( fname, INI_LOAD_OVERWRITE, nullptr );
+	}
+	catch (...)
+	{
+		DEBUG_LOG(("MapCache::loadGenOnlineMapCacheINI - ignoring unreadable '%s'", fname.str()));
+	}
+}
+#endif
+
 Bool MapCache::loadMapsFromDisk( const AsciiString &mapDir, Bool isOfficial, Bool filterByAllowedMaps )
 {
 	prepareUnseenMaps(mapDir);
@@ -644,6 +687,15 @@ Bool MapCache::loadMapsFromDisk( const AsciiString &mapDir, Bool isOfficial, Boo
 		FileInfo fileInfo;
 		AsciiString filepathLower = *filepathIt;
 		filepathLower.toLower();
+#ifndef _WIN32
+		// GenOnline @bugfix bobtista 05/12/2026 Key the cache with single '/' separators like MapCache::findMap, so archive paths that mix or repeat separators still match.
+		{
+			std::string normalized(filepathLower.str());
+			std::replace(normalized.begin(), normalized.end(), '\\', '/');
+			normalized.erase(std::unique(normalized.begin(), normalized.end(), [](char a, char b) { return a == '/' && b == '/'; }), normalized.end());
+			filepathLower.set(normalized.c_str());
+		}
+#endif
 
 		const char *szFilenameLower = getLastPathSeparator(filepathLower.str());
 		if (!szFilenameLower)
@@ -785,7 +837,7 @@ Bool MapCache::addMap(
 	md.m_supplyPositions = m_supplyPositions;
 	md.m_techPositions = m_techPositions;
 #if defined(GENONLINE)
-	md.m_typedObjects.m_objects = m_parsedTypedObjects;
+	md.m_typedObjects.m_objects = std::move(m_parsedTypedObjects);
 	md.m_typedObjects.m_isKnown = TRUE;
 #endif
 #if defined(GENONLINE)
@@ -899,7 +951,7 @@ Bool loadMapTypedObjects( const AsciiString &mapPath, MapTypedObjectVector &outO
 
 	if (loaded)
 	{
-		outObjects = m_parsedTypedObjects;
+		outObjects = std::move(m_parsedTypedObjects);
 	}
 	resetMap();
 	return loaded;
@@ -1264,6 +1316,11 @@ AsciiString getDefaultMap( Bool isMultiplayer )
 	MapCache::iterator it = TheMapCache->begin();
 	for (; it != TheMapCache->end(); ++it)
 	{
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 28/11/2026 The default map fits an 8 slot game.
+		if (!GenOnlineMapFitsSlots(it->second.m_numPlayers, GENONLINE_RETAIL_SLOTS))
+			continue;
+#endif
 		if (isMultiplayer == it->second.m_isMultiplayer)
 		{
 			return it->first;
@@ -1283,6 +1340,10 @@ AsciiString getDefaultOfficialMap()
 	MapCache::iterator it = TheMapCache->begin();
 	for (; it != TheMapCache->end(); ++it)
 	{
+#if defined(GENONLINE)
+		if (!GenOnlineMapFitsSlots(it->second.m_numPlayers, GENONLINE_RETAIL_SLOTS))
+			continue;
+#endif
 		if (it->second.m_isMultiplayer && it->second.m_isOfficial)
 		{
 			return it->first;
@@ -1301,6 +1362,32 @@ Bool isOfficialMap( AsciiString mapName )
 	return mapData != nullptr && mapData->m_isOfficial;
 }
 
+
+#if defined(GENONLINE) && !defined(_WIN32)
+MapCache::iterator MapCache::find(const AsciiString& mapName)
+{
+	typedef std::map<AsciiString, MapMetaData> Base;
+	Base::iterator it = Base::find(mapName);
+	if (it != end())
+	{
+		return it;
+	}
+	const char separators[2][2] = { { '\\', '/' }, { '/', '\\' } };
+	for (Int i = 0; i < 2; ++i)
+	{
+		std::string converted(mapName.str());
+		std::replace(converted.begin(), converted.end(), separators[i][0], separators[i][1]);
+		AsciiString key;
+		key.set(converted.c_str());
+		it = Base::find(key);
+		if (it != end())
+		{
+			return it;
+		}
+	}
+	return end();
+}
+#endif
 
 const MapMetaData *MapCache::findMap(AsciiString mapName)
 {

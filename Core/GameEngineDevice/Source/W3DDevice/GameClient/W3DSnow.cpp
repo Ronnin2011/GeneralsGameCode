@@ -80,7 +80,11 @@ Bool W3DSnowManager::ReAcquireResources()
 	if (!TheWeatherSetting->m_snowEnabled)
 		return TRUE;	//no need for resources if snow is disabled.
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	if (TheWeatherSetting->m_usePointSprites && Renderer::Supports_Point_Sprites() && DX8Wrapper::_Get_D3D_Device8() != nullptr)
+#else
 	if (TheWeatherSetting->m_usePointSprites && Renderer::Supports_Point_Sprites())
+#endif
 	{
 		LPDIRECT3DDEVICE8 m_pDev=DX8Wrapper::_Get_D3D_Device8();
 
@@ -337,7 +341,11 @@ void W3DSnowManager::render(RenderInfoClass &rinfo)
 	if (!TheWeatherSetting->m_snowEnabled || !m_isVisible)
 		return;
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	Int usePointSprites = Renderer::Supports_Point_Sprites() && TheWeatherSetting->m_usePointSprites && DX8Wrapper::_Get_D3D_Device8() != nullptr;
+#else
 	Int usePointSprites = Renderer::Supports_Point_Sprites() && TheWeatherSetting->m_usePointSprites;
+#endif
 
 	//make sure the noise table is powers of 2 in dimensions.
 	WWASSERT(ISPOW2(SNOW_NOISE_X) && ISPOW2(SNOW_NOISE_Y));
@@ -440,14 +448,10 @@ void W3DSnowManager::render(RenderInfoClass &rinfo)
 	Renderer::Apply_Render_State_Changes();
 
     // Set the render states for using point sprites
-	DX8Wrapper::Set_DX8_Render_State( D3DRS_POINTSPRITEENABLE, TRUE );
-    DX8Wrapper::Set_DX8_Render_State( D3DRS_POINTSCALEENABLE,  TRUE );
-    DX8Wrapper::Set_DX8_Render_State( D3DRS_POINTSIZE,     F2DW(m_pointSize) );
-    DX8Wrapper::Set_DX8_Render_State( D3DRS_POINTSIZE_MIN, F2DW(m_minPointSize) );
-    DX8Wrapper::Set_DX8_Render_State( D3DRS_POINTSIZE_MAX, F2DW(m_maxPointSize) );
-    DX8Wrapper::Set_DX8_Render_State( D3DRS_POINTSCALE_A,  F2DW(0.00f) );
-    DX8Wrapper::Set_DX8_Render_State( D3DRS_POINTSCALE_B,  F2DW(0.00f) );
-    DX8Wrapper::Set_DX8_Render_State( D3DRS_POINTSCALE_C,  F2DW(1.00f) );
+	Renderer::Set_Point_Sprite_Enable( true );
+    Renderer::Set_Point_Scale_Enable( true );
+    Renderer::Set_Point_Size( m_pointSize, m_minPointSize, m_maxPointSize );
+    Renderer::Set_Point_Scale( 0.00f, 0.00f, 1.00f );
 
 	DX8Wrapper::_Get_D3D_Device8()->SetStreamSource( 0, m_VertexBufferD3D, 0, sizeof(POINTVERTEX) );
   //DX8Wrapper::_Get_D3D_Device8()->SetFVF( D3DFVF_POINTVERTEX );
@@ -464,8 +468,8 @@ void W3DSnowManager::render(RenderInfoClass &rinfo)
 	renderSubBox(rinfo,cubeOriginX,cubeOriginY,cubeDimX,cubeDimY);
 
 	// Reset render states
-    DX8Wrapper::Set_DX8_Render_State( D3DRS_POINTSPRITEENABLE, FALSE );
-    DX8Wrapper::Set_DX8_Render_State( D3DRS_POINTSCALEENABLE,  FALSE );
+    Renderer::Set_Point_Sprite_Enable( false );
+    Renderer::Set_Point_Scale_Enable( false );
 
 }
 

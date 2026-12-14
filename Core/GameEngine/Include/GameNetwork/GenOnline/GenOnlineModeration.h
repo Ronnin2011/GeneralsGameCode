@@ -26,6 +26,15 @@ void ShowChatRateLimitNotice(const std::string& reason, const std::string& scope
 void HandleModerationBan(const OnlineBanDetails& ban);
 // Ends the online session for a kick and shows the kick dialog, once per session.
 void HandleModerationKick(const std::string& reason);
+// Queues the warning dialog, which closing acknowledges.
+void HandleModerationWarning(int64_t sanctionID, const std::string& reason);
+// Shows the next queued warning once no match runs.
+void TickModerationWarnings();
+void ClearModerationWarnings();
+// Queues the notice that staff decided a report of the local player, shown like a warning but acknowledged by nothing.
+void HandleReportOutcome(const GenOnlineRealtime::ReportOutcomeEvent& outcome);
+void TickReportOutcomes();
+void ClearReportOutcomes();
 
 // Reads the chat mute of the local player from GET /api/v1/me, after a sign-in and a session renewal.
 void RefreshOwnChatMute();
@@ -33,7 +42,11 @@ void RefreshOwnChatMute();
 void ApplyModerationNoticeToChatMute(const GenOnlineRealtime::ModerationNoticeEvent& notice);
 // muted_until of a lobby slot or of LobbyMemberMute, absent when the member is not muted.
 void SetMemberChatMute(int64_t userID, const std::optional<std::string>& mutedUntil);
-// Sign-out forgets every chat mute.
+// True while a lobby slot or LobbyMemberMute marks the member muted. False for a member outside the lobby.
+bool IsMemberChatMuted(int64_t userID);
+// observer_chat_everyone of a lobby slot.
+void SetMemberObserverChatEveryone(int64_t userID, bool bAllowed);
+// Sign-out forgets every chat mute and every observer chat permission of the members.
 void ClearChatMutes();
 // True during a game started through the service, as opposed to an offline or LAN game.
 bool IsOnlineMatch();
@@ -41,6 +54,11 @@ bool IsOnlineMatch();
 std::wstring OwnMatchChatBlockedText();
 // True when an in-game line from the player in slot is dropped because that player is muted.
 bool DropsIncomingMatchChatFromSlot(int slot, bool bFromLocalPlayer);
+// True when the in-game line of the player in slot reaches the local player, which an observer line only does for an observer
+// or when the service marked the slot of the observer who wrote it.
+bool ShowsMatchChatLineFromSlot(int slot, bool bLocalObserver, bool bFromObserver);
+// True when the local player may chat to the players of an online match as an observer.
+bool LocalObserverChatsToEveryone();
 // The chat filter revision of ready or of ChatFilterUpdate. Fetches the service list when the revision differs from the one loaded,
 // or at the session start when the service announces none. bBypassCache skips any HTTP cache on the way.
 void OnChatFilterRevision(const std::string& revision, bool bSessionStart, bool bBypassCache);
@@ -53,6 +71,14 @@ void FilterInboundChat(UnicodeString& text, bool bFromLocalPlayer);
 std::string FilterInboundText(const std::string& utf8Text, int64_t authorUserID);
 // Mirrors a sent in-game line to the service for moderation. It never delays the line and drops every failure.
 void MirrorMatchChatLine(const std::wstring& text, GenOnlineRealtime::MatchChatScope scope, int playerMask);
+// Keeps the English text of a MessageTranslation, which only staff receive.
+void AddChatTranslation(const GenOnlineRealtime::MessageTranslationEvent& event);
+// The English text of a lobby or room message, empty when there is none.
+UnicodeString ChatTranslationOfMessage(const std::string& messageID);
+// Remembers which player wrote an in-game line and what they wrote, so a hover over the shown line finds its English text.
+void NoteMatchChatLine(const UnicodeString& shownLine, int slot, const UnicodeString& text);
+// The English text of the shown in-game line, empty when there is none.
+UnicodeString MatchChatTranslationOfLine(const UnicodeString& shownLine);
 // True when the diplomacy menu offers to report the player in slot.
 bool ShowsMatchReportForSlot(int slot);
 // True when the diplomacy menu and the score screen offer to block the player in slot.
@@ -61,8 +87,6 @@ bool ShowsMatchBlockForSlot(int slot);
 bool IsMatchSlotBlocked(int slot);
 // Blocks the player in slot, or unblocks a blocked one, with the same calls as the communicator.
 void ToggleMatchSlotBlock(int slot);
-// The staff actions the diplomacy menu offers on the player in slot of an online match.
-GenOnlineRealtime::StaffMenu StaffActionsForSlot(int slot);
 // The service user of the player in slot, 0 when the slot has none.
 int64_t UserOfMatchSlot(int slot);
 // Reports the player in slot for the current match with a category of MatchReportCategoryAt and shows the result as an in-game line.

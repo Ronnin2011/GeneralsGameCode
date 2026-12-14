@@ -5,6 +5,52 @@
 
 #include "d3d8to9.hpp"
 #include "include/GenOnlineD3D8To9.h"
+#include <dxgi.h>
+
+static GenOnlineD3D8To9FailureCount CreateDeviceFailures;
+
+static const char *SwapEffectName(D3DSWAPEFFECT SwapEffect)
+{
+	switch (SwapEffect)
+	{
+	case D3DSWAPEFFECT_FLIPEX: return "flipex";
+	case D3DSWAPEFFECT_FLIP: return "flip";
+	case D3DSWAPEFFECT_COPY: return "copy";
+	default: return "discard";
+	}
+}
+
+// D3D9 has no query for the memory of an adapter, so DXGI answers for the adapter with the same LUID.
+static void LogAdapterMemory(IDirect3D9Ex *Direct3D, UINT Adapter)
+{
+	LUID Luid = {};
+	if (FAILED(Direct3D->GetAdapterLUID(Adapter, &Luid)))
+		return;
+
+	HMODULE Dxgi = LoadLibraryExA("dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+	if (Dxgi == nullptr)
+		return;
+
+	typedef HRESULT(WINAPI *CreateFactoryFunction)(REFIID, void **);
+	const auto CreateFactory = reinterpret_cast<CreateFactoryFunction>(GetProcAddress(Dxgi, "CreateDXGIFactory1"));
+	IDXGIFactory1 *Factory = nullptr;
+	if (CreateFactory != nullptr && SUCCEEDED(CreateFactory(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&Factory))))
+	{
+		IDXGIAdapter1 *DxgiAdapter = nullptr;
+		for (UINT Index = 0; Factory->EnumAdapters1(Index, &DxgiAdapter) != DXGI_ERROR_NOT_FOUND; ++Index)
+		{
+			DXGI_ADAPTER_DESC1 Desc;
+			if (SUCCEEDED(DxgiAdapter->GetDesc1(&Desc)) && Desc.AdapterLuid.LowPart == Luid.LowPart && Desc.AdapterLuid.HighPart == Luid.HighPart)
+			{
+				GenOnlineD3D8To9Log("[RENDER] d3d9ex: video memory dedicated=%uMB dedicated_system=%uMB shared=%uMB",
+					static_cast<unsigned>(Desc.DedicatedVideoMemory >> 20), static_cast<unsigned>(Desc.DedicatedSystemMemory >> 20), static_cast<unsigned>(Desc.SharedSystemMemory >> 20));
+			}
+			DxgiAdapter->Release();
+		}
+		Factory->Release();
+	}
+	FreeLibrary(Dxgi);
+}
 
 static const D3DFORMAT AdapterFormats[] = {
 	D3DFMT_A8R8G8B8,
@@ -142,9 +188,9 @@ HRESULT STDMETHODCALLTYPE Direct3D8::CheckDeviceFormat(UINT Adapter, D3DDEVTYPE 
 }
 HRESULT STDMETHODCALLTYPE Direct3D8::CheckDeviceMultiSampleType(UINT Adapter, D3DDEVTYPE DeviceType, D3DFORMAT SurfaceFormat, BOOL Windowed, D3DMULTISAMPLE_TYPE MultiSampleType)
 {
-	// Borderless fullscreen and a windowed D3D9Ex device present through the flip model, which has no multisampling, so the engine turns it off.
-	if (MultiSampleType != D3DMULTISAMPLE_NONE && ((!Windowed && GenOnlineD3D8To9IsBorderless()) || (Windowed && ProxyInterfaceEx != nullptr)))
-		return D3DERR_NOTAVAILABLE;
+	// Borderless fullscreen renders into a multisampled windowed target, so its support is that of a windowed device.
+	if (!Windowed && GenOnlineD3D8To9IsBorderless())
+		Windowed = TRUE;
 
 	return ProxyInterface->CheckDeviceMultiSampleType(Adapter, DeviceType, SurfaceFormat, Windowed, MultiSampleType, nullptr);
 }
@@ -192,12 +238,17 @@ HRESULT STDMETHODCALLTYPE Direct3D8::CreateDevice(UINT Adapter, D3DDEVTYPE Devic
 		hr = ProxyInterfaceEx->CreateDeviceEx(Adapter, DeviceType, hFocusWindow, BehaviorFlags, &PresentParams, PresentParams.Windowed ? nullptr : &FullscreenMode, &DeviceInterfaceEx);
 		if (FAILED(hr) && PresentParams.SwapEffect == D3DSWAPEFFECT_FLIPEX)
 		{
-			OutputDebugStringA("d3d8to9: the flip model swap chain is not available, using the discard swap effect\n");
+			GenOnlineD3D8To9LogFailure(CreateDeviceFailures, "[RENDER] d3d9ex: CreateDeviceEx with the flip model failed hr=0x%08lX %ux%u format=%d, retrying with the discard swap effect",
+				static_cast<unsigned long>(hr), PresentParams.BackBufferWidth, PresentParams.BackBufferHeight, static_cast<int>(PresentParams.BackBufferFormat));
 			BuildPresentParameters(*pPresentationParameters, PresentParams, false, FullscreenMode);
 			hr = ProxyInterfaceEx->CreateDeviceEx(Adapter, DeviceType, hFocusWindow, BehaviorFlags, &PresentParams, PresentParams.Windowed ? nullptr : &FullscreenMode, &DeviceInterfaceEx);
 		}
 		if (FAILED(hr))
+		{
+			GenOnlineD3D8To9LogFailure(CreateDeviceFailures, "[RENDER] d3d9ex: CreateDeviceEx failed hr=0x%08lX swap=%s windowed=%d %ux%u format=%d",
+				static_cast<unsigned long>(hr), SwapEffectName(PresentParams.SwapEffect), static_cast<int>(PresentParams.Windowed), PresentParams.BackBufferWidth, PresentParams.BackBufferHeight, static_cast<int>(PresentParams.BackBufferFormat));
 			return hr;
+		}
 
 		DeviceInterface = DeviceInterfaceEx;
 		// One queued frame keeps the input to display latency at its minimum.
@@ -207,10 +258,22 @@ HRESULT STDMETHODCALLTYPE Direct3D8::CreateDevice(UINT Adapter, D3DDEVTYPE Devic
 	{
 		hr = ProxyInterface->CreateDevice(Adapter, DeviceType, hFocusWindow, BehaviorFlags, &PresentParams, &DeviceInterface);
 		if (FAILED(hr))
+		{
+			GenOnlineD3D8To9LogFailure(CreateDeviceFailures, "[RENDER] d3d9ex: CreateDevice failed hr=0x%08lX windowed=%d %ux%u format=%d",
+				static_cast<unsigned long>(hr), static_cast<int>(PresentParams.Windowed), PresentParams.BackBufferWidth, PresentParams.BackBufferHeight, static_cast<int>(PresentParams.BackBufferFormat));
 			return hr;
+		}
 	}
 
-	*ppReturnedDeviceInterface = new Direct3DDevice8(this, DeviceInterface, DeviceInterfaceEx, BehaviorFlags, PresentParams.EnableAutoDepthStencil ? PresentParams.AutoDepthStencilFormat : D3DFMT_UNKNOWN, (PresentParams.Flags & D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL) != 0);
+	GenOnlineD3D8To9Log("[RENDER] d3d9ex: device created ex=%d swap=%s windowed=%d %ux%u format=%d backbuffers=%u interval=0x%lX samples=%d",
+		static_cast<int>(ProxyInterfaceEx != nullptr), SwapEffectName(PresentParams.SwapEffect), static_cast<int>(PresentParams.Windowed), PresentParams.BackBufferWidth, PresentParams.BackBufferHeight,
+		static_cast<int>(PresentParams.BackBufferFormat), PresentParams.BackBufferCount, static_cast<unsigned long>(PresentParams.PresentationInterval), static_cast<int>(pPresentationParameters->MultiSampleType));
+	if (ProxyInterfaceEx != nullptr)
+		LogAdapterMemory(ProxyInterfaceEx, Adapter);
+
+	Direct3DDevice8 *Device = new Direct3DDevice8(this, DeviceInterface, DeviceInterfaceEx, BehaviorFlags, PresentParams.EnableAutoDepthStencil ? PresentParams.AutoDepthStencilFormat : D3DFMT_UNKNOWN, (PresentParams.Flags & D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL) != 0);
+	Device->CreateMsaaTarget(*pPresentationParameters, PresentParams);
+	*ppReturnedDeviceInterface = Device;
 
 	// Set default vertex declaration
 	DeviceInterface->SetFVF(D3DFVF_XYZ);

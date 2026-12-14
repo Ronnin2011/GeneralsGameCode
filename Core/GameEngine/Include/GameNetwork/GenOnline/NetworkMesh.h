@@ -1,7 +1,9 @@
 #pragma once
 
 #include "GenOnlineInclude.h"
+#if defined(_WIN32)
 #include <ws2ipdef.h>
+#endif
 #include <chrono>
 #include <mutex>
 #include "GameNetwork/GenOnline/Provider/GenOnlinePluginHost.h"
@@ -17,6 +19,7 @@
 #include "GameNetwork/PeerTransport/PluginPeerTransport.h"
 #include "GameNetwork/PeerTransport/GnsPeerNetwork.h"
 #include "GameNetwork/PeerTransport/PeerRouteLabel.h"
+#include "GameNetwork/GenOnline/LinkHealth.h"
 
 class NetRoom_ChatMessagePacket;
 
@@ -94,6 +97,8 @@ public:
 	std::string GetTransportLabel() const { return m_transport->GetLabel(); }
 	/// The transport and route for the user interface, such as "GNS direct" or "EOS relay", see PeerRouteLabel.
 	std::string GetRouteLabel() const;
+	/// The link as the lobby health report tells it, false while the link has nothing to report yet.
+	bool MakeLinkReport(GenOnlineRealtime::LinkReport& report);
 	/// The route label with the IP version of a GNS connection for the dev view, see PeerPathLabel.
 	std::string GetPathLabel() const;
 
@@ -120,6 +125,8 @@ public:
 	GenOnlineRealtime::StepAttemptWatch m_stepWatch;
 	// The state changes of this attempt for the connection report.
 	GenOnlineRealtime::ConnectionTimeline m_timeline;
+	// The IP version of the route when this attempt connected, 0 before that.
+	int m_connectedIpVersion = 0;
 	
 	int GetLatency();
 	PacketFeedback m_feedback;
@@ -238,6 +245,7 @@ public:
 		bool notConnected;	///< Else the connection is up but the keys are not exchanged with everyone yet.
 	};
 	void GetLobbyStartBlockers(std::vector<LobbyStartBlocker>& blockers);
+	bool HasMatchKeysOf(const std::vector<int64_t>& userIDs);	///< True when a key of every listed user came in.
 	const MatchKeys& GetMatchKeys() const { return m_matchKeys; }
 	MatchKeys& GetMatchKeys() { return m_matchKeys; }
 
@@ -262,6 +270,7 @@ public:
 	void BeginStartRunAhead(int routerSlot);	///< Call after the network parsed the user list.
 	void OnStartRunAheadMessage(int64_t connectionUserID, const uint8_t* data, size_t len);
 	bool BeginSyncedStart(int stage);	///< Call when the local part of the stage is done, false if there is nobody to start with.
+	bool HasCompletedSyncedStart();
 	bool SyncedStartDone(int stage);	///< Polled while waiting: true once every player is ready and the common leave time came, or on timeout.
 
 	int SendGamePacket(void* pBuffer, uint32_t totalDataSize, int64_t userID);
@@ -329,6 +338,12 @@ public:
 	bool HandleLinkEndedDuringRace(PlayerConnection& link, bool bClosedOnPurpose);
 	void OnSelectFrame(int64_t userID, const uint8_t* data, size_t len);
 
+	/// While the links of a pair race, the pair sends over whichever link came up first, so its measurements say nothing about the settled link.
+	bool IsRacing(int64_t user_id) const
+	{
+		return m_pairRaces.contains(user_id);
+	}
+
 	PlayerConnection* GetConnectionForUser(int64_t user_id)
 	{
 		if (m_mapConnections.contains(user_id))
@@ -366,6 +381,9 @@ private:
 	void PromoteCandidate(int64_t remoteUserID);
 	void TickRaces(int64_t nowMs);
 	void TickMatchSilence(int64_t nowMs);
+	void TickLinkHealth(int64_t nowMs);
+	GenOnlineLinkHealth::Reporter m_linkHealthReporter;
+	int64_t m_nextLinkHealthMs = 0;
 	void MarkMatchStartDone(int64_t nowMs);
 	void EndMatchSilence();
 	void HoldUndeliveredAC(PlayerConnection& oldLink);

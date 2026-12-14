@@ -156,11 +156,13 @@ private:
 	struct Model
 	{
 		int tab = 0;
-		int requests = 0;			// the Requests tab's badge
-		Rml::String tabFriends;
-		Rml::String tabRequests;
-		Rml::String tabRecent;
-		Rml::String tabBlocked;
+		int unread = 0;				// the Messages tab's badge
+		int requests = 0;			// the Players tab's badge
+		int invites = 0;			// the Clan tab's badge
+		bool clanTab = false;		// GO shows the Clan tab
+		Rml::String tabMessages;
+		Rml::String tabPlayers;
+		Rml::String tabClan;
 		Rml::String selfName;
 		Rml::String presenceLabel;
 		Rml::String presenceColor;

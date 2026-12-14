@@ -2117,11 +2117,11 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 				Renderer::Set_Shader(ShaderClass::_PresetOpaqueSolidShader);
 				devicePasses=1;	//one pass solid, next in wireframe.
 				Renderer::Apply_Render_State_Changes();
-				DX8Wrapper::Set_DX8_Texture_Stage_State( 0, D3DTSS_COLORARG2, D3DTA_TFACTOR );
-				DX8Wrapper::Set_DX8_Render_State(D3DRS_TEXTUREFACTOR,0xff808080);
+				Renderer::Set_Texture_Color_Argument(0, 2, RenderTextureArg_TextureFactor);
+				Renderer::Set_Texture_Factor(0xff808080);
 				doMultiPassWireFrame=TRUE;
 				renderTerrainPass(&rinfo.Camera);
-				DX8Wrapper::Set_DX8_Render_State(D3DRS_TEXTUREFACTOR,0xff008000);
+				Renderer::Set_Texture_Factor(0xff008000);
 				return;
 			}
 	}
@@ -2172,6 +2172,41 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 		//Disable writes to destination alpha channel (if there is one)
 		if (Renderer::Get_Back_Buffer_Format() == WW3D_FORMAT_A8R8G8B8)
 			Renderer::Set_Color_Write_Mask(RenderColorWrite_RGB);
+	}
+
+	if (Renderer::Has_Shader_Pipeline() && !doMultiPassWireFrame && !m_disableTextures)
+	{
+		RenderTerrainDraw terrain;
+		terrain.atlas_texture = m_stageZeroTexture;
+		if (ShaderClass::Is_Backface_Culling_Inverted())
+		{
+			terrain.maps = W3DShaderManager::getGroundMaps(nullptr, nullptr);
+		}
+		else
+		{
+			terrain.maps = W3DShaderManager::getGroundMaps(doCloud ? m_stageTwoTexture : nullptr,
+				TheGlobalData->m_useLightMap ? m_stageThreeTexture : nullptr);
+		}
+		if (TheGlobalData->m_trilinearTerrainTex)
+		{
+			terrain.filtering = RenderTerrainFiltering_Trilinear;
+		}
+		else if (TheGlobalData->m_bilinearTerrainTex)
+		{
+			terrain.filtering = RenderTerrainFiltering_Bilinear;
+		}
+		else
+		{
+			terrain.filtering = RenderTerrainFiltering_Point;
+		}
+
+		std::vector<VertexBufferClass *> vertexBuffers;
+		if (Is_Hidden() == 0)
+		{
+			vertexBuffers.assign(m_vertexBufferTiles, m_vertexBufferTiles + m_numVertexBufferTiles);
+		}
+		Renderer::Draw_Terrain(terrain, vertexBuffers.empty() ? nullptr : &vertexBuffers[0], (unsigned int)vertexBuffers.size(), HEIGHTMAP_POLYGON_NUM, HEIGHTMAP_VERTEX_NUM);
+		devicePasses = 0;
 	}
 
 	Int pass = 0;
@@ -3645,6 +3680,10 @@ void HeightMapRenderObjClass::renderExtraBlendTiles()
 					ib += 6;
 					vertexCount += 4;
 					indexCount += 6;
+				}
+				if (Renderer::Has_Shader_Pipeline())
+				{
+					Renderer::Set_Projected_Decal_Mode(RenderProjectedDecal_None);
 				}
 			}
 

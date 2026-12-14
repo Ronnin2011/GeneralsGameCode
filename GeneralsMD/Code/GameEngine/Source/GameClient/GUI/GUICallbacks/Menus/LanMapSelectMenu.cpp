@@ -66,6 +66,16 @@ static NameKeyType radioButtonSystemMapsID = NAMEKEY_INVALID;
 static NameKeyType radioButtonUserMapsID = NAMEKEY_INVALID;
 #endif
 
+// GenOnline @feature arcticdolphin 28/11/2026 The rows of the screen are the slots of the game, its layout has no rows past them.
+static Int lanSlots()
+{
+#if defined(GENONLINE)
+	return (TheLAN && TheLAN->GetMyGame()) ? TheLAN->GetMyGame()->getSlotCount() : GENONLINE_RETAIL_SLOTS;
+#else
+	return MAX_SLOTS;
+#endif
+}
+
 static GameWindow *buttonMapStartPosition[MAX_SLOTS] = {0};
 static NameKeyType buttonMapStartPositionID[MAX_SLOTS] = { NAMEKEY_INVALID,NAMEKEY_INVALID,
 																									NAMEKEY_INVALID,NAMEKEY_INVALID,
@@ -127,7 +137,7 @@ static void NullifyControls()
 		winMapPreview->winSetUserData(nullptr);
 		winMapPreview = nullptr;
 	}
-	for (Int i=0; i<MAX_SLOTS; ++i)
+	for (Int i=0; i<lanSlots(); ++i)
 	{
 		buttonMapStartPosition[i] = nullptr;
 	}
@@ -178,7 +188,7 @@ void LanMapSelectMenuInit( WindowLayout *layout, void *userData )
 #endif
 
 	AsciiString tmpString;
-	for (Int i = 0; i < MAX_SLOTS; i++)
+	for (Int i = 0; i < lanSlots(); i++)
 	{
 		tmpString.format("LanMapSelectMenu.wnd:ButtonMapStartPosition%d", i);
 		buttonMapStartPositionID[i] = TheNameKeyGenerator->nameToKey( tmpString );
@@ -196,7 +206,9 @@ void LanMapSelectMenuInit( WindowLayout *layout, void *userData )
 		if (TheMapCache)
 			TheMapCache->updateCache();
 #if defined(GENONLINE)
-		mapSelectList.init( parent, "LanMapSelectMenu.wnd", MapSelectOptions(), &mapSelectFilter, TheLAN->GetMyGame()->getMap() );
+		MapSelectOptions options;
+		options.m_maxPlayers = TheLAN->GetMyGame()->getSlotCount();
+		mapSelectList.init( parent, "LanMapSelectMenu.wnd", options, &mapSelectFilter, TheLAN->GetMyGame()->getMap() );
 #else
 		populateMapListbox( mapList, usesSystemMapDir, TRUE, TheLAN->GetMyGame()->getMap() );
 #endif
@@ -282,6 +294,19 @@ WindowMsgHandledType LanMapSelectMenuInput( GameWindow *window, UnsignedInt msg,
 // The effect of the OK path on the lobby: the map, its checksum and size, and the start spots and slots adjusting to it.
 static void applySelectedMap( AsciiString asciiMap )
 {
+	// GenOnline @feature arcticdolphin 11/12/2026 A player suggests the map in the chat, where the host takes it with a double click.
+	if (!TheLAN->AmIHost())
+	{
+		asciiMap.toLower();
+		std::map<AsciiString, MapMetaData>::iterator suggested = TheMapCache->find(asciiMap);
+		if (suggested != TheMapCache->end())
+		{
+			UnicodeString text;
+			text.format(L"suggests %ls", suggested->second.m_displayName.str());
+			TheLAN->RequestChat(text, LANAPIInterface::LANCHAT_EMOTE);
+		}
+		return;
+	}
 	TheLAN->GetMyGame()->setMap( asciiMap );
 	asciiMap.toLower();
 	std::map<AsciiString, MapMetaData>::iterator it = TheMapCache->find(asciiMap);

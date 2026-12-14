@@ -102,14 +102,14 @@
 
 		<div class="cm-side">
 			<div class="cm-tabs">
-				<button class="cm-tab" data-class-current="tab == 0" data-event-click="tab_press(0)"><span>{{tab_friends}}</span></button>
-				<button class="cm-tab" data-class-current="tab == 1" data-event-click="tab_press(1)"><span>{{tab_requests}}</span><span class="cm-badge" data-if="requests &gt; 0">{{requests}}</span></button>
-				<button class="cm-tab" data-class-current="tab == 2" data-event-click="tab_press(2)"><span>{{tab_recent}}</span></button>
-				<button class="cm-tab" data-class-current="tab == 3" data-event-click="tab_press(3)"><span>{{tab_blocked}}</span></button>
+				<!-- GO's tabs: Messages, Players (requests, recent and blocked fold inside), Clan while GO shows it. -->
+				<button class="cm-tab" data-class-current="tab == 0" data-event-click="tab_press(0)"><span>{{tab_messages}}</span><span class="cm-badge" data-if="unread &gt; 0">{{unread}}</span></button>
+				<button class="cm-tab" data-class-current="tab == 1" data-event-click="tab_press(1)"><span>{{tab_players}}</span><span class="cm-badge" data-if="requests &gt; 0">{{requests}}</span></button>
+				<button class="cm-tab" data-if="clan_tab" data-class-current="tab == 2" data-event-click="tab_press(2)"><span>{{tab_clan}}</span><span class="cm-badge" data-if="invites &gt; 0">{{invites}}</span></button>
 			</div>
 
 			<!-- GO's find field (filters as it is typed, Enter looks the name up) and its Add friend. -->
-			<div class="cm-find" data-if="tab == 0">
+			<div class="cm-find" data-if="tab == 1">
 				<input type="text" class="text-input cm-search" data-attr-placeholder="search_hint" data-value="search_text" data-event-change="search_changed"/>
 				<button class="cm-small cm-add" data-event-click="add_typed">{{add_label}}</button>
 			</div>

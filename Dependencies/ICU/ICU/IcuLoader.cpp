@@ -33,11 +33,32 @@ namespace
 typedef IcuLoader::Char* (__cdecl* StrFromUtf8)(IcuLoader::Char*, int, int*, const char*, int, IcuLoader::ErrorCode*);
 typedef char* (__cdecl* StrToUtf8WithSub)(char*, int, int*, const IcuLoader::Char*, int,
 	IcuLoader::Char32, int*, IcuLoader::ErrorCode*);
+typedef int (__cdecl* ShapeArabic)(const IcuLoader::Char*, int, IcuLoader::Char*, int, unsigned int, IcuLoader::ErrorCode*);
+
+struct UBiDi;
+typedef UBiDi* (__cdecl* BidiOpen)();
+typedef void (__cdecl* BidiClose)(UBiDi*);
+typedef void (__cdecl* BidiSetPara)(UBiDi*, const IcuLoader::Char*, int, IcuLoader::Level, IcuLoader::Level*,
+	IcuLoader::ErrorCode*);
+typedef void (__cdecl* BidiSetLine)(const UBiDi*, int, int, UBiDi*, IcuLoader::ErrorCode*);
+typedef IcuLoader::Level (__cdecl* BidiGetParaLevel)(const UBiDi*);
+typedef int (__cdecl* BidiWriteReordered)(UBiDi*, IcuLoader::Char*, int, unsigned short, IcuLoader::ErrorCode*);
+typedef void (__cdecl* BidiGetVisualMap)(UBiDi*, int*, IcuLoader::ErrorCode*);
 
 bool LoadAttempted = false;
 HMODULE Module = nullptr;
 StrFromUtf8 FromUtf8 = nullptr;
 StrToUtf8WithSub ToUtf8WithSub = nullptr;
+
+// Optional exports. The UTF conversions still work when an older icu.dll lacks them.
+ShapeArabic Shape = nullptr;
+BidiOpen Open = nullptr;
+BidiClose Close = nullptr;
+BidiSetPara SetPara = nullptr;
+BidiSetLine SetLine = nullptr;
+BidiGetParaLevel GetParaLevel = nullptr;
+BidiWriteReordered WriteReordered = nullptr;
+BidiGetVisualMap GetVisualMap = nullptr;
 
 class CriticalSection
 {
@@ -86,6 +107,14 @@ void freeResources()
 
 	FromUtf8 = nullptr;
 	ToUtf8WithSub = nullptr;
+	Shape = nullptr;
+	Open = nullptr;
+	Close = nullptr;
+	SetPara = nullptr;
+	SetLine = nullptr;
+	GetParaLevel = nullptr;
+	WriteReordered = nullptr;
+	GetVisualMap = nullptr;
 }
 
 // Loads the DLL at path and resolves its exports, or leaves nothing loaded.
@@ -105,7 +134,22 @@ bool loadModule(const wchar_t* path)
 		return false;
 	}
 
+	Shape = reinterpret_cast<ShapeArabic>(GetProcAddress(Module, "u_shapeArabic"));
+	Open = reinterpret_cast<BidiOpen>(GetProcAddress(Module, "ubidi_open"));
+	Close = reinterpret_cast<BidiClose>(GetProcAddress(Module, "ubidi_close"));
+	SetPara = reinterpret_cast<BidiSetPara>(GetProcAddress(Module, "ubidi_setPara"));
+	SetLine = reinterpret_cast<BidiSetLine>(GetProcAddress(Module, "ubidi_setLine"));
+	GetParaLevel = reinterpret_cast<BidiGetParaLevel>(GetProcAddress(Module, "ubidi_getParaLevel"));
+	WriteReordered = reinterpret_cast<BidiWriteReordered>(GetProcAddress(Module, "ubidi_writeReordered"));
+	GetVisualMap = reinterpret_cast<BidiGetVisualMap>(GetProcAddress(Module, "ubidi_getVisualMap"));
+
 	return true;
+}
+
+bool hasBidi()
+{
+	return Open != nullptr && Close != nullptr && SetPara != nullptr && SetLine != nullptr && GetParaLevel != nullptr
+		&& WriteReordered != nullptr && GetVisualMap != nullptr;
 }
 
 // The caller holds the critical section across loading and the ICU call.
@@ -177,6 +221,68 @@ bool IcuLoader::toUtf8WithSub(char* dest, int capacity, int* length, const Char*
 
 	ToUtf8WithSub(dest, capacity, length, src, srcLength, substitution, substitutions, error);
 	return true;
+}
+
+bool IcuLoader::shapeArabic(const Char* src, int srcLength, Char* dest, int capacity, unsigned int options,
+	int* length, ErrorCode* error)
+{
+	LoaderLock lock;
+	if (!load() || Shape == nullptr)
+	{
+		return false;
+	}
+
+	*length = Shape(src, srcLength, dest, capacity, options, error);
+	return true;
+}
+
+bool IcuLoader::bidi(const Char* text, int length, Level* level, int lineStart, int lineLength, Char* dest,
+	unsigned short options, int* visualMap, ErrorCode* error)
+{
+	LoaderLock lock;
+	if (!load() || !hasBidi())
+	{
+		return false;
+	}
+
+	UBiDi* paragraph = Open();
+	if (paragraph == nullptr)
+	{
+		return false;
+	}
+
+	// ICU functions do nothing once error holds a failure, so the calls can run in sequence.
+	SetPara(paragraph, text, length, *level, nullptr, error);
+	if (*error <= 0)
+	{
+		*level = GetParaLevel(paragraph);
+	}
+
+	bool opened = true;
+	if (dest != nullptr || visualMap != nullptr)
+	{
+		UBiDi* line = Open();
+		opened = line != nullptr;
+		if (opened)
+		{
+			SetLine(paragraph, lineStart, lineStart + lineLength, line, error);
+			if (dest != nullptr)
+			{
+				WriteReordered(line, dest, lineLength, options, error);
+			}
+
+			if (visualMap != nullptr)
+			{
+				GetVisualMap(line, visualMap, error);
+			}
+
+			// A line object must be closed before its paragraph.
+			Close(line);
+		}
+	}
+
+	Close(paragraph);
+	return opened;
 }
 
 #endif

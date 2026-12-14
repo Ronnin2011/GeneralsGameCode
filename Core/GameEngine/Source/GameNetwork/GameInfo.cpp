@@ -45,6 +45,9 @@
 #include "GameNetwork/LANAPICallbacks.h"	// for testing packet size
 #include "WWLib/strtok_r.h"
 #include "ICU/utf8.h"
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineSlotValidation.h"
+#endif
 
 
 
@@ -320,6 +323,11 @@ void GameInfo::reset()
 	m_useStats = TRUE;
 	m_surrendered = FALSE;
   m_oldFactionsOnly = FALSE;
+#if defined(GENONLINE)
+	m_maxCameraHeight = 0;
+	m_allowObservers = TRUE;
+	m_twelveSlotLobby = 1;
+#endif
 //	m_localIP = 0; // BGC - actually we don't want this to be reset since the m_localIP is
 										// set properly in the constructor of LANGameInfo which uses this as a base class.
 	m_mapCRC = 0;
@@ -334,7 +342,22 @@ void GameInfo::reset()
 	}
 
 	m_preorderMask = 0;
+#if defined(GENONLINE)
+	m_slotCount = GENONLINE_RETAIL_SLOTS;
+#endif
 }
+
+#if defined(GENONLINE)
+void GameInfo::setSlotCount( Int slots )
+{
+	m_slotCount = GenOnlineIsSlotCount(slots) ? slots : GENONLINE_RETAIL_SLOTS;
+	for (Int i = m_slotCount; i < MAX_SLOTS; ++i)
+	{
+		if (m_slot[i])
+			m_slot[i]->setState(SLOT_CLOSED);
+	}
+}
+#endif
 
 Bool GameInfo::isPlayerPreorder(Int index)
 {
@@ -1050,18 +1073,31 @@ static AsciiString buildGameInfoAsciiString(const GameInfo& game, const AsciiStr
 
 	AsciiString optionsString;
 #if RTS_GENERALS
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 02/12/2026 A Generals game carries its starting cash like a Zero Hour game, the parser of both games reads it.
+	optionsString.format("M=%2.2x%s;MC=%X;MS=%d;SD=%d;C=%d;SC=%u;", game.getMapContentsMask(), newMapName.str(),
+		game.getMapCRC(), game.getMapSize(), game.getSeed(), game.getCRCInterval(), game.getStartingCash().countMoney());
+#else
 	optionsString.format("M=%2.2x%s;MC=%X;MS=%d;SD=%d;C=%d;", game.getMapContentsMask(), newMapName.str(),
 		game.getMapCRC(), game.getMapSize(), game.getSeed(), game.getCRCInterval());
+#endif
 #else
 	optionsString.format("US=%d;M=%2.2x%s;MC=%X;MS=%d;SD=%d;C=%d;SR=%u;SC=%u;O=%c;", game.getUseStats(), game.getMapContentsMask(), newMapName.str(),
 		game.getMapCRC(), game.getMapSize(), game.getSeed(), game.getCRCInterval(), game.getSuperweaponRestriction(),
 		game.getStartingCash().countMoney(), game.oldFactionsOnly() ? 'Y' : 'N' );
 #endif
 
+#if defined(GENONLINE)
+	// older parsers skip keys they do not know
+	AsciiString genOnlineOptions;
+	genOnlineOptions.format("CH=%d;AO=%c;", game.getMaxCameraHeight(), game.getAllowObservers() ? 'Y' : 'N');
+	optionsString.concat(genOnlineOptions);
+#endif
+
 	//add player info for each slot
 	optionsString.concat(slotListID);
 	optionsString.concat('=');
-	for (Int i=0; i<MAX_SLOTS; ++i)
+	for (Int i=0; i<game.getSlotCount(); ++i)
 	{
 		const GameSlot *slot = game.getConstSlot(i);
 
@@ -1160,6 +1196,31 @@ AsciiString GameInfoToAsciiString( const GameInfo *game )
 	return optionsString;
 }
 
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 11/12/2026 A LAN host asks before it seats a player whether the options still fit the packet.
+Bool GenOnlineLanOptionsFit( const GameInfo *game )
+{
+	if (!game)
+		return FALSE;
+	AsciiString playerNames[MAX_SLOTS];
+	Int playerNamesLength = 0;
+	for (Int i = 0; i < MAX_SLOTS; ++i)
+	{
+		const GameSlot *slot = game->getConstSlot(i);
+		if (slot && slot->isHuman())
+		{
+			playerNames[i] = escapePlayerName(AsciiString(WideCharStringToMultiByte(slot->getName().str()).c_str()));
+			playerNamesLength += playerNames[i].getLength();
+		}
+	}
+	const AsciiString options = buildGameInfoAsciiString(*game, playerNames);
+	if (options.getLength() <= m_lanMaxOptionsLength)
+		return TRUE;
+	return truncatePlayerNames(*game, playerNames, m_lanMaxOptionsLength - (options.getLength() - playerNamesLength))
+		&& buildGameInfoAsciiString(*game, playerNames).getLength() <= m_lanMaxOptionsLength;
+}
+#endif
+
 static Int grabHexInt(const char *s)
 {
 	char tmp[5] = "0xff";
@@ -1183,6 +1244,10 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 	Int crc = 100;
 	Bool sawCRC = FALSE;
   Bool oldFactionsOnly = FALSE;
+#if defined(GENONLINE)
+	Int maxCameraHeight = 0;
+	Bool allowObservers = TRUE;
+#endif
 	Int useStats = TRUE;
   Money startingCash = TheGlobalData->m_defaultStartingCash;
   UnsignedShort restriction = 0; // Always the default
@@ -1196,6 +1261,9 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 	Bool sawSuperweaponRestriction = FALSE;
 	Bool sawStartingCash = FALSE;
 	Bool sawOldFactions = FALSE;
+#if defined(GENONLINE)
+	Int parsedSlots = 0;
+#endif
 
 	//DEBUG_LOG(("Saw options of %s", options.str()));
 	DEBUG_LOG(("ParseAsciiStringToGameInfo - parsing [%s]", options.str()));
@@ -1305,6 +1373,19 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
       oldFactionsOnly = ( val.compareNoCase( "Y" ) == 0 );
       sawOldFactions = TRUE;
     }
+#if defined(GENONLINE)
+		else if (key.compare("CH") == 0)
+		{
+			// 0 keeps the default limit, any other value comes into the range a host can type
+			maxCameraHeight = atoi(val.str());
+			if (maxCameraHeight != 0)
+				maxCameraHeight = GenOnlineLobbyCameraHeightInRange(maxCameraHeight);
+		}
+		else if (key.compare("AO") == 0)
+		{
+			allowObservers = (val.compareNoCase("Y") == 0);
+		}
+#endif
 		else if (key.getLength() == 1 && *key.str() == slotListID)
 		{
 			sawSlotlist = true;
@@ -1321,6 +1402,13 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 					if( rawSlotBuf )
 						freeMe = rawSlotBuf;
 					rawSlotBuf = nullptr;
+#if defined(GENONLINE)
+					// GenOnline @feature arcticdolphin 28/11/2026 The slot list holds 8 or 12 entries and its length gives the slot count of the game.
+					parsedSlots = i;
+					if (rawSlot.isEmpty() && GenOnlineIsSlotCount(i))
+						break;
+					parsedSlots = i + 1;
+#endif
 					switch (*rawSlot.str())
 					{
 						case 'H':
@@ -1647,6 +1735,22 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 
 	free(buf);
 
+#if defined(GENONLINE)
+	if (sawSlotlist && !GenOnlineIsSlotCount(parsedSlots))
+	{
+		optionsOk = false;
+		DEBUG_LOG(("ParseAsciiStringToGameInfo - slot list has %d entries, quitting", parsedSlots));
+	}
+	for (Int slotIndex = 0; optionsOk && slotIndex < parsedSlots; ++slotIndex)
+	{
+		if (newSlot[slotIndex].getStartPos() >= parsedSlots || newSlot[slotIndex].getTeamNumber() >= parsedSlots / 2)
+		{
+			optionsOk = false;
+			DEBUG_LOG(("ParseAsciiStringToGameInfo - slot %d is past the %d slots of the list, quitting", slotIndex, parsedSlots));
+		}
+	}
+#endif
+
 	// TheSuperHackers @tweak The following settings are no longer
 	// a strict requirement in the Zero Hour Replay file:
 	//  * UseStats
@@ -1666,6 +1770,9 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 
 		for(Int i = 0; i<MAX_SLOTS; i++)
 			game->setSlot(i,newSlot[i]);
+#if defined(GENONLINE)
+		game->setSlotCount(parsedSlots);
+#endif
 
 		game->setMap(mapName);
 		game->setMapCRC(mapCRC);
@@ -1677,6 +1784,10 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 		game->setSuperweaponRestriction(restriction);
 		game->setStartingCash(startingCash);
 		game->setOldFactionsOnly(oldFactionsOnly);
+#if defined(GENONLINE)
+		game->setMaxCameraHeight(maxCameraHeight);
+		game->setAllowObservers(allowObservers);
+#endif
 
 		return true;
 	}
@@ -1723,11 +1834,24 @@ void SkirmishGameInfo::xfer( Xfer *xfer )
 	xfer->xferBool(&m_surrendered);
 	xfer->xferInt(&m_gameID);
 
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 28/11/2026 A save holds the slots of its game, so an 8 slot game saves as before.
+	Int slot = getSlotCount();
+	xfer->xferInt(&slot);
+	const Int savedSlots = slot;
+	if (!GenOnlineIsSlotCount(savedSlots))
+		throw XFER_INVALID_PARAMETERS;
+	if (xfer->getXferMode() == XFER_LOAD)
+		setSlotCount(savedSlots);
+
+	for (slot = 0; slot < savedSlots; slot++)
+#else
 	Int slot = MAX_SLOTS;
 	xfer->xferInt(&slot);
 	DEBUG_ASSERTCRASH(slot==MAX_SLOTS, ("MAX_SLOTS changed, need to change version. jba."));
 
 	for (slot = 0; slot < MAX_SLOTS; slot++)
+#endif
 	{
 		Int state = m_slot[slot]->getState();
 		xfer->xferInt(&state);

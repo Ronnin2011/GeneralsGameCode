@@ -60,6 +60,21 @@ inline std::string ModerationNoticeText(const ModerationNoticeEvent& notice, con
 	return std::string();
 }
 
+// The chat line of a mute or unmute in the room named roomName, which leaves every other chat open.
+inline std::string RoomModerationNoticeText(const ModerationNoticeEvent& notice, const std::string& roomName, const TimeTextFormatter& format)
+{
+	if (notice.action == "mute")
+	{
+		const std::string reason = HasNoticeText(notice.reason) ? ": " + *notice.reason : std::string(".");
+		return "A moderator muted you in " + roomName + UntilText(notice.expires_at, format) + reason;
+	}
+	if (notice.action == "unmute")
+	{
+		return "A moderator lifted your mute in " + roomName + ".";
+	}
+	return std::string();
+}
+
 // The first line of the kick dialog, the reason follows on its own line.
 inline std::string KickDialogText()
 {
@@ -110,6 +125,10 @@ inline std::string RuleFailureText(const std::string& code, const nlohmann::json
 	{
 		return "This version of the game is not accepted by the online service. Please update the game.";
 	}
+	if (code == "chat.room_locked")
+	{
+		return "This room is locked. Only staff can post in it.";
+	}
 	if (code == "channel.unavailable")
 	{
 		return "That room is not available.";
@@ -138,6 +157,43 @@ inline std::string RuleFailureText(const std::string& code, const nlohmann::json
 	if (code == "group.not_member")
 	{
 		return "You are not a member of that group.";
+	}
+	if (code == "group.not_officer")
+	{
+		return "Only officers and the owner of the clan can do that.";
+	}
+	if (code == "group.invite_limit")
+	{
+		return "The clan has too many open invites. Wait for answers or revoke one first.";
+	}
+	if (code == "group.invite_missing")
+	{
+		return "That invite no longer exists.";
+	}
+	if (code == "clan.already_member")
+	{
+		return "Already in a clan. A player can be in one clan at a time.";
+	}
+	if (code == "clan.account_too_new")
+	{
+		auto it = params.find("days");
+		if (it != params.end() && it->is_number_integer() && it->get<int64_t>() > 0)
+		{
+			return "Your account must be " + std::to_string(it->get<int64_t>()) + " days old before you can create a clan.";
+		}
+		return "Your account is too new to create a clan.";
+	}
+	if (code == "clan.invite_not_friends")
+	{
+		return "You can only invite friends to your clan.";
+	}
+	if (code == "clan.tag_invalid")
+	{
+		return "A clan tag has 2 to 5 letters or digits.";
+	}
+	if (code == "clan.tag_taken")
+	{
+		return "That clan tag is already taken.";
 	}
 	return std::string();
 }

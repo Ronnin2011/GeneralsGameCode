@@ -30,32 +30,29 @@
 #include "GameClient/MapPreviewIcons.h"
 #include "GameClient/MapUtil.h"
 #include "GameLogic/GameLogic.h"
+#include "GameNetwork/GenOnline/GenOnlineClientFile.h"
 #include "GameNetwork/GenOnline/json.hpp"
 
 #include <math.h>
 #include <stdio.h>
+#include <algorithm>
 #include <string>
 
 typedef nlohmann::ordered_json MapCacheJsonDoc;
 
-struct MapCacheJsonEntry
-{
-	UnsignedInt m_fileSize;
-	UnsignedInt m_crc;
-	MapTypedObjectVector m_objects;
-};
-typedef std::map<AsciiString, MapCacheJsonEntry> MapCacheJsonEntryMap;
-
-static MapCacheJsonEntryMap s_entries; ///< typed objects read from the file or parsed, keyed by the MapCache key
 static std::set<AsciiString> s_unreadableMaps; ///< maps the lazy parse failed on, not retried this session
 static Bool s_isLoaded = FALSE;
 static Bool s_isDirty = FALSE;
+static Bool s_hasUnconfirmedMaps = FALSE; ///< standard maps from the file wait for a MapCache.ini to list them
 
 static const char *const s_fileName = "mapcache.json";
 
 //-------------------------------------------------------------------------------------------------
 static AsciiString getMapCacheJsonPath( const MapCache &cache )
 {
+	const std::string clientPath = GenOnlineClientFile::GameFile(s_fileName);
+	if (!clientPath.empty())
+		return AsciiString(clientPath.c_str());
 	AsciiString path = cache.getUserMapDir();
 	path.concat('\\');
 	path.concat(s_fileName);
@@ -134,6 +131,15 @@ static AsciiString portablePathToMapKey( const AsciiString &portablePath )
 		return AsciiString::TheEmptyString;
 	AsciiString mapKey = TheGameState->portableMapPathToRealMapPath(portablePath);
 	mapKey.toLower();
+#ifndef _WIN32
+	// GenOnline @bugfix bobtista 05/12/2026 Key the cache with single '/' separators like MapCache::findMap.
+	{
+		std::string normalized(mapKey.str());
+		std::replace(normalized.begin(), normalized.end(), '\\', '/');
+		normalized.erase(std::unique(normalized.begin(), normalized.end(), [](char a, char b) { return a == '/' && b == '/'; }), normalized.end());
+		mapKey.set(normalized.c_str());
+	}
+#endif
 	return mapKey;
 }
 
@@ -176,11 +182,11 @@ static void moveBadFileAside( const AsciiString &path )
 }
 
 //-------------------------------------------------------------------------------------------------
-static void loadMapCacheJson( const MapCache &cache )
+static void loadMapCacheJson( MapCache &cache )
 {
-	s_entries.clear();
-
 	const AsciiString path = getMapCacheJsonPath(cache);
+	if (path.isEmpty())
+		return;
 	FILE *fp = fopen(path.str(), "rb");
 	if (fp == nullptr)
 		return;
@@ -193,49 +199,87 @@ static void loadMapCacheJson( const MapCache &cache )
 	Bool ok = !ferror(fp);
 	fclose(fp);
 
-	if (ok)
+	MapCacheJsonMapVector maps;
+	if (!ok || !parseMapCacheJsonText(text, maps))
 	{
-		try
-		{
-			const MapCacheJsonDoc root = MapCacheJsonDoc::parse(text);
-			if (root.at("version").get<Int>() != MAP_CACHE_JSON_VERSION)
-			{
-				DEBUG_LOG(("MapCacheJson - '%s' has another version, rebuilding it", path.str()));
-				s_isDirty = TRUE;
-				return;
-			}
-
-			const MapCacheJsonDoc &maps = root.at("maps");
-			MapCacheJsonDoc::const_iterator it = maps.begin();
-			for (; it != maps.end(); ++it)
-			{
-				const MapCacheJsonDoc &item = *it;
-				if (!item.contains("objects"))
-					continue;
-
-				const AsciiString mapKey = portablePathToMapKey(fromJsonString(item.at("path").get<std::string>()));
-				if (mapKey.isEmpty())
-					continue;
-
-				MapCacheJsonEntry entry;
-				entry.m_fileSize = item.at("fileSize").get<UnsignedInt>();
-				entry.m_crc = item.at("crc").get<UnsignedInt>();
-				readObjects(item.at("objects"), entry.m_objects);
-				s_entries[mapKey] = entry;
-			}
-		}
-		catch (...)
-		{
-			ok = FALSE;
-		}
-	}
-
-	if (!ok)
-	{
-		s_entries.clear();
 		moveBadFileAside(path);
 		s_isDirty = TRUE;
+		return;
 	}
+
+	const AsciiString userMapDir = cache.getUserMapDir();
+	MapCacheJsonMapVector::iterator it = maps.begin();
+	for (; it != maps.end(); ++it)
+	{
+		const AsciiString mapKey = portablePathToMapKey(it->m_portablePath);
+		if (mapKey.isEmpty())
+			continue;
+		it->m_data.m_fileName = mapKey;
+		// A standard map exists only once a MapCache.ini lists it, which keeps its typed objects when the file matches.
+		if (!mapKey.startsWithNoCase(userMapDir))
+		{
+			it->m_data.m_doesExist = FALSE;
+			s_hasUnconfirmedMaps = TRUE;
+		}
+		cache.insert(std::make_pair(mapKey, std::move(it->m_data)));
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
+static void dropUnconfirmedMaps( MapCache &cache )
+{
+	const AsciiString userMapDir = cache.getUserMapDir();
+	MapCache::iterator it = cache.begin();
+	while (it != cache.end())
+	{
+		if (!it->second.m_doesExist && !it->first.startsWithNoCase(userMapDir))
+		{
+			it = cache.erase(it);
+			s_isDirty = TRUE;
+		}
+		else
+		{
+			++it;
+		}
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
+static MapCacheJsonDoc coordToJson( const Coord3D &pos )
+{
+	MapCacheJsonDoc item;
+	item["x"] = roundPosition(pos.x);
+	item["y"] = roundPosition(pos.y);
+	item["z"] = roundPosition(pos.z);
+	return item;
+}
+
+//-------------------------------------------------------------------------------------------------
+static Coord3D coordFromJson( const MapCacheJsonDoc &item )
+{
+	Coord3D pos;
+	pos.x = item.at("x").get<Real>();
+	pos.y = item.at("y").get<Real>();
+	pos.z = item.at("z").get<Real>();
+	return pos;
+}
+
+//-------------------------------------------------------------------------------------------------
+static MapCacheJsonDoc coordsToJson( const Coord3DList &positions )
+{
+	MapCacheJsonDoc list = MapCacheJsonDoc::array();
+	Coord3DList::const_iterator it = positions.begin();
+	for (; it != positions.end(); ++it)
+		list.push_back(coordToJson(*it));
+	return list;
+}
+
+//-------------------------------------------------------------------------------------------------
+static void coordsFromJson( const MapCacheJsonDoc &list, Coord3DList &outPositions )
+{
+	MapCacheJsonDoc::const_iterator it = list.begin();
+	for (; it != list.end(); ++it)
+		outPositions.push_back(coordFromJson(*it));
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -257,37 +301,32 @@ static MapCacheJsonDoc objectsToJson( const MapTypedObjectVector &objects )
 }
 
 //-------------------------------------------------------------------------------------------------
-static MapCacheJsonDoc mapToJson( const AsciiString &mapKey, const MapMetaData &md )
+static MapCacheJsonDoc mapToJson( const AsciiString &portablePath, const MapMetaData &md )
 {
 	MapCacheJsonDoc entry;
-	entry["path"] = toJsonString(TheGameState->realMapPathToPortableMapPath(mapKey));
+	entry["path"] = toJsonString(portablePath);
 	entry["fileSize"] = md.m_filesize;
 	entry["crc"] = md.m_CRC;
+	entry["timestampLo"] = md.m_timestamp.m_lowTimeStamp;
+	entry["timestampHi"] = md.m_timestamp.m_highTimeStamp;
 	entry["official"] = md.m_isOfficial ? true : false;
 	entry["multiplayer"] = md.m_isMultiplayer ? true : false;
 	entry["players"] = md.m_numPlayers;
+	entry["nameLookupTag"] = toJsonString(md.m_nameLookupTag);
 
 	MapCacheJsonDoc extent;
-	extent["minX"] = roundPosition(md.m_extent.lo.x);
-	extent["minY"] = roundPosition(md.m_extent.lo.y);
-	extent["maxX"] = roundPosition(md.m_extent.hi.x);
-	extent["maxY"] = roundPosition(md.m_extent.hi.y);
+	extent["min"] = coordToJson(md.m_extent.lo);
+	extent["max"] = coordToJson(md.m_extent.hi);
 	entry["extent"] = extent;
 
-	MapCacheJsonDoc starts = MapCacheJsonDoc::array();
-	AsciiString waypointName;
-	for (Int i = 0; i < md.m_numPlayers; ++i)
-	{
-		waypointName.format("Player_%d_Start", i + 1); // start pos waypoints are 1-based
-		WaypointMap::const_iterator wpIt = md.m_waypoints.find(waypointName);
-		if (wpIt == md.m_waypoints.end())
-			continue;
-		MapCacheJsonDoc start;
-		start["x"] = roundPosition(wpIt->second.x);
-		start["y"] = roundPosition(wpIt->second.y);
-		starts.push_back(start);
-	}
-	entry["starts"] = starts;
+	MapCacheJsonDoc waypoints = MapCacheJsonDoc::object();
+	WaypointMap::const_iterator wpIt = md.m_waypoints.begin();
+	for (; wpIt != md.m_waypoints.end(); ++wpIt)
+		waypoints[toJsonString(wpIt->first)] = coordToJson(wpIt->second);
+	entry["waypoints"] = waypoints;
+
+	entry["supplyPositions"] = coordsToJson(md.m_supplyPositions);
+	entry["techPositions"] = coordsToJson(md.m_techPositions);
 
 	// maps never parsed for their types have no "objects" yet
 	if (md.m_typedObjects.m_isKnown)
@@ -297,38 +336,129 @@ static MapCacheJsonDoc mapToJson( const AsciiString &mapKey, const MapMetaData &
 }
 
 //-------------------------------------------------------------------------------------------------
+static MapCacheJsonMap mapFromJson( const MapCacheJsonDoc &item )
+{
+	MapCacheJsonMap map;
+	map.m_portablePath = fromJsonString(item.at("path").get<std::string>());
+
+	MapMetaData &md = map.m_data;
+	md.m_filesize = item.at("fileSize").get<UnsignedInt>();
+	md.m_CRC = item.at("crc").get<UnsignedInt>();
+	md.m_timestamp.m_lowTimeStamp = item.at("timestampLo").get<UnsignedInt>();
+	md.m_timestamp.m_highTimeStamp = item.at("timestampHi").get<UnsignedInt>();
+	md.m_isOfficial = item.at("official").get<bool>() ? TRUE : FALSE;
+	md.m_isMultiplayer = item.at("multiplayer").get<bool>() ? TRUE : FALSE;
+	md.m_numPlayers = item.at("players").get<Int>();
+	md.m_nameLookupTag = fromJsonString(item.at("nameLookupTag").get<std::string>());
+	md.m_doesExist = TRUE;
+
+	const MapCacheJsonDoc &extent = item.at("extent");
+	md.m_extent.lo = coordFromJson(extent.at("min"));
+	md.m_extent.hi = coordFromJson(extent.at("max"));
+
+	const MapCacheJsonDoc &waypoints = item.at("waypoints");
+	MapCacheJsonDoc::const_iterator wpIt = waypoints.begin();
+	for (; wpIt != waypoints.end(); ++wpIt)
+		md.m_waypoints[fromJsonString(wpIt.key())] = coordFromJson(wpIt.value());
+	md.m_waypoints.m_numStartSpots = md.m_numPlayers;
+
+	coordsFromJson(item.at("supplyPositions"), md.m_supplyPositions);
+	coordsFromJson(item.at("techPositions"), md.m_techPositions);
+
+	if (item.contains("objects"))
+	{
+		readObjects(item.at("objects"), md.m_typedObjects.m_objects);
+		md.m_typedObjects.m_isKnown = TRUE;
+	}
+	return map;
+}
+
+//-------------------------------------------------------------------------------------------------
+static std::string rootJsonText( MapCacheJsonDoc &list )
+{
+	MapCacheJsonDoc root;
+	root["version"] = (Int)MAP_CACHE_JSON_VERSION;
+	root["generator"] = "Generals Online";
+	root["slots"] = (Int)MAX_SLOTS;
+	root["maps"] = std::move(list);
+	return root.dump();
+}
+
+//-------------------------------------------------------------------------------------------------
+std::string mapCacheJsonText( const MapCacheJsonMapVector &maps )
+{
+	try
+	{
+		MapCacheJsonDoc list = MapCacheJsonDoc::array();
+		MapCacheJsonMapVector::const_iterator it = maps.begin();
+		for (; it != maps.end(); ++it)
+			list.push_back(mapToJson(it->m_portablePath, it->m_data));
+		return rootJsonText(list);
+	}
+	catch (...)
+	{
+		return std::string();
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
+Bool parseMapCacheJsonText( const std::string &text, MapCacheJsonMapVector &outMaps )
+{
+	outMaps.clear();
+	try
+	{
+		const MapCacheJsonDoc root = MapCacheJsonDoc::parse(text);
+		if (root.at("version").get<Int>() != MAP_CACHE_JSON_VERSION)
+			return FALSE;
+
+		const MapCacheJsonDoc &maps = root.at("maps");
+		if (!maps.is_array())
+			return FALSE;
+
+		MapCacheJsonDoc::const_iterator it = maps.begin();
+		for (; it != maps.end(); ++it)
+			outMaps.push_back(mapFromJson(*it));
+		return TRUE;
+	}
+	catch (...)
+	{
+		outMaps.clear();
+		return FALSE;
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
 static void writeMapCacheJson( MapCache &cache )
 {
 	const AsciiString mapDir = cache.getMapDir();
 	const AsciiString userMapDir = cache.getUserMapDir();
 
+	// The entries go straight from the cache into the document so the write never holds another copy of every map.
 	std::string text;
 	try
 	{
-		MapCacheJsonDoc root;
-		root["version"] = (Int)MAP_CACHE_JSON_VERSION;
-		root["generator"] = "Generals Online";
-
-		MapCacheJsonDoc maps = MapCacheJsonDoc::array();
+		MapCacheJsonDoc list = MapCacheJsonDoc::array();
 		MapCache::const_iterator it = cache.begin();
 		for (; it != cache.end(); ++it)
 		{
 			if (isCacheablePath(it->first, mapDir, userMapDir))
-				maps.push_back(mapToJson(it->first, it->second));
+				list.push_back(mapToJson(TheGameState->realMapPathToPortableMapPath(it->first), it->second));
 		}
-		root["maps"] = maps;
-		text = root.dump();
+		text = rootJsonText(list);
 	}
 	catch (...)
+	{
+	}
+	if (text.empty())
 	{
 		DEBUG_LOG(("MapCacheJson - could not build the JSON text"));
 		return;
 	}
 
-	TheFileSystem->createDirectory(userMapDir);
-
 	// Write to a temp file and swap it in so a failed write never leaves a truncated mapcache.json
 	const AsciiString path = getMapCacheJsonPath(cache);
+	if (path.isEmpty())
+		return;
 	AsciiString tempPath = path;
 	tempPath.concat(".tmp");
 	FILE *fp = fopen(tempPath.str(), "wb");
@@ -359,41 +489,19 @@ static void writeMapCacheJson( MapCache &cache )
 }
 
 //-------------------------------------------------------------------------------------------------
-// Reuse rule: same map path, file size and nonzero CRC. The version was checked on load.
-static Bool applyStoredObjects( const AsciiString &mapKey, MapMetaData &md )
+void loadUserMapsFromMapCacheJson( MapCache &cache )
 {
-	MapCacheJsonEntryMap::const_iterator it = s_entries.find(mapKey);
-	if (it == s_entries.end() || md.m_CRC == 0)
-		return FALSE;
-	if (it->second.m_fileSize != md.m_filesize || it->second.m_crc != md.m_CRC)
-		return FALSE;
-
-	md.m_typedObjects.m_objects = it->second.m_objects;
-	md.m_typedObjects.m_isKnown = TRUE;
-	return TRUE;
-}
-
-//-------------------------------------------------------------------------------------------------
-static void storeObjects( const AsciiString &mapKey, const MapMetaData &md )
-{
-	MapCacheJsonEntryMap::iterator it = s_entries.find(mapKey);
-	if (it != s_entries.end() && it->second.m_fileSize == md.m_filesize && it->second.m_crc == md.m_CRC)
+	if (TheGameState == nullptr || TheFileSystem == nullptr || s_isLoaded)
 		return;
 
-	MapCacheJsonEntry &entry = s_entries[mapKey];
-	entry.m_fileSize = md.m_filesize;
-	entry.m_crc = md.m_CRC;
-	entry.m_objects = md.m_typedObjects.m_objects;
-	s_isDirty = TRUE;
-}
-
-//-------------------------------------------------------------------------------------------------
-static void loadOnce( const MapCache &cache )
-{
-	if (s_isLoaded)
-		return;
 	s_isLoaded = TRUE;
 	loadMapCacheJson(cache);
+}
+
+//-------------------------------------------------------------------------------------------------
+void markMapCacheJsonDirty()
+{
+	s_isDirty = TRUE;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -402,22 +510,10 @@ void syncMapCacheJson( MapCache &cache )
 	if (TheGameState == nullptr || TheFileSystem == nullptr)
 		return;
 
-	loadOnce(cache);
-
-	const AsciiString mapDir = cache.getMapDir();
-	const AsciiString userMapDir = cache.getUserMapDir();
-
-	MapCache::iterator it = cache.begin();
-	for (; it != cache.end(); ++it)
+	if (s_hasUnconfirmedMaps)
 	{
-		if (!isCacheablePath(it->first, mapDir, userMapDir))
-			continue;
-
-		MapMetaData &md = it->second;
-		if (md.m_typedObjects.m_isKnown)
-			storeObjects(it->first, md);
-		else
-			applyStoredObjects(it->first, md);
+		s_hasUnconfirmedMaps = FALSE;
+		dropUnconfirmedMaps(cache);
 	}
 
 	if (s_isDirty)
@@ -443,10 +539,6 @@ Bool ensureMapTypedObjects( const AsciiString &mapName )
 	if (md.m_typedObjects.m_isKnown)
 		return TRUE;
 
-	loadOnce(*TheMapCache);
-	if (applyStoredObjects(mapKey, md))
-		return TRUE;
-
 	if (s_unreadableMaps.find(mapKey) != s_unreadableMaps.end())
 		return FALSE;
 
@@ -462,17 +554,11 @@ Bool ensureMapTypedObjects( const AsciiString &mapName )
 		return FALSE;
 	}
 
-	md.m_typedObjects.m_objects = objects;
+	md.m_typedObjects.m_objects = std::move(objects);
 	md.m_typedObjects.m_isKnown = TRUE;
 
 	if (isCacheablePath(mapKey, TheMapCache->getMapDir(), TheMapCache->getUserMapDir()))
-		storeObjects(mapKey, md);
-
-	if (s_isDirty)
-	{
-		s_isDirty = FALSE;
 		writeMapCacheJson(*TheMapCache);
-	}
 	return TRUE;
 }
 

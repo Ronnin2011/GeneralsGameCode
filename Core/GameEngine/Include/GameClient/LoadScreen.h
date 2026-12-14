@@ -48,6 +48,7 @@ class VideoStreamInterface;
 class LoadScreenView;
 class WindowVideoManager;
 #if defined(GENONLINE)
+#include "GameNetwork/GenOnline/OpeningUnitQueue.h"
 class DisplayString;
 class Image;
 #endif
@@ -70,8 +71,10 @@ public:
 	virtual void processProgress(Int playerId, Int percentage) = 0;
 	virtual void setProgressRange( Int min, Int max ) = 0;
 #if defined(GENONLINE)
-	// GenOnline @feature arcticdolphin 09/11/2026 The load screen stays up after the load while this returns TRUE.
-	virtual Bool holdsAfterLoad() { return FALSE; }
+	static const unsigned OPENING_UNIT_QUEUE_LIMIT = 9; ///< the retail production queue of a Command Center
+	void showOpeningUnitQueue(GameInfo *game);
+	unsigned takeOpeningUnitOrders(bool started);
+	static void submitOpeningUnitOrders(unsigned orders);
 #endif
 protected:
 	void setLoadScreen( GameWindow *g ) { m_loadScreen = g; }
@@ -81,7 +84,12 @@ protected:
 	LoadScreenView *m_view;			///< .wnd presentation of LoadScreenData, null when RmlUi draws the screen (m_loadScreen is then an empty placeholder)
 
 private:
-
+#if defined(GENONLINE)
+	OpeningUnitQueue m_openingUnitQueue;
+	unsigned m_openingUnitCapacity = 0;
+	GameWindow *m_openingUnitButton = nullptr;
+	Bool m_openingUnitPressed = FALSE;
+#endif
 };
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -218,31 +226,10 @@ public:
 		DEBUG_CRASH(("We Got to a single player load screen throw the Network..."));
 	}
 	virtual void setProgressRange( Int min, Int max ) override { }
-#if defined(GENONLINE)
-	virtual Bool holdsAfterLoad() override;
-#endif
 
 private:
-#if defined(GENONLINE)
-	void initCredit();
-	void pollCreditSkip();
-	Int creditPercent() const;
-	void drawCredit();
-	static void drawCreditWindow( GameWindow *window, WinInstanceData *instData );
-
-#endif
 	GameWindow *m_progressBar	;				///< Pointer to the Progress Bar on the window
 
-#if defined(GENONLINE)
-	// GenOnline @feature arcticdolphin 09/11/2026 The Generals Online credit on the first shell load screen.
-	GameWindow *m_creditWindow;
-	DisplayString *m_creditUrl;
-	const Image *m_creditLogo;
-	UnsignedInt m_creditStartMs;
-	Bool m_creditEscArmed;
-	Bool m_creditSkipped;
-
-#endif
 };
 
 

@@ -370,6 +370,11 @@ void GameWindowManager::winDrawThreePieceImage( const Image *left, const Image *
 		Int midX = x + width / 2;
 		if( bordered )
 		{
+			// GenOnline @bugfix arcticdolphin 03/12/2026 The caps meet where both reach, so a narrow cap such as the plain end of a split button leaves no hole in the bar.
+			if( midX < endX - rightWidth )
+				midX = endX - rightWidth;
+			if( midX > x + leftWidth )
+				midX = x + leftWidth;
 			IRegion2D half;
 			half.lo.y = y;
 			half.hi.y = endY;
@@ -565,7 +570,12 @@ Int GameWindowManager::winIsDigit( Int c )
 Int GameWindowManager::winIsAscii( Int c )
 {
 
+#if defined(_WIN32)
 	return iswascii( c );
+#else
+	// GenOnline @fix bobtista 05/12/2026 glibc has no iswascii so the 7-bit range is tested directly.
+	return ( c & ~0x7F ) == 0;
+#endif
 
 }
 

@@ -332,10 +332,8 @@ void W3DTerrainParticles::updateSettings()
 	if (m_texture)
 	{
 		Renderer::Apply_Render_State_Changes();
-		// Ronin @build 24/10/2026 DX9: address modes and the border colour are sampler states in DX9
-		DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_ADDRESSU, D3DTADDRESS_BORDER);
-		DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_ADDRESSV, D3DTADDRESS_BORDER);
-		DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_BORDERCOLOR, 0x00000000);
+		Renderer::Set_Texture_Address_Mode(0, RenderTextureAddress_Border, RenderTextureAddress_Border);
+		Renderer::Set_Texture_Border_Color(0, 0x00000000);
 	}
 }
 

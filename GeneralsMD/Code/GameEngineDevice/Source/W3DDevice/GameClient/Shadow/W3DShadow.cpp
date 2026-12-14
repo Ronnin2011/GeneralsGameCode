@@ -54,6 +54,9 @@
 #include "Common/PerfTimer.h"
 // Ronin @feature 12/08/2026 DX9: §29 shadow-map path, gated by TheUseShadowMaps.
 #include "W3DDevice/GameClient/R3DShadowMap.h"
+#if defined(GGC_RENDER_BACKEND_BGFX)
+#include "WWLib/GgcRuntimeFlags.h"
+#endif
 
 #define SUN_DISTANCE_FROM_GROUND	10000.0f	//distance of sun (our only light source).
 
@@ -79,6 +82,11 @@ void DoShadows(RenderInfoClass & rinfo, Bool stencilPass)
 	//USE_PERF_TIMER(shadowsRender)
 	shadowCameraFrustum=&rinfo.Camera.Get_Frustum();
 	Int projectionCount=0;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// TheSuperHackers @feature bobtista 04/12/2026 bgfx draws the stencil volumes and their darken pass
+	// before the opaque meshes so the shadows land on terrain and decals without darkening the units.
+	const Bool bgfxPreMeshStencilVolumes = !GgcFlags::Enabled(GgcFlag_BgfxLegacyPostMeshStencilShadows);
+#endif
 
 	//Projected shadows render first because they may fill the stencil buffer
 	//which will be used by the shadow volumes
@@ -87,9 +95,26 @@ void DoShadows(RenderInfoClass & rinfo, Bool stencilPass)
 			if (TheW3DShadowManager->isShadowScene())
 				projectionCount=TheW3DProjectedShadowManager->renderShadows(rinfo);
 	}
+#if defined(GGC_RENDER_BACKEND_BGFX)
+
+	if (stencilPass == FALSE && bgfxPreMeshStencilVolumes && TheW3DVolumetricShadowManager)
+	{
+		if (TheW3DShadowManager->isShadowScene())
+		{
+			TheW3DVolumetricShadowManager->renderShadows(projectionCount);
+		}
+		TheW3DShadowManager->queueShadows(FALSE);
+	}
+#endif
 
 	if (stencilPass == TRUE && TheW3DVolumetricShadowManager)
 	{
+#if defined(GGC_RENDER_BACKEND_BGFX)
+		if (bgfxPreMeshStencilVolumes)
+		{
+			return;
+		}
+#endif
 
 //		TheW3DShadowManager->loadTerrainShadows();
 

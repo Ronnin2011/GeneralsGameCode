@@ -802,6 +802,10 @@ void Render2DClass::Render(void)
 	if (IsGrayScale)
 		ShaderClass::Invalidate(); 	// (3D or 2D) fully re-applies its shader states and doesn't inherit our 2D setup.
 
+	if (Renderer::Has_Shader_Pipeline())
+	{
+		Renderer::Set_Texture(0, nullptr);
+	}
 }
 
 

@@ -59,8 +59,9 @@ struct GenOnlineCommunicatorRow
 	bool heading = false;
 	std::wstring label;		// a heading's text
 	int count = 0;			// a heading's count, -1 for a Recent match title
-	bool foldable = false;	// the Offline heading
+	bool foldable = false;	// a folding heading: Requests, Offline, Recent or Blocked
 	bool folded = false;
+	int group = 0;			// the group a folding heading folds, for GenOnlineCommunicatorToggleGroup
 	int64_t user = -1;
 	std::wstring name;
 	std::wstring activity;
@@ -71,15 +72,24 @@ struct GenOnlineCommunicatorRow
 
 // The rows of a GenOnlineCommunicatorTab, rebuilt at GO's pace (twice a second, or after a change).
 void GenOnlineCommunicatorRows(int tab, std::vector<GenOnlineCommunicatorRow> &rows);
-// The Requests tab's badge and the Friends footer.
-void GenOnlineCommunicatorCounts(int &requestsReceived, int &friendsOnline, int &friendsTotal);
+// GO's tab badges, whether it shows the Clan tab, and the open tab's footer.
+struct GenOnlineCommunicatorStatus
+{
+	int messagesUnread = 0;		// the Messages tab's badge
+	int requestsReceived = 0;	// the Players tab's badge
+	int invitesOpen = 0;		// the Clan tab's badge
+	bool clanTab = false;
+	std::wstring footLeft;
+	std::wstring footRight;
+};
+void GenOnlineCommunicatorStatusOf(GenOnlineCommunicatorStatus &status);
 // GO's player menu: the row's buttons, then Message, Profile, friend, block and the staff actions.
 void GenOnlineCommunicatorMenu(int64_t user, std::vector<GenOnlineCommunicatorButton> &entries);
 // A row button or menu entry, run by GO's own code.
 void GenOnlineCommunicatorPress(int action, int64_t user);
 int GenOnlineCommunicatorTab();
 void GenOnlineCommunicatorSetTab(int tab);
-void GenOnlineCommunicatorToggleOffline();
+void GenOnlineCommunicatorToggleGroup(int group);
 // GO's find field: the text filters the friends, find (Enter) looks the name up.
 void GenOnlineCommunicatorSearch(const std::wstring &text, bool find);
 // GO's Add friend beside the field: adds the found player of the typed name, else looks it up. True when GO emptied the field.

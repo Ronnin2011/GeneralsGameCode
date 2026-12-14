@@ -6,6 +6,16 @@
 #include "d3d8to9.hpp"
 #include <assert.h>
 
+static GenOnlineD3D8To9FailureCount CreateResourceFailures;
+static GenOnlineD3D8To9FailureCount ResetFailures;
+static GenOnlineD3D8To9FailureCount CopyFailures;
+
+static void LogCreateFailure(const char *Kind, HRESULT hr, UINT Width, UINT Height, UINT Depth, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL AskedPool, D3DPOOL UsedPool)
+{
+	GenOnlineD3D8To9LogFailure(CreateResourceFailures, "[RENDER] d3d9ex: %s failed hr=0x%08lX %ux%ux%u levels=%u usage=0x%lX format=%d pool=%d used_pool=%d",
+		Kind, static_cast<unsigned long>(hr), Width, Height, Depth, Levels, static_cast<unsigned long>(Usage), static_cast<int>(Format), static_cast<int>(AskedPool), static_cast<int>(UsedPool));
+}
+
 struct VertexShaderConstant
 {
 	DWORD Register;
@@ -107,7 +117,7 @@ ULONG STDMETHODCALLTYPE Direct3DDevice8::AddRef()
 	ULONG LastRefCount = ProxyInterface->AddRef();
 
 	// Shaders and state blocks increase ref counter in d3d9 but not in d3d8
-	DWORD ExtraRefs = VertexShaderAndDeclarationCount + PixelShaderHandles.size() + StateBlockTokens.size();
+	DWORD ExtraRefs = VertexShaderAndDeclarationCount + PixelShaderHandles.size() + StateBlockTokens.size() + GammaPassRefCount() + (MsaaTarget != nullptr) + (MsaaDepth != nullptr) + (PlainDepth != nullptr);
 	if (ExtraRefs <= LastRefCount)
 	{
 		LastRefCount = LastRefCount - ExtraRefs;
@@ -124,7 +134,7 @@ ULONG STDMETHODCALLTYPE Direct3DDevice8::Release()
 
 	// Shaders and StateBlocks are destroyed alongside the device that created them in D3D8 but not in D3D9
 	// so we need to Release any remaining shaders or state blocks when the device is released to mirror that behaviour
-	DWORD ExtraRefs = VertexShaderAndDeclarationCount + PixelShaderHandles.size() + StateBlockTokens.size();
+	DWORD ExtraRefs = VertexShaderAndDeclarationCount + PixelShaderHandles.size() + StateBlockTokens.size() + GammaPassRefCount() + (MsaaTarget != nullptr) + (MsaaDepth != nullptr) + (PlainDepth != nullptr);
 	if (ExtraRefs <= LastRefCount)
 	{
 		LastRefCount = LastRefCount - ExtraRefs;
@@ -243,6 +253,10 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::Reset(D3DPRESENT_PARAMETERS8 *pPresen
 
 	CurrentZBiasRenderState = 0;
 
+	// A plain D3D9 Reset fails while default pool resources are alive, and the back buffer size may change.
+	ReleaseGammaPass();
+	ReleaseMsaaTarget();
+
 	const HRESULT deviceState = ProxyInterface->TestCooperativeLevel();
 
 	if (deviceState == D3DERR_DEVICENOTRESET) {
@@ -273,6 +287,12 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::Reset(D3DPRESENT_PARAMETERS8 *pPresen
 		hr = ProxyInterface->Reset(&PresentParams);
 	}
 
+	if (FAILED(hr))
+	{
+		GenOnlineD3D8To9LogFailure(ResetFailures, "[RENDER] d3d9ex: %s failed hr=0x%08lX windowed=%d %ux%u format=%d",
+			ProxyInterfaceEx != nullptr ? "ResetEx" : "Reset", static_cast<unsigned long>(hr), static_cast<int>(PresentParams.Windowed), PresentParams.BackBufferWidth, PresentParams.BackBufferHeight, static_cast<int>(PresentParams.BackBufferFormat));
+	}
+
 	if (SUCCEEDED(hr))
 	{
 		// The default value of D3DRS_POINTSIZE_MIN is 0.0f in D3D8,
@@ -282,6 +302,7 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::Reset(D3DPRESENT_PARAMETERS8 *pPresen
 		// Some games require defaulting to -0.0f to work correctly
 		float DepthBias = -0.0f;
 		ProxyInterface->SetRenderState(D3DRS_DEPTHBIAS, *(DWORD*)&DepthBias);
+		CreateMsaaTarget(*pPresentationParameters, PresentParams);
 	}
 
 	return hr;
@@ -289,6 +310,9 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::Reset(D3DPRESENT_PARAMETERS8 *pPresen
 HRESULT STDMETHODCALLTYPE Direct3DDevice8::Present(const RECT *pSourceRect, const RECT *pDestRect, HWND hDestWindowOverride, const RGNDATA *pDirtyRegion)
 {
 	UNREFERENCED_PARAMETER(pDirtyRegion);
+
+	ResolveMsaaTarget();
+	ApplyGammaPass();
 
 	const HRESULT hr = ProxyInterface->Present(pSourceRect, pDestRect, hDestWindowOverride, nullptr);
 
@@ -307,6 +331,14 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::GetBackBuffer(UINT iBackBuffer, D3DBA
 
 	IDirect3DSurface9 *SurfaceInterface = nullptr;
 
+	// The engine draws into the multisampled target as its back buffer, as it would with a multisampled D3D8 swap chain.
+	if (MsaaTarget != nullptr && iBackBuffer == 0)
+	{
+		MsaaTarget->AddRef();
+		*ppBackBuffer = ProxyAddressLookupTable->FindAddress<Direct3DSurface8>(MsaaTarget);
+		return D3D_OK;
+	}
+
 	const HRESULT hr = ProxyInterface->GetBackBuffer(0, iBackBuffer, Type, &SurfaceInterface);
 	if (FAILED(hr))
 		return hr;
@@ -318,14 +350,6 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::GetBackBuffer(UINT iBackBuffer, D3DBA
 HRESULT STDMETHODCALLTYPE Direct3DDevice8::GetRasterStatus(D3DRASTER_STATUS *pRasterStatus)
 {
 	return ProxyInterface->GetRasterStatus(0, pRasterStatus);
-}
-void STDMETHODCALLTYPE Direct3DDevice8::SetGammaRamp(DWORD Flags, const D3DGAMMARAMP *pRamp)
-{
-	ProxyInterface->SetGammaRamp(0, Flags, pRamp);
-}
-void STDMETHODCALLTYPE Direct3DDevice8::GetGammaRamp(D3DGAMMARAMP *pRamp)
-{
-	ProxyInterface->GetGammaRamp(0, pRamp);
 }
 HRESULT STDMETHODCALLTYPE Direct3DDevice8::CreateTexture(UINT Width, UINT Height, UINT Levels, DWORD Usage, D3DFORMAT Format, D3DPOOL Pool, IDirect3DTexture8 **ppTexture)
 {
@@ -343,12 +367,16 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::CreateTexture(UINT Width, UINT Height
 
 		HRESULT hr = ProxyInterface->CreateTexture(Width, Height, Levels, Usage, Format, D3DPOOL_DEFAULT, &TextureInterface, nullptr);
 		if (FAILED(hr))
+		{
+			LogCreateFailure("CreateTexture", hr, Width, Height, 1, Levels, Usage, Format, Pool, D3DPOOL_DEFAULT);
 			return hr;
+		}
 
 		// The shadow stays for the lifetime of the texture because any later lock reads or writes it, as the D3D8 managed pool copy does.
 		hr = ProxyInterface->CreateTexture(Width, Height, TextureInterface->GetLevelCount(), 0, Format, D3DPOOL_SYSTEMMEM, &ShadowInterface, nullptr);
 		if (FAILED(hr))
 		{
+			LogCreateFailure("CreateTexture", hr, Width, Height, 1, TextureInterface->GetLevelCount(), 0, Format, Pool, D3DPOOL_SYSTEMMEM);
 			TextureInterface->Release();
 			return hr;
 		}
@@ -378,7 +406,10 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::CreateTexture(UINT Width, UINT Height
 
 	const HRESULT hr = ProxyInterface->CreateTexture(Width, Height, Levels, Usage, Format, Pool, &TextureInterface, nullptr);
 	if (FAILED(hr))
+	{
+		LogCreateFailure("CreateTexture", hr, Width, Height, 1, Levels, Usage, Format, Pool, Pool);
 		return hr;
+	}
 
 	*ppTexture = ProxyAddressLookupTable->FindAddress<Direct3DTexture8>(TextureInterface);
 
@@ -402,11 +433,15 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::CreateVolumeTexture(UINT Width, UINT 
 
 		HRESULT hr = ProxyInterface->CreateVolumeTexture(Width, Height, Depth, Levels, Usage, Format, D3DPOOL_DEFAULT, &TextureInterface, nullptr);
 		if (FAILED(hr))
+		{
+			LogCreateFailure("CreateVolumeTexture", hr, Width, Height, Depth, Levels, Usage, Format, Pool, D3DPOOL_DEFAULT);
 			return hr;
+		}
 
 		hr = ProxyInterface->CreateVolumeTexture(Width, Height, Depth, TextureInterface->GetLevelCount(), 0, Format, D3DPOOL_SYSTEMMEM, &ShadowInterface, nullptr);
 		if (FAILED(hr))
 		{
+			LogCreateFailure("CreateVolumeTexture", hr, Width, Height, Depth, TextureInterface->GetLevelCount(), 0, Format, Pool, D3DPOOL_SYSTEMMEM);
 			TextureInterface->Release();
 			return hr;
 		}
@@ -418,7 +453,10 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::CreateVolumeTexture(UINT Width, UINT 
 
 	const HRESULT hr = ProxyInterface->CreateVolumeTexture(Width, Height, Depth, Levels, Usage, Format, Pool, &TextureInterface, nullptr);
 	if (FAILED(hr))
+	{
+		LogCreateFailure("CreateVolumeTexture", hr, Width, Height, Depth, Levels, Usage, Format, Pool, Pool);
 		return hr;
+	}
 
 	*ppVolumeTexture = ProxyAddressLookupTable->FindAddress<Direct3DVolumeTexture8>(TextureInterface);
 
@@ -442,11 +480,15 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::CreateCubeTexture(UINT EdgeLength, UI
 
 		HRESULT hr = ProxyInterface->CreateCubeTexture(EdgeLength, Levels, Usage, Format, D3DPOOL_DEFAULT, &TextureInterface, nullptr);
 		if (FAILED(hr))
+		{
+			LogCreateFailure("CreateCubeTexture", hr, EdgeLength, EdgeLength, 6, Levels, Usage, Format, Pool, D3DPOOL_DEFAULT);
 			return hr;
+		}
 
 		hr = ProxyInterface->CreateCubeTexture(EdgeLength, TextureInterface->GetLevelCount(), 0, Format, D3DPOOL_SYSTEMMEM, &ShadowInterface, nullptr);
 		if (FAILED(hr))
 		{
+			LogCreateFailure("CreateCubeTexture", hr, EdgeLength, EdgeLength, 6, TextureInterface->GetLevelCount(), 0, Format, Pool, D3DPOOL_SYSTEMMEM);
 			TextureInterface->Release();
 			return hr;
 		}
@@ -458,7 +500,10 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::CreateCubeTexture(UINT EdgeLength, UI
 
 	const HRESULT hr = ProxyInterface->CreateCubeTexture(EdgeLength, Levels, Usage, Format, Pool, &TextureInterface, nullptr);
 	if (FAILED(hr))
+	{
+		LogCreateFailure("CreateCubeTexture", hr, EdgeLength, EdgeLength, 6, Levels, Usage, Format, Pool, Pool);
 		return hr;
+	}
 
 	*ppCubeTexture = ProxyAddressLookupTable->FindAddress<Direct3DCubeTexture8>(TextureInterface);
 
@@ -474,12 +519,16 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::CreateVertexBuffer(UINT Length, DWORD
 	IDirect3DVertexBuffer9 *BufferInterface = nullptr;
 
 	// A default pool buffer keeps the same usage and still accepts read and write locks, so it needs no shadow.
+	const D3DPOOL AskedPool = Pool;
 	if (Pool == D3DPOOL_MANAGED && EmulatesManagedPool())
 		Pool = D3DPOOL_DEFAULT;
 
 	const HRESULT hr = ProxyInterface->CreateVertexBuffer(Length, Usage, FVF, Pool, &BufferInterface, nullptr);
 	if (FAILED(hr))
+	{
+		LogCreateFailure("CreateVertexBuffer", hr, Length, 1, 1, 1, Usage, static_cast<D3DFORMAT>(FVF), AskedPool, Pool);
 		return hr;
+	}
 
 	*ppVertexBuffer = ProxyAddressLookupTable->FindAddress<Direct3DVertexBuffer8>(BufferInterface);
 
@@ -494,12 +543,16 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::CreateIndexBuffer(UINT Length, DWORD 
 
 	IDirect3DIndexBuffer9 *BufferInterface = nullptr;
 
+	const D3DPOOL AskedPool = Pool;
 	if (Pool == D3DPOOL_MANAGED && EmulatesManagedPool())
 		Pool = D3DPOOL_DEFAULT;
 
 	const HRESULT hr = ProxyInterface->CreateIndexBuffer(Length, Usage, Format, Pool, &BufferInterface, nullptr);
 	if (FAILED(hr))
+	{
+		LogCreateFailure("CreateIndexBuffer", hr, Length, 1, 1, 1, Usage, Format, AskedPool, Pool);
 		return hr;
+	}
 
 	*ppIndexBuffer = ProxyAddressLookupTable->FindAddress<Direct3DIndexBuffer8>(BufferInterface);
 
@@ -635,16 +688,39 @@ HRESULT Direct3DDevice8::CopySurfaceRect(Direct3DSurface8 *Source, const RECT &S
 
 	if (SourceDesc.Pool == D3DPOOL_DEFAULT)
 	{
+		// A multisampled render target cannot be read back, so a plain target takes its resolved picture first.
+		IDirect3DSurface9 *Readable = Source9;
+		IDirect3DSurface9 *Resolved = nullptr;
+		if (SourceDesc.MultiSampleType != D3DMULTISAMPLE_NONE)
+		{
+			hr = ProxyInterface->CreateRenderTarget(SourceDesc.Width, SourceDesc.Height, SourceDesc.Format, D3DMULTISAMPLE_NONE, 0, FALSE, &Resolved, nullptr);
+			if (FAILED(hr))
+				return hr;
+			hr = ProxyInterface->StretchRect(Source9, nullptr, Resolved, nullptr, D3DTEXF_NONE);
+			if (FAILED(hr))
+			{
+				Resolved->Release();
+				return hr;
+			}
+			Readable = Resolved;
+		}
+
 		// Only a render target can be read back, so its whole surface goes to system memory first.
 		IDirect3DSurface9 *Staging = nullptr;
 		hr = ProxyInterface->CreateOffscreenPlainSurface(SourceDesc.Width, SourceDesc.Height, SourceDesc.Format, D3DPOOL_SYSTEMMEM, &Staging, nullptr);
 		if (FAILED(hr))
+		{
+			if (Resolved != nullptr)
+				Resolved->Release();
 			return hr;
+		}
 
-		hr = ProxyInterface->GetRenderTargetData(Source9, Staging);
+		hr = ProxyInterface->GetRenderTargetData(Readable, Staging);
 		if (SUCCEEDED(hr))
 			hr = CopyLockedRect(Staging, SourceRect, Destination9, DestinationRect, SourceDesc.Format);
 		Staging->Release();
+		if (Resolved != nullptr)
+			Resolved->Release();
 	}
 	else
 	{
@@ -709,7 +785,12 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::CopyRects(IDirect3DSurface8 *pSourceS
 
 		hr = CopySurfaceRect(pSourceSurfaceImpl, SourceRect, pDestinationSurfaceImpl, DestinationRect);
 		if (FAILED(hr))
+		{
+			GenOnlineD3D8To9LogFailure(CopyFailures, "[RENDER] d3d9ex: CopyRects failed hr=0x%08lX %ldx%ld format=%d pool=%d to pool=%d",
+				static_cast<unsigned long>(hr), SourceRect.right - SourceRect.left, SourceRect.bottom - SourceRect.top,
+				static_cast<int>(SourceDesc.Format), static_cast<int>(SourceDesc.Pool), static_cast<int>(DestinationDesc.Pool));
 			break;
+		}
 	}
 
 	return hr;
@@ -739,7 +820,10 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::UpdateTexture(IDirect3DBaseTexture8 *
 		return D3DERR_INVALIDCALL;
 	}
 
-	return ProxyInterface->UpdateTexture(SourceBaseTextureInterface, DestinationBaseTextureInterface);
+	const HRESULT hr = ProxyInterface->UpdateTexture(SourceBaseTextureInterface, DestinationBaseTextureInterface);
+	if (FAILED(hr))
+		GenOnlineD3D8To9LogFailure(CopyFailures, "[RENDER] d3d9ex: UpdateTexture failed hr=0x%08lX", static_cast<unsigned long>(hr));
+	return hr;
 }
 HRESULT STDMETHODCALLTYPE Direct3DDevice8::GetFrontBuffer(IDirect3DSurface8 *pDestSurface)
 {
@@ -764,7 +848,22 @@ HRESULT STDMETHODCALLTYPE Direct3DDevice8::SetRenderTarget(IDirect3DSurface8 *pR
 	if (pNewZStencil != nullptr)
 	{
 		auto pNewZStencilImpl = static_cast<Direct3DSurface8 *>(pNewZStencil);
-		hr = ProxyInterface->SetDepthStencilSurface(pNewZStencilImpl->GetProxyInterface());
+		IDirect3DSurface9 *ZStencil9 = pNewZStencilImpl->GetProxyInterface();
+		// The engine pairs its default depth buffer with texture targets, which cannot share a multisampled one.
+		if (pRenderTarget != nullptr)
+		{
+			D3DSURFACE_DESC TargetDesc, DepthDesc;
+			static_cast<Direct3DSurface8 *>(pRenderTarget)->GetProxyInterface()->GetDesc(&TargetDesc);
+			ZStencil9->GetDesc(&DepthDesc);
+			if (TargetDesc.MultiSampleType == D3DMULTISAMPLE_NONE && DepthDesc.MultiSampleType != D3DMULTISAMPLE_NONE)
+			{
+				if (PlainDepth == nullptr)
+					ProxyInterface->CreateDepthStencilSurface(DepthDesc.Width, DepthDesc.Height, DepthDesc.Format, D3DMULTISAMPLE_NONE, 0, ZBufferDiscarding, &PlainDepth, nullptr);
+				if (PlainDepth != nullptr)
+					ZStencil9 = PlainDepth;
+			}
+		}
+		hr = ProxyInterface->SetDepthStencilSurface(ZStencil9);
 		if (FAILED(hr))
 			return hr;
 
@@ -1896,4 +1995,80 @@ void Direct3DDevice8::ReleaseShadersAndStateBlocks()
 		DWORD Token = *StateBlockTokens.begin();
 		DeleteStateBlock(Token);
 	}
+
+	ReleaseGammaPass();
+	ReleaseMsaaTarget();
+}
+
+void Direct3DDevice8::CreateMsaaTarget(const D3DPRESENT_PARAMETERS8 &Requested, const D3DPRESENT_PARAMETERS &Created)
+{
+	if (Requested.MultiSampleType == D3DMULTISAMPLE_NONE || Created.MultiSampleType != D3DMULTISAMPLE_NONE)
+		return;
+
+	IDirect3DSurface9 *BackBuffer = nullptr;
+	D3DSURFACE_DESC Desc = {};
+	if (FAILED(ProxyInterface->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &BackBuffer)))
+		return;
+	BackBuffer->GetDesc(&Desc);
+	BackBuffer->Release();
+
+	HRESULT hr = ProxyInterface->CreateRenderTarget(Desc.Width, Desc.Height, Desc.Format, Requested.MultiSampleType, 0, FALSE, &MsaaTarget, nullptr);
+	if (SUCCEEDED(hr) && Created.EnableAutoDepthStencil)
+		hr = ProxyInterface->CreateDepthStencilSurface(Desc.Width, Desc.Height, Created.AutoDepthStencilFormat, Requested.MultiSampleType, 0, ZBufferDiscarding, &MsaaDepth, nullptr);
+	if (FAILED(hr))
+	{
+		GenOnlineD3D8To9Log("[RENDER] d3d9ex: multisampled target with %d samples failed hr=0x%08lX %ux%u format=%d",
+			static_cast<int>(Requested.MultiSampleType), static_cast<unsigned long>(hr), Desc.Width, Desc.Height, static_cast<int>(Desc.Format));
+		ReleaseMsaaTarget();
+		return;
+	}
+
+	ProxyInterface->SetRenderTarget(0, MsaaTarget);
+	if (MsaaDepth != nullptr)
+	{
+		ProxyInterface->GetDepthStencilSurface(&PlainDepth);
+		ProxyInterface->SetDepthStencilSurface(MsaaDepth);
+	}
+	GenOnlineD3D8To9Log("[RENDER] d3d9ex: multisampled target with %d samples %ux%u", static_cast<int>(Requested.MultiSampleType), Desc.Width, Desc.Height);
+}
+
+void Direct3DDevice8::ReleaseMsaaTarget()
+{
+	// The device holds the bound surfaces, so the back buffer takes their place before they are released.
+	if (MsaaTarget != nullptr)
+	{
+		IDirect3DSurface9 *BackBuffer = nullptr;
+		if (SUCCEEDED(ProxyInterface->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &BackBuffer)))
+		{
+			ProxyInterface->SetRenderTarget(0, BackBuffer);
+			BackBuffer->Release();
+		}
+		MsaaTarget->Release();
+		MsaaTarget = nullptr;
+	}
+	if (MsaaDepth != nullptr)
+	{
+		ProxyInterface->SetDepthStencilSurface(PlainDepth);
+		MsaaDepth->Release();
+		MsaaDepth = nullptr;
+	}
+	if (PlainDepth != nullptr)
+	{
+		PlainDepth->Release();
+		PlainDepth = nullptr;
+	}
+}
+
+void Direct3DDevice8::ResolveMsaaTarget()
+{
+	if (MsaaTarget == nullptr)
+		return;
+
+	IDirect3DSurface9 *BackBuffer = nullptr;
+	if (FAILED(ProxyInterface->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &BackBuffer)))
+		return;
+	const HRESULT hr = ProxyInterface->StretchRect(MsaaTarget, nullptr, BackBuffer, nullptr, D3DTEXF_NONE);
+	BackBuffer->Release();
+	if (FAILED(hr))
+		GenOnlineD3D8To9LogFailure(CopyFailures, "[RENDER] d3d9ex: multisample resolve failed hr=0x%08lX", static_cast<unsigned long>(hr));
 }

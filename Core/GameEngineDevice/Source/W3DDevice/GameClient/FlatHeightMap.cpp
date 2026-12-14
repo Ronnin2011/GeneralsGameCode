@@ -487,6 +487,7 @@ void FlatHeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 		return;
 	}
 #endif
+	W3DShaderManager::pushCloudShadowToBackend(doCloud, doCloud ? m_stageTwoTexture : nullptr);
 
 	Renderer::Set_Light_Environment(rinfo.light_environment);
 
@@ -528,6 +529,11 @@ void FlatHeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 
  	if (m_disableTextures)
  		devicePasses=1;	//force to 1 lighting-only pass
+
+	if (Renderer::Has_Shader_Pipeline())
+	{
+		devicePasses = 1;
+	}
 
  	//Specify all textures that this shader may need.
  	W3DShaderManager::setTexture(0,m_stageZeroTexture);
@@ -638,6 +644,7 @@ void FlatHeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 	m_stageTwoTexture->restore();
 	ShaderClass::Invalidate();
 	Renderer::Set_Material(nullptr);
+	W3DShaderManager::pushCloudShadowToBackend(false, nullptr);
 
 }
 

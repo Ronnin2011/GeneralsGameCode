@@ -119,7 +119,6 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/RmlUi/RmlGOCommunicator.h
     Include/W3DDevice/GameClient/RmlUi/RmlGOContextMenu.h
     Include/W3DDevice/GameClient/RmlUi/RmlGOToast.h
-    Include/W3DDevice/GameClient/RmlUi/RmlGOCameraMenu.h	# Ronin @feature 04/12/2026 DX9: GO's camera menu card
     Include/W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.h	# Ronin @feature 04/12/2026 DX9: GO's hover card
     Include/W3DDevice/GameClient/RmlUi/RmlGOPersona.h	# Ronin @feature 04/12/2026 DX9: a player's persona, hub and Communicator
     Include/W3DDevice/GameClient/RmlUi/RmlGOSanctionBox.h	# Ronin @feature 04/12/2026 DX9: GO's staff sanction dialog
@@ -274,7 +273,6 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/RmlUi/RmlGOCommunicator.cpp
     Source/W3DDevice/GameClient/RmlUi/RmlGOContextMenu.cpp
     Source/W3DDevice/GameClient/RmlUi/RmlGOToast.cpp
-    Source/W3DDevice/GameClient/RmlUi/RmlGOCameraMenu.cpp	# Ronin @feature 04/12/2026 DX9: GO's camera menu card
     Source/W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.cpp	# Ronin @feature 04/12/2026 DX9: GO's hover card
     Source/W3DDevice/GameClient/RmlUi/RmlGOPersona.cpp	# Ronin @feature 04/12/2026 DX9: a player's persona, hub and Communicator
     Source/W3DDevice/GameClient/RmlUi/RmlGOSanctionBox.cpp	# Ronin @feature 04/12/2026 DX9: GO's staff sanction dialog
@@ -302,6 +300,25 @@ set(GAMEENGINEDEVICE_SRC
 #    Source/Win32Device/GameClient/Win32Mouse.cpp
 )
 
+if(NOT WIN32)
+    list(REMOVE_ITEM GAMEENGINEDEVICE_SRC
+        Include/Win32Device/Common/Win32GameEngine.h
+        Source/Win32Device/Common/Win32GameEngine.cpp
+        Source/Win32Device/Common/Win32OSDisplay.cpp
+    )
+endif()
+
+if(SAGE_USE_SDL3)
+    list(APPEND GAMEENGINEDEVICE_SRC
+        Include/SDL3GameEngine.h
+        Include/SDL3Device/GameClient/SDL3Keyboard.h
+        Include/SDL3Device/GameClient/SDL3Mouse.h
+        Source/SDL3GameEngine.cpp
+        Source/SDL3Device/GameClient/SDL3Keyboard.cpp
+        Source/SDL3Device/GameClient/SDL3Mouse.cpp
+    )
+endif()
+
 add_library(z_gameenginedevice STATIC)
 
 target_sources(z_gameenginedevice PRIVATE ${GAMEENGINEDEVICE_SRC})
@@ -310,13 +327,27 @@ target_include_directories(z_gameenginedevice PUBLIC
     Include
 )
 
+# Force the win32 compat shims to
+# the front of the include path so our stub <dinput.h> wins over the dx8 SDK
+# version that ships with d3d8lib (the SDK header references CLSID_*/IID_*
+# symbols that don't exist on non-Win and unconditionally fail to parse).
+if(NOT WIN32)
+    target_include_directories(z_gameenginedevice BEFORE PRIVATE
+        ${CMAKE_SOURCE_DIR}/Core/Libraries/Source/WWVegas/compat/win32_shims
+    )
+endif()
+
+# Make the precompiled header
+# unconditional. <windows.h> resolves to the win32 compat shim on macOS/Linux
+# (compat/win32_shims is on core_wwvegas's INTERFACE include path), so the same
+# PCH list works everywhere.
 target_precompile_headers(z_gameenginedevice PRIVATE
     [["Precompiled/BasePrecomp.h"]] # Must be first
+    <windows.h>
     [["Common/STLTypedefs.h"]]
     [["Common/SubsystemInterface.h"]]
     [["WWLib/INI.h"]]
     [["WWLib/WWCommon.h"]]
-    <windows.h>
 )
 
 target_link_libraries(z_gameenginedevice PRIVATE
@@ -330,3 +361,13 @@ target_link_libraries(z_gameenginedevice PUBLIC
     corei_gameenginedevice_public
     z_gameengine
 )
+
+# GameEngine calls back into GameEngineDevice. GNU ld scans
+# each static archive once, in order, so declare the cycle and CMake repeats both archives on the link line.
+if(UNIX AND NOT APPLE)
+    target_link_libraries(z_gameengine INTERFACE z_gameenginedevice)
+endif()
+
+if(SAGE_USE_SDL3)
+    target_link_libraries(z_gameenginedevice PUBLIC sdl3lib)
+endif()

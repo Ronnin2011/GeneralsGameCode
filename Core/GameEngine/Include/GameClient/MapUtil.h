@@ -166,6 +166,10 @@ public:
 	AsciiString getMapExtension() const;
 
 	const MapMetaData *findMap(AsciiString mapName);
+#if defined(GENONLINE) && !defined(_WIN32)
+	// GenOnline @bugfix bobtista 07/12/2026 Cache keys and map names can use either separator off Windows, so a lookup that misses tries the name with the other separator.
+	iterator find(const AsciiString& mapName);
+#endif
 
 	// allow us to create a set of shippable maps to be in mapcache.ini.  For use with -buildMapCache.
 	void addShippingMap(AsciiString mapName) { mapName.toLower(); m_allowedMaps.insert(mapName); }
@@ -184,6 +188,10 @@ private:
 	void writeCacheINI(const AsciiString &mapDir);
 
 	static const char *const m_mapCacheName;
+#if defined(GENONLINE)
+	static const char *const m_genOnlineMapCacheName;
+	void loadGenOnlineMapCacheINI(const AsciiString &mapDir);
+#endif
 
 	MapNameSet m_allowedMaps;
 	Bool m_doCreateStandardMapCacheINI;

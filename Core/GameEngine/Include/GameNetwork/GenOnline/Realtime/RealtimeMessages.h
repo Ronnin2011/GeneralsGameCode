@@ -249,6 +249,19 @@ struct Result : WireObject
 	}
 };
 
+// The clan of a player. The tag is shown dim before the name in chat lines and lists.
+struct ClanRef : WireObject
+{
+	int64_t id = 0;
+	std::string tag;
+
+	template <class V> void Fields(V& v)
+	{
+		v("id", id);
+		v("tag", tag);
+	}
+};
+
 struct Member : WireObject
 {
 	int64_t id = 0;
@@ -260,6 +273,8 @@ struct Member : WireObject
 	std::optional<std::string> client;
 	// "online", "idle" or "do_not_disturb". Friend entries and room member lists carry it, an older service leaves it out.
 	std::optional<std::string> status;
+	// Left out for a player without a clan and by a service that has no clans.
+	std::optional<ClanRef> clan;
 
 	template <class V> void Fields(V& v)
 	{
@@ -269,6 +284,7 @@ struct Member : WireObject
 		v("badges", badges);
 		v("client", client);
 		v("status", status);
+		v("clan", clan);
 	}
 };
 
@@ -276,11 +292,14 @@ struct BadgeDefinition : WireObject
 {
 	std::string text;
 	std::string color;
+	// The staff rank of the role, 0 for a role without staff permissions. An older service leaves it out.
+	std::optional<int64_t> rank;
 
 	template <class V> void Fields(V& v)
 	{
 		v("text", text);
 		v("color", color);
+		v("rank", rank);
 	}
 };
 
@@ -328,6 +347,20 @@ struct Group : WireObject
 	// Every member, the owner included, in the order they joined.
 	std::vector<Member> members;
 	std::string created_at;
+	// "chat", "clan" or "staff". A service without clans leaves it out and the group is a friend chat.
+	std::optional<std::string> kind;
+	// Clans only.
+	std::optional<std::string> tag;
+	std::optional<std::string> description;
+	// The user ids of the officers of a clan, the owner not included.
+	std::optional<std::vector<int64_t> > officers;
+	std::optional<int> member_limit;
+	// Staff groups only: the linked role names.
+	std::optional<std::vector<std::string> > roles;
+
+	std::string Kind() const { return kind.has_value() && !kind->empty() ? *kind : std::string("chat"); }
+	bool IsClan() const { return Kind() == "clan"; }
+	bool IsStaff() const { return Kind() == "staff"; }
 
 	template <class V> void Fields(V& v)
 	{
@@ -336,6 +369,31 @@ struct Group : WireObject
 		v("owner_id", owner_id);
 		v("members", members);
 		v("created_at", created_at);
+		v("kind", kind);
+		v("tag", tag);
+		v("description", description);
+		v("officers", officers);
+		v("member_limit", member_limit);
+		v("roles", roles);
+	}
+};
+
+// An invite to a clan, answered with the REST routes of the invitee.
+struct GroupInvite : WireObject
+{
+	int64_t group_id = 0;
+	std::optional<std::string> name;
+	std::optional<std::string> tag;
+	Member invited_by;
+	std::string expires_at;
+
+	template <class V> void Fields(V& v)
+	{
+		v("group_id", group_id);
+		v("name", name);
+		v("tag", tag);
+		v("invited_by", invited_by);
+		v("expires_at", expires_at);
 	}
 };
 
@@ -435,6 +493,22 @@ struct BuildIdentity : WireObject
 	}
 };
 
+// A taken slot of a lobby list entry, a player or an AI.
+struct LobbySummarySlot : WireObject
+{
+	int index = 0;
+	// "player", "ai_easy", "ai_medium" or "ai_brutal".
+	std::string state;
+	std::optional<Member> member;
+
+	template <class V> void Fields(V& v)
+	{
+		v("index", index);
+		v("state", state);
+		v("member", member);
+	}
+};
+
 struct LobbySummary : WireObject
 {
 	int64_t id = 0;
@@ -459,6 +533,8 @@ struct LobbySummary : WireObject
 	// The game of the host client, "generals" or "zerohour". An older service leaves it out.
 	std::optional<std::string> game;
 	std::string created_at;
+	// The players and AI of the lobby. An older service leaves it out.
+	std::optional<std::vector<LobbySummarySlot> > slots;
 
 	template <class V> void Fields(V& v)
 	{
@@ -479,6 +555,7 @@ struct LobbySummary : WireObject
 		v("build", build);
 		v("game", game);
 		v("created_at", created_at);
+		v("slots", slots);
 	}
 };
 
@@ -497,7 +574,8 @@ struct LobbySlot : WireObject
 	int start_position = -1;
 	// UTC ISO 8601 end of a moderator chat mute, absent when the player is not muted.
 	std::optional<std::string> muted_until;
-	std::optional<MapReference> map_vote;
+	// True when the member holds chat.observer_everyone, so an observer in this slot chats to the players. Absent means false.
+	std::optional<bool> observer_chat_everyone;
 
 	template <class V> void Fields(V& v)
 	{
@@ -511,7 +589,7 @@ struct LobbySlot : WireObject
 		v("team", team);
 		v("start_position", start_position);
 		v("muted_until", muted_until);
-		v("map_vote", map_vote);
+		v("observer_chat_everyone", observer_chat_everyone);
 	}
 };
 
@@ -542,6 +620,8 @@ struct LobbyState : WireObject
 	// "public" or "friends".
 	std::string visibility;
 	bool has_password = false;
+	// Whether the user who made the lobby held the twelve slot permission. An older service leaves it out.
+	std::optional<bool> twelve_slots;
 	MapReference map;
 	std::string region;
 	std::string anticheat;
@@ -563,6 +643,7 @@ struct LobbyState : WireObject
 		v("state", state);
 		v("visibility", visibility);
 		v("has_password", has_password);
+		v("twelve_slots", twelve_slots);
 		v("map", map);
 		v("region", region);
 		v("anticheat", anticheat);
@@ -603,6 +684,7 @@ struct Playlist : WireObject
 	bool allow_teams = false;
 	Nullable<int> team_size;
 	bool allow_army_selection = false;
+	bool require_easy_anticheat = false;
 	int64_t grace_period_s = 0;
 	std::vector<PlaylistMap> maps;
 
@@ -616,6 +698,7 @@ struct Playlist : WireObject
 		v("allow_teams", allow_teams);
 		v("team_size", team_size);
 		v("allow_army_selection", allow_army_selection);
+		v("require_easy_anticheat", require_easy_anticheat);
 		v("grace_period_s", grace_period_s);
 		v("maps", maps);
 	}
@@ -966,6 +1049,20 @@ struct ReportRegionLatencyRequest : WireObject
 	}
 };
 
+// The service posts "suggests <name>" to the lobby chat for the caller, within its map suggestion limit.
+struct SuggestMapRequest : WireObject
+{
+	static constexpr const char* METHOD = "SuggestMap";
+	static constexpr bool EXPECTS_RESULT = true;
+
+	std::string name;
+
+	template <class V> void Fields(V& v)
+	{
+		v("name", name);
+	}
+};
+
 struct SetReadyRequest : WireObject
 {
 	static constexpr const char* METHOD = "SetReady";
@@ -976,20 +1073,6 @@ struct SetReadyRequest : WireObject
 	template <class V> void Fields(V& v)
 	{
 		v("ready", ready);
-	}
-};
-
-// A null map clears the vote.
-struct VoteMapRequest : WireObject
-{
-	static constexpr const char* METHOD = "VoteMap";
-	static constexpr bool EXPECTS_RESULT = true;
-
-	Nullable<MapReference> map;
-
-	template <class V> void Fields(V& v)
-	{
-		v("map", map);
 	}
 };
 
@@ -1058,6 +1141,12 @@ struct KickFromLobbyRequest : UserIdArgument
 struct BanFromLobbyRequest : UserIdArgument
 {
 	static constexpr const char* METHOD = "BanFromLobby";
+	static constexpr bool EXPECTS_RESULT = true;
+};
+
+struct TransferLobbyHostRequest : UserIdArgument
+{
+	static constexpr const char* METHOD = "TransferLobbyHost";
 	static constexpr bool EXPECTS_RESULT = true;
 };
 
@@ -1158,6 +1247,42 @@ struct RequestSignallingRequest : WireObject
 	{
 		v("target_user_id", target_user_id);
 		v("failed_attempt", failed_attempt);
+	}
+};
+
+// One measured link of the caller to a peer of the lobby, the loss and the jitter are left out when unknown.
+struct LinkReport : WireObject
+{
+	int64_t user_id = 0;
+	int32_t rtt_ms = 0;
+	std::optional<double> loss_percent;
+	std::optional<int32_t> jitter_ms;
+	// "direct", "relay" for the relay of the plugin provider, or "turn".
+	std::string transport;
+	bool connected = false;
+
+	template <class V> void Fields(V& v)
+	{
+		v("user_id", user_id);
+		v("rtt_ms", rtt_ms);
+		v("loss_percent", loss_percent);
+		v("jitter_ms", jitter_ms);
+		v("transport", transport);
+		v("connected", connected);
+	}
+};
+
+// The links of the caller while the lobby is in setup, sent every 15 s and when the bars of a link change.
+struct ReportLinkHealthRequest : WireObject
+{
+	static constexpr const char* METHOD = "ReportLinkHealth";
+	static constexpr bool EXPECTS_RESULT = false;
+
+	std::vector<LinkReport> links;
+
+	template <class V> void Fields(V& v)
+	{
+		v("links", links);
 	}
 };
 
@@ -1345,6 +1470,21 @@ struct MeshCheckResponseRequest : WireObject
 	}
 };
 
+struct ContentProbeResponseRequest : WireObject
+{
+	static constexpr const char* METHOD = "ContentProbeResponse";
+	static constexpr bool EXPECTS_RESULT = false;
+
+	std::string probe_id;
+	std::string hash;
+
+	template <class V> void Fields(V& v)
+	{
+		v("probe_id", probe_id);
+		v("hash", hash);
+	}
+};
+
 struct ProbeResponseRequest : WireObject
 {
 	static constexpr const char* METHOD = "ProbeResponse";
@@ -1393,6 +1533,12 @@ struct ChannelInfo : WireObject
 	// Null for a top level channel.
 	Nullable<int64_t> parent_id;
 	bool show_all_matches = false;
+	// A player who is not staff posts at most once per this many seconds. Absent while slow mode is off.
+	std::optional<int64_t> slow_mode_s;
+	// True while only staff may post. Absent while the room is open.
+	std::optional<bool> locked;
+	// "generals" or "zerohour" for a room of one game, absent for a room of both.
+	std::optional<std::string> game;
 
 	template <class V> void Fields(V& v)
 	{
@@ -1400,6 +1546,9 @@ struct ChannelInfo : WireObject
 		v("name", name);
 		v("parent_id", parent_id);
 		v("show_all_matches", show_all_matches);
+		v("slow_mode_s", slow_mode_s);
+		v("locked", locked);
+		v("game", game);
 	}
 };
 
@@ -1571,17 +1720,60 @@ struct ModerationNoticeEvent : WireObject
 {
 	static constexpr const char* EVENT = "ModerationNotice";
 
-	// "kick", "ban", "mute" or "unmute". An unmute lifts a mute early, a natural expiry sends nothing.
+	// "kick", "ban", "mute", "unmute" or "warn". An unmute lifts a mute early, a natural expiry sends nothing.
+	// A warning restricts nothing and arrives again at every sign-in until AcknowledgeWarning names its sanction_id.
 	std::string action;
 	// Absent when staff gave no reason.
 	std::optional<std::string> reason;
 	std::optional<std::string> expires_at;
+	// Present only for a warning.
+	std::optional<int64_t> sanction_id;
+	// Present only for a mute in one chat room, which leaves every other chat open.
+	std::optional<std::string> channel_id;
 
 	template <class V> void Fields(V& v)
 	{
 		v("action", action);
 		v("reason", reason);
 		v("expires_at", expires_at);
+		v("sanction_id", sanction_id);
+		v("channel_id", channel_id);
+	}
+};
+
+struct AcknowledgeWarningRequest : WireObject
+{
+	static constexpr const char* METHOD = "AcknowledgeWarning";
+	static constexpr bool EXPECTS_RESULT = true;
+
+	int64_t sanction_id = 0;
+
+	template <class V> void Fields(V& v)
+	{
+		v("sanction_id", sanction_id);
+	}
+};
+
+// Staff decided a report of the local player. It never names the reported player or the sanction, and it is sent once,
+// live, so a player who is offline at the decision only sees it in GET /api/v1/me/reports.
+struct ReportOutcomeEvent : WireObject
+{
+	static constexpr const char* EVENT = "ReportOutcome";
+
+	int64_t report_id = 0;
+	std::string category;
+	std::string reported_at;
+	// "action_taken" or "no_action".
+	std::string outcome;
+	std::string decided_at;
+
+	template <class V> void Fields(V& v)
+	{
+		v("report_id", report_id);
+		v("category", category);
+		v("reported_at", reported_at);
+		v("outcome", outcome);
+		v("decided_at", decided_at);
 	}
 };
 
@@ -1606,11 +1798,21 @@ struct ChannelMembersEvent : WireObject
 
 	int64_t channel_id = 0;
 	std::vector<Member> members;
+	// A snapshot in parts numbers them from 0 and sets more on every part except the last, while a whole snapshot leaves both out.
+	std::optional<int> part;
+	std::optional<bool> more;
 
 	template <class V> void Fields(V& v)
 	{
 		v("channel_id", channel_id);
 		v("members", members);
+		v("part", part);
+		v("more", more);
+	}
+
+	void Append(const ChannelMembersEvent& next)
+	{
+		members.insert(members.end(), next.members.begin(), next.members.end());
 	}
 };
 
@@ -1697,15 +1899,47 @@ struct MessageDeleteEvent : ChannelMessageArgument
 	static constexpr const char* EVENT = "MessageDelete";
 };
 
+// The English text of a channel, lobby or match line in another language. Only staff who may read the chat logs receive it.
+// A match line has no id the game knows, so author_id and content identify it.
+struct MessageTranslationEvent : WireObject
+{
+	static constexpr const char* EVENT = "MessageTranslation";
+
+	std::string channel_id;
+	std::string message_id;
+	int64_t author_id = 0;
+	std::string content;
+	std::string language;
+	std::string translation;
+
+	template <class V> void Fields(V& v)
+	{
+		v("channel_id", channel_id);
+		v("message_id", message_id);
+		v("author_id", author_id);
+		v("content", content);
+		v("language", language);
+		v("translation", translation);
+	}
+};
+
 struct Conversation : WireObject
 {
 	// "dm:<user id>" or "group:<id>".
 	std::string channel_id;
 	int unread = 0;
-	// Null for a group with no messages yet.
+	// Null for a group or a friend with no messages yet.
 	Nullable<ChatMessage> last;
 	// The other user of a dm: conversation, left out for a group.
 	std::optional<Member> peer;
+	// The start of the friendship, sent for a dm: conversation with no messages.
+	std::optional<std::string> since;
+
+	// The time the conversation sorts by: its newest message, else the start of the friendship.
+	std::string Activity() const
+	{
+		return !last.isNull ? last.value.created_at : since.value_or(std::string());
+	}
 
 	template <class V> void Fields(V& v)
 	{
@@ -1713,6 +1947,7 @@ struct Conversation : WireObject
 		v("unread", unread);
 		v("last", last);
 		v("peer", peer);
+		v("since", since);
 	}
 };
 
@@ -1723,11 +1958,33 @@ struct ConversationsEvent : WireObject
 
 	std::vector<Conversation> conversations;
 	std::vector<Group> groups;
+	// Open clan invites of the user, left out by a service without clans.
+	std::optional<std::vector<GroupInvite> > invites;
+	// A snapshot in parts numbers them from 0 and sets more on every part except the last, while a whole snapshot leaves both out.
+	std::optional<int> part;
+	std::optional<bool> more;
 
 	template <class V> void Fields(V& v)
 	{
 		v("conversations", conversations);
 		v("groups", groups);
+		v("invites", invites);
+		v("part", part);
+		v("more", more);
+	}
+
+	void Append(const ConversationsEvent& next)
+	{
+		conversations.insert(conversations.end(), next.conversations.begin(), next.conversations.end());
+		groups.insert(groups.end(), next.groups.begin(), next.groups.end());
+		if (next.invites.has_value())
+		{
+			if (!invites.has_value())
+			{
+				invites.emplace();
+			}
+			invites->insert(invites->end(), next.invites->begin(), next.invites->end());
+		}
 	}
 };
 
@@ -1763,6 +2020,33 @@ struct GroupRemovedEvent : WireObject
 
 	int64_t group_id = 0;
 	// "left" or "removed".
+	std::string reason;
+
+	template <class V> void Fields(V& v)
+	{
+		v("group_id", group_id);
+		v("reason", reason);
+	}
+};
+
+struct GroupInviteCreateEvent : WireObject
+{
+	static constexpr const char* EVENT = "GroupInviteCreate";
+
+	GroupInvite invite;
+
+	template <class V> void Fields(V& v)
+	{
+		v("invite", invite);
+	}
+};
+
+struct GroupInviteRemoveEvent : WireObject
+{
+	static constexpr const char* EVENT = "GroupInviteRemove";
+
+	int64_t group_id = 0;
+	// "accepted", "declined", "revoked" or "expired".
 	std::string reason;
 
 	template <class V> void Fields(V& v)
@@ -1840,6 +2124,61 @@ struct LobbyMemberMuteEvent : WireObject
 		v("lobby_id", lobby_id);
 		v("user_id", user_id);
 		v("muted_until", muted_until);
+	}
+};
+
+// The worse direction of a link of a player to another, as the service rates it.
+struct PlayerLink : WireObject
+{
+	int64_t user_id = 0;
+	int32_t bars = 0;
+	int32_t rtt_ms = 0;
+	std::optional<double> loss_percent;
+	std::optional<int32_t> jitter_ms;
+	std::string transport;
+	bool connected = false;
+
+	template <class V> void Fields(V& v)
+	{
+		v("user_id", user_id);
+		v("bars", bars);
+		v("rtt_ms", rtt_ms);
+		v("loss_percent", loss_percent);
+		v("jitter_ms", jitter_ms);
+		v("transport", transport);
+		v("connected", connected);
+	}
+};
+
+// bars is 0 when a link of the player is not connected, else 1..5 for the worst link.
+struct PlayerHealth : WireObject
+{
+	int64_t user_id = 0;
+	int32_t bars = 0;
+	bool relayed = false;
+	std::vector<PlayerLink> links;
+
+	template <class V> void Fields(V& v)
+	{
+		v("user_id", user_id);
+		v("bars", bars);
+		v("relayed", relayed);
+		v("links", links);
+	}
+};
+
+// The overall connection health of every player of the lobby, sent when a bucket changes and about every 15 s otherwise.
+struct LobbyHealthEvent : WireObject
+{
+	static constexpr const char* EVENT = "LobbyHealth";
+
+	int64_t lobby_id = 0;
+	std::vector<PlayerHealth> players;
+
+	template <class V> void Fields(V& v)
+	{
+		v("lobby_id", lobby_id);
+		v("players", players);
 	}
 };
 
@@ -1992,6 +2331,9 @@ struct FriendsEvent : WireObject
 	std::vector<Member> incoming;
 	std::vector<Member> outgoing;
 	std::vector<Member> blocked;
+	// A snapshot in parts numbers them from 0 and sets more on every part except the last, while a whole snapshot leaves both out.
+	std::optional<int> part;
+	std::optional<bool> more;
 
 	template <class V> void Fields(V& v)
 	{
@@ -1999,6 +2341,16 @@ struct FriendsEvent : WireObject
 		v("incoming", incoming);
 		v("outgoing", outgoing);
 		v("blocked", blocked);
+		v("part", part);
+		v("more", more);
+	}
+
+	void Append(const FriendsEvent& next)
+	{
+		friends.insert(friends.end(), next.friends.begin(), next.friends.end());
+		incoming.insert(incoming.end(), next.incoming.begin(), next.incoming.end());
+		outgoing.insert(outgoing.end(), next.outgoing.begin(), next.outgoing.end());
+		blocked.insert(blocked.end(), next.blocked.begin(), next.blocked.end());
 	}
 };
 
@@ -2444,11 +2796,43 @@ struct ProbeRequestEvent : WireObject
 
 	std::string probe_id;
 	std::string url;
+	std::optional<std::map<std::string, std::string> > fields;
 
 	template <class V> void Fields(V& v)
 	{
 		v("probe_id", probe_id);
 		v("url", url);
+		v("fields", fields);
+	}
+};
+
+struct ContentProbeSelector : WireObject
+{
+	std::string table;
+	int part = 0;
+	int parts = 1;
+
+	template <class V> void Fields(V& v)
+	{
+		v("table", table);
+		v("part", part);
+		v("parts", parts);
+	}
+};
+
+struct ContentProbeRequestEvent : WireObject
+{
+	static constexpr const char* EVENT = "ContentProbeRequest";
+
+	std::string probe_id;
+	std::string nonce;
+	ContentProbeSelector selector;
+
+	template <class V> void Fields(V& v)
+	{
+		v("probe_id", probe_id);
+		v("nonce", nonce);
+		v("selector", selector);
 	}
 };
 
@@ -2462,6 +2846,47 @@ struct ModuleScanRequestEvent : WireObject
 	{
 		v("scan_id", scan_id);
 	}
+};
+
+// The client sends this header at connect so the service may split a snapshot into parts.
+constexpr const char* JOINS_SNAPSHOT_PARTS_HEADER = "X-GenOnline-Chunked-Snapshots: 1";
+
+// Joins the parts of a snapshot event because a snapshot list has no size limit and the service sends a long one in several events.
+template <class E>
+class SnapshotJoiner
+{
+public:
+	// Returns the whole snapshot once its last part arrives and drops one with a missing part, since it would show fewer entries than the service holds.
+	const E* Offer(const E& part)
+	{
+		const int index = part.part.value_or(0);
+		if (index == 0)
+		{
+			m_whole = part;
+			m_next = 1;
+		}
+		else if (index == m_next)
+		{
+			m_whole.Append(part);
+			++m_next;
+		}
+		else
+		{
+			m_next = -1;
+			return nullptr;
+		}
+
+		if (part.more.value_or(false))
+		{
+			return nullptr;
+		}
+		m_next = -1;
+		return &m_whole;
+	}
+
+private:
+	E m_whole;
+	int m_next = -1;
 };
 
 } // namespace GenOnlineRealtime

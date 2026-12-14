@@ -246,7 +246,12 @@ void ShowDiplomacy( Bool immediate )
 	}
 	else
 	{
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 28/11/2026 A 12 slot game shows the 12 row layout.
+		theLayout = TheWindowManager->winCreateLayout( GenOnlineLayoutForGame("Diplomacy.wnd", TheGameInfo) );
+#else
 		theLayout = TheWindowManager->winCreateLayout( "Diplomacy.wnd" );
+#endif
 		theWindow = theLayout->getFirstWindow();
 		theLayout->setUpdate(updateFunc);
 		theAnimateWindowManager = NEW AnimateWindowManager;
@@ -559,12 +564,11 @@ void PopulateInGameDiplomacyPopup()
 					buttonUnMute[rowNum]->winHide(TRUE);
 			}
 #if defined(GENONLINE)
-// GenOnline @feature arcticdolphin 28/11/2026 The Report button shows for a player the local player can report or take a staff action on.
+// GenOnline @feature arcticdolphin 28/11/2026 The Report button shows for a player the local player can report, and staff take no action inside a match.
 			if (buttonReport[rowNum])
 			{
-				const Bool hasStaffActions = StaffActionsForSlot(slotNum).Any();
-				GadgetButtonSetText(buttonReport[rowNum], hasStaffActions ? TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOStaffActions", L"Actions") : TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOReportPlayer", L"Report"));
-				buttonReport[rowNum]->winHide(!ShowsMatchReportForSlot(slotNum) && !hasStaffActions);
+				GadgetButtonSetText(buttonReport[rowNum], TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOReportPlayer", L"Report"));
+				buttonReport[rowNum]->winHide(!ShowsMatchReportForSlot(slotNum));
 			}
 			if (buttonBlock[rowNum])
 				buttonBlock[rowNum]->winHide(!ShowsMatchBlockForSlot(slotNum));
@@ -607,7 +611,12 @@ void PopulateInGameDiplomacyPopup()
 				teamStr.format("Team:%d", slot->getTeamNumber() + 1);
 				if (slot->isAI() && slot->getTeamNumber() == -1)
 					teamStr = "Team:AI";
+#if defined(GENONLINE)
+				// GenOnline @feature arcticdolphin 08/12/2026 Retail strings stop at Team:4, so teams 5 and 6 of 12 slot games show the bare number.
+				GadgetStaticTextSetText(staticTextTeam[rowNum], TheGameText->fetchOrSubstituteFormat(teamStr.str(), L"%d", slot->getTeamNumber() + 1) );
+#else
 				GadgetStaticTextSetText(staticTextTeam[rowNum], TheGameText->fetch(teamStr) );
+#endif
 			}
 			if (staticTextStatus[rowNum])
 			{

@@ -319,7 +319,7 @@ BaseHeightMapRenderObjClass::BaseHeightMapRenderObjClass()
 #else
 	m_shroud = NEW W3DShroud;
 #endif
-	DX8Wrapper::SetCleanupHook(this);
+	Renderer::Set_Device_Cleanup_Hook(this);
 }
 
 void BaseHeightMapRenderObjClass::scheduleFullUpdate()
@@ -1474,7 +1474,7 @@ RenderObjClass *	 BaseHeightMapRenderObjClass::Clone() const
 //=============================================================================
 void BaseHeightMapRenderObjClass::loadRoadsAndBridges(W3DTerrainLogic *pTerrainLogic, Bool saveGame)
 {
-	if (DX8Wrapper::_Get_D3D_Device8() && (DX8Wrapper::_Get_D3D_Device8()->TestCooperativeLevel()) != D3D_OK)
+	if (Renderer::Is_Device_Lost())
 		return;	//device not ready to render anything
 
 #ifdef DO_ROADS
@@ -2358,7 +2358,7 @@ void BaseHeightMapRenderObjClass::renderShoreLines(CameraClass *pCamera)
 	Renderer::Set_Transform(RenderTransform_World,Matrix3D(true));
 	//Enabled writes to destination alpha only
 	Renderer::Set_Color_Write_Mask(RenderColorWrite_Alpha);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0,  D3DTSS_TEXCOORDINDEX, 0);
+	Renderer::Set_Texture_Coord_Source(0, RenderTexcoordSource_MeshUV, 0);
 
 
 	while (j != m_numShoreLineTiles)
@@ -2553,7 +2553,7 @@ void BaseHeightMapRenderObjClass::renderShoreLinesSorted(CameraClass *pCamera)
 	Renderer::Set_Transform(RenderTransform_World,Matrix3D(true));
 	//Enabled writes to destination alpha only
 	Renderer::Set_Color_Write_Mask(RenderColorWrite_Alpha);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0,  D3DTSS_TEXCOORDINDEX, 0);
+	Renderer::Set_Texture_Coord_Source(0, RenderTexcoordSource_MeshUV, 0);
 
 	Bool isDone=FALSE;
 	Int lastRenderedTile=0;

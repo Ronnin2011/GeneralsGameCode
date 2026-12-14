@@ -2198,7 +2198,19 @@ void ControlBar::switchToContext( ControlBarContext context, Drawable *draw )
 	// save a pointer for the currently selected drawable
 	m_currentSelectedDrawable = draw;
 
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 10/12/2026 A selection change leaves the keyboard with a focused text field so typed letters never reach the hotkeys.
+	GameWindow *focus = TheWindowManager->winGetFocus();
+	Bool typing = focus != nullptr && BitIsSet( focus->winGetStyle(), GWS_ENTRY_FIELD );
+	// GenOnline @bugfix arcticdolphin 10/12/2026 A field inside a context parent is hidden by the switch without a focus loss message so it releases focus here.
+	for( GameWindow *owner = focus; typing && owner; owner = owner->winGetParent() )
+		for( Int i = 0; i < NUM_CONTEXT_PARENTS; ++i )
+			if( m_contextParent[ i ] == owner )
+				typing = FALSE;
+	if (!typing && IsInGameChatActive() == FALSE && TheGameLogic && !TheGameLogic->isInShellGame()) {
+#else
 	if (IsInGameChatActive() == FALSE && TheGameLogic && !TheGameLogic->isInShellGame()) {
+#endif
 		TheWindowManager->winSetFocus( nullptr );
 	}
 
@@ -3265,6 +3277,12 @@ void ControlBar::initSpecialPowershortcutBar( Player *player)
 	AsciiString layoutName, tempName, windowName, parentName;
 	layoutName = pt->getSpecialPowerShortcutWinName();
 	m_specialPowerLayout = TheWindowManager->winCreateLayout(layoutName);
+	// GenOnline @bugfix arcticdolphin 04/12/2026 The layout a mod names can be missing.
+	if(!m_specialPowerLayout)
+	{
+		m_currentlyUsedSpecialPowersButtons = 0;
+		return;
+	}
 	m_specialPowerLayout->hide(TRUE);
 	makeHeadless( m_specialPowerLayout->getFirstWindow() );	// Ronin @feature 28/10/2026 DX9: the modern bar draws the powers
 
@@ -3298,6 +3316,17 @@ void ControlBar::initSpecialPowershortcutBar( Player *player)
 		}
 	}
 
+	// GenOnline @bugfix arcticdolphin 04/12/2026 The button count a mod sets can exceed the buttons its layout has.
+	if(!m_specialPowerShortcutParent)
+		m_currentlyUsedSpecialPowersButtons = 0;
+	for( i = 0; i < m_currentlyUsedSpecialPowersButtons; i++ )
+	{
+		if( !m_specialPowerShortcutButtons[ i ] || !m_specialPowerShortcutButtonParents[ i ] )
+		{
+			m_currentlyUsedSpecialPowersButtons = i;
+			break;
+		}
+	}
 }
 
 void ControlBar::populateSpecialPowerShortcut( Player *player)

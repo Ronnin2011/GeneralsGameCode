@@ -1,9 +1,12 @@
 #include "GameNetwork/GenOnline/ProxyLogin.h"
+#include "GameNetwork/GenOnline/GenOnlineGameFolder.h"
+#include <algorithm>
 #include <random>
 #include "GameNetwork/GenOnline/ServiceEndpointPolicy.h"
 #include "GameNetwork/GenOnline/GenOnlineRealtimeBridge.h"
 #include "GameNetwork/GenOnline/GenOnlineInterfaces.h"
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"
+#include "GameNetwork/GenOnline/GenOnlineContentTables.h"
 #include "Common/LocalApiLive.h"
 #include "GameNetwork/GenOnline/GenOnlineModeration.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeBadges.h"
@@ -31,16 +34,20 @@ struct GOModuleInfo {
 };
 
 #include <windows.h>
+#if defined(_WIN32)
 #include <psapi.h>
 #include <wincrypt.h>
 #include <softpub.h>
+#endif
 #include <string>
 #include <vector>
 #include <iostream>
 
+#if defined(_WIN32)
 #pragma comment(lib, "psapi.lib")
 #pragma comment(lib, "crypt32.lib")
 #pragma comment(lib, "wintrust.lib")
+#endif
 
 // -----------------------------
 // UTF-8 <-> UTF-16 helpers
@@ -64,6 +71,10 @@ std::string ToUtf8(const std::wstring& s) {
 std::vector<GOModuleInfo> GetLoadedModules() {
     std::vector<GOModuleInfo> modules;
 
+#if !defined(_WIN32)
+    // List the loaded images through dyld on macOS and dl_iterate_phdr on Linux.
+    return modules;
+#else
     HMODULE hMods[1024];
     DWORD cbNeeded;
 
@@ -108,6 +119,7 @@ std::vector<GOModuleInfo> GetLoadedModules() {
     }
 
     return modules;
+#endif
 }
 
 
@@ -324,10 +336,18 @@ void WebSocket::RegisterPeerHandlers()
 			{
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "[PROBE] Received request");
 			}
-			GenOnlineServicesManager::GetInstance()->CaptureScreenshotForProbe(EScreenshotType::SCREENSHOT_TYPE_GAMEPLAY, event.url);
+			GenOnlineServicesManager::GetInstance()->CaptureScreenshotForProbe(EScreenshotType::SCREENSHOT_TYPE_GAMEPLAY, event.url, event.fields.value_or(UploadFormFields()));
 
 			ProbeResponseRequest response;
 			response.probe_id = event.probe_id;
+			FireHub(response);
+		});
+	m_pHubSession->On<ContentProbeRequestEvent>([this](const ContentProbeRequestEvent& event)
+		{
+			ContentProbeResponseRequest response;
+			response.probe_id = event.probe_id;
+			// A failed hash goes out empty, which the service reads as a mismatch.
+			GenOnlineContentTables::ContentProbeHash(event.nonce, event.selector.table, event.selector.part, event.selector.parts, response.hash);
 			FireHub(response);
 		});
 	m_pHubSession->On<ModuleScanRequestEvent>([this](const ModuleScanRequestEvent& event)
@@ -539,6 +559,13 @@ void WebSocket::OnHubDisconnected(GenOnlineRealtime::DisconnectAction action, co
 	case GenOnlineRealtime::DisconnectAction::StopSignedInElsewhere:
 	case GenOnlineRealtime::DisconnectAction::ReturnToLogin:
 	default:
+		// A match needs the hub for its connection repairs, so the session ends only after the match.
+		if (TheGameLogic != nullptr && TheGameLogic->isInInternetGame() && GenOnlineRealtime::ReconnectsDuringMatch(action, reason))
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[Realtime] Connection ended during a match with %s, reconnecting", reason.c_str());
+			BeginReconnect();
+			break;
+		}
 		EndReconnect();
 		if (reason == "moderation.kicked")
 		{
@@ -555,7 +582,7 @@ void WebSocket::OnHubDisconnected(GenOnlineRealtime::DisconnectAction action, co
 static bool IsInLobbyHubMethod(const std::string& method)
 {
 	static const char* const METHODS[] = { "UpdateLobby", "SetLobbyPassword", "UpdateMySlot", "SetHasMap", "SetReady", "SetSlotState",
-		"UpdateSlots", "KickFromLobby", "BanFromLobby", "InviteToLobby", "ForceReady", "StartGame", "BeginMeshCheck" };
+		"UpdateSlots", "KickFromLobby", "BanFromLobby", "TransferLobbyHost", "InviteToLobby", "ForceReady", "StartGame", "BeginMeshCheck" };
 	for (const char* lobbyMethod : METHODS)
 	{
 		if (method == lobbyMethod)
@@ -788,7 +815,8 @@ void WebSocket::PollConnectionSetup()
 	}
 	if (!m_proxyResolution->ready.load(std::memory_order_acquire))
 		return;
-	m_proxyPolicy = std::move(m_proxyResolution->result);
+	m_proxyPolicy = ServiceConnection::WithDirectFallback(std::move(m_proxyResolution->result),
+		GenOnlineServicesManager::Settings.Network_GetConnectionSettings().proxyMode);
 	m_proxyResolution.reset();
 	if (!m_proxyPolicy.error.empty() || m_proxyPolicy.routes.empty())
 	{
@@ -836,7 +864,8 @@ void WebSocket::StartResolvedConnection()
 	}
 	const std::string authorization = "Authorization: Bearer " + auth->GetAuthToken();
 	m_pHeaders = curl_slist_append(nullptr, authorization.c_str());
-	if (m_pHeaders == nullptr)
+	curl_slist* headers = m_pHeaders == nullptr ? nullptr : curl_slist_append(m_pHeaders, GenOnlineRealtime::JOINS_SNAPSHOT_PARTS_HEADER);
+	if (headers == nullptr)
 	{
 		FailConnectionSetup();
 		return;
@@ -850,7 +879,7 @@ void WebSocket::StartResolvedConnection()
 	option(CURLOPT_CONNECT_ONLY, 2L);
 	option(CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
 	const long remaining = static_cast<long>(std::max<int64_t>(1, m_reconnectAttemptTimeout - (NowMs() - m_proxySetupStarted)));
-	option(CURLOPT_CONNECTTIMEOUT_MS, remaining);
+	option(CURLOPT_CONNECTTIMEOUT_MS, ServiceConnection::RouteConnectTimeoutMs(remaining, m_proxyRoute + 1 >= m_proxyPolicy.routes.size()));
 	option(CURLOPT_TIMEOUT_MS, remaining);
 	option(CURLOPT_HTTPHEADER, m_pHeaders);
 	if (result != CURLE_OK || curl_multi_add_handle(m_pMulti, m_pCurlWS) != CURLM_OK)
@@ -1230,7 +1259,7 @@ void WebSocket::Tick()
                     if (m->data.result != CURLE_OK)
                     {
 						const CURLcode failure = m->data.result;
-						if (httpResponseCode != 407 && (failure == CURLE_COULDNT_CONNECT || failure == CURLE_COULDNT_RESOLVE_PROXY || failure == CURLE_COULDNT_RESOLVE_HOST)
+						if (httpResponseCode != 407 && ServiceConnection::IsPreConnectionFailure(failure)
 							&& m_proxyRoute + 1 < m_proxyPolicy.routes.size() && NowMs() - m_proxySetupStarted < m_reconnectAttemptTimeout)
 						{
 							++m_proxyRoute;
@@ -1557,6 +1586,7 @@ static NetworkRoomMember ToRoomMember(const GenOnlineRealtime::Member& member)
 		? GenOnlineRealtimeBridge::HasModerationPermission()
 		: GenOnlineRealtimeBridge::BadgeColor(member.badges, badgeColor);
 	roomMember.m_roleTag = GenOnlineRealtimeBridge::BadgeTag(member.badges);
+	roomMember.m_clanTag = GenOnlineRealtimeBridge::ClanTagOf(member.id);
 	roomMember.m_bHasBadgeColor = GenOnlineRealtimeBridge::BadgeColor(member.badges, roomMember.m_badgeColor);
 	return roomMember;
 }
@@ -1580,17 +1610,44 @@ void GenOnlineRoomsInterface::SetRealtimeRooms(const std::vector<GenOnlineRealti
 {
 	m_vecRealtimeChannels = rooms;
 	m_vecRealtimeRooms.clear();
+	const char* localGame = GenOnlineGameFolder::RunningGameKey();
+	// A room of the other game stays out of the list with the rooms under it, and a parent comes before its rooms.
+	std::vector<int64_t> hiddenRooms;
 	for (const GenOnlineRealtime::ChannelInfo& room : rooms)
 	{
+		const bool otherGame = room.game.has_value() && *room.game != localGame;
+		const bool underHidden = !room.parent_id.isNull && std::find(hiddenRooms.begin(), hiddenRooms.end(), room.parent_id.value) != hiddenRooms.end();
+		if (otherGame || underHidden)
+		{
+			hiddenRooms.push_back(room.id);
+			continue;
+		}
 		// Channel ids start at 0, so a parent_id of 0 names a real parent room.
 		const int parentRoomID = room.parent_id.isNull || room.parent_id.value < 0 ? -1 : static_cast<int>(room.parent_id.value);
 		m_vecRealtimeRooms.emplace_back(static_cast<int>(room.id), room.name, parentRoomID);
 	}
 }
 
+const GenOnlineRealtime::ChannelInfo* GenOnlineRoomsInterface::GetRealtimeChannel(int roomID) const
+{
+	const int index = GenOnlineRealtime::ChannelIndex(m_vecRealtimeChannels, roomID);
+	return index < 0 ? nullptr : &m_vecRealtimeChannels[index];
+}
+
 void GenOnlineRoomsInterface::OnRealtimeChannelsUpdate(const std::vector<GenOnlineRealtime::ChannelInfo>& rooms)
 {
+	const GenOnlineRealtime::ChannelInfo* pBefore = m_EffectiveRoomID.has_value() ? GetRealtimeChannel(*m_EffectiveRoomID) : nullptr;
+	const std::optional<GenOnlineRealtime::ChannelInfo> before = pBefore != nullptr ? std::make_optional(*pBefore) : std::nullopt;
 	SetRealtimeRooms(rooms);
+	const GenOnlineRealtime::ChannelInfo* pAfter = m_EffectiveRoomID.has_value() ? GetRealtimeChannel(*m_EffectiveRoomID) : nullptr;
+	if (before.has_value() && pAfter != nullptr)
+	{
+		const std::string rulesText = GenOnlineRealtime::RoomRulesChangeText(*before, *pAfter);
+		if (!rulesText.empty())
+		{
+			GenOnlineRealtimeBridge::ShowRoomNotice(from_utf8(rulesText), false);
+		}
+	}
 	// Only a room menu holds a room list.
 	if (m_vecRooms.empty())
 	{
@@ -1629,6 +1686,42 @@ void GenOnlineRoomsInterface::FetchChannelHistory(const std::string& channelID)
 				return;
 			}
 			pRooms->OnRealtimeChannelHistory(GenOnlineRealtime::HistoryOf(channelID, result));
+		});
+}
+
+void GenOnlineRoomsInterface::LoadOlderChat()
+{
+	const std::optional<GenOnlineRealtime::GetHistoryRequest> request = m_ChannelChat.BeginOlder();
+	if (!request.has_value())
+	{
+		return;
+	}
+	const std::string channelID = request->channel_id;
+	InvokeRealtimeHub(*request, [channelID](const GenOnlineRealtime::InvokeOutcome& outcome)
+		{
+			GenOnlineRoomsInterface* pRooms = GenOnlineServicesManager::GetInterface<GenOnlineRoomsInterface>();
+			if (pRooms == nullptr)
+			{
+				return;
+			}
+			GenOnlineRealtime::GetHistoryResult result;
+			if (!outcome.Data(result))
+			{
+				if (pRooms->m_ChannelChat.ChannelID() == channelID)
+				{
+					pRooms->m_ChannelChat.OlderFailed();
+				}
+				return;
+			}
+			const GenOnlineRealtime::ChannelHistoryEvent history = GenOnlineRealtime::HistoryOf(channelID, result);
+			for (const GenOnlineRealtime::ChatMessage& message : history.messages)
+			{
+				GenOnlineRealtimeBridge::RememberMember(message.author);
+			}
+			for (const GenOnlineRealtime::ChannelChatLine& line : pRooms->m_ChannelChat.AddOlder(history).shown)
+			{
+				pRooms->ShowRoomChatLine(line);
+			}
 		});
 }
 
@@ -1751,9 +1844,9 @@ void GenOnlineRoomsInterface::OnRealtimeChannelHistory(const GenOnlineRealtime::
 		GenOnlineRealtimeBridge::RememberMember(message.author);
 	}
 	const GenOnlineRealtime::ChannelChatUpdate update = m_ChannelChat.AddHistory(event);
-	for (uint32_t key : update.removed)
+	for (const GenOnlineRealtime::ChannelChatLine& line : update.deleted)
 	{
-		RemoveRoomChatLine(key);
+		ShowRoomChatLine(line);
 	}
 	for (const GenOnlineRealtime::ChannelChatLine& line : update.shown)
 	{
@@ -1763,10 +1856,9 @@ void GenOnlineRoomsInterface::OnRealtimeChannelHistory(const GenOnlineRealtime::
 
 void GenOnlineRoomsInterface::OnRealtimeMessageDelete(const GenOnlineRealtime::MessageDeleteEvent& event)
 {
-	const uint32_t key = m_ChannelChat.Remove(event.channel_id, event.message_id);
-	if (key != 0)
+	if (std::optional<GenOnlineRealtime::ChannelChatLine> line = m_ChannelChat.Remove(event.channel_id, event.message_id))
 	{
-		RemoveRoomChatLine(key);
+		ShowRoomChatLine(*line);
 	}
 }
 
@@ -1804,32 +1896,11 @@ void GenOnlineRoomsInterface::OnRealtimeMentionCreate(const GenOnlineRealtime::M
 	GenOnlinePlayMentionSound();
 }
 
-// Reads the minute of an ISO 8601 UTC time as local time.
-static bool UtcTextToLocalTime(const std::string& strTime, SYSTEMTIME& localTime)
-{
-	int year = 0;
-	int month = 0;
-	int day = 0;
-	int hour = 0;
-	int minute = 0;
-	if (sscanf_s(strTime.c_str(), "%d-%d-%dT%d:%d", &year, &month, &day, &hour, &minute) != 5)
-	{
-		return false;
-	}
-	SYSTEMTIME utcTime = {};
-	utcTime.wYear = static_cast<WORD>(year);
-	utcTime.wMonth = static_cast<WORD>(month);
-	utcTime.wDay = static_cast<WORD>(day);
-	utcTime.wHour = static_cast<WORD>(hour);
-	utcTime.wMinute = static_cast<WORD>(minute);
-	return SystemTimeToTzSpecificLocalTime(nullptr, &utcTime, &localTime) != FALSE;
-}
-
 // Shows an ISO 8601 UTC time of the service as local date and time, or the text itself when it does not parse.
 std::string GenOnlineLocalTimeText(const std::string& utcText)
 {
 	SYSTEMTIME localTime;
-	if (!UtcTextToLocalTime(utcText, localTime))
+	if (!GenOnlineRealtimeBridge::UtcTextToLocalTime(utcText, localTime))
 	{
 		return utcText;
 	}
@@ -1847,17 +1918,13 @@ void GenOnlineRoomsInterface::ShowRoomChatLine(const GenOnlineRealtime::ChannelC
 	}
 	const GenOnlineRealtime::ChatMessage& message = line.message;
 	const bool bAction = message.type == "action";
-	SYSTEMTIME systemTime;
-	if (line.live || !UtcTextToLocalTime(message.created_at, systemTime))
-	{
-		GetLocalTime(&systemTime);
-	}
 	GenOnlineAuthInterface* pAuth = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
 	const bool bLocal = pAuth != nullptr && pAuth->GetUserID() == message.author.id;
 	GenOnlineChatLineParts parts;
 	GenOnlineRealtimeBridge::FillChatAuthor(parts, message.author, bLocal);
-	parts.time.format(L"%2.2d:%2.2d", systemTime.wHour, systemTime.wMinute);
+	GenOnlineRealtimeBridge::FillChatTime(parts, line);
 	parts.action = bAction;
+	parts.deleted = message.IsDeleted();
 	parts.message = UnicodeString(from_utf8(FilterInboundText(message.content, message.author.id)).c_str());
 	// An action keeps the emote colour for the name and the message.
 	Color color = GOUIColor(GOUICOLOR_TEXT, GameMakeColor(255, 255, 255, 255));
@@ -1866,7 +1933,20 @@ void GenOnlineRoomsInterface::ShowRoomChatLine(const GenOnlineRealtime::ChannelC
 		color = DetermineColorForChatMessage(EChatMessageType::CHAT_MESSAGE_TYPE_NETWORK_ROOM, true, bAction, false, false);
 		parts.nameColor = color;
 	}
+	else
+	{
+		GenOnlineApplyRoomChatColor(parts, color, GameSpyColor[GSCOLOR_CHAT_NORMAL], GOUIColor(GOUICOLOR_TEXT, GameMakeColor(255, 255, 255, 255)));
+	}
 	const UnicodeString unicodeStr = GenOnlineChatLine(parts);
+	// A deleted message keeps its line and shows a placeholder instead of the content.
+	if (message.IsDeleted())
+	{
+		if (m_OnChatMessageReplacedCallback != nullptr)
+		{
+			m_OnChatMessageReplacedCallback(unicodeStr, color, line.key);
+		}
+		return;
+	}
 	// A mention of the local player colours the whole line. Only a live mention plays the sound.
 	const bool bMention = GenOnlineMentionsLocalUser(message);
 	if (bMention)
@@ -1877,6 +1957,14 @@ void GenOnlineRoomsInterface::ShowRoomChatLine(const GenOnlineRealtime::ChannelC
 	if (line.live)
 	{
 		LocalApiLiveChatOnline(LOCAL_API_CHAT_ROOM, message.author.id, message.author.name.c_str(), message.content.c_str(), bAction, FALSE, bLocal);
+	}
+	if (line.olderRow >= 0)
+	{
+		if (m_OnChatOlderCallback != nullptr)
+		{
+			m_OnChatOlderCallback(unicodeStr, color, line.key, line.olderRow);
+		}
+		return;
 	}
 	if (m_OnChatMessageCallback != nullptr)
 	{
@@ -1892,25 +1980,24 @@ void GenOnlineRoomsInterface::ShowRoomChatLine(const GenOnlineRealtime::ChannelC
 	}
 }
 
-void GenOnlineRoomsInterface::RemoveRoomChatLine(uint32_t key)
-{
-	if (m_OnChatMessageRemovedCallback != nullptr)
-	{
-		m_OnChatMessageRemovedCallback(key);
-	}
-}
-
 void GenOnlineRoomsInterface::OnRealtimeNameChanged(const std::string& strOldName, const std::string& strNewName)
 {
 	if (m_OnChatCallback == nullptr)
 	{
 		return;
 	}
-	SYSTEMTIME systemTime;
-	GetLocalTime(&systemTime);
-	UnicodeString unicodeStr;
-	unicodeStr.format(L"[%2.2d:%2.2d] %s is now known as %s", systemTime.wHour, systemTime.wMinute, from_utf8(strOldName).c_str(), from_utf8(strNewName).c_str());
-	m_OnChatCallback(unicodeStr, DetermineColorForChatMessage(EChatMessageType::CHAT_MESSAGE_TYPE_NETWORK_ROOM, true, false, false, true));
+	const Color color = DetermineColorForChatMessage(EChatMessageType::CHAT_MESSAGE_TYPE_NETWORK_ROOM, true, false, false, true);
+	// The notice reads as an action of the old name, with the small time of every chat line.
+	GenOnlineChatLineParts parts;
+	GenOnlineRealtime::ChannelChatLine now;
+	now.live = true;
+	GenOnlineRealtimeBridge::FillChatTime(parts, now);
+	parts.dimColor = GOUIColor(GOUICOLOR_CHAT_TIME, GameMakeColor(106, 109, 150, 255));
+	parts.name = UnicodeString(from_utf8(strOldName).c_str());
+	parts.nameColor = color;
+	parts.action = TRUE;
+	parts.message.format(L"is now known as %s", from_utf8(strNewName).c_str());
+	m_OnChatCallback(GenOnlineChatLine(parts), color);
 }
 
 void GenOnlineRoomsInterface::OnRealtimeRoomJoinFailed(int roomID, const std::wstring& strReason)

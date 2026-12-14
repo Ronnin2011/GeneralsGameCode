@@ -44,6 +44,9 @@ typedef IDirect3DVertexBuffer9 IDirect3DVertexBuffer8;
 #include "WWLib/always.h"
 #include "WWDebug/wwdebug.h"
 #include "dx8fvf.h"
+#if defined(GGC_RENDER_BACKEND_BGFX)
+#include "RenderTypes.h"
+#endif
 
 const unsigned dynamic_fvf_type=D3DFVF_XYZ|D3DFVF_NORMAL|D3DFVF_DIFFUSE|D3DFVF_TEX2;
 
@@ -84,6 +87,15 @@ public:
 	const FVFInfoClass& FVF_Info() const { return *fvf_info; }
 	unsigned short Get_Vertex_Count() const { return VertexCount; }
 	unsigned Type() const { return type; }
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	const unsigned char * Peek_CPU_Buffer_Data() const { return CPUBufferData; }
+	unsigned Get_CPU_Buffer_Size() const { return CPUBufferSize; }
+	bool Has_CPU_Buffer_Data() const { return CPUBufferValid; }
+	RenderResource Get_Backend_Resource() const { return m_backendHandle; }
+	bool Has_Backend_Resource() const { return m_backendHandle != kInvalidRenderResource; }
+	bool Is_Backend_Static_Eligible() const { return m_backendStaticEligible; }
+	void *Lock_CPU_Buffer_Data(unsigned byte_offset, unsigned size);
+#endif
 
 	void Add_Engine_Ref() const;
 	void Release_Engine_Ref() const;
@@ -101,6 +113,11 @@ public:
 	public:
 		AppendLockClass(VertexBufferClass* vertex_buffer,unsigned start_index, unsigned index_range);
 		~AppendLockClass();
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	protected:
+		unsigned AppendStartIndex;
+		unsigned AppendIndexRange;
+#endif
 	};
 
 	static unsigned Get_Total_Buffer_Count();
@@ -112,6 +129,15 @@ protected:
 	unsigned short					VertexCount;
 	mutable int						engine_refs;
 	FVFInfoClass*					fvf_info;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	unsigned char*					CPUBufferData;
+	unsigned							CPUBufferSize;
+	bool								CPUBufferValid;
+	bool								m_backendStaticEligible;
+	RenderResource					m_backendHandle;
+	void Set_Backend_Static_Eligible(bool eligible) { m_backendStaticEligible = eligible; }
+	void Update_CPU_Buffer_Data(unsigned byte_offset, const void * data, unsigned size);
+#endif
 };
 
 
@@ -162,6 +188,10 @@ public:
 	const FVFInfoClass& FVF_Info() const { return FVFInfo; }
 	unsigned Get_Type() const { return Type; }
 	unsigned short Get_Vertex_Count() const { return VertexCount; }
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	unsigned short Get_Vertex_Buffer_Offset() const { return VertexBufferOffset; }
+	VertexBufferClass * Get_Vertex_Buffer() const { return VertexBuffer; }
+#endif
 
 	// Ronin @bugfix 10/12/2025: Accessors for direct device binding workaround
 	// Only use when wrapper cannot handle FVF mismatch properly
@@ -184,6 +214,9 @@ public:
 	{
 		DynamicVBAccessClass* DynamicVBAccess;
 		VertexFormatXYZNDUV2 * Vertices;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+		bool DirectBackendWrite;
+#endif
 	public:
 		WriteLockClass(DynamicVBAccessClass* vb_access);
 		~WriteLockClass();

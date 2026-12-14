@@ -842,14 +842,15 @@ void Player::initFromDict(const Dict* d)
 				AsciiString templateName = TheSidesList->getSkirmishSideInfo(i)->getDict()->getAsciiString(TheKey_playerFaction);
 				pt = ThePlayerTemplateStore->findPlayerTemplate(NAMEKEY(templateName));
 				if (pt && pt->getSide() == mySide) {
-					qualTemplatePlayerName.format("%s%d", TheSidesList->getSkirmishSideInfo(i)->getDict()->getAsciiString(TheKey_playerName).str(), m_mpStartIndex);
+					// GenOnline @bugfix arcticdolphin 28/11/2026 Start indexes qualify names as one hex digit, so start 10 never collides with a name ending in 1 at start 0.
+					qualTemplatePlayerName.format("%s%X", TheSidesList->getSkirmishSideInfo(i)->getDict()->getAsciiString(TheKey_playerName).str(), m_mpStartIndex);
 					found = true;
 					break;
 				}
 			}
 			if (found && TheSidesList->getSkirmishSideInfo(i)->getScriptList()) {
 				AsciiString qualifier;
-				qualifier.format("%d", m_mpStartIndex);
+				qualifier.format("%X", m_mpStartIndex);
 
 				ScriptList *scripts = TheSidesList->getSkirmishSideInfo(i)->getScriptList()->duplicateAndQualify(
 							qualifier, qualTemplatePlayerName, pname);
@@ -880,7 +881,7 @@ void Player::initFromDict(const Dict* d)
 			AsciiString templateName = TheSidesList->getSkirmishSideInfo(skirmishNdx)->getDict()->getAsciiString(TheKey_playerFaction);
 			pt = ThePlayerTemplateStore->findPlayerTemplate(NAMEKEY(templateName));
 			if (pt && pt->getSide() == mySide) {
-				qualTemplatePlayerName.format("%s%d", TheSidesList->getSkirmishSideInfo(skirmishNdx)->getDict()->getAsciiString(TheKey_playerName).str(), m_mpStartIndex);
+				qualTemplatePlayerName.format("%s%X", TheSidesList->getSkirmishSideInfo(skirmishNdx)->getDict()->getAsciiString(TheKey_playerName).str(), m_mpStartIndex);
 				found = true;
 				break;
 			}
@@ -902,7 +903,7 @@ void Player::initFromDict(const Dict* d)
 		} else {
 			m_playerName = qualTemplatePlayerName;
 			AsciiString qualifier;
-			qualifier.format("%d", m_mpStartIndex);
+			qualifier.format("%X", m_mpStartIndex);
 			ScriptList *scripts = TheSidesList->getSkirmishSideInfo(skirmishNdx)->getScriptList()->duplicateAndQualify(
 						qualifier, qualTemplatePlayerName, pname);
 
@@ -926,7 +927,7 @@ void Player::initFromDict(const Dict* d)
 					Dict teamDict(*TheSidesList->getSkirmishTeamInfo(i)->getDict());
 					AsciiString teamName = teamDict.getAsciiString(TheKey_teamName);
 					AsciiString newName;
-					newName.format("%s%d", teamDict.getAsciiString(TheKey_teamName).str(), m_mpStartIndex);
+					newName.format("%s%X", teamDict.getAsciiString(TheKey_teamName).str(), m_mpStartIndex);
 
 					if (TheSidesList->findTeamInfo(newName)) continue;
 					teamDict.setAsciiString(TheKey_teamOwner, pname);
@@ -952,7 +953,7 @@ void Player::initFromDict(const Dict* d)
 						tmpStr = teamDict.getAsciiString(nameKeys[j], &exists);
 						if (exists && !tmpStr.isEmpty())
 						{
-							newName.format("%s%d", tmpStr.str(), m_mpStartIndex);
+							newName.format("%s%X", tmpStr.str(), m_mpStartIndex);
 							teamDict.setAsciiString(nameKeys[j], newName);
 						}
 					}
@@ -964,7 +965,7 @@ void Player::initFromDict(const Dict* d)
 						tmpStr = teamDict.getAsciiString(NAMEKEY(keyName), &exists);
 						if (exists && !tmpStr.isEmpty())
 						{
-							newName.format("%s%d", tmpStr.str(), m_mpStartIndex);
+							newName.format("%s%X", tmpStr.str(), m_mpStartIndex);
 							teamDict.setAsciiString(NAMEKEY(keyName), newName);
 						}
 					}

@@ -19,7 +19,9 @@
 #include "PreRTS.h"
 
 #include "GameClient/GenOnlineMiniProfile.h"
+#include "GameClient/GenOnlineContextMenu.h"
 #include "GameClient/GenOnlineMenus.h"
+#include "GameNetwork/GenOnline/Realtime/RealtimeHoverCardRule.h"
 
 #include "Common/GOUIColors.h"
 #include "Common/PlayerTemplate.h"
@@ -41,6 +43,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include "GameNetwork/GenOnline/ConnectionRating.h"
 #include "GameNetwork/GenOnline/GenOnlineRealtimeBridge.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeStaffActions.h"
 
@@ -48,24 +51,35 @@ namespace
 {
 
 // 800x600 layout units.
-constexpr Int CARD_WIDTH = 200;
-constexpr Int CARD_GAP = 6;
+constexpr Int CARD_WIDTH = 164;
+// A card with connection lines is wider so a link label, its value and its bars fit on one line.
+constexpr Int CONNECTION_CARD_WIDTH = 252;
+constexpr Int GAME_CARD_WIDTH = 220;
+constexpr Int SECTION_GAP = 6;
+constexpr Int CARD_GAP = 8;
 // Keeps the card clear of the cursor arrow.
 constexpr Int CURSOR_CLEARANCE = 12;
-constexpr Int PAD = 8;
-constexpr Int PERSONA = 40;
-constexpr Int LINE = 13;
+constexpr Int PAD = 6;
+constexpr Int PERSONA = 36;
+constexpr Int LINE = 10;
 constexpr Int SHOW_DELAY_MS = 350;
 
 const Color WHITE = GameMakeColor(255, 255, 255, 255);
 const Color BLACK = GameMakeColor(0, 0, 0, 255);
 
 GenOnlinePlayerCardInfo s_info;
+// A game card keeps its title in s_info.name, its subtitle in s_info.activity and its details in s_info.lines.
+Bool s_game = FALSE;
+int64_t s_gameID = 0;
+const Image *s_gameMap = nullptr;
+UnicodeString s_gameDetail;
 IRegion2D s_hot = {};
 std::chrono::steady_clock::time_point s_since;
 DisplayString *s_textName = nullptr;
 DisplayString *s_textSmall = nullptr;
 DisplayString *s_textTiny = nullptr;
+// The player whose stats a menu header requested last, so the header does not ask again every frame.
+int64_t s_headerStatsUser = 0;
 
 Int scaleX(Int units)
 {
@@ -190,19 +204,52 @@ UnicodeString favouriteArmy(const PSPlayerStats &stats)
 	return side != nullptr ? side->getDisplayName() : TheGameText->fetch("GUI:None");
 }
 
-// The facts the player tooltips of the online menus showed, in the order they showed them.
+// Every tracked game counts, so the win rate divides by the games including disconnects and desyncs.
+Int gamesOf(const PSPlayerStats &stats)
+{
+	return sumOf(stats.wins) + sumOf(stats.losses) + sumOf(stats.discons) + sumOf(stats.desyncs);
+}
+
+UnicodeString winRate(const PSPlayerStats &stats)
+{
+	const Int games = gamesOf(stats);
+	UnicodeString text(L"-");
+	if (games > 0)
+	{
+		text.format(L"%d%%", sumOf(stats.wins) * 100 / games);
+	}
+	return text;
+}
+
+// The wins, the losses and the share of games won on one line.
+UnicodeString record(const PSPlayerStats &stats)
+{
+	UnicodeString text;
+	text.format(L"%d W  %d L  %s", sumOf(stats.wins), sumOf(stats.losses), winRate(stats).str());
+	return text;
+}
+
+// The labels the retail string table already has come from it, so they show in every language of the game.
 std::vector<GenOnlineProfileLine> statLines(const PSPlayerStats &stats)
 {
 	return {
-		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileRatedGames", L"Rated games"), number(stats.elo_num_matches) },
-		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileWins", L"Wins"), number(sumOf(stats.wins)) },
-		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileLosses", L"Losses"), number(sumOf(stats.losses)) },
-		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileDisconnects", L"Disconnects"), number(sumOf(stats.discons) + sumOf(stats.desyncs)) },
-		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileWinStreak", L"Win streak"), streak(stats.winsInARow, stats.maxWinsInARow) },
-		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileLossStreak", L"Loss streak"), streak(stats.lossesInARow, stats.maxLossesInARow) },
-		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileDisconnectStreak", L"Disconnect streak"), number(stats.disconsInARow) },
-		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileFavouriteArmy", L"Favourite army"), favouriteArmy(stats) },
+		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:Games", L"Games"), number(gamesOf(stats)) },
+		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileRecord", L"Record"), record(stats) },
+		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:WinStreak", L"Win Streak"), streak(stats.winsInARow, stats.maxWinsInARow) },
+		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:LossStreak", L"Loss Streak"), streak(stats.lossesInARow, stats.maxLossesInARow) },
+		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileDisconnectStreak", L"Disconnect Streak"), streak(stats.disconsInARow, stats.maxDisconsInARow) },
+		{ TheGameText->FETCH_OR_SUBSTITUTE("GUI:FavoriteSide", L"Favorite Army"), favouriteArmy(stats) },
 	};
+}
+
+UnicodeString rankedHeader()
+{
+	return TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileRanked", L"RANKED");
+}
+
+UnicodeString allGamesHeader()
+{
+	return TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileAllGames", L"ALL GAMES");
 }
 
 // What the local player is to the player of the card, shown under the name.
@@ -250,23 +297,22 @@ void requestStats(int64_t user)
 	}
 }
 
-// Rating, monthly rating and win rate, "-" while the stats are not known, with their labels.
+// Rating, monthly rating and ranked games (GO's columns), "-" while the stats are not known, with their labels.
 void statColumns(const PSPlayerStats *stats, UnicodeString values[3], UnicodeString labels[3])
 {
-	const Int wins = stats != nullptr ? sumOf(stats->wins) : 0;
-	const Int games = stats != nullptr ? wins + sumOf(stats->losses) + sumOf(stats->discons) + sumOf(stats->desyncs) : 0;
 	for (Int i = 0; i < 3; ++i)
 	{
 		values[i] = UnicodeString(L"-");
 	}
 	if (stats != nullptr)
 	{
-		values[0].format(L"%d", stats->elo_rating);
-		values[1].format(L"%d", stats->monthly_elo_rating);
-		if (games > 0)
+		// A player without a quick match has only the starting rating, which is no rating yet.
+		if (stats->elo_num_matches > 0)
 		{
-			values[2].format(L"%d%%", wins * 100 / games);
+			values[0].format(L"%d", stats->elo_rating);
+			values[1].format(L"%d", stats->monthly_elo_rating);
 		}
+		values[2].format(L"%d", stats->elo_num_matches);
 	}
 	labels[0] = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileRating", L"RATING");
 #if defined(WORLD_SERIES_CLIENT)
@@ -274,25 +320,61 @@ void statColumns(const PSPlayerStats *stats, UnicodeString values[3], UnicodeStr
 #else
 	labels[1] = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileMonthlyRating", L"MONTHLY");
 #endif
-	labels[2] = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileWinRate", L"WIN RATE");
+	labels[2] = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOProfileRankedGames", L"RANKED GAMES");
+}
+
+Int cardWidth()
+{
+	if (s_game)
+	{
+		return scaleX(GAME_CARD_WIDTH);
+	}
+	const Bool connection = std::any_of(s_info.lines.begin(), s_info.lines.end(), [](const GenOnlineProfileLine &entry) { return entry.bars > 0; });
+	return scaleX(connection ? CONNECTION_CARD_WIDTH : CARD_WIDTH);
 }
 
 void drawLines(const std::vector<GenOnlineProfileLine> &lines, Int left, Int right, Int &y)
 {
 	const Int line = scaleY(LINE);
+	const Int start = y;
 	for (const GenOnlineProfileLine &entry : lines)
 	{
+		if (entry.warning)
+		{
+			drawText(s_textSmall, entry.label, left, y, y + line, right, GOUIColor(GOUICOLOR_ERROR, GameMakeColor(255, 74, 74, 255)));
+			y += line;
+			continue;
+		}
+		if (entry.section)
+		{
+			y += scaleY(SECTION_GAP);
+			// The first section sits right under the header rule, so it draws no rule of its own.
+			if (y - scaleY(SECTION_GAP) != start)
+			{
+				TheWindowManager->winDrawLine(GOUIColor(GOUICOLOR_LINE, GameMakeColor(47, 55, 168, 255)), 1.0f, left, y - scaleY(3), right, y - scaleY(3));
+			}
+			drawText(s_textTiny, entry.label, left, y, y + line, right, muted());
+			y += line;
+			continue;
+		}
+		Int valueRight = right;
+		if (entry.bars > 0)
+		{
+			const Int size = (Int)(line * 0.6f);
+			ConnectionRating::DrawBars(right - size, y + (line - size) / 2, size, entry.bars - 1);
+			valueRight -= size + scaleX(6);
+		}
 		const Int valueWidth = textWidth(s_textSmall, entry.value);
-		drawText(s_textSmall, entry.label, left, y, y + line, right - valueWidth - scaleX(6), muted());
-		drawText(s_textSmall, entry.value, right - valueWidth, y, y + line, right, WHITE);
+		drawText(s_textSmall, entry.label, left, y, y + line, valueRight - valueWidth - scaleX(6), entry.bright ? WHITE : muted());
+		drawText(s_textSmall, entry.value, valueRight - valueWidth, y, y + line, valueRight, WHITE);
 		y += line;
 	}
 }
 
-// Draws the card at the given top left and returns its height, so the first pass can measure it off screen.
-Int drawCardAt(Int left, Int top, Bool paint)
+// Draws the card at the given top left and returns its height so the first pass can measure it off screen, and a menu header passes its own width and draws no frame.
+Int drawCardAt(Int left, Int top, Bool paint, Int fixedWidth = 0, Bool framed = TRUE)
 {
-	const Int width = scaleX(CARD_WIDTH);
+	const Int width = fixedWidth > 0 ? fixedWidth : cardWidth();
 	const Int pad = scaleX(PAD);
 	const Int right = left + width;
 	const Int persona = scaleY(PERSONA);
@@ -300,10 +382,18 @@ Int drawCardAt(Int left, Int top, Bool paint)
 	const Bool hasStats = cachedStats(s_info.user, stats);
 
 	Int y = top + pad + persona + scaleY(6);
-	const Int statsTop = y;
-	y += scaleY(28);
+	// A player without ranked games has no ranked numbers to show, so the card leaves the block out.
+	const Bool ranked = hasStats && stats.elo_num_matches > 0;
+	const Int rankedTop = y;
+	const Int statsTop = rankedTop + scaleY(LINE);
+	if (ranked)
+	{
+		// GenOnlineDrawProfileStats draws 26 units under its top.
+		y = statsTop + scaleY(26);
+	}
 	std::vector<GenOnlineProfileLine> lines = hasStats ? statLines(stats) : std::vector<GenOnlineProfileLine>{ { TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOLoading", L"Loading..."), UnicodeString::TheEmptyString } };
-	const Int linesTop = y + scaleY(4);
+	const Int allGamesTop = y + scaleY(5);
+	const Int linesTop = allGamesTop + scaleY(LINE);
 	y = linesTop + (Int)lines.size() * scaleY(LINE);
 	const Int extraTop = y + scaleY(4);
 	if (!s_info.lines.empty())
@@ -321,9 +411,12 @@ Int drawCardAt(Int left, Int top, Bool paint)
 		return height;
 	}
 
-	TheWindowManager->winFillRect(GameMakeColor(5, 7, 15, 245), 1.0f, left, top, right, top + height);
 	const Color line = GOUIColor(GOUICOLOR_LINE, GameMakeColor(47, 55, 168, 255));
-	GadgetListBoxDrawKitFrame(line, left, top, width, height);
+	if (framed)
+	{
+		TheWindowManager->winFillRect(GOUIColor(GOUICOLOR_POPUP_FILL, GameMakeColor(0, 0, 0, 240)), 1.0f, left, top, right, top + height);
+		GadgetListBoxDrawKitFrame(line, left, top, width, height);
+	}
 
 	GenOnlineDrawPersona(hasStats ? &stats : nullptr, left + pad, top + pad, persona);
 	const Int textLeft = left + pad + persona + scaleX(8);
@@ -366,8 +459,13 @@ Int drawCardAt(Int left, Int top, Bool paint)
 		drawText(s_textSmall, rankName, textLeft, lineTop, lineTop + row, right - pad, muted());
 	}
 
-	GenOnlineDrawProfileStats(hasStats ? &stats : nullptr, s_textName, s_textTiny, left, statsTop, right);
-	TheWindowManager->winDrawLine(line, 1.0f, left, linesTop - scaleY(2), right, linesTop - scaleY(2));
+	if (ranked)
+	{
+		drawText(s_textTiny, rankedHeader(), left + pad, rankedTop, rankedTop + scaleY(LINE), right - pad, muted());
+		GenOnlineDrawProfileStats(&stats, s_textName, s_textTiny, left, statsTop, right);
+	}
+	TheWindowManager->winDrawLine(line, 1.0f, left, allGamesTop - scaleY(3), right, allGamesTop - scaleY(3));
+	drawText(s_textTiny, allGamesHeader(), left + pad, allGamesTop, linesTop, right - pad, muted());
 	Int linesY = linesTop;
 	drawLines(lines, left + pad, right - pad, linesY);
 	if (!s_info.lines.empty())
@@ -385,15 +483,51 @@ Int drawCardAt(Int left, Int top, Bool paint)
 	return height;
 }
 
+Int drawGameCardAt(Int left, Int top, Bool paint)
+{
+	const Int width = cardWidth();
+	const Int pad = scaleX(PAD);
+	const Int right = left + width;
+	const Int row = scaleY(LINE + 3);
+	const Int titleTop = top + pad;
+	const Int mapSize = s_gameMap != nullptr ? 3 * row : 0;
+	const Int linesTop = titleTop + 3 * row + scaleY(6);
+	const Int sections = (Int)std::count_if(s_info.lines.begin(), s_info.lines.end(), [](const GenOnlineProfileLine &entry) { return entry.section; });
+	const Int height = linesTop + (Int)s_info.lines.size() * scaleY(LINE) + sections * scaleY(SECTION_GAP) + pad - top;
+	if (!paint)
+	{
+		return height;
+	}
+	TheWindowManager->winFillRect(GOUIColor(GOUICOLOR_POPUP_FILL, GameMakeColor(0, 0, 0, 240)), 1.0f, left, top, right, top + height);
+	const Color line = GOUIColor(GOUICOLOR_LINE, GameMakeColor(47, 55, 168, 255));
+	GadgetListBoxDrawKitFrame(line, left, top, width, height);
+	const Int textRight = right - pad - (mapSize > 0 ? mapSize + pad : 0);
+	if (s_gameMap != nullptr)
+	{
+		TheWindowManager->winDrawImage(s_gameMap, right - pad - mapSize, titleTop, right - pad, titleTop + mapSize);
+	}
+	drawText(s_textName, s_info.name, left + pad, titleTop, titleTop + row, textRight, WHITE);
+	drawText(s_textSmall, s_info.activity, left + pad, titleTop + row, titleTop + 2 * row, textRight, muted());
+	drawText(s_textSmall, s_gameDetail, left + pad, titleTop + 2 * row, titleTop + 3 * row, textRight, muted());
+	TheWindowManager->winDrawLine(line, 1.0f, left, linesTop - scaleY(3), right, linesTop - scaleY(3));
+	Int y = linesTop;
+	drawLines(s_info.lines, left + pad, right - pad, y);
+	return height;
+}
+
 void drawCard(GameWindow *window, WinInstanceData *)
 {
-	if (s_textName == nullptr)
+	if (s_textName == nullptr || GenOnlineRealtime::ShouldHideHoverCard(GenOnlineAnyPlayerMenuOpen() != FALSE, TRUE))
 	{
 		return;
 	}
 	const MouseIO *mouse = TheMouse->getMouseStatus();
 	const Bool inside = mouse->pos.x >= s_hot.lo.x && mouse->pos.x < s_hot.hi.x && mouse->pos.y >= s_hot.lo.y && mouse->pos.y < s_hot.hi.y;
-	if (!inside)
+	// A held scroll thumb moves over the rows of its list, which would otherwise keep the card of a row open.
+	GameWindow *grabbed = TheWindowManager->winGetGrabWindow();
+	const Bool scrolling = grabbed != nullptr && (BitIsSet(grabbed->winGetStyle(), GWS_VERT_SLIDER)
+		|| (grabbed->winGetParent() != nullptr && BitIsSet(grabbed->winGetParent()->winGetStyle(), GWS_VERT_SLIDER)));
+	if (!inside || scrolling)
 	{
 		// The window is only hidden here, because destroying it unlinks it while the window list is being drawn.
 		window->winHide(TRUE);
@@ -405,8 +539,8 @@ void drawCard(GameWindow *window, WinInstanceData *)
 	}
 
 	// The card follows the cursor like a tooltip, below and right of it, and flips to the other side where the screen ends.
-	const Int width = scaleX(CARD_WIDTH);
-	const Int height = drawCardAt(0, 0, FALSE);
+	const Int width = cardWidth();
+	const Int height = s_game ? drawGameCardAt(0, 0, FALSE) : drawCardAt(0, 0, FALSE);
 	const Int gap = scaleX(CARD_GAP);
 	const Int cursor = scaleX(CURSOR_CLEARANCE);
 	Int left = mouse->pos.x + cursor;
@@ -421,7 +555,38 @@ void drawCard(GameWindow *window, WinInstanceData *)
 	}
 	window->winSetPosition(left, top);
 	window->winSetSize(width, height);
-	drawCardAt(left, top, TRUE);
+	if (s_game)
+	{
+		drawGameCardAt(left, top, TRUE);
+	}
+	else
+	{
+		drawCardAt(left, top, TRUE);
+	}
+}
+
+Bool openCard()
+{
+	GameWindow *card = findCard();
+	if (card == nullptr)
+	{
+		card = TheWindowManager->winCreate(nullptr, WIN_STATUS_ENABLED | WIN_STATUS_NO_INPUT | WIN_STATUS_NO_FOCUS, 0, 0, scaleX(CARD_WIDTH), scaleY(PERSONA), nullptr, nullptr);
+		if (card == nullptr)
+		{
+			return FALSE;
+		}
+		card->winSetWindowId(cardID());
+		card->winSetDrawFunc(drawCard);
+	}
+	if (s_textName == nullptr)
+	{
+		s_textName = newString("GOLabelRegular");
+		s_textSmall = newString("GOLabelSmall");
+		s_textTiny = newString("GOLabelTiny");
+	}
+	card->winHide(FALSE);
+	card->winBringToTop();
+	return TRUE;
 }
 
 } // namespace
@@ -481,8 +646,84 @@ void GenOnlineDrawCountStat(DisplayString *value, DisplayString *label, Int coun
 	drawText(label, labelText, left + (right - left - labelWidth) / 2, y + valueHeight, y + valueHeight + labelHeight, right, muted());
 }
 
-void GenOnlineShowPlayerCard(const GenOnlinePlayerCardInfo &info, Int left, Int top, Int right, Int bottom)
+// A card whose menu knows no presence shows the one of the friends list or the own status, with the same dot and wording as the user section and the player lists.
+static void FillCardPresence(GenOnlinePlayerCardInfo &info)
 {
+	if (!info.activity.isEmpty())
+	{
+		return;
+	}
+	GenOnlineAuthInterface *auth = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
+	GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
+	if (auth != nullptr && auth->GetUserID() == info.user && info.presence.empty())
+	{
+		const std::string &status = GenOnlineServicesManager::Settings.Social_PresenceStatus();
+		info.presence = status;
+		info.activity = status == "idle" ? UnicodeString(L"Away") : status == "do_not_disturb" ? UnicodeString(L"Do not disturb") : status == "invisible" ? UnicodeString(L"Invisible") : UnicodeString(L"Online");
+		return;
+	}
+	if (social == nullptr)
+	{
+		return;
+	}
+	const std::unordered_map<int64_t, FriendsEntry> friends = social->GetCachedFriendsList();
+	auto entry = friends.find(info.user);
+	if (entry != friends.end())
+	{
+		info.presence = GenOnlineFriendDot(entry->second);
+		info.activity = UnicodeString(GenOnlineFriendStatusText(entry->second).c_str());
+		return;
+	}
+	// A player who is no friend has the status of the room roster, which a menu passes as the presence.
+	if (!info.presence.empty())
+	{
+		info.activity = info.presence == "idle" ? UnicodeString(L"Away") : info.presence == "do_not_disturb" ? UnicodeString(L"Do not disturb") : info.presence == "offline" ? UnicodeString(L"Offline") : UnicodeString(L"Online");
+	}
+}
+
+Int GenOnlinePlayerCardHeaderWidth()
+{
+	return scaleX(CARD_WIDTH);
+}
+
+Int GenOnlineDrawPlayerCardHeader(const GenOnlinePlayerCardInfo &shown, Int left, Int top, Int width, Bool paint)
+{
+	GenOnlinePlayerCardInfo info = shown;
+	FillCardPresence(info);
+	if (s_textName == nullptr)
+	{
+		s_textName = newString("GOLabelRegular");
+		s_textSmall = newString("GOLabelSmall");
+		s_textTiny = newString("GOLabelTiny");
+	}
+	if (s_headerStatsUser != info.user)
+	{
+		s_headerStatsUser = info.user;
+		GenOnlineStatsInterface *pStats = GenOnlineServicesManager::GetInterface<GenOnlineStatsInterface>();
+		if (pStats != nullptr)
+		{
+			pStats->findPlayerStatsByID(info.user, [](bool, PSPlayerStats) {}, EStatsRequestPolicy::RESPECT_CACHE_ALLOW_REQUEST);
+		}
+	}
+	const GenOnlinePlayerCardInfo savedInfo = s_info;
+	const Bool savedGame = s_game;
+	s_info = info;
+	s_game = FALSE;
+	const Int height = drawCardAt(left, top, paint, width, FALSE);
+	s_info = savedInfo;
+	s_game = savedGame;
+	return height;
+}
+
+void GenOnlineShowPlayerCard(const GenOnlinePlayerCardInfo &shown, Int left, Int top, Int right, Int bottom)
+{
+	GenOnlinePlayerCardInfo info = shown;
+	if (!GenOnlineRealtime::ShouldShowHoverCard(GenOnlineAnyPlayerMenuOpen() != FALSE, shown.user > 0))
+	{
+		GenOnlineHidePlayerCard();
+		return;
+	}
+	FillCardPresence(info);
 	if (info.user <= 0)
 	{
 		GenOnlineHidePlayerCard();
@@ -491,7 +732,8 @@ void GenOnlineShowPlayerCard(const GenOnlinePlayerCardInfo &info, Int left, Int 
 	GameWindow *card = findCard();
 	// Ronin @feature 04/12/2026 DX9: the RmlUi card draws it when the device registered one (GenOnlinePlayerCardRead()).
 	const Bool rmlUi = RmlUiScreenRegistry::routesToRmlUi(AsciiString(RmlUiCardKey));
-	const Bool samePlayer = s_info.user == info.user && (rmlUi ? mouseInHot() : card != nullptr && !card->winIsHidden());
+	const Bool samePlayer = s_info.user == info.user && !s_game && (rmlUi ? mouseInHot() : card != nullptr && !card->winIsHidden());
+	s_game = FALSE;
 	s_info = info;
 	s_hot.lo.x = left;
 	s_hot.lo.y = top;
@@ -508,25 +750,47 @@ void GenOnlineShowPlayerCard(const GenOnlinePlayerCardInfo &info, Int left, Int 
 		RmlUiScreenRegistry::open(AsciiString(RmlUiCardKey));
 		return;
 	}
-	if (card == nullptr)
+	if (!openCard())
 	{
-		card = TheWindowManager->winCreate(nullptr, WIN_STATUS_ENABLED | WIN_STATUS_NO_INPUT | WIN_STATUS_NO_FOCUS, 0, 0, scaleX(CARD_WIDTH), scaleY(PERSONA), nullptr, nullptr);
-		if (card == nullptr)
-		{
-			return;
-		}
-		card->winSetWindowId(cardID());
-		card->winSetDrawFunc(drawCard);
+		return;
 	}
-	if (s_textName == nullptr)
-	{
-		s_textName = newString("GOLabelRegular");
-		s_textSmall = newString("GOLabelSmall");
-		s_textTiny = newString("GOLabelTiny");
-	}
-	card->winHide(FALSE);
-	card->winBringToTop();
 	requestStats(info.user);
+}
+
+void GenOnlineShowGameCard(int64_t gameID, const UnicodeString &title, const UnicodeString &subtitle, const UnicodeString &detail, const Image *map,
+	const std::vector<GenOnlineProfileLine> &lines, Int left, Int top, Int right, Int bottom)
+{
+	if (GenOnlineAnyPlayerMenuOpen())
+	{
+		GenOnlineHidePlayerCard();
+		return;
+	}
+	GameWindow *card = findCard();
+	const Bool sameGame = card != nullptr && !card->winIsHidden() && s_game && s_gameID == gameID;
+	s_game = TRUE;
+	s_gameID = gameID;
+	s_gameMap = map;
+	s_gameDetail = detail;
+	s_info = GenOnlinePlayerCardInfo();
+	s_info.name = title;
+	s_info.activity = subtitle;
+	s_info.lines = lines;
+	s_hot.lo.x = left;
+	s_hot.lo.y = top;
+	s_hot.hi.x = right;
+	s_hot.hi.y = bottom;
+	if (sameGame)
+	{
+		return;
+	}
+	s_since = std::chrono::steady_clock::now();
+	openCard();
+}
+
+void GenOnlineShowPlayerCardNow(const GenOnlinePlayerCardInfo &info, Int left, Int top, Int right, Int bottom)
+{
+	GenOnlineShowPlayerCard(info, left, top, right, bottom);
+	s_since = std::chrono::steady_clock::now() - std::chrono::milliseconds(SHOW_DELAY_MS);
 }
 
 Bool GenOnlinePlayerCardShown()
@@ -552,6 +816,8 @@ void GenOnlineHidePlayerCard()
 	freeString(s_textSmall);
 	freeString(s_textTiny);
 	s_info = GenOnlinePlayerCardInfo();
+	s_game = FALSE;
+	s_gameMap = nullptr;
 }
 
 // Ronin @feature 04/12/2026 DX9: drawCardAt()'s content for the RmlUi card; the mouse leaving the area forgets the

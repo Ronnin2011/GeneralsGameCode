@@ -32,6 +32,9 @@
 #include "Common/GameEngine.h"
 #include "Common/ReplaySimulation.h"
 #include "ICU/IcuLoader.h"
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineBotRunner.h"
+#endif
 
 
 /**
@@ -65,6 +68,9 @@ Int GameMain()
 	{
 		// run it
 		TheGameEngine->execute();
+#if defined(GENONLINE)
+		exitcode = GenOnlineBotRunner::ExitCode();
+#endif
 	}
 
 	// since execute() returned, we are exiting the game

@@ -3,7 +3,9 @@
 #include "GameNetwork/GenOnline/NetBytes.h"
 #include "GameNetwork/GenOnline/GenOnlineInterfaces.h"
 
+#if defined(_WIN32)
 #include <ws2ipdef.h>
+#endif
 #include <algorithm>
 #include <cstdio>
 #include <chrono>
@@ -495,8 +497,14 @@ void NetworkMesh::ReportConnectivity(PlayerConnection* connection)
 	GenOnlineRealtime::ConnectionReportBody body;
 	body.target_user_id = connection->m_userID;
 	body.outcome = GenOnlineRealtime::ConnectionReportOutcome(bConnected, !connection->IsDirect(), bDisconnected);
+	// A disconnect after a connection keeps the connected outcome of the attempt, the timeline still shows the disconnect.
+	const std::string connectedState = bDisconnected ? connection->m_timeline.LastConnectedState() : std::string();
+	if (!connectedState.empty())
+	{
+		body.outcome = connectedState;
+	}
 	body.transport = connection->m_step.transport;
-	body.ip_version = connection->IsIPV4() ? 4 : 6;
+	body.ip_version = connection->m_connectedIpVersion != 0 ? connection->m_connectedIpVersion : (connection->IsIPV4() ? 4 : 6);
 	body.attempt = connection->m_step.attempt;
 	if (!connection->m_timeline.Events().empty())
 	{
@@ -961,6 +969,19 @@ bool NetworkMesh::BeginMatchKeys()
 void NetworkMesh::EndMatchKeys()
 {
 	m_matchKeys.EndMatch();
+}
+
+bool NetworkMesh::HasMatchKeysOf(const std::vector<int64_t>& userIDs)
+{
+	std::lock_guard<std::recursive_mutex> lock(m_mapConnectionsMutex);
+	for (int64_t userID : userIDs)
+	{
+		if (!m_matchKeys.HasPeerKey(userID))
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 void NetworkMesh::GetLobbyStartBlockers(std::vector<LobbyStartBlocker>& blockers)
@@ -1588,6 +1609,13 @@ bool NetworkMesh::BeginSyncedStart(int stage)
 	}
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "[SYNC] stage %d local part done, waiting for %d players (router=%d)", stage, st.active ? (int)m_startPlayers.size() : 0, (int)m_startIsRouter);
 	return st.active;
+}
+
+bool NetworkMesh::HasCompletedSyncedStart()
+{
+	std::lock_guard<std::recursive_mutex> lock(m_mapConnectionsMutex);
+	auto *lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+	return lobby && m_matchStartDoneMs != 0 && m_matchStartMatchID == lobby->GetCurrentMatchID();
 }
 
 bool NetworkMesh::SyncedStartDone(int stage)
@@ -2388,6 +2416,41 @@ void NetworkMesh::Disconnect()
 	m_gns.CloseListenSocket();
 }
 
+void NetworkMesh::TickLinkHealth(int64_t nowMs)
+{
+	if (nowMs < m_nextLinkHealthMs)
+	{
+		return;
+	}
+	m_nextLinkHealthMs = nowMs + 1000;
+
+	GenOnlineLobbyInterface* pLobbyInterface = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+	if (pLobbyInterface == nullptr || !pLobbyInterface->IsInLobby() || TheGenOnlineGame == nullptr || TheGenOnlineGame->isGameInProgress())
+	{
+		m_linkHealthReporter.Reset();
+		return;
+	}
+
+	std::vector<GenOnlineRealtime::LinkReport> links;
+	{
+		std::lock_guard<std::recursive_mutex> lock(m_mapConnectionsMutex);
+		for (auto& kvPair : m_mapConnections)
+		{
+			GenOnlineRealtime::LinkReport report;
+			if (!IsRacing(kvPair.first) && kvPair.second.MakeLinkReport(report))
+			{
+				links.push_back(report);
+			}
+		}
+	}
+
+	std::shared_ptr<WebSocket> pWS = GenOnlineServicesManager::GetWebSocket();
+	if (pWS != nullptr && m_linkHealthReporter.Due(links, nowMs))
+	{
+		pWS->SendData_ReportLinkHealth(links);
+	}
+}
+
 void NetworkMesh::Tick()
 {
 	// state reported from anticheat plugin threads; UpdateState reaches UI callbacks, so apply it here
@@ -2450,6 +2513,7 @@ void NetworkMesh::Tick()
 
 	TickRaces(nowMs);
 	TickMatchSilence(nowMs);
+	TickLinkHealth(nowMs);
 
 	for (auto& kvPair : m_mapConnections)
 	{
@@ -2934,6 +2998,30 @@ std::string PlayerConnection::GetRouteLabel() const
 	return PeerRouteLabel(GetTransportLabel(), m_transport->GetRoute(true), linkState);
 }
 
+bool PlayerConnection::MakeLinkReport(GenOnlineRealtime::LinkReport& report)
+{
+	const bool bEnded = m_State == EConnectionState::CONNECTION_FAILED || m_State == EConnectionState::CONNECTION_DISCONNECTED;
+	if (m_State != EConnectionState::CONNECTED_DIRECT && !bEnded)
+	{
+		return false;
+	}
+
+	int rttMs = GetSeedLatency();
+	if (rttMs < 0)
+	{
+		rttMs = GetLatency();
+	}
+	if (rttMs < 0 && !bEnded)
+	{
+		return false;
+	}
+
+	const bool bRelayed = m_transport->GetRoute(true) == PeerRoute::Relayed;
+	report = GenOnlineLinkHealth::MakeReport(m_userID, rttMs, GetSustainedLossPercent(60000), GetJitter(),
+		GenOnlineLinkHealth::WireTransport(bRelayed, UsesPluginTransport()), !bEnded);
+	return true;
+}
+
 std::string PlayerConnection::GetPathLabel() const
 {
 	const PeerLinkState linkState = PeerLinkStateOf(m_State);
@@ -2976,6 +3064,10 @@ void PlayerConnection::UpdateState(EConnectionState newState, NetworkMesh* pOwni
 
 	const bool bRelayed = newState == EConnectionState::CONNECTED_DIRECT && !IsDirect();
 	m_timeline.Add(newState, bRelayed, NowSteadyMs() - m_connectStartedMs);
+	if (newState == EConnectionState::CONNECTED_DIRECT)
+	{
+		m_connectedIpVersion = IsIPV4() ? 4 : 6;
+	}
 
 	if (newState == EConnectionState::CONNECTED_DIRECT)
 	{

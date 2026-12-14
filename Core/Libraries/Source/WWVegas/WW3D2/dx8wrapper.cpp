@@ -112,6 +112,269 @@ const char* DXGetErrorString9A(HRESULT hr)
 
 #include "shdlib.h"
 
+#if defined(GENONLINE)
+#if defined(GGC_RENDER_BACKEND_BGFX)
+// TheSuperHackers @build bobtista 05/12/2026 bgfx builds link no D3D9 translation layer. Only the borderless choice is kept.
+static bool GenOnlineBgfxBorderless = false;
+static void GenOnlineD3D8To9SetOptions(bool enabled, bool borderless) { GenOnlineBgfxBorderless = borderless; }
+static bool GenOnlineD3D8To9IsEnabled() { return false; }
+static bool GenOnlineD3D8To9IsBorderless() { return GenOnlineBgfxBorderless; }
+static IDirect3D8 * WINAPI GenOnlineD3D8To9Create(UINT sdkVersion) { return nullptr; }
+static bool GenOnlineD3D8To9SetComposed(bool composed) { return false; }
+static bool GenOnlineD3D8To9IsComposed() { return false; }
+static void GenOnlineD3D8To9SetLog(DX8Wrapper::GenOnlineLogFunction log) {}
+static bool GenOnlineD3D8To9ShouldLogFailure(unsigned int count) { return count <= 32 || count % 256 == 0; }
+#else
+// Ronin @build 14/12/2026 DX9: no d3d8to9 layer on our native D3D9 device - GO's calls into it
+// answer as a plain device (as its bgfx build's do); borderless is our own swap chain's.
+static void GenOnlineD3D8To9SetOptions(bool, bool) {}
+static bool GenOnlineD3D8To9IsEnabled() { return false; }
+static bool GenOnlineD3D8To9IsBorderless() { return DX8Wrapper::Is_Borderless(); }
+static IDirect3D8 * WINAPI GenOnlineD3D8To9Create(UINT) { return nullptr; }
+static bool GenOnlineD3D8To9SetComposed(bool) { return false; }
+static bool GenOnlineD3D8To9IsComposed() { return false; }
+static void GenOnlineD3D8To9SetLog(DX8Wrapper::GenOnlineLogFunction) {}
+static bool GenOnlineD3D8To9ShouldLogFailure(unsigned int count) { return count <= 32 || count % 256 == 0; }
+#endif
+#include <cstdarg>
+#include <cstdio>
+#endif
+
+#if defined(GENONLINE)
+// Ronin @feature 14/12/2026 DX9: GO's brightness pass (d3d8to9_gamma.cpp). Windows drops the gamma ramp for a window and
+// under the compositor, so Set_Gamma keeps the ramp and the frame is drawn through it before Present, in every mode.
+#include <cstdlib>
+#include "GammaPassShaders.h"
+
+static D3DGAMMARAMP GammaRamp;
+static bool GammaRampIsIdentity = true;
+static bool GammaRampChanged = true;
+static bool GammaPassUnsupported = false;
+static unsigned int GammaPassFailures = 0;
+static IDirect3DVertexShader9 *GammaVS = nullptr;
+static IDirect3DPixelShader9 *GammaPS = nullptr;
+static IDirect3DTexture9 *GammaRampTexture = nullptr;
+static IDirect3DTexture9 *GammaSceneTexture = nullptr;
+
+template <typename T>
+static void Gamma_Release(T *&object)
+{
+	if (object != nullptr)
+	{
+		object->Release();
+		object = nullptr;
+	}
+}
+
+static void Gamma_Log_Failure(const char *what, HRESULT hr)
+{
+	if (GenOnlineD3D8To9ShouldLogFailure(++GammaPassFailures))
+		DX8Wrapper::GenOnline_Log("[RENDER] brightness %s failed hr=0x%08lX", what, static_cast<unsigned long>(hr));
+}
+
+// A ramp within one 8 bit step of linear leaves the picture unchanged, so the pass is skipped.
+static void Gamma_Store_Ramp(const D3DGAMMARAMP &ramp)
+{
+	GammaRamp = ramp;
+	GammaRampIsIdentity = true;
+	for (int i = 0; i < 256 && GammaRampIsIdentity; ++i)
+	{
+		const int linear = i * 257;
+		GammaRampIsIdentity = abs(ramp.red[i] - linear) <= 256 && abs(ramp.green[i] - linear) <= 256 && abs(ramp.blue[i] - linear) <= 256;
+	}
+	GammaRampChanged = true;
+}
+
+// The default pool textures go before a device reset; the shaders survive it.
+static void Release_Gamma_Targets()
+{
+	Gamma_Release(GammaRampTexture);
+	Gamma_Release(GammaSceneTexture);
+	GammaRampChanged = true;
+}
+
+static bool Prepare_Gamma_Pass(IDirect3DDevice9 *dev, const D3DSURFACE_DESC &desc)
+{
+	HRESULT hr;
+	if (GammaPS == nullptr)
+	{
+		hr = dev->CreateVertexShader(reinterpret_cast<const DWORD *>(GammaQuadVS), &GammaVS);
+		if (SUCCEEDED(hr))
+			hr = dev->CreatePixelShader(reinterpret_cast<const DWORD *>(GammaRampPS), &GammaPS);
+		if (FAILED(hr))
+		{
+			GammaPassUnsupported = true;
+			Gamma_Release(GammaVS);
+			DX8Wrapper::GenOnline_Log("[RENDER] brightness shaders failed hr=0x%08lX", static_cast<unsigned long>(hr));
+			return false;
+		}
+	}
+	if (GammaRampTexture == nullptr)
+	{
+		hr = dev->CreateTexture(256, 1, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &GammaRampTexture, nullptr);
+		if (FAILED(hr))
+		{
+			Gamma_Log_Failure("ramp texture", hr);
+			return false;
+		}
+		GammaRampChanged = true;
+	}
+	if (GammaSceneTexture != nullptr)
+	{
+		D3DSURFACE_DESC scene = {};
+		GammaSceneTexture->GetLevelDesc(0, &scene);
+		if (scene.Width != desc.Width || scene.Height != desc.Height || scene.Format != desc.Format)
+			Gamma_Release(GammaSceneTexture);
+	}
+	if (GammaSceneTexture == nullptr)
+	{
+		hr = dev->CreateTexture(desc.Width, desc.Height, 1, D3DUSAGE_RENDERTARGET, desc.Format, D3DPOOL_DEFAULT, &GammaSceneTexture, nullptr);
+		if (FAILED(hr))
+		{
+			Gamma_Log_Failure("scene texture", hr);
+			return false;
+		}
+	}
+	if (GammaRampChanged)
+	{
+		D3DLOCKED_RECT locked = {};
+		hr = GammaRampTexture->LockRect(0, &locked, nullptr, D3DLOCK_DISCARD);
+		if (FAILED(hr))
+		{
+			Gamma_Log_Failure("ramp lock", hr);
+			return false;
+		}
+		DWORD *const texels = static_cast<DWORD *>(locked.pBits);
+		for (int i = 0; i < 256; ++i)
+			texels[i] = D3DCOLOR_ARGB(255, GammaRamp.red[i] >> 8, GammaRamp.green[i] >> 8, GammaRamp.blue[i] >> 8);
+		GammaRampTexture->UnlockRect(0);
+		GammaRampChanged = false;
+	}
+	return true;
+}
+
+// The last draw before Present: the back buffer is copied and drawn back through the ramp. The states it sets are read
+// from the device first and put back after (a state block would fail the device reset).
+static void Apply_Gamma_Pass(IDirect3DDevice9 *dev)
+{
+	if (GammaRampIsIdentity || GammaPassUnsupported || dev == nullptr)
+		return;
+	IDirect3DSurface9 *back = nullptr;
+	if (FAILED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)))
+		return;
+	D3DSURFACE_DESC desc = {};
+	IDirect3DSurface9 *scene = nullptr;
+	if (FAILED(back->GetDesc(&desc)) || !Prepare_Gamma_Pass(dev, desc) || FAILED(GammaSceneTexture->GetSurfaceLevel(0, &scene)))
+	{
+		back->Release();
+		return;
+	}
+	HRESULT hr = dev->StretchRect(back, nullptr, scene, nullptr, D3DTEXF_NONE);
+	scene->Release();
+	if (FAILED(hr))
+	{
+		Gamma_Log_Failure("copy", hr);
+		back->Release();
+		return;
+	}
+
+	static const D3DRENDERSTATETYPE states[] = { D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_STENCILENABLE, D3DRS_ALPHABLENDENABLE,
+		D3DRS_ALPHATESTENABLE, D3DRS_CULLMODE, D3DRS_FILLMODE, D3DRS_SCISSORTESTENABLE, D3DRS_CLIPPLANEENABLE,
+		D3DRS_SRGBWRITEENABLE, D3DRS_COLORWRITEENABLE };
+	static const DWORD stateValues[] = { D3DZB_FALSE, FALSE, FALSE, FALSE, FALSE, D3DCULL_NONE, D3DFILL_SOLID, FALSE, 0, FALSE,
+		D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA };
+	static const D3DSAMPLERSTATETYPE samplers[] = { D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_MAGFILTER, D3DSAMP_MINFILTER,
+		D3DSAMP_MIPFILTER, D3DSAMP_SRGBTEXTURE };
+	static const DWORD samplerValues[] = { D3DTADDRESS_CLAMP, D3DTADDRESS_CLAMP, D3DTEXF_POINT, D3DTEXF_POINT, D3DTEXF_NONE, FALSE };
+	const int stateCount = sizeof(states) / sizeof(states[0]);
+	const int samplerCount = sizeof(samplers) / sizeof(samplers[0]);
+
+	IDirect3DSurface9 *oldTarget = nullptr;
+	IDirect3DSurface9 *oldDepth = nullptr;
+	IDirect3DVertexShader9 *oldVS = nullptr;
+	IDirect3DPixelShader9 *oldPS = nullptr;
+	IDirect3DVertexBuffer9 *oldStream = nullptr;
+	UINT oldOffset = 0;
+	UINT oldStride = 0;
+	IDirect3DBaseTexture9 *oldTextures[2] = { nullptr, nullptr };
+	DWORD oldStates[stateCount];
+	DWORD oldSamplers[2][samplerCount];
+	D3DVIEWPORT9 oldViewport;
+	dev->GetRenderTarget(0, &oldTarget);
+	dev->GetDepthStencilSurface(&oldDepth);
+	dev->GetViewport(&oldViewport);
+	dev->GetVertexShader(&oldVS);
+	dev->GetPixelShader(&oldPS);
+	dev->GetStreamSource(0, &oldStream, &oldOffset, &oldStride);	// DrawPrimitiveUP clears stream 0
+	for (int i = 0; i < stateCount; ++i)
+		dev->GetRenderState(states[i], &oldStates[i]);
+	for (DWORD stage = 0; stage < 2; ++stage)
+	{
+		dev->GetTexture(stage, &oldTextures[stage]);
+		for (int i = 0; i < samplerCount; ++i)
+			dev->GetSamplerState(stage, samplers[i], &oldSamplers[stage][i]);
+	}
+
+	if (SUCCEEDED(dev->BeginScene()))
+	{
+		dev->SetRenderTarget(0, back);
+		dev->SetDepthStencilSurface(nullptr);
+		const D3DVIEWPORT9 viewport = { 0, 0, desc.Width, desc.Height, 0.0f, 1.0f };
+		dev->SetViewport(&viewport);
+		for (int i = 0; i < stateCount; ++i)
+			dev->SetRenderState(states[i], stateValues[i]);
+		IDirect3DBaseTexture9 *const textures[2] = { GammaSceneTexture, GammaRampTexture };
+		for (DWORD stage = 0; stage < 2; ++stage)
+		{
+			dev->SetTexture(stage, textures[stage]);
+			for (int i = 0; i < samplerCount; ++i)
+				dev->SetSamplerState(stage, samplers[i], samplerValues[i]);
+		}
+		DX8Wrapper::BindLayoutFVF(D3DFVF_XYZ | D3DFVF_TEX1, "DX8Wrapper::Apply_Gamma_Pass");
+		dev->SetVertexShader(GammaVS);	// after the layout bind - BindLayoutFVF clears the VS
+		dev->SetPixelShader(GammaPS);
+
+		// ScreenQuad_vs takes clip space: the corners half a pixel up and left, so each texel lands on its own pixel
+		const float hx = 1.0f / static_cast<float>(desc.Width);
+		const float hy = 1.0f / static_cast<float>(desc.Height);
+		struct GammaQuadVertex { float x, y, z, u, v; };
+		const GammaQuadVertex quad[4] =
+		{
+			{ -1.0f - hx,  1.0f + hy, 0.0f, 0.0f, 0.0f },
+			{  1.0f - hx,  1.0f + hy, 0.0f, 1.0f, 0.0f },
+			{ -1.0f - hx, -1.0f + hy, 0.0f, 0.0f, 1.0f },
+			{  1.0f - hx, -1.0f + hy, 0.0f, 1.0f, 1.0f },
+		};
+		hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(GammaQuadVertex));
+		if (FAILED(hr))
+			Gamma_Log_Failure("draw", hr);
+		dev->EndScene();
+	}
+
+	dev->SetRenderTarget(0, oldTarget);
+	dev->SetDepthStencilSurface(oldDepth);
+	dev->SetViewport(&oldViewport);	// after the target: SetRenderTarget resets it
+	dev->SetVertexShader(oldVS);
+	dev->SetPixelShader(oldPS);
+	dev->SetStreamSource(0, oldStream, oldOffset, oldStride);
+	for (int i = 0; i < stateCount; ++i)
+		dev->SetRenderState(states[i], oldStates[i]);
+	for (DWORD stage = 0; stage < 2; ++stage)
+	{
+		dev->SetTexture(stage, oldTextures[stage]);
+		for (int i = 0; i < samplerCount; ++i)
+			dev->SetSamplerState(stage, samplers[i], oldSamplers[stage][i]);
+		Gamma_Release(oldTextures[stage]);
+	}
+	Gamma_Release(oldTarget);
+	Gamma_Release(oldDepth);
+	Gamma_Release(oldVS);
+	Gamma_Release(oldPS);
+	Gamma_Release(oldStream);
+	back->Release();
+}
+#endif
+
 const int DEFAULT_RESOLUTION_WIDTH = 640;
 const int DEFAULT_RESOLUTION_HEIGHT = 480;
 const int DEFAULT_BIT_DEPTH = 32;
@@ -205,6 +468,9 @@ bool								DX8Wrapper::CurrentDX8LightEnables[MAX_LIGHTS];
 bool								DX8Wrapper::IsDeviceLost;
 #if defined(GENONLINE)
 bool								DX8Wrapper::DeviceResetFailed = false;
+bool								DX8Wrapper::DeviceRemoved = false;
+bool								DX8Wrapper::GenOnlineD3D8Fallback = false;
+bool								DX8Wrapper::GenOnlineVSync = false;
 #endif
 int								DX8Wrapper::ZBias;
 float								DX8Wrapper::ZNear;
@@ -637,6 +903,9 @@ static void Configure_Multisampling(D3DPRESENT_PARAMETERS& pp, IDirect3D9* d3d, 
 
 	WWDEBUG_SAY(("MSAA: Requested mode=%d but no supported multisample mode was found",
 		aaLevel));
+#if defined(GENONLINE)
+	DX8Wrapper::GenOnline_Log("[RENDER] antialiasing with %d samples is not supported", aaLevel);	// Ronin @feature 14/12/2026 DX9: GO's log
+#endif
 }
 
 /***********************************************************************************
@@ -755,6 +1024,102 @@ bool DX8Wrapper::Is_GenOnline_Borderless()
 	return Is_Borderless();
 }
 
+bool DX8Wrapper::Is_GenOnline_Shader_Gamma()
+{
+	return GenOnlineD3D8To9IsEnabled();
+}
+
+void DX8Wrapper::Apply_GenOnline_VSync()
+{
+	// Ronin @build 14/12/2026 DX9: D3D9 waits for the vertical blank in a window too, with any swap effect and multisampling.
+	_PresentParameters.PresentationInterval = GenOnlineVSync ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
+}
+
+void DX8Wrapper::Set_GenOnline_MSAA(D3DMULTISAMPLE_TYPE mode)
+{
+	// Ronin @build 14/12/2026 DX9: our sample-count level; Configure_Multisampling checks it at the next device reset.
+	Set_Anti_Aliasing_Level(static_cast<int>(mode));
+}
+
+void DX8Wrapper::Set_GenOnline_VSync(bool vsync)
+{
+	if (GenOnlineVSync == vsync)
+	{
+		return;
+	}
+	GenOnlineVSync = vsync;
+	Apply_GenOnline_VSync();
+}
+
+void DX8Wrapper::Set_GenOnline_Minimized(bool minimized)
+{
+	if (!GenOnlineD3D8To9IsEnabled() || (!IsWindowed && !GenOnlineD3D8To9IsBorderless()) || GenOnlineD3D8To9IsComposed() == minimized)
+		return;
+
+	GenOnlineD3D8To9SetComposed(minimized);
+	if (!Reset_Device())
+		GenOnlineD3D8To9SetComposed(!minimized);
+}
+
+// The D3D9 results of a removed or hung device, which the DirectX 8 SDK headers do not define.
+#ifndef D3DERR_DEVICEREMOVED
+#define D3DERR_DEVICEREMOVED MAKE_D3DHRESULT(2160)
+#endif
+#ifndef D3DERR_DEVICEHUNG
+#define D3DERR_DEVICEHUNG MAKE_D3DHRESULT(2164)
+#endif
+
+static DX8Wrapper::GenOnlineLogFunction GenOnlineReleaseLog = nullptr;
+
+void DX8Wrapper::Set_GenOnline_Log(GenOnlineLogFunction log)
+{
+	GenOnlineReleaseLog = log;
+	GenOnlineD3D8To9SetLog(log);
+}
+
+void DX8Wrapper::GenOnline_Log(const char *format, ...)
+{
+	if (GenOnlineReleaseLog == nullptr)
+	{
+		return;
+	}
+	char line[512];
+	va_list args;
+	va_start(args, format);
+	vsnprintf(line, sizeof(line), format, args);
+	va_end(args);
+	GenOnlineReleaseLog(line);
+}
+
+void DX8Wrapper::GenOnline_Mark_Device_Removed(long result)
+{
+	if (!DeviceRemoved)
+	{
+		DeviceRemoved = true;
+		GenOnline_Log("[RENDER] the graphics device was removed or stopped responding hr=0x%08lX backend=%s", static_cast<unsigned long>(result), GenOnlineD3D8To9IsEnabled() ? "d3d9ex" : "d3d8");
+	}
+}
+
+bool DX8Wrapper::Should_Fall_Back_To_D3D8(bool d3d9ex, long result)
+{
+	return d3d9ex && FAILED(result);
+}
+
+bool DX8Wrapper::Is_Device_Removed_Result(long result)
+{
+	return result == D3DERR_DEVICEREMOVED || result == D3DERR_DEVICEHUNG;
+}
+
+void DX8Wrapper::Fullscreen_Window_Rect(const RECT &monitor, bool borderless, int width, int height, RECT &result)
+{
+	result = monitor;
+	if (!borderless)
+	{
+		result.right = monitor.left + width;
+		result.bottom = monitor.top + height;
+	}
+}
+
 #endif
 // Helper function that moves x and y such that the inner rect fits into the outer rect.
 // If the inner rect already is in the outer rect, then this does nothing.
@@ -778,6 +1143,28 @@ void MoveRectIntoOtherRect(const RECT& inner, const RECT& outer, int* x, int* y)
 }
 
 
+#if defined(GENONLINE)
+// Turns the D3D9Ex backend off for this session and creates the Direct3D interface of the system d3d8.dll.
+IDirect3D8 *DX8Wrapper::GenOnlineCreateSystemD3D8()
+{
+	GenOnlineD3D8To9SetOptions(false, false);
+	GenOnlineD3D8Fallback = true;
+	if (D3D8Lib == nullptr) {
+		D3D8Lib = LoadLibraryEx("D3D8.DLL", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+	}
+	Direct3DCreate8Ptr = D3D8Lib != nullptr ? (Direct3DCreate8Type) GetProcAddress(D3D8Lib, "Direct3DCreate8") : nullptr;
+	if (Direct3DCreate8Ptr == nullptr) {
+		GenOnline_Log("[RENDER] the system d3d8.dll is not available");
+		return nullptr;
+	}
+	IDirect3D8 *direct3d = Direct3DCreate8Ptr(D3D_SDK_VERSION);
+	if (direct3d == nullptr) {
+		GenOnline_Log("[RENDER] Direct3DCreate8 of the system d3d8.dll failed");
+	}
+	return direct3d;
+}
+
+#endif
 bool DX8Wrapper::Init(void * hwnd, bool lite)
 {
 	WWASSERT(!IsInitted);
@@ -871,6 +1258,13 @@ bool DX8Wrapper::Init(void * hwnd, bool lite)
 				D3DInterface = Direct3DCreate8Ptr(D3D_SDK_VERSION);		// TODO: handle failure cases...
 			}
 		}
+#if defined(GENONLINE)
+		// GenOnline @bugfix arcticdolphin 02/12/2026 Without a D3D9 runtime the system D3D8 runs this session.
+		if (D3DInterface == nullptr && GenOnlineD3D8To9IsEnabled()) {
+			GenOnline_Log("[RENDER] the D3D9Ex backend has no Direct3D interface, falling back to the system D3D8 for this session");
+			D3DInterface = GenOnlineCreateSystemD3D8();
+		}
+#endif
 		if (D3DInterface == nullptr) {
 			WWDEBUG_SAY(("ERROR: Direct3DCreate9 returned NULL! D3D_SDK_VERSION=%d", D3D_SDK_VERSION));
 			WWDEBUG_SAY(("Check: 1) Is DirectX 9 runtime installed? 2) Graphics driver issue?"));
@@ -1269,6 +1663,11 @@ void DX8Wrapper::Do_Onetime_Device_Dependent_Shutdowns()
 
 	// Ronin @feature 18/02/2026 DX9: Shutdown hardware instancing before releasing device resources.
 	TheDX8InstanceManager.Shutdown();
+#if defined(GENONLINE)
+	Release_Gamma_Targets();	// Ronin @feature 14/12/2026 DX9: the brightness pass
+	Gamma_Release(GammaVS);
+	Gamma_Release(GammaPS);
+#endif
 
 		TextureLoader::Deinit();
 	SortingRendererClass::Deinit();
@@ -1443,18 +1842,39 @@ bool DX8Wrapper::Create_Device()
 				&D3DDevice
 			);
 
-			if (FAILED(hr))
-			{
-				return false;
-			}
         }
-		else
-		{
-				return false;
-		}
+	}
+
+#if defined(GENONLINE)
+	// Ronin @feature 14/12/2026 DX9: GO's fallback for a device that cannot be made: here a plain D3D9 device
+	// in place of the 9Ex one (GO's build fell back to the system D3D8), and GO's [RENDER] logs.
+	if (FAILED(hr) && IsEx)
+	{
+		GenOnline_Log("[RENDER] the D3D9Ex device failed hr=0x%08lX, falling back to plain Direct3D 9 for this session", static_cast<unsigned long>(hr));
+		IsEx = false;
+		hr = Create_Device_Plain_Or_Ex(D3DInterface, IsEx, CurRenderDevice, WW3D_DEVTYPE, _Hwnd, Vertex_Processing_Behavior, &_PresentParameters, &D3DDevice);
+	}
+	if (FAILED(hr))
+	{
+		GenOnline_Log("[RENDER] device creation failed hr=0x%08lX backend=%s %dx%d windowed=%d",
+			static_cast<unsigned long>(hr), IsEx ? "d3d9ex" : "d3d9", ResolutionWidth, ResolutionHeight, static_cast<int>(IsWindowed));
+	}
+#endif
+	if (FAILED(hr))
+	{
+		return false;
 	}
 
 	dbgHelpGuard.deactivate();
+
+#if defined(GENONLINE)
+	const LARGE_INTEGER version = CurrentAdapterIdentifier.DriverVersion;
+	GenOnline_Log("[RENDER] backend=%s adapter=\"%s\" driver=%s version=%u.%u.%u.%u vendor=0x%04lX device=0x%04lX texture_memory=%uMB %dx%d windowed=%d borderless=%d",
+		IsEx ? "d3d9ex" : "d3d9", CurrentAdapterIdentifier.Description, CurrentAdapterIdentifier.Driver,
+		static_cast<unsigned>(HIWORD(version.HighPart)), static_cast<unsigned>(LOWORD(version.HighPart)), static_cast<unsigned>(HIWORD(version.LowPart)), static_cast<unsigned>(LOWORD(version.LowPart)),
+		static_cast<unsigned long>(CurrentAdapterIdentifier.VendorId), static_cast<unsigned long>(CurrentAdapterIdentifier.DeviceId), D3DDevice->GetAvailableTextureMem() >> 20,
+		ResolutionWidth, ResolutionHeight, static_cast<int>(IsWindowed), static_cast<int>(Is_Borderless()));
+#endif
 
 	/*
 	** Initialize all subsystems
@@ -1493,6 +1913,9 @@ bool DX8Wrapper::Reset_Device(bool reload_assets)
 		TheDX8InstanceManager.Release_Resources();
 		// Ronin @feature 13/09/2026 DX9: SSAO step 1. The INTZ scene depth is D3DPOOL_DEFAULT too; Begin rebuilds it.
 		Release_Scene_Depth();
+#if defined(GENONLINE)
+		Release_Gamma_Targets();	// Ronin @feature 14/12/2026 DX9: the brightness pass's default pool textures
+#endif
 
 		DynamicVBAccessClass::_Deinit();
 		DynamicIBAccessClass::_Deinit();
@@ -1848,6 +2271,10 @@ static bool PlaceWindowForMode(HWND hwnd, bool windowed, int width, int height)
 
 void DX8Wrapper::Resize_And_Position_Window()
 {
+#if defined(SAGE_USE_SDL3)
+	// TheSuperHackers @bugfix bobtista 04/12/2026 SDL3 owns the window size, position and fullscreen state, and _Hwnd holds the SDL window.
+	return;
+#endif
 	// GenOnline @feature arcticdolphin 01/12/2026 The frame follows the display mode, so the mode can change while the game runs.
 	if (PlaceWindowForMode(_Hwnd, IsWindowed, ResolutionWidth, ResolutionHeight))
 	{
@@ -2001,6 +2428,9 @@ bool DX8Wrapper::Set_Render_Device(int dev, int width, int height, int bits, int
 
 	_PresentParameters.PresentationInterval = windowedChain ?
 		D3DPRESENT_INTERVAL_IMMEDIATE : D3DPRESENT_INTERVAL_ONE;  // Ronin @build 27/10/2025 DX9: Renamed from FullScreen_PresentationInterval
+#if defined(GENONLINE)
+	Apply_GenOnline_VSync();	// Ronin @feature 14/12/2026 DX9: GO's vsync setting, in every display mode
+#endif
 	_PresentParameters.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
 
 	/*
@@ -2268,7 +2698,17 @@ bool DX8Wrapper::Set_Device_Resolution(int width,int height,int bits,int windowe
 		}
 #pragma message("TODO: support changing windowed status and changing the bit depth")
 		WWDEBUG_SAY(("DX8Wrapper::Set_Device_Resolution is resetting the device."));
+#if defined(GENONLINE)
+		// GenOnline @bugfix arcticdolphin 02/12/2026 A reset out of exclusive fullscreen leaves the window at the old mode size, so it is placed again.
+		const bool reset = Reset_Device();
+		if (reset && resize_window)
+		{
+			Resize_And_Position_Window();
+		}
+		return reset;
+#else
 		return Reset_Device();
+#endif
 	} else {
 		return false;
 	}
@@ -2777,6 +3217,9 @@ void DX8Wrapper::End_Scene(bool flip_frames)
 
 		{
 			WWPROFILE("DX8Device::Present()");
+#if defined(GENONLINE)
+			Apply_Gamma_Pass(_Get_D3D_Device8());	// Ronin @feature 14/12/2026 DX9: GO's brightness, the last draw before Present
+#endif
 			hr=_Get_D3D_Device8()->Present(nullptr, nullptr, nullptr, nullptr);
 		}
 
@@ -2835,6 +3278,12 @@ void DX8Wrapper::End_Scene(bool flip_frames)
 					ThreadClass::Sleep_Ms(500);
 				}
 			}
+#if defined(GENONLINE)
+			// Ronin @feature 14/12/2026 DX9: GO's removed device - no reset brings it back, so W3DDisplay ends the game
+			else if (hr == D3DERR_DEVICEREMOVED) {
+				GenOnline_Mark_Device_Removed(hr);
+			}
+#endif
 			else {
 				WWDEBUG_SAY(("Present FAILED: 0x%08X (%s)", hr, DXGetErrorString9A(hr)));
 			}
@@ -3537,7 +3986,7 @@ void DX8Wrapper::Draw(
 
 #ifdef DEBUG_LOGGING
 	if (WW3D::Is_Snapshot_Activated()) {
-		unsigned long passes=0;
+		DWORD passes=0;
 		SNAPSHOT_SAY(("ValidateDevice:"));
 		HRESULT res=D3DDevice->ValidateDevice(&passes);
 		SNAPSHOT_SAY(("%s",Get_DX8_Error_Code_Name(res)));
@@ -3943,6 +4392,26 @@ void DX8Wrapper::Apply_Render_State_Changes()
 	SNAPSHOT_SAY(("DX8Wrapper::Apply_Render_State_Changes() - finished"));
 }
 
+#if defined(GENONLINE)
+// GenOnline @bugfix arcticdolphin 02/12/2026 D3D9Ex reports exhausted memory as E_OUTOFMEMORY as well, which gets the same retry.
+#define DX8_OUT_OF_MEMORY(ret) ((ret) == D3DERR_OUTOFVIDEOMEMORY || (ret) == static_cast<unsigned>(E_OUTOFMEMORY))
+
+// A texture that cannot be created becomes the missing texture, so its creation failure is logged for the release log.
+static void GenOnline_Log_Texture_Failure(const char *kind, unsigned ret, unsigned width, unsigned height, unsigned depth, unsigned mips, WW3DFormat format, D3DPOOL pool)
+{
+	static unsigned failures = 0;
+	if (!GenOnlineD3D8To9ShouldLogFailure(++failures))
+	{
+		return;
+	}
+	StringClass format_name(0, true);
+	Get_WW3D_Format_Name(format, format_name);
+	DX8Wrapper::GenOnline_Log("[RENDER] %s failed hr=0x%08X %ux%ux%u mips=%u format=%s pool=%d (failure %u)", kind, ret, width, height, depth, mips, format_name.str(), static_cast<int>(pool), failures);
+}
+#else
+#define DX8_OUT_OF_MEMORY(ret) ((ret) == D3DERR_OUTOFVIDEOMEMORY)
+#endif
+
 IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
 (
 	unsigned int width,
@@ -3953,6 +4422,10 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
 	bool rendertarget
 )
 {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// TheSuperHackers @build bobtista 05/12/2026 bgfx builds have no D3D device and link no D3DX.
+	return nullptr;
+#else
 	DX8_THREAD_ASSERT();
 	DX8_Assert();
 	IDirect3DTexture8 *texture = nullptr;
@@ -3982,7 +4455,7 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
 		}
 
 		// If ran out of texture ram, try invalidating some textures and mesh cache.
-		if (ret==D3DERR_OUTOFVIDEOMEMORY) {
+		if (DX8_OUT_OF_MEMORY(ret)) {
 			WWDEBUG_SAY(("Error: Out of memory while creating render target. Trying to release assets..."));
 			// Free all textures that haven't been used in the last 5 seconds
 			TextureClass::Invalidate_Old_Unused_Textures(5000);
@@ -4006,7 +4479,7 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
 			else {
 				WWDEBUG_SAY(("...Render target creation failed."));
 			}
-			if (ret==D3DERR_OUTOFVIDEOMEMORY) {
+			if (DX8_OUT_OF_MEMORY(ret)) {
 				Non_Fatal_Log_DX8_ErrorCode(ret,__FILE__,__LINE__);
 				return nullptr;
 			}
@@ -4036,7 +4509,7 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
 		&texture);
 
 	// If ran out of texture ram, try invalidating some textures and mesh cache.
-	if (ret==D3DERR_OUTOFVIDEOMEMORY) {
+	if (DX8_OUT_OF_MEMORY(ret)) {
 		WWDEBUG_SAY(("Error: Out of memory while creating texture. Trying to release assets..."));
 		// Free all textures that haven't been used in the last 5 seconds
 		TextureClass::Invalidate_Old_Unused_Textures(5000);
@@ -4063,9 +4536,16 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
 		}
 
 	}
+#if defined(GENONLINE)
+	if (FAILED(ret))
+	{
+		GenOnline_Log_Texture_Failure("D3DXCreateTexture", ret, width, height, 1, mip_level_count, format, pool);
+	}
+#endif
 	DX8_ErrorCode(ret);
 
 	return texture;
+#endif
 }
 
 IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
@@ -4074,6 +4554,10 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
 	MipCountType mip_level_count
 )
 {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// TheSuperHackers @build bobtista 05/12/2026 bgfx builds have no D3D device and link no D3DX.
+	return nullptr;
+#else
 	DX8_THREAD_ASSERT();
 	DX8_Assert();
 	IDirect3DTexture8 *texture = nullptr;
@@ -4111,6 +4595,7 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
 		return MissingTexture::_Get_Missing_Texture();
 	}
 	return texture;
+#endif
 }
 
 IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
@@ -4120,6 +4605,10 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
 	D3DPOOL pool
 )
 {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// TheSuperHackers @build bobtista 05/12/2026 bgfx builds have no D3D device and link no D3DX.
+	return nullptr;
+#else
 	DX8_THREAD_ASSERT();
 	DX8_Assert();
 	IDirect3DTexture8 *texture = nullptr;
@@ -4147,6 +4636,7 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
 
 	return texture;
 
+#endif
 }
 
 /*!
@@ -4161,6 +4651,12 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_ZTexture
 	D3DPOOL pool
 )
 {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	if (D3DDevice == nullptr)
+	{
+		return nullptr;
+	}
+#endif
 	DX8_THREAD_ASSERT();
 	DX8_Assert();
 	IDirect3DTexture8* texture = nullptr;
@@ -4185,7 +4681,7 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_ZTexture
 	}
 
 	// If ran out of texture ram, try invalidating some textures and mesh cache.
-	if (ret==D3DERR_OUTOFVIDEOMEMORY)
+	if (DX8_OUT_OF_MEMORY(ret))
 	{
 		WWDEBUG_SAY(("Error: Out of memory while creating render target. Trying to release assets..."));
 		// Free all textures that haven't been used in the last 5 seconds
@@ -4213,7 +4709,7 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_ZTexture
 		{
 			WWDEBUG_SAY(("...Render target creation failed."));
 		}
-		if (ret==D3DERR_OUTOFVIDEOMEMORY)
+		if (DX8_OUT_OF_MEMORY(ret))
 		{
 			Non_Fatal_Log_DX8_ErrorCode(ret,__FILE__,__LINE__);
 			return nullptr;
@@ -4244,6 +4740,10 @@ IDirect3DCubeTexture8* DX8Wrapper::_Create_DX8_Cube_Texture
 	bool rendertarget
 )
 {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// TheSuperHackers @build bobtista 05/12/2026 bgfx builds have no D3D device and link no D3DX.
+	return nullptr;
+#else
 	WWASSERT(width==height);
 	DX8_THREAD_ASSERT();
 	DX8_Assert();
@@ -4277,7 +4777,7 @@ IDirect3DCubeTexture8* DX8Wrapper::_Create_DX8_Cube_Texture
 		}
 
 		// If ran out of texture ram, try invalidating some textures and mesh cache.
-		if (ret==D3DERR_OUTOFVIDEOMEMORY)
+		if (DX8_OUT_OF_MEMORY(ret))
 		{
 			WWDEBUG_SAY(("Error: Out of memory while creating render target. Trying to release assets..."));
 			// Free all textures that haven't been used in the last 5 seconds
@@ -4305,7 +4805,7 @@ IDirect3DCubeTexture8* DX8Wrapper::_Create_DX8_Cube_Texture
 			{
 				WWDEBUG_SAY(("...Render target creation failed."));
 			}
-			if (ret==D3DERR_OUTOFVIDEOMEMORY)
+			if (DX8_OUT_OF_MEMORY(ret))
 			{
 				Non_Fatal_Log_DX8_ErrorCode(ret,__FILE__,__LINE__);
 				return nullptr;
@@ -4337,7 +4837,7 @@ IDirect3DCubeTexture8* DX8Wrapper::_Create_DX8_Cube_Texture
 	);
 
 	// If ran out of texture ram, try invalidating some textures and mesh cache.
-	if (ret==D3DERR_OUTOFVIDEOMEMORY)
+	if (DX8_OUT_OF_MEMORY(ret))
 	{
 		WWDEBUG_SAY(("Error: Out of memory while creating texture. Trying to release assets..."));
 		// Free all textures that haven't been used in the last 5 seconds
@@ -4368,9 +4868,16 @@ IDirect3DCubeTexture8* DX8Wrapper::_Create_DX8_Cube_Texture
 		}
 
 	}
+#if defined(GENONLINE)
+	if (FAILED(ret))
+	{
+		GenOnline_Log_Texture_Failure("D3DXCreateCubeTexture", ret, width, width, 6, mip_level_count, format, pool);
+	}
+#endif
 	DX8_ErrorCode(ret);
 
 	return texture;
+#endif
 }
 
 /*!
@@ -4386,6 +4893,10 @@ IDirect3DVolumeTexture8* DX8Wrapper::_Create_DX8_Volume_Texture
 	D3DPOOL pool
 )
 {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// TheSuperHackers @build bobtista 05/12/2026 bgfx builds have no D3D device and link no D3DX.
+	return nullptr;
+#else
 	DX8_THREAD_ASSERT();
 	DX8_Assert();
 	IDirect3DVolumeTexture8* texture=nullptr;
@@ -4417,7 +4928,7 @@ IDirect3DVolumeTexture8* DX8Wrapper::_Create_DX8_Volume_Texture
 	);
 
 	// If ran out of texture ram, try invalidating some textures and mesh cache.
-	if (ret==D3DERR_OUTOFVIDEOMEMORY)
+	if (DX8_OUT_OF_MEMORY(ret))
 	{
 		WWDEBUG_SAY(("Error: Out of memory while creating texture. Trying to release assets..."));
 		// Free all textures that haven't been used in the last 5 seconds
@@ -4450,14 +4961,27 @@ IDirect3DVolumeTexture8* DX8Wrapper::_Create_DX8_Volume_Texture
 		}
 
 	}
+#if defined(GENONLINE)
+	if (FAILED(ret))
+	{
+		GenOnline_Log_Texture_Failure("D3DXCreateVolumeTexture", ret, width, height, depth, mip_level_count, format, pool);
+	}
+#endif
 	DX8_ErrorCode(ret);
 
 	return texture;
+#endif
 }
 
 
 IDirect3DSurface8 * DX8Wrapper::_Create_DX8_Surface(unsigned int width, unsigned int height, WW3DFormat format)
 {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	if (D3DDevice == nullptr)
+	{
+		return nullptr;
+	}
+#endif
 	DX8_THREAD_ASSERT();
 	DX8_Assert();
 
@@ -4473,6 +4997,10 @@ IDirect3DSurface8 * DX8Wrapper::_Create_DX8_Surface(unsigned int width, unsigned
 
 IDirect3DSurface8 * DX8Wrapper::_Create_DX8_Surface(const char *filename_)
 {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// TheSuperHackers @build bobtista 05/12/2026 bgfx builds have no D3D device and link no D3DX.
+	return nullptr;
+#else
 	DX8_THREAD_ASSERT();
 	DX8_Assert();
 
@@ -4518,6 +5046,7 @@ IDirect3DSurface8 * DX8Wrapper::_Create_DX8_Surface(const char *filename_)
 		WW3D_FORMAT_UNKNOWN,
 		true);
 	return surface;
+#endif
 }
 
 
@@ -4728,6 +5257,12 @@ void DX8Wrapper::Set_Light_Environment(LightEnvironmentClass* light_env)
 
 IDirect3DSurface8 * DX8Wrapper::_Get_DX8_Front_Buffer()
 {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	if (D3DDevice == nullptr)
+	{
+		return nullptr;
+	}
+#endif
 	DX8_THREAD_ASSERT();
 	D3DDISPLAYMODE mode;
 
@@ -4743,6 +5278,12 @@ IDirect3DSurface8 * DX8Wrapper::_Get_DX8_Front_Buffer()
 
 SurfaceClass * DX8Wrapper::_Get_DX8_Back_Buffer(unsigned int num)
 {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	if (D3DDevice == nullptr)
+	{
+		return nullptr;
+	}
+#endif
 	DX8_THREAD_ASSERT();
 
 	IDirect3DSurface8 * bb;
@@ -5283,6 +5824,12 @@ void DX8Wrapper::Flush_DX8_Resource_Manager(unsigned int bytes)
 
 unsigned int DX8Wrapper::Get_Free_Texture_RAM()
 {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	if (D3DDevice == nullptr)
+	{
+		return 0;
+	}
+#endif
 	DX8_Assert();
 	DX8_RECORD_DX8_CALLS();
 	return DX8Wrapper::_Get_D3D_Device8()->GetAvailableTextureMem();
@@ -5329,6 +5876,12 @@ void DX8Wrapper::Set_Gamma(float gamma,float bright,float contrast,bool calibrat
 		ramp.blue[i]=(WORD) (out*65535);
 	}
 
+#if defined(GENONLINE)
+	// Ronin @feature 14/12/2026 DX9: GO's brightness pass draws the ramp at Present (Apply_Gamma_Pass), in every display
+	// mode; the hardware ramp is left alone, so it never applies twice.
+	(void)flag;
+	Gamma_Store_Ramp(ramp);
+#else
 	if (Get_Current_Caps()->Support_Gamma())	{
 		DX8Wrapper::_Get_D3D_Device8()->SetGammaRamp(0, flag,&ramp); // Swapchain 0
 	} else {
@@ -5340,6 +5893,7 @@ void DX8Wrapper::Set_Gamma(float gamma,float bright,float contrast,bool calibrat
 			ReleaseDC (hwnd, hdc);
 		}
 	}
+#endif
 }
 
 namespace wrapper

@@ -68,6 +68,8 @@
 #include "assetmgr.h"
 
 #include "mapper.h"
+#include <algorithm>
+#include <vector>
 
 /*
 ** Global Instance of the DX8MeshRender
@@ -156,6 +158,100 @@ protected:
 };
 
 DEFINE_AUTO_POOL(PolyRenderTaskClass, 256);
+
+static bool Is_Instancing_Candidate(MeshClass * mesh)
+{
+	return mesh->Get_Base_Vertex_Offset() != VERTEX_BUFFER_OVERFLOW
+		&& mesh->Get_Alpha_Override() == 1.0f
+		&& mesh->Get_ObjectScale() == 1.0f
+		&& !(mesh->Get_User_Data() && *(int *)mesh->Get_User_Data() == RenderObjClass::USER_DATA_MATERIAL_OVERRIDE)
+		&& !mesh->Peek_Model()->Get_Flag(MeshModelClass::ALIGNED)
+		&& !mesh->Peek_Model()->Get_Flag(MeshModelClass::ORIENTED)
+		&& !mesh->Peek_Model()->Get_Flag(MeshModelClass::SKIN)
+		&& !((!!mesh->Peek_Model()->Get_Flag(MeshGeometryClass::SORT)) && WW3D::Is_Sorting_Enabled());
+}
+
+static bool Instancing_Task_Order(PolyRenderTaskClass * a, PolyRenderTaskClass * b)
+{
+	const bool candidate_a = Is_Instancing_Candidate(a->Peek_Mesh());
+	const bool candidate_b = Is_Instancing_Candidate(b->Peek_Mesh());
+	if (candidate_a != candidate_b)
+	{
+		return candidate_a;
+	}
+	if (!candidate_a)
+	{
+		return false;
+	}
+	DX8PolygonRendererClass * renderer_a = a->Peek_Polygon_Renderer();
+	DX8PolygonRendererClass * renderer_b = b->Peek_Polygon_Renderer();
+	if (renderer_a != renderer_b)
+	{
+		return renderer_a < renderer_b;
+	}
+	return a->Peek_Mesh()->Get_Base_Vertex_Offset() < b->Peek_Mesh()->Get_Base_Vertex_Offset();
+}
+
+static void Sort_Render_Tasks_For_Instancing(PolyRenderTaskClass *& head)
+{
+	unsigned count = 0;
+	for (PolyRenderTaskClass * task = head; task != nullptr; task = task->Get_Next_Visible())
+	{
+		count++;
+	}
+	if (count < 2)
+	{
+		return;
+	}
+	std::vector<PolyRenderTaskClass *> tasks;
+	tasks.reserve(count);
+	for (PolyRenderTaskClass * task = head; task != nullptr; task = task->Get_Next_Visible())
+	{
+		tasks.push_back(task);
+	}
+	std::stable_sort(tasks.begin(), tasks.end(), Instancing_Task_Order);
+	head = tasks[0];
+	for (unsigned i = 0; i + 1 < count; i++)
+	{
+		tasks[i]->Set_Next_Visible(tasks[i + 1]);
+	}
+	tasks[count - 1]->Set_Next_Visible(nullptr);
+}
+
+static bool Render_Instanced_Batch(PolyRenderTaskClass * prt, DX8PolygonRendererClass * renderer, MeshClass * mesh, const Matrix3D & world_transform)
+{
+	if (!Renderer::Supports_Instancing() || !Is_Instancing_Candidate(mesh))
+	{
+		return false;
+	}
+	unsigned batch_count = 1;
+	for (PolyRenderTaskClass * task = prt->Get_Next_Visible(); task != nullptr; task = task->Get_Next_Visible())
+	{
+		MeshClass * task_mesh = task->Peek_Mesh();
+		if (task->Peek_Polygon_Renderer() != renderer
+			|| task_mesh->Get_Base_Vertex_Offset() != mesh->Get_Base_Vertex_Offset()
+			|| task_mesh->Get_Lighting_Environment() != mesh->Get_Lighting_Environment()
+			|| !Is_Instancing_Candidate(task_mesh))
+		{
+			break;
+		}
+		batch_count++;
+	}
+	if (batch_count < 2 || !Renderer::Begin_Instanced_Batch(batch_count))
+	{
+		return false;
+	}
+	Renderer::Add_Instance(world_transform);
+	for (unsigned added = 1; added < batch_count; added++)
+	{
+		PolyRenderTaskClass * batch_task = prt->Get_Next_Visible();
+		Renderer::Add_Instance(batch_task->Peek_Mesh()->Get_Transform());
+		prt->Set_Next_Visible(batch_task->Get_Next_Visible());
+		delete batch_task;
+	}
+	renderer->Render_Instanced(mesh->Get_Base_Vertex_Offset());
+	return true;
+}
 
 /**
 ** MatPassTaskClass
@@ -2559,16 +2655,16 @@ void DX8TextureCategoryClass::Render()
 
 		for (unsigned i = 0; i < MeshMatDescClass::MAX_TEX_STAGES; ++i)
 		{
-			SNAPSHOT_SAY(("Set_Texture(%d,%s)", i, Peek_Texture(i) ? Peek_Texture(i)->Get_Texture_Name().str() : "NULL"));
-			DX8Wrapper::Set_Texture(i, Peek_Texture(i));
+			SNAPSHOT_SAY(("Set_Texture(%d,%s)",i,Peek_Texture(i) ? Peek_Texture(i)->Get_Texture_Name().str() : "null"));
+			Renderer::Set_Texture(i,Peek_Texture(i));
 		}
 
 #ifdef WWDEBUG
 	}
 #endif
 
-	SNAPSHOT_SAY(("Set_Material(%s)", Peek_Material() ? Peek_Material()->Get_Name() : "null"));
-	VertexMaterialClass* vmaterial = (VertexMaterialClass*)Peek_Material();	//ugly cast from const but we'll restore it after changes so okay. -MW
+	SNAPSHOT_SAY(("Set_Material(%s)",Peek_Material() ? Peek_Material()->Get_Name() : "null"));
+	VertexMaterialClass *vmaterial=(VertexMaterialClass *)Peek_Material();	//ugly cast from const but we'll restore it after changes so okay. -MW
 	Renderer::Set_Material(vmaterial);
 
 	SNAPSHOT_SAY(("Set_Shader(%x)", Get_Shader().Get_Bits()));
@@ -2595,7 +2691,7 @@ void DX8TextureCategoryClass::Render()
 		//DX8Wrapper::Set_Material(material);
 		//REF_PTR_RELEASE(material);
 		Renderer::Apply_Render_State_Changes();
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR);
+		Renderer::Set_Blend_Factors(RenderBlend_DestColor, RenderBlend_SrcColor);
 	}
 
 	// Ronin @perf 30/07/2026 §16 DX9: the hardware-instancing pre-pass lived here — a SECOND walk of
@@ -2608,8 +2704,13 @@ void DX8TextureCategoryClass::Render()
 
 	bool renderTasksRemaining = false;
 
-	PolyRenderTaskClass* prt = render_task_head;
-	PolyRenderTaskClass* last_prt = nullptr;
+	if (Renderer::Supports_Instancing())
+	{
+		Sort_Render_Tasks_For_Instancing(render_task_head);
+	}
+
+	PolyRenderTaskClass * prt = render_task_head;
+	PolyRenderTaskClass * last_prt = nullptr;
 
 	while (prt) {
 
@@ -2844,7 +2945,7 @@ void DX8TextureCategoryClass::Render()
 
 //--------------------------------------------------------------------
 		if (mesh->Get_ObjectScale() != 1.0f)
-			DX8Wrapper::Set_DX8_Render_State(D3DRS_NORMALIZENORMALS, TRUE);
+			Renderer::Set_Normalize_Normals(true);
 //--------------------------------------------------------------------
 		/*
 		** Render mesh using either sorting or immediate pipeline
@@ -2998,7 +3099,7 @@ void DX8TextureCategoryClass::Render()
 			}
 //--------------------------------------------------------------------
 		if (mesh->Get_ObjectScale() != 1.0f)
-			DX8Wrapper::Set_DX8_Render_State(D3DRS_NORMALIZENORMALS, FALSE);
+			Renderer::Set_Normalize_Normals(false);
 //--------------------------------------------------------------------
 
 
@@ -3298,7 +3399,7 @@ void DX8MeshRendererClass::Render_Decal_Meshes()
 	DecalMeshClass * decal_mesh = visible_decal_meshes;
 	if (!decal_mesh) return;
 
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZBIAS,8);
+	Renderer::Set_Z_Bias(8);
 
 	while (decal_mesh != nullptr) {
 		decal_mesh->Render();
@@ -3306,7 +3407,7 @@ void DX8MeshRendererClass::Render_Decal_Meshes()
 	}
 	visible_decal_meshes = nullptr;
 
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZBIAS,0);
+	Renderer::Set_Z_Bias(0);
 }
 
 // ----------------------------------------------------------------------------

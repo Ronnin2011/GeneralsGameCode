@@ -39,6 +39,7 @@
 
 
 #include "WW3D2/texture.h"
+#include "WW3D2/RenderTypes.h"
 enum FilterTypes CPP_11(: Int);
 enum FilterModes CPP_11(: Int);
 enum CustomScenePassModes CPP_11(: Int);
@@ -97,14 +98,6 @@ public:
 	static Int getShroudMapState(float* pOffsetX, float* pOffsetY, float* pScaleX, float* pScaleY);
 	static TextureClass* getShroudTexture(void);
 
-	// Info for a render to texture surface for special effects.
-	static Bool m_renderingToTexture;
-	static IDirect3DSurface8* m_oldRenderSurface;	///<previous render target
-	static IDirect3DTexture8* m_renderTexture;		///<texture into which rendering will be redirected.
-	static IDirect3DSurface8* m_newRenderSurface;	///<new render target inside m_renderTexture
-	static IDirect3DSurface8* m_oldDepthSurface;	///<previous depth buffer surface (backbuffer's, may be MSAA)
-	static IDirect3DSurface8* m_rttDepthSurface;	///<dedicated non-MSAA depth surface for RTT pass // @bugfix Ronin 04/03/2026
-
 	// Ronin @bugfix 16/11/2026: Retrieve stored vertex declaration for a shader
 	static IDirect3DVertexDeclaration9* GetShaderDeclaration(void* shaderHandle);
 
@@ -126,6 +119,8 @@ public:
 	// Ronin @feature 24/11/2026 DX9: a compiled shader's bytes through the game's file system (the shaders folder or a .big),
 	// as EA's own come from ShadersZH.big. nullptr when missing or empty; the caller frees it with HeapFree.
 	static DWORD *readShaderFile(const char *path, DWORD *outSize = nullptr);
+	static void pushCloudShadowToBackend(Bool enabled, TextureClass *cloudTexture);
+	static RenderGroundMaps getGroundMaps(TextureClass *cloudTexture, TextureClass *lightMapTexture);
 
 	static Bool testMinimumRequirements(ChipsetType *videoChipType, CpuType *cpuType, Int *cpuFreq, MemValueType *numRAM, Real *intBenchIndex, Real *floatBenchIndex, Real *memBenchIndex);
 	static StaticGameLODLevel getGPUPerformanceIndex();
@@ -137,11 +132,13 @@ public:
 	static Bool filterSetup(FilterTypes filter, FilterModes mode);
 
 	// Support routines for filter methods.
-	static Bool canRenderToTexture() { return (m_oldRenderSurface && m_newRenderSurface);}
+	static Bool canRenderToTexture();
 	static void startRenderToTexture(); ///< Sets render target to texture.
-	static IDirect3DTexture8 * endRenderToTexture(); ///< Ends render to texture, & returns texture.
-	static IDirect3DTexture8 * getRenderTexture();	///< returns last used render target texture
-	static Bool isRenderingToTexture() {return m_renderingToTexture; }
+	static Bool endRenderToTexture(); ///< Ends render to texture.
+	static Bool hasRenderTexture();	///< returns whether a captured render target texture is available.
+	static Bool isRenderingToTexture();
+	// Ronin @feature 14/12/2026 DX9: the capture's D3D texture, for our TAA and HDR passes (nullptr without one).
+	static IDirect3DTexture8 * getRenderTexture();
 	// Ronin @feature 12/10/2026 DX9: HDR stage 1a. Makes the redirect texture again in another format (D3DFMT_UNKNOWN = the frame
 	// buffer's own). FALSE, and the old texture kept, if it cannot be made or the scene is being redirected right now.
 	static Bool remakeRenderTexture(D3DFORMAT format);
@@ -163,6 +160,7 @@ protected:
 
 	static FilterTypes m_currentFilter; ///< Last filter that was set.
 	// Info for a render to texture surface for special effects.
+	static Bool m_renderingToTexture;
 };
 
 class W3DFilterInterface

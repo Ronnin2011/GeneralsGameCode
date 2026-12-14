@@ -9,28 +9,38 @@
 #include "GameNetwork/GameSpyOverlay.h"
 #include "GameNetwork/GameSpy/MainMenuUtils.h"
 #include "GameNetwork/GenOnline/GenOnlineMainMenuUtils.h"
+#include "GameClient/GameText.h"
 #include "GameClient/GUICallbacks.h"
 #include "GameClient/GenOnlineMenus.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/MessageBox.h"
 #include "GameClient/LanguageFilter.h"
 #include "GameNetwork/GenOnline/GenOnlineChatFilter.h"
 #include "GameNetwork/GenOnline/GenOnlineChatFilterList.h"
 #include "GameNetwork/GenOnline/GenOnlineClientFile.h"
 #include "GameNetwork/GenOnline/HTTP/HTTPManager.h"
 #include "GameLogic/GameLogic.h"
+#include "GameNetwork/GenOnline/Realtime/RealtimeModerationWarning.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeNoticeText.h"
+#include "GameNetwork/GenOnline/Realtime/RealtimeObserverChat.h"
+#include "GameNetwork/GenOnline/Realtime/RealtimeReportOutcome.h"
+#include "GameNetwork/GenOnline/Realtime/RealtimeChatTranslations.h"
 #include "GameNetwork/GenOnline/GenOnlineRealtimeBridge.h"
 #include "GameNetwork/GenOnline/GenOnlineGame.h"
 #include "GameNetwork/LANAPICallbacks.h"
 
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <windows.h>
+#if defined(_WIN32)
 #include <shellapi.h>
+#endif
 
 namespace
 {
@@ -211,8 +221,99 @@ void HandleModerationKick(const std::string& reason)
 
 namespace
 {
+	GenOnlineRealtime::ModerationWarningQueue s_warnings;
+
+	void AcknowledgeClosedWarning()
+	{
+		const int64_t sanctionID = s_warnings.Close();
+		if (sanctionID <= 0)
+		{
+			return;
+		}
+		GenOnlineRealtime::AcknowledgeWarningRequest request;
+		request.sanction_id = sanctionID;
+		// A failed acknowledgement only means the warning shows again at the next sign-in.
+		InvokeRealtimeHub(request, [sanctionID](const GenOnlineRealtime::InvokeOutcome& outcome)
+			{
+				if (!outcome.Succeeded())
+				{
+					NetworkLog(ELogVerbosity::LOG_RELEASE, "[MODERATION]: AcknowledgeWarning for sanction %lld failed", static_cast<long long>(sanctionID));
+				}
+			});
+	}
+}
+
+void HandleModerationWarning(int64_t sanctionID, const std::string& reason)
+{
+	s_warnings.Add(sanctionID, reason);
+}
+
+void TickModerationWarnings()
+{
+	const bool bInMatch = TheGameLogic != nullptr && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame();
+	const GenOnlineRealtime::ModerationWarning* warning = s_warnings.Next(!bInMatch);
+	if (warning == nullptr)
+	{
+		return;
+	}
+	std::wstring message = from_utf8(GenOnlineRealtime::WarningDialogText());
+	AppendReason(message, warning->reason);
+	// The plain message box survives the GameSpy message boxes, which replace each other without calling back.
+	MessageBoxOk(UnicodeString(L"Warning"), UnicodeString(message.c_str()), AcknowledgeClosedWarning);
+}
+
+void ClearModerationWarnings()
+{
+	s_warnings.Clear();
+}
+
+namespace
+{
+	GenOnlineRealtime::ReportOutcomeQueue s_reportOutcomes;
+
+	void CloseReportOutcome()
+	{
+		s_reportOutcomes.Close();
+	}
+}
+
+void HandleReportOutcome(const GenOnlineRealtime::ReportOutcomeEvent& outcome)
+{
+	const GenOnlineRealtime::ReportOutcomeKind kind = GenOnlineRealtime::ReportOutcomeKindOf(outcome.outcome);
+	if (kind != GenOnlineRealtime::ReportOutcomeKind::ActionTaken && kind != GenOnlineRealtime::ReportOutcomeKind::NoAction)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[MODERATION]: ReportOutcome for report %lld has the unknown outcome %s", static_cast<long long>(outcome.report_id), outcome.outcome.c_str());
+		return;
+	}
+	const std::wstring date = from_utf8(GenOnlineRealtime::ReportDateText(outcome.reported_at, GenOnlineLocalTimeText));
+	const std::wstring category = from_utf8(GenOnlineRealtime::ReportCategoryLabel(outcome.category));
+	const UnicodeString text = kind == GenOnlineRealtime::ReportOutcomeKind::ActionTaken
+		? TheGameText->FETCH_OR_SUBSTITUTE_FORMAT("GUI:GenOnlineReportOutcomeActionTaken", L"A report you made on %ls about %ls: action was taken.", date.c_str(), category.c_str())
+		: TheGameText->FETCH_OR_SUBSTITUTE_FORMAT("GUI:GenOnlineReportOutcomeNoAction", L"A report you made on %ls about %ls: no action was taken.", date.c_str(), category.c_str());
+	s_reportOutcomes.Add(outcome.report_id, to_utf8(text.str()));
+}
+
+void TickReportOutcomes()
+{
+	const bool bInMatch = TheGameLogic != nullptr && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame();
+	const GenOnlineRealtime::ModerationWarning* notice = s_reportOutcomes.Next(!bInMatch);
+	if (notice == nullptr)
+	{
+		return;
+	}
+	MessageBoxOk(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineReportOutcomeTitle", L"Report update"), UnicodeString(from_utf8(notice->reason).c_str()), CloseReportOutcome);
+}
+
+void ClearReportOutcomes()
+{
+	s_reportOutcomes.Clear();
+}
+
+namespace
+{
 	GenOnlineRealtime::ChatMute s_ownChatMute;
 	GenOnlineRealtime::ChatMuteList s_memberChatMutes;
+	std::set<int64_t> s_observerChatEveryone;
 	GenOnlineRealtime::MatchReportLedger s_matchReports;
 	GenOnlineRealtime::MatchChatMirrorLimit s_mirrorLimit;
 
@@ -255,10 +356,96 @@ void SetMemberChatMute(int64_t userID, const std::optional<std::string>& mutedUn
 	s_memberChatMutes.Set(userID, GenOnlineRealtime::ChatMuteFromField(mutedUntil));
 }
 
+bool IsMemberChatMuted(int64_t userID)
+{
+	return s_memberChatMutes.IsMuted(userID, UtcNowMs());
+}
+
+void SetMemberObserverChatEveryone(int64_t userID, bool bAllowed)
+{
+	if (bAllowed)
+	{
+		s_observerChatEveryone.insert(userID);
+	}
+	else
+	{
+		s_observerChatEveryone.erase(userID);
+	}
+}
+
+namespace
+{
+	struct ShownMatchChatLine
+	{
+		UnicodeString shown;
+		int64_t authorID = 0;
+		std::string text;
+	};
+
+	GenOnlineRealtime::ChatTranslationStore s_chatTranslations;
+	// The in-game message area shows six lines, so a few more are always enough.
+	std::deque<ShownMatchChatLine> s_shownMatchChatLines;
+	constexpr size_t MAX_SHOWN_MATCH_CHAT_LINES = 16;
+
+	UnicodeString Unicode(const std::string* utf8)
+	{
+		return utf8 != nullptr ? UnicodeString(from_utf8(*utf8).c_str()) : UnicodeString::TheEmptyString;
+	}
+}
+
 void ClearChatMutes()
 {
 	s_ownChatMute = GenOnlineRealtime::ChatMute();
 	s_memberChatMutes.Clear();
+	s_observerChatEveryone.clear();
+	s_chatTranslations.Clear();
+	s_shownMatchChatLines.clear();
+}
+
+void AddChatTranslation(const GenOnlineRealtime::MessageTranslationEvent& event)
+{
+	s_chatTranslations.Add(event);
+}
+
+UnicodeString ChatTranslationOfMessage(const std::string& messageID)
+{
+	return Unicode(s_chatTranslations.ForMessage(messageID));
+}
+
+void NoteMatchChatLine(const UnicodeString& shownLine, int slot, const UnicodeString& text)
+{
+	if (!IsOnlineMatch())
+	{
+		return;
+	}
+	ShownMatchChatLine line;
+	line.shown = shownLine;
+	line.authorID = TheGenOnlineGame->getUserOfSlot(slot);
+	line.text = to_utf8(text.str());
+	s_shownMatchChatLines.push_back(line);
+	if (s_shownMatchChatLines.size() > MAX_SHOWN_MATCH_CHAT_LINES)
+	{
+		s_shownMatchChatLines.pop_front();
+	}
+}
+
+UnicodeString MatchChatTranslationOfLine(const UnicodeString& shownLine)
+{
+	const ShownMatchChatLine* found = nullptr;
+	for (auto it = s_shownMatchChatLines.rbegin(); it != s_shownMatchChatLines.rend(); ++it)
+	{
+		if (it->shown.compare(shownLine) != 0)
+		{
+			continue;
+		}
+		// Filtered lines of different originals can look the same, and then no line is the right one to translate.
+		if (found != nullptr && (found->authorID != it->authorID || found->text != it->text))
+		{
+			return UnicodeString::TheEmptyString;
+		}
+		found = &*it;
+	}
+	return found != nullptr ? Unicode(s_chatTranslations.ForMatchLine(found->authorID, found->text)) : UnicodeString::TheEmptyString;
 }
 
 bool IsOnlineMatch()
@@ -273,6 +460,17 @@ std::wstring OwnMatchChatBlockedText()
 		return std::wstring();
 	}
 	return from_utf8(GenOnlineRealtime::MutedSendText(s_ownChatMute, GenOnlineLocalTimeText));
+}
+
+bool ShowsMatchChatLineFromSlot(int slot, bool bLocalObserver, bool bFromObserver)
+{
+	const bool bMarked = IsOnlineMatch() && s_observerChatEveryone.count(TheGenOnlineGame->getUserOfSlot(slot)) > 0;
+	return GenOnlineRealtime::ShowsMatchChatLine(bLocalObserver, bFromObserver, bMarked);
+}
+
+bool LocalObserverChatsToEveryone()
+{
+	return IsOnlineMatch() && GenOnlineRealtimeBridge::HasPermission(GenOnlineRealtime::PERMISSION_OBSERVER_CHAT_EVERYONE);
 }
 
 bool DropsIncomingMatchChatFromSlot(int slot, bool bFromLocalPlayer)
@@ -298,7 +496,11 @@ namespace
 		{
 			return std::wstring();
 		}
+#if !defined(_WIN32)
+		return (std::filesystem::path(root) / (GenOnlineServicesManager::GetEnvironment() == GenOnlineServicesManager::EEnvironment::TEST ? "chat_filter_env_test.json" : "chat_filter.json")).wstring();
+#else
 		return root + (GenOnlineServicesManager::GetEnvironment() == GenOnlineServicesManager::EEnvironment::TEST ? L"\\chat_filter_env_test.json" : L"\\chat_filter.json");
+#endif
 	}
 
 	// The last good list on disk lets the filter work offline and before the first download.
@@ -314,7 +516,11 @@ namespace
 		{
 			return;
 		}
+#if !defined(_WIN32)
+		std::ifstream file(std::filesystem::path(path), std::ios::binary);
+#else
 		std::ifstream file(path, std::ios::binary);
+#endif
 		const std::string body((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 		if (!body.empty() && GenOnlineChatFilterList::Parse(body, s_chatFilterList))
 		{
@@ -333,17 +539,29 @@ namespace
 		std::filesystem::create_directories(GenOnlineClientFile::RootFolder(), ec);
 		const std::wstring tempPath = path + L".tmp";
 		{
+#if !defined(_WIN32)
+			std::ofstream file(std::filesystem::path(tempPath), std::ios::binary | std::ios::trunc);
+#else
 			std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);
+#endif
 			file.write(body.data(), static_cast<std::streamsize>(body.size()));
 			if (!file.good())
 			{
 				return;
 			}
 		}
+#if !defined(_WIN32)
+		std::filesystem::rename(tempPath, path, ec);
+		if (ec)
+		{
+			std::filesystem::remove(tempPath, ec);
+		}
+#else
 		if (MoveFileExW(tempPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == 0)
 		{
 			DeleteFileW(tempPath.c_str());
 		}
+#endif
 	}
 
 	void FetchChatFilterList(bool bBypassCache)
@@ -579,19 +797,6 @@ void ToggleUserBlock(int64_t userID)
 	{
 		pSocial->IgnoreUser(userID);
 	}
-}
-
-GenOnlineRealtime::StaffMenu StaffActionsForSlot(int slot)
-{
-	const GameSlot* pSlot = IsOnlineMatch() ? TheGenOnlineGame->getConstSlot(slot) : nullptr;
-	if (pSlot == nullptr || !pSlot->isHuman() || TheGameLogic->isInReplayGame())
-	{
-		return GenOnlineRealtime::StaffMenu();
-	}
-	const int64_t localUserID = TheGenOnlineGame->getUserOfSlot(TheGenOnlineGame->getLocalSlotNum());
-	return GenOnlineRealtime::StaffMenuFor(TheGenOnlineGame->getUserOfSlot(slot), localUserID,
-		GenOnlineRealtimeBridge::HasPermission(GenOnlineRealtime::PERMISSION_KICK), GenOnlineRealtimeBridge::HasPermission(GenOnlineRealtime::PERMISSION_MUTE),
-		GenOnlineRealtimeBridge::HasPermission(GenOnlineRealtime::PERMISSION_BAN));
 }
 
 int64_t UserOfMatchSlot(int slot)

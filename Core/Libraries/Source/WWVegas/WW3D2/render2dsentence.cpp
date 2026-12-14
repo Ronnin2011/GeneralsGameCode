@@ -37,7 +37,41 @@
 #include "texture.h"
 #include "WWDebug/wwprofile.h"
 #include "WWDebug/wwmemlog.h"
+#if defined(_WIN32)
 #include "dx8wrapper.h"
+#endif
+#include "Renderer.h"
+#if !defined(__APPLE__)
+#include "WW3D2/ww3d.h"
+#endif
+
+#if defined(__APPLE__)
+#if defined(interface)
+#define GGC_RESTORE_INTERFACE_MACRO
+#undef interface
+#endif
+// GenOnline @fix bobtista 28/09/2026 MacTypes.h declares its own Byte, which collides with the precompiled BaseTypes.h Byte.
+#define Byte MacTypesByte
+#include <CoreGraphics/CoreGraphics.h>
+#include <CoreText/CoreText.h>
+#undef Byte
+#if defined(GGC_RESTORE_INTERFACE_MACRO)
+#define interface struct
+#undef GGC_RESTORE_INTERFACE_MACRO
+#endif
+#include <cmath>
+#include <vector>
+#endif
+#if defined(GENONLINE) && !defined(_WIN32)
+#include <string>
+#include <vector>
+#endif
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include <fontconfig/fontconfig.h>
+#endif
 
 #include <Utility/algorithm_adapter.h>
 
@@ -48,6 +82,89 @@
 #define no_TEST_PLACEMENT 1	 // Shows alignment markers for text.
 
 #define TEXTURE_OFFSET 2
+
+#if !defined(_WIN32)
+static TextureClass *Create_Writable_Sentence_Texture(unsigned width, unsigned height, WW3DFormat format)
+{
+	SurfaceClass *surface = NEW_REF(SurfaceClass, (width, height, format));
+	TextureClass *texture = W3DNEW TextureClass(surface, MIP_LEVELS_1);
+	REF_PTR_RELEASE(surface);
+	return texture;
+}
+#endif
+
+#if defined(__APPLE__)
+namespace
+{
+int Apple_Font_Pixel_Size(int point_size)
+{
+	return max(1, MulDiv(point_size, 96, 72));
+}
+
+CFStringRef Create_Font_Name(const char *font_name)
+{
+	const char *resolved_name = (font_name != nullptr && strcmp(font_name, "Generals") == 0) ? "Arial" : font_name;
+	if (resolved_name == nullptr || resolved_name[0] == '\0') {
+		resolved_name = "Arial";
+	}
+
+	return CFStringCreateWithCString(kCFAllocatorDefault, resolved_name, kCFStringEncodingUTF8);
+}
+
+CTFontRef Create_Apple_Font(const char *font_name, int point_size, bool is_bold)
+{
+	CFStringRef name = Create_Font_Name(font_name);
+	if (name == nullptr) {
+		return nullptr;
+	}
+
+	CTFontRef base_font = CTFontCreateWithName(name, Apple_Font_Pixel_Size(point_size), nullptr);
+	CFRelease(name);
+	if (base_font == nullptr) {
+		return nullptr;
+	}
+
+	if (!is_bold) {
+		return base_font;
+	}
+
+	CTFontRef bold_font = CTFontCreateCopyWithSymbolicTraits(
+		base_font,
+		0.0,
+		nullptr,
+		kCTFontBoldTrait,
+		kCTFontBoldTrait);
+	CFRelease(base_font);
+	return bold_font;
+}
+}
+#endif
+
+#if defined(GENONLINE) && !defined(_WIN32)
+// GenOnline @feature bobtista 07/12/2026 The registered GO UI font files, a fixed array so the bytes a FreeType face reads never move.
+struct UIFontDataStruct
+{
+	std::string Face;
+	int Weight = 0;
+	std::vector<unsigned char> Data;
+#if defined(__APPLE__)
+	CTFontDescriptorRef Descriptor = nullptr;
+#endif
+};
+
+static UIFontDataStruct UIFontData[8];
+static int UIFontDataCount = 0;
+
+#if defined(__APPLE__)
+static CTFontRef Create_Apple_Chars_Font(const char *font_name, int point_size, bool is_bold, int ui_font_index)
+{
+	if (ui_font_index >= 0) {
+		return CTFontCreateWithFontDescriptor(UIFontData[ui_font_index].Descriptor, Apple_Font_Pixel_Size(point_size), nullptr);
+	}
+	return Create_Apple_Font(font_name, point_size, is_bold);
+}
+#endif
+#endif
 ////////////////////////////////////////////////////////////////////////////////////
 //
 //	Render2DSentenceClass
@@ -413,8 +530,12 @@ Render2DSentenceClass::Build_Textures ()
 		//
 		//	Create the new texture
 		//
+#if defined(_WIN32)
 		TextureClass *new_texture = W3DNEW TextureClass (desc.Width, desc.Width, WW3D_FORMAT_A4R4G4B4, MIP_LEVELS_1);
 		SurfaceClass *texture_surface = new_texture->Get_Surface_Level ();
+#else
+		TextureClass *new_texture = Create_Writable_Sentence_Texture (desc.Width, desc.Width, WW3D_FORMAT_A4R4G4B4);
+#endif
 
 		new_texture->Get_Filter().Set_U_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
 		new_texture->Get_Filter().Set_V_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
@@ -425,8 +546,43 @@ Render2DSentenceClass::Build_Textures ()
 		//
 		//	Copy the contents of the texture from the surface
 		//
+#if defined(_WIN32)
+#if defined(GGC_RENDER_BACKEND_BGFX)
+		texture_surface->Copy (0, 0, 0, 0, desc.Width, desc.Height, curr_surface);
+#else
 		DX8Wrapper::_Copy_DX8_Rects (curr_surface->Peek_D3D_Surface (), nullptr, 0, texture_surface->Peek_D3D_Surface (), nullptr);
+#endif
 		REF_PTR_RELEASE (texture_surface);
+#else
+		TextureClass::MutableTextureMipView mip = new_texture->Begin_Mip_Write(0);
+		const unsigned bytes_per_pixel = ::Get_Bytes_Per_Pixel(desc.Format);
+		if (mip.Is_Valid() && bytes_per_pixel != 0) {
+			int source_pitch = 0;
+			const unsigned char *source_bits = static_cast<const unsigned char *>(curr_surface->Lock(&source_pitch));
+			if (source_bits != nullptr && source_pitch > 0) {
+				unsigned copy_width = desc.Width;
+				unsigned copy_height = desc.Height;
+				if (copy_width > mip.Width) {
+					copy_width = mip.Width;
+				}
+				if (copy_height > mip.Height) {
+					copy_height = mip.Height;
+				}
+
+				const unsigned row_bytes = copy_width * bytes_per_pixel;
+				unsigned char *dest_bits = mip.Data;
+				for (unsigned row = 0; row < copy_height; ++row) {
+					::memcpy(dest_bits, source_bits, row_bytes);
+					dest_bits += mip.Pitch;
+					source_bits += source_pitch;
+				}
+			}
+			if (source_bits != nullptr) {
+				curr_surface->Unlock();
+			}
+		}
+		new_texture->End_Mip_Write(0);
+#endif
 
 		//
 		//	Assign this texture to any renderers that need it
@@ -548,15 +704,17 @@ Render2DSentenceClass::Draw_Sentence (uint32 color)
 		// A span takes its red, green and blue from the marker and its alpha from the draw colour, so fading still applies.
 		const uint32 quad_color = (useSpanColors && data.SpanColor != 0) ? ((color & 0xFF000000) | (data.SpanColor & 0x00FFFFFF)) : color;
 		// Boxed chunks of one line join into one outline, which is left out when it does not fit the clip rect.
-		const bool box_fits = !IsClippedEnabled || (screen_rect.Left >= ClipRect.Left && screen_rect.Right <= ClipRect.Right
-			&& screen_rect.Top >= ClipRect.Top && screen_rect.Bottom <= ClipRect.Bottom);
+		RectClass box_rect = data.BoxRect;
+		box_rect += Location;
+		const bool box_fits = !IsClippedEnabled || (box_rect.Left >= ClipRect.Left && box_rect.Right <= ClipRect.Right
+			&& box_rect.Top >= ClipRect.Top && box_rect.Bottom <= ClipRect.Bottom);
 		if (useSpanColors && (data.SpanStyle & SENTENCE_STYLE_BOX) != 0 && box_fits) {
 			const int last = Boxes.Count () - 1;
-			if (last >= 0 && Boxes[last].Rect.Top == screen_rect.Top && screen_rect.Left <= Boxes[last].Rect.Right + 1) {
-				Boxes[last].Rect += screen_rect;
+			if (last >= 0 && Boxes[last].Rect.Top == box_rect.Top && box_rect.Left <= Boxes[last].Rect.Right + 1) {
+				Boxes[last].Rect += box_rect;
 			} else {
 				BoxStruct box;
-				box.Rect = screen_rect;
+				box.Rect = box_rect;
 				box.Color = quad_color;
 				Boxes.Add (box);
 			}
@@ -677,13 +835,28 @@ Render2DSentenceClass::Record_Sentence_Chunk ()
 #if defined(GENONLINE)
 		sentence_data.SpanColor				= CurrentSpanColor;
 		sentence_data.SpanStyle				= CurrentSpanStyle;
-		// A chunk of a span font sits on the baseline of the sentence font.
+		// A chunk of a span font sits on the baseline of the sentence font, and a boxed chunk centres its capitals on the capitals of the line.
 		FontCharsClass *span_font = Span_Font ();
 		if (span_font != Font) {
 			const float span_height = span_font->Get_Char_Height ();
-			sentence_data.ScreenRect.Top		+= Font->Get_Char_Ascent () - span_font->Get_Char_Ascent ();
+			if ((CurrentSpanStyle & SENTENCE_STYLE_BOX) != 0) {
+				const float line_caps_middle = (Font->Get_Char_Internal_Leading () + Font->Get_Char_Ascent ()) * 0.5F;
+				const float span_caps_middle = (span_font->Get_Char_Internal_Leading () + span_font->Get_Char_Ascent ()) * 0.5F;
+				sentence_data.ScreenRect.Top	+= floorf (line_caps_middle - span_caps_middle + 0.5F);
+			} else {
+				sentence_data.ScreenRect.Top	+= Font->Get_Char_Ascent () - span_font->Get_Char_Ascent ();
+			}
 			sentence_data.ScreenRect.Bottom	= sentence_data.ScreenRect.Top + span_height;
 			sentence_data.UVRect.Bottom		= TextureOffset.J + span_height;
+		}
+		// The outline keeps the height of the cell and splits the room outside the capitals evenly above and below them.
+		sentence_data.BoxRect = sentence_data.ScreenRect;
+		if ((CurrentSpanStyle & SENTENCE_STYLE_BOX) != 0) {
+			const int caps_top = span_font->Get_Char_Internal_Leading ();
+			const int caps_height = span_font->Get_Char_Ascent () - caps_top;
+			const int pad = max (1, (span_font->Get_Char_Height () - caps_height) / 2);
+			sentence_data.BoxRect.Top		= sentence_data.ScreenRect.Top + caps_top - pad;
+			sentence_data.BoxRect.Bottom	= sentence_data.ScreenRect.Top + caps_top + caps_height + pad;
 		}
 #endif
 
@@ -750,8 +923,7 @@ Render2DSentenceClass::Allocate_New_Surface (const WCHAR *text, bool justCalcExt
 		//	The font does not fit the search range, so use the smallest texture that fits, limited to
 		//	the largest texture the device supports.
 		//
-		const D3DCAPS9 &dx8caps = DX8Wrapper::Get_Current_Caps ()->Get_DX8_Caps ();	// Ronin @build 24/10/2026 DX9: the DX9 caps
-		const int max_device_size = (int)std::min (dx8caps.MaxTextureHeight, dx8caps.MaxTextureWidth);
+		const int max_device_size = Renderer::Get_Max_Texture_Size ();
 		while (max_pow2 > TextureSizeMinPow2 && (1 << max_pow2) > max_device_size) {
 			max_pow2 --;
 		}
@@ -1382,6 +1554,10 @@ FontCharsClass::FontCharsClass () :
 	GDIBitmap( nullptr ),
 	GDIBitmapBits ( nullptr ),
 	MemDC( nullptr ),
+#if !defined(_WIN32) && !defined(__APPLE__)
+	FTLibrary( nullptr ),
+	FTFace( nullptr ),
+#endif
 	CurrPixelOffset( 0 ),
 	PointSize( 0 ),
 	CharHeight( 0 ),
@@ -1394,7 +1570,8 @@ FontCharsClass::FontCharsClass () :
 	LastUnicodeChar( 0 ),
 #if defined(GENONLINE)
 	IsBold (false),
-	IsUIFont (false)
+	IsUIFont (false),
+	CharInternalLeading (0)
 #else
 	IsBold (false)
 #endif
@@ -1452,6 +1629,12 @@ FontCharsClass::Free_Glyph_Cache ()
 const FontCharsClassCharDataStruct *
 FontCharsClass::Get_Char_Data (WCHAR ch)
 {
+#if !defined(_WIN32)
+	// a 32-bit wchar_t can hold a character past the 16-bit tables below
+	if (ch < 0 || ch > 0xFFFF) {
+		ch = '?';
+	}
+#endif
 	const FontCharsClassCharDataStruct *retval = nullptr;
 
 	if ( ch < 256 )
@@ -1488,6 +1671,12 @@ FontCharsClass::Get_Char_Data (WCHAR ch)
 const FontCharsClass *
 FontCharsClass::Get_Char_Font (WCHAR ch) const
 {
+#if !defined(_WIN32)
+	// same clamp as Get_Char_Data, so a substituted '?' is placed with the font that draws it
+	if (ch < 0 || ch > 0xFFFF) {
+		ch = '?';
+	}
+#endif
 	//
 	//	Characters outside the first 256 come from the alternate Unicode font, if there is one
 	//
@@ -1527,10 +1716,12 @@ FontCharsClass::Get_Char_Spacing (WCHAR ch)
 	const FontCharsClassCharDataStruct	* data = Get_Char_Data( ch );
 	if ( data != nullptr ) {
 		if ( data->Width != 0 ) {
-#if defined(GENONLINE)
+#if defined(GENONLINE) && defined(_WIN32)
 			return data->Width - data->LeftOffset - PixelOverlap - CharOverhang;
-#else
+#elif defined(_WIN32)
 			return data->Width - PixelOverlap - CharOverhang;
+#else
+			return data->Advance - PixelOverlap - CharOverhang;
 #endif
 		}
 	}
@@ -1548,7 +1739,10 @@ void
 FontCharsClass::Blit_Char (WCHAR ch, uint16 *dest_ptr, int dest_stride, int x, int y)
 {
 	const FontCharsClassCharDataStruct	* data = Get_Char_Data( ch );
-	if ( data != nullptr && data->Width != 0 ) {
+	// GenOnline @fix bobtista 30/04/2026 Skip blit when Buffer is
+	// null — the non-Win Store_GDI_Char stub returns width-only entries with
+	// no rasterized glyph yet.
+	if ( data != nullptr && data->Width != 0 && data->Buffer != nullptr ) {
 
 		//
 		//	Setup the src and destination pointers
@@ -1637,6 +1831,177 @@ FontCharsClass::Blit_Char (WCHAR ch, uint16 *dest_ptr, int dest_stride, int x, i
 const FontCharsClassCharDataStruct *
 FontCharsClass::Store_GDI_Char (WCHAR ch)
 {
+#if defined(__APPLE__)
+#if defined(GENONLINE)
+	CTFontRef font = Create_Apple_Chars_Font(GDIFontName.Peek_Buffer(), PointSize, IsBold, UIFontDataIndex);
+#else
+	CTFontRef font = Create_Apple_Font(GDIFontName.Peek_Buffer(), PointSize, IsBold);
+#endif
+	if (font == nullptr) {
+		return nullptr;
+	}
+
+	UniChar character = (ch >= 0 && ch <= 0xFFFF) ? static_cast<UniChar>(ch) : static_cast<UniChar>(0xFFFD);
+	CGGlyph glyph = 0;
+	if (!CTFontGetGlyphsForCharacters(font, &character, &glyph, 1) || glyph == 0) {
+		character = static_cast<UniChar>('?');
+		CTFontGetGlyphsForCharacters(font, &character, &glyph, 1);
+	}
+
+	CGSize advance = CGSizeZero;
+	CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, &glyph, &advance, 1);
+	CGRect bounds = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationHorizontal, &glyph, nullptr, 1);
+
+	int left_pad = 0;
+	if (bounds.origin.x < 0.0) {
+		left_pad = static_cast<int>(std::ceil(-bounds.origin.x));
+	}
+	int glyph_width = static_cast<int>(std::ceil(bounds.size.width)) + left_pad + PixelOverlap + 1;
+	// GenOnline @fix bobtista 07/12/2026 The advance is rounded to the nearest pixel, as GDI reports it, so text is as wide as on Windows.
+	int advance_width = static_cast<int>(std::lround(advance.width)) + PixelOverlap;
+	int char_width = max(1, max(glyph_width, advance_width));
+	int bitmap_height = max(1, CharHeight);
+
+	std::vector<uint8> glyph_bitmap(static_cast<size_t>(char_width) * static_cast<size_t>(bitmap_height), 0);
+	CGColorSpaceRef color_space = CGColorSpaceCreateDeviceGray();
+	CGContextRef context = CGBitmapContextCreate(
+		glyph_bitmap.data(),
+		char_width,
+		bitmap_height,
+		8,
+		char_width,
+		color_space,
+		kCGImageAlphaNone);
+	CGColorSpaceRelease(color_space);
+
+	if (context != nullptr) {
+		CGContextSetGrayFillColor(context, 0.0, 1.0);
+		CGContextFillRect(context, CGRectMake(0, 0, char_width, bitmap_height));
+		CGContextSetShouldAntialias(context, true);
+		CGContextSetAllowsAntialiasing(context, true);
+		CGContextSetGrayFillColor(context, 1.0, 1.0);
+		CGContextSetTextMatrix(context, CGAffineTransformIdentity);
+		CGPoint glyph_position = CGPointMake(left_pad, max(1, bitmap_height - CharAscent));
+		CTFontDrawGlyphs(font, &glyph, &glyph_position, 1, context);
+		CGContextRelease(context);
+	}
+
+	CFRelease(font);
+
+	Update_Current_Buffer(char_width);
+	uint8 *curr_buffer_p = BufferList[BufferList.Count() - 1].Buffer;
+	curr_buffer_p += CurrPixelOffset;
+
+	// GenOnline @bugfix bobtista 28/05/2026 Store one byte of coverage per pixel, like the
+	// GDI path, and zero-fill the trailing rows between bitmap_height and CharHeight; the buffer
+	// stride below advances by CharHeight, and leaving those rows uninitialised showed stale
+	// pixels between glyphs on macOS.
+	for (int row = 0; row < bitmap_height; ++row) {
+		for (int col = 0; col < char_width; ++col) {
+			*curr_buffer_p++ = glyph_bitmap[static_cast<size_t>(row) * static_cast<size_t>(char_width) + col];
+		}
+	}
+	for (int row = bitmap_height; row < CharHeight; ++row) {
+		for (int col = 0; col < char_width; ++col) {
+			*curr_buffer_p++ = 0;
+		}
+	}
+
+	FontCharsClassCharDataStruct *char_data = W3DNEW FontCharsClassCharDataStruct;
+	char_data->Value = ch;
+	char_data->Width = static_cast<short>(char_width);
+	char_data->Advance = static_cast<short>(advance_width);
+#if defined(GENONLINE)
+	char_data->LeftOffset = 0;
+#endif
+	char_data->Buffer = BufferList[BufferList.Count() - 1].Buffer + CurrPixelOffset;
+
+	if (ch < 256) {
+		ASCIICharArray[ch] = char_data;
+	} else {
+		Grow_Unicode_Array(ch);
+		UnicodeCharArray[ch - FirstUnicodeChar] = char_data;
+	}
+
+	CurrPixelOffset += char_width * CharHeight;
+	return char_data;
+#elif !defined(_WIN32)
+	// GenOnline @fix bobtista 24/07/2026 Adapted from
+	// fbraz3/GeneralsX's FreeType font backend.
+	FT_ULong codepoint = static_cast<FT_ULong>(static_cast<uint16>(ch));
+	FT_Error error = FT_Load_Char(FTFace, codepoint, FT_LOAD_RENDER);
+	if (error != 0 && codepoint != static_cast<FT_ULong>('?')) {
+		error = FT_Load_Char(FTFace, static_cast<FT_ULong>('?'), FT_LOAD_RENDER);
+	}
+	if (error != 0) {
+		return nullptr;
+	}
+
+	FT_GlyphSlot glyph = FTFace->glyph;
+	FT_Bitmap &bitmap = glyph->bitmap;
+	int x_origin = ch == 'W' ? 1 : 0;
+	int left_pad = glyph->bitmap_left < 0 ? -glyph->bitmap_left : 0;
+	int glyph_x = x_origin + left_pad + glyph->bitmap_left;
+	int glyph_right = glyph_x + static_cast<int>(bitmap.width);
+	// GenOnline @fix bobtista 07/12/2026 The advance is rounded to the nearest pixel, as GDI reports it, so text is as wide as on Windows.
+	int advance_width = static_cast<int>((glyph->advance.x + 32) >> 6);
+	int char_width = max(1, max(x_origin + left_pad + advance_width, glyph_right) + PixelOverlap);
+
+	Update_Current_Buffer(char_width);
+	uint8 *char_buffer = BufferList[BufferList.Count() - 1].Buffer + CurrPixelOffset;
+	::memset(char_buffer, 0, static_cast<size_t>(char_width) * static_cast<size_t>(CharHeight) * sizeof(*char_buffer));
+
+	for (unsigned int row = 0; row < bitmap.rows; ++row) {
+		int dest_y = CharAscent - glyph->bitmap_top + static_cast<int>(row);
+		if (dest_y < 0 || dest_y >= CharHeight) {
+			continue;
+		}
+
+		const unsigned char *source_row = bitmap.pitch >= 0
+			? bitmap.buffer + static_cast<int>(row) * bitmap.pitch
+			: bitmap.buffer + (static_cast<int>(bitmap.rows) - 1 - static_cast<int>(row)) * -bitmap.pitch;
+		for (unsigned int col = 0; col < bitmap.width; ++col) {
+			int dest_x = glyph_x + static_cast<int>(col);
+			if (dest_x < 0 || dest_x >= char_width) {
+				continue;
+			}
+
+			uint8 pixel_value = 0;
+			if (bitmap.pixel_mode == FT_PIXEL_MODE_GRAY) {
+				pixel_value = source_row[col];
+				if (bitmap.num_grays > 1 && bitmap.num_grays != 256) {
+					pixel_value = static_cast<uint8>(
+						(static_cast<unsigned int>(pixel_value) * 255U) / (bitmap.num_grays - 1));
+				}
+			} else if (bitmap.pixel_mode == FT_PIXEL_MODE_MONO) {
+				pixel_value = (source_row[col >> 3] & (0x80U >> (col & 7))) != 0 ? 0xFF : 0;
+			} else {
+				continue;
+			}
+
+			// Match the CoreText and GDI paths: one byte of coverage per pixel.
+			char_buffer[dest_y * char_width + dest_x] = pixel_value;
+		}
+	}
+
+	FontCharsClassCharDataStruct *char_data = W3DNEW FontCharsClassCharDataStruct;
+	char_data->Value = ch;
+	char_data->Width = static_cast<short>(char_width);
+	char_data->Advance = static_cast<short>(x_origin + advance_width + PixelOverlap);
+#if defined(GENONLINE)
+	char_data->LeftOffset = 0;
+#endif
+	char_data->Buffer = char_buffer;
+	if (ch < 256) {
+		ASCIICharArray[ch] = char_data;
+	} else {
+		Grow_Unicode_Array(ch);
+		UnicodeCharArray[ch - FirstUnicodeChar] = char_data;
+	}
+
+	CurrPixelOffset += char_width * CharHeight;
+	return char_data;
+#else
 	const int width = GlyphBitmapWidth;
 	const int height = GlyphBitmapHeight;
 
@@ -1773,6 +2138,7 @@ FontCharsClass::Store_GDI_Char (WCHAR ch)
 #if defined(GENONLINE)
 	char_data->LeftOffset		= (short)min (left_offset, (int)char_size.cx);
 #endif
+	char_data->Advance			= char_size.cx;
 	char_data->Buffer				= glyph_buffer_p;
 
 	//
@@ -1794,6 +2160,7 @@ FontCharsClass::Store_GDI_Char (WCHAR ch)
 	//	Return the index of the entry we just added
 	//
 	return char_data;
+#endif // _WIN32
 }
 
 
@@ -1833,8 +2200,11 @@ FontCharsClass::Update_Current_Buffer (int char_width)
 		//	Halving rather than one small first block is what keeps such a font from being pushed
 		//	into a full sized second block.
 		//
-		const int shift = 2 - std::min( BufferList.Count(), 2 );
-		const int length = std::max( GlyphCellBytes, GlyphBlockBytes >> shift );
+		const int shift = 2 - min( 2, BufferList.Count() );
+		// GenOnline @bugfix bobtista 29/10/2026 The CoreText and FreeType font paths do not size the
+		// glyph cell from GDI metrics, so fall back to the minimum block and never allocate less than this glyph.
+		const int blockBytes = GlyphBlockBytes > 0 ? GlyphBlockBytes : (int)GLYPH_BLOCK_MIN_BYTES;
+		const int length = max( max( blockBytes >> shift, GlyphCellBytes ), char_len );
 		WWASSERT( char_len <= length );
 
 		BufferList.Add( FontCharsBuffer( length, W3DNEWARRAY uint8[length] ) );
@@ -1856,7 +2226,8 @@ static const UIFontSubstituteStruct UIFontSubstitutes[] =
 {
 	{ "Arial", "IBM Plex Sans", FW_NORMAL },
 	{ "Times New Roman", "IBM Plex Sans", FW_NORMAL },
-	{ "Generals", "IBM Plex Sans Cond SmBld", FW_SEMIBOLD },
+	// Retail draws Generals as Arial squeezed to nine tenths, whose stems and width the regular face matches.
+	{ "Generals", "IBM Plex Sans", FW_NORMAL },
 };
 
 static const char * const UIFontBoldFace = "IBM Plex Sans";
@@ -1885,6 +2256,55 @@ Find_UI_Font_Substitute (const char *font_name)
 	return nullptr;
 }
 
+#if !defined(_WIN32)
+bool
+FontCharsClass::Register_UI_Font_Data (const char *face, int weight, const void *data, int size)
+{
+	if (UIFontDataCount >= (int)ARRAY_SIZE (UIFontData) || face == nullptr || data == nullptr || size <= 0) {
+		return false;
+	}
+
+	UIFontDataStruct &entry = UIFontData[UIFontDataCount];
+	entry.Face = face;
+	entry.Weight = weight;
+	const unsigned char *bytes = static_cast<const unsigned char *>(data);
+	entry.Data.assign (bytes, bytes + size);
+#if defined(__APPLE__)
+	CFDataRef font_data = CFDataCreate (kCFAllocatorDefault, entry.Data.data (), (CFIndex)entry.Data.size ());
+	entry.Descriptor = font_data != nullptr ? CTFontManagerCreateFontDescriptorFromData (font_data) : nullptr;
+	if (font_data != nullptr) {
+		CFRelease (font_data);
+	}
+	if (entry.Descriptor == nullptr) {
+		entry.Data.clear ();
+		return false;
+	}
+#endif
+	++UIFontDataCount;
+	return true;
+}
+
+// The registered file a retail face resolves to, the same face and weight the GDI path asks for, or -1.
+static int
+Find_UI_Font_Data (const char *font_name, bool is_bold)
+{
+	const UIFontSubstituteStruct *ui_font = Find_UI_Font_Substitute (font_name);
+	if (ui_font == nullptr) {
+		return -1;
+	}
+
+	const char *face = is_bold ? UIFontBoldFace : ui_font->Face;
+	const int weight = is_bold ? FW_BOLD : ui_font->Weight;
+	for (int index = 0; index < UIFontDataCount; ++index) {
+		if (stricmp (UIFontData[index].Face.c_str (), face) == 0 && UIFontData[index].Weight == weight) {
+			return index;
+		}
+	}
+
+	return -1;
+}
+#endif
+
 
 #endif
 ////////////////////////////////////////////////////////////////////////////////////
@@ -1895,6 +2315,125 @@ Find_UI_Font_Substitute (const char *font_name)
 bool
 FontCharsClass::Create_GDI_Font (const char *font_name)
 {
+#if defined(__APPLE__)
+	bool doingGenerals = font_name != nullptr && strcmp(font_name, "Generals") == 0;
+	int font_height = Apple_Font_Pixel_Size(PointSize);
+
+	PixelOverlap = font_height / 8;
+	if (PixelOverlap < 0) PixelOverlap = 0;
+	if (PixelOverlap > 4) PixelOverlap = 4;
+
+#if defined(GENONLINE)
+	UIFontDataIndex = Find_UI_Font_Data(font_name, IsBold);
+	IsUIFont = UIFontDataIndex >= 0;
+	CTFontRef font = Create_Apple_Chars_Font(font_name, PointSize, IsBold, UIFontDataIndex);
+#else
+	CTFontRef font = Create_Apple_Font(font_name, PointSize, IsBold);
+#endif
+	if (font == nullptr) {
+		return false;
+	}
+
+	CharAscent = max(1, static_cast<int>(std::ceil(CTFontGetAscent(font))));
+	int descent = max(1, static_cast<int>(std::ceil(CTFontGetDescent(font))));
+	int leading = max(0, static_cast<int>(std::ceil(CTFontGetLeading(font))));
+	CharHeight = max(1, CharAscent + descent + leading);
+	CharOverhang = doingGenerals ? 0 : 0;
+
+	CFRelease(font);
+	return true;
+#elif !defined(_WIN32)
+	// GenOnline @fix bobtista 24/07/2026 Adapted from
+	// fbraz3/GeneralsX's FreeType and Fontconfig font backend.
+	if (FT_Init_FreeType(&FTLibrary) != 0) {
+		return false;
+	}
+
+	bool doingGenerals = font_name != nullptr && strcmp(font_name, "Generals") == 0;
+	const char *resolved_name = doingGenerals ? "Arial" : font_name;
+	if (resolved_name == nullptr || resolved_name[0] == '\0') {
+		resolved_name = "Arial";
+	}
+
+#if defined(GENONLINE)
+	UIFontDataIndex = Find_UI_Font_Data(font_name, IsBold);
+	if (UIFontDataIndex >= 0) {
+		const std::vector<unsigned char> &ui_font_data = UIFontData[UIFontDataIndex].Data;
+		if (FT_New_Memory_Face(FTLibrary, ui_font_data.data(), static_cast<FT_Long>(ui_font_data.size()), 0, &FTFace) != 0) {
+			FTFace = nullptr;
+			UIFontDataIndex = -1;
+		}
+	}
+	IsUIFont = UIFontDataIndex >= 0;
+	if (!IsUIFont) {
+#endif
+	FcConfig *config = FcInitLoadConfigAndFonts();
+	FcPattern *pattern = config != nullptr
+		? FcNameParse(reinterpret_cast<const FcChar8 *>(resolved_name))
+		: nullptr;
+	FcPattern *match = nullptr;
+	FcResult match_result = FcResultNoMatch;
+	if (pattern != nullptr) {
+		if (IsBold) {
+			FcPatternAddInteger(pattern, FC_WEIGHT, FC_WEIGHT_BOLD);
+		}
+		FcPatternAddBool(pattern, FC_SCALABLE, FcTrue);
+		FcConfigSubstitute(config, pattern, FcMatchPattern);
+		FcDefaultSubstitute(pattern);
+		match = FcFontMatch(config, pattern, &match_result);
+	}
+
+	FcChar8 *font_path = nullptr;
+	int face_index = 0;
+	bool found_font = match != nullptr
+		&& match_result == FcResultMatch
+		&& FcPatternGetString(match, FC_FILE, 0, &font_path) == FcResultMatch;
+	if (found_font) {
+		FcPatternGetInteger(match, FC_INDEX, 0, &face_index);
+	}
+
+	FT_Error face_error = found_font
+		? FT_New_Face(FTLibrary, reinterpret_cast<const char *>(font_path), face_index, &FTFace)
+		: FT_Err_Cannot_Open_Resource;
+
+	if (match != nullptr) {
+		FcPatternDestroy(match);
+	}
+	if (pattern != nullptr) {
+		FcPatternDestroy(pattern);
+	}
+	if (config != nullptr) {
+		FcConfigDestroy(config);
+	}
+	if (face_error != 0) {
+		FT_Done_FreeType(FTLibrary);
+		FTLibrary = nullptr;
+		return false;
+	}
+#if defined(GENONLINE)
+	}
+#endif
+
+	int font_height = max(1, static_cast<int>(FT_MulDiv(PointSize, 96, 72)));
+	if (FT_Set_Pixel_Sizes(FTFace, 0, static_cast<FT_UInt>(font_height)) != 0) {
+		FT_Done_Face(FTFace);
+		FT_Done_FreeType(FTLibrary);
+		FTFace = nullptr;
+		FTLibrary = nullptr;
+		return false;
+	}
+
+	PixelOverlap = font_height / 8;
+	if (PixelOverlap < 0) PixelOverlap = 0;
+	if (PixelOverlap > 4) PixelOverlap = 4;
+
+	CharAscent = max(1, static_cast<int>((FTFace->size->metrics.ascender + 63) >> 6));
+	int descent = max(0, static_cast<int>((-FTFace->size->metrics.descender + 63) >> 6));
+	int metrics_height = max(1, static_cast<int>((FTFace->size->metrics.height + 63) >> 6));
+	CharHeight = max(CharAscent + descent, metrics_height);
+	CharOverhang = doingGenerals ? 0 : 0;
+	return true;
+#else
 	HDC screen_dc = ::GetDC ((HWND)WW3D::Get_Window());
 
 #if defined(GENONLINE)
@@ -1976,6 +2515,9 @@ FontCharsClass::Create_GDI_Font (const char *font_name)
 	::GetTextMetrics (MemDC, &text_metric);
 	CharHeight = text_metric.tmHeight;
 	CharAscent = text_metric.tmAscent;
+#if defined(GENONLINE)
+	CharInternalLeading = text_metric.tmInternalLeading;
+#endif
 	CharOverhang = text_metric.tmOverhang;
 	if (doingGenerals) {
 		CharOverhang = 0;
@@ -2052,6 +2594,7 @@ FontCharsClass::Create_GDI_Font (const char *font_name)
 	::SetTextColor (MemDC, RGB (255, 255, 255));
 
 	return GDIFont != nullptr && GDIBitmap != nullptr;
+#endif
 }
 
 
@@ -2063,6 +2606,16 @@ FontCharsClass::Create_GDI_Font (const char *font_name)
 void
 FontCharsClass::Free_GDI_Font ()
 {
+#if !defined(_WIN32) && !defined(__APPLE__)
+	if (FTFace != nullptr) {
+		FT_Done_Face(FTFace);
+		FTFace = nullptr;
+	}
+	if (FTLibrary != nullptr) {
+		FT_Done_FreeType(FTLibrary);
+		FTLibrary = nullptr;
+	}
+#else
 	//
 	//	Select the old font back into the DC and delete
 	// our font object
@@ -2090,6 +2643,7 @@ FontCharsClass::Free_GDI_Font ()
 		::DeleteDC( MemDC );
 		MemDC = nullptr;
 	}
+#endif
 }
 
 

@@ -2986,7 +2986,7 @@ static void endHdrAlone(void)
 {
 	s_hdrAlone = FALSE;
 	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	IDirect3DTexture9 *sceneTex = W3DShaderManager::endRenderToTexture();
+	IDirect3DTexture9 *sceneTex = W3DShaderManager::endRenderToTexture() ? W3DShaderManager::getRenderTexture() : NULL;	// Ronin @build 14/12/2026 DX9: GO's Bool end
 	if (dev == NULL || sceneTex == NULL)
 		return;
 	// Ronin @feature 17/10/2026 DX9: as postRender - endRenderToTexture rebound the frame buffer's own depth; suspend and resume
@@ -3165,7 +3165,7 @@ void R3DTaa::postRender(void)
 	s_depthStoredNow = FALSE;		// Ronin @feature 18/10/2026 DX9: screen-space reflections: set where the depth store draws
 
 	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	IDirect3DTexture9 *sceneTex = W3DShaderManager::endRenderToTexture();
+	IDirect3DTexture9 *sceneTex = W3DShaderManager::endRenderToTexture() ? W3DShaderManager::getRenderTexture() : NULL;	// Ronin @build 14/12/2026 DX9: GO's Bool end
 	if (dev == NULL || sceneTex == NULL || s_quadVS == NULL || s_resolvePS == NULL)
 		return;
 

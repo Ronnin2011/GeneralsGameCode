@@ -1044,7 +1044,8 @@ void GameEngine::update()
 			{
 #if defined(GENONLINE)
 				const long long aqClientStart = AdaptiveQuality::now();
-			TheGameClient->UPDATE();
+				TheGameClient->UPDATE();
+				TheFramePacer->setCaughtUpLogicFrames(0);
 				AdaptiveQuality::get().addOwn(AdaptiveQuality::now() - aqClientStart);
 #else
 				TheNetwork->UPDATE();
@@ -1138,6 +1139,7 @@ void GameEngine::update()
 			}
 			AdaptiveQuality::get().addOwn(aqCatchUpStart - aqLogicStart);
 			AdaptiveQuality::get().addCatchUp(AdaptiveQuality::now() - aqCatchUpStart, caughtUp);
+			TheFramePacer->setCaughtUpLogicFrames(caughtUp);
 		}
 		else if (TheNetwork != nullptr && TheNetwork->isStalling())
 		{

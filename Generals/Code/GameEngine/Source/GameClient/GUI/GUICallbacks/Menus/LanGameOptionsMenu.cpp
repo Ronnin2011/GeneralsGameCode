@@ -29,6 +29,9 @@
 ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include <algorithm>
+#include <string>
+
 
 #include "Common/PlayerTemplate.h"
 #include "Common/GameEngine.h"
@@ -57,6 +60,12 @@
 #include "GameClient/GameText.h"
 #include "GameNetwork/GUIUtil.h"
 #if defined(GENONLINE)
+#include "GameClient/GenOnlineLanLobby.h"
+#include "GameClient/GenOnlineStartingCash.h"
+#include "GameClient/GadgetCheckBox.h"
+#include "GameNetwork/GenOnline/GenOnlineDefines.h"
+#endif
+#if defined(GENONLINE)
 #include "Common/LocalApiLobby.h"
 #endif
 
@@ -70,6 +79,16 @@ Color white = GameMakeColor( 255, 255, 255, 255 );
 static bool s_isIniting = FALSE;
 // window ids ------------------------------------------------------------------------------
 static NameKeyType parentLanGameOptionsID = NAMEKEY_INVALID;
+
+// GenOnline @feature arcticdolphin 28/11/2026 The rows of the screen are the slots of the game, its layout has no rows past them.
+static Int lanSlots()
+{
+#if defined(GENONLINE)
+	return (TheLAN && TheLAN->GetMyGame()) ? TheLAN->GetMyGame()->getSlotCount() : GENONLINE_RETAIL_SLOTS;
+#else
+	return MAX_SLOTS;
+#endif
+}
 
 static NameKeyType comboBoxPlayerID[MAX_SLOTS] = { NAMEKEY_INVALID,NAMEKEY_INVALID,
 																											NAMEKEY_INVALID,NAMEKEY_INVALID,
@@ -112,12 +131,27 @@ static NameKeyType buttonBackID = NAMEKEY_INVALID;
 static NameKeyType buttonStartID = NAMEKEY_INVALID;
 static NameKeyType buttonChatID = NAMEKEY_INVALID;
 static NameKeyType buttonSelectMapID = NAMEKEY_INVALID;
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 02/12/2026 The starting cash combo box exists in the GenOnline layout.
+static NameKeyType comboBoxStartingCashID = NAMEKEY_INVALID;
+#endif
 static NameKeyType windowMapID = NAMEKEY_INVALID;
 // Window Pointers ------------------------------------------------------------------------
 static GameWindow *parentLanGameOptions = nullptr;
 static GameWindow *buttonBack = nullptr;
 static GameWindow *buttonStart = nullptr;
 static GameWindow *buttonSelectMap = nullptr;
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 02/12/2026 The starting cash combo box exists in the GenOnline layout.
+static GameWindow *comboBoxStartingCash = nullptr;
+#if defined(GENONLINE)
+static Bool s_startingCashFocused = FALSE;
+static GameWindow *cameraHeightLabel = nullptr;
+static GameWindow *textEntryCameraHeight = nullptr;
+static Bool s_cameraHeightFocused = FALSE;
+static GameWindow *checkBoxAllowObservers = nullptr;
+#endif
+#endif
 static GameWindow *buttonChat = nullptr;
 static GameWindow *textEntryChat = nullptr;
 static GameWindow *textEntryMapDisplay = nullptr;
@@ -146,7 +180,7 @@ static Int getNextSelectablePlayer(Int start)
 	LANGameInfo *game = TheLAN->GetMyGame();
 	if (!game->amIHost())
 		return -1;
-	for (Int j=start; j<MAX_SLOTS; ++j)
+	for (Int j=start; j<lanSlots(); ++j)
 	{
 		LANGameSlot *slot = game->getLANSlot(j);
 		if (slot && slot->getStartPos() == -1 &&
@@ -165,7 +199,7 @@ static Int getFirstSelectablePlayer(const GameInfo *game)
 	if (!game->amIHost() || (slot && slot->getPlayerTemplate() != PLAYERTEMPLATE_OBSERVER))
 		return game->getLocalSlotNum();
 
-	for (Int i=0; i<MAX_SLOTS; ++i)
+	for (Int i=0; i<lanSlots(); ++i)
 	{
 		slot = game->getConstSlot(i);
 		if (slot && slot->isAI())
@@ -188,7 +222,7 @@ static void playerTooltip(GameWindow *window,
 {
 	Int idx = -1;
 	Int i=0;
-	for (; i<MAX_SLOTS; ++i)
+	for (; i<lanSlots(); ++i)
 	{
 		if (window && window == GadgetComboBoxGetEditBox(comboBoxPlayer[i]))
 		{
@@ -244,7 +278,7 @@ void StartPressed()
 
 	int numUsers = 0;
 	int numHumans = 0;
-	for (i=0; i<MAX_SLOTS; ++i)
+	for (i=0; i<lanSlots(); ++i)
 	{
 		GameSlot *slot = myGame->getSlot(i);
 		if (slot && slot->isOccupied() && slot->getPlayerTemplate() != PLAYERTEMPLATE_OBSERVER)
@@ -294,7 +328,7 @@ void StartPressed()
 	// Check for too few teams
 	int numRandom = 0;
 	std::set<Int> teams;
-	for (i=0; i<MAX_SLOTS; ++i)
+	for (i=0; i<lanSlots(); ++i)
 	{
 		GameSlot *slot = myGame->getSlot(i);
 		if (slot && slot->isOccupied() && slot->getPlayerTemplate() != PLAYERTEMPLATE_OBSERVER)
@@ -346,7 +380,7 @@ void StartPressed()
 #endif
 		willTransfer = WouldMapTransfer(myGame->getMap());
 	}
-	for( i = 0; i < MAX_SLOTS; i++ )
+	for( i = 0; i < lanSlots(); i++ )
 	{
 		LANGameSlot *slot = myGame->getLANSlot(i);
 		if( slot->isHuman() && !slot->isAccepted())
@@ -369,7 +403,7 @@ void StartPressed()
 
 	if(isReady)
 	{
-		for( i = 0; i < MAX_SLOTS; i++ )
+		for( i = 0; i < lanSlots(); i++ )
 		{
 			LANGameSlot *slot = myGame->getLANSlot(i);
 			if (slot && slot->isOpen())
@@ -423,7 +457,7 @@ static void handleColorSelection(int index)
 			Bool colorAvailable = TRUE;
 			if(color != -1 )
 			{
-				for(Int i=0; i <MAX_SLOTS; i++)
+				for(Int i=0; i <lanSlots(); i++)
 				{
 					LANGameSlot *checkSlot = myGame->getLANSlot(i);
 					if(color == checkSlot->getColor() && slot != checkSlot)
@@ -535,7 +569,7 @@ static void handleStartPositionSelection(Int player, int startPos)
 		if(!skip)
 		{
 			Bool isAvailable = TRUE;
-			for(Int i = 0; i < MAX_SLOTS; ++i)
+			for(Int i = 0; i < lanSlots(); ++i)
 			{
 				if(i != player && myGame->getSlot(i)->getStartPos() == startPos)
 				{
@@ -572,6 +606,91 @@ static void handleStartPositionSelection(Int player, int startPos)
 }
 
 
+
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 02/12/2026 The host sends the selected starting cash to the other players of the LAN game.
+#if defined(GENONLINE)
+static void populateArmies( GameInfo *myGame );
+
+// Sends a host change of the camera limit or the observer seats like the other settings.
+static void sendLanSetupChange( LANGameInfo *myGame )
+{
+  myGame->resetAccepted();
+  if ( myGame->amIHost() && !s_isIniting )
+  {
+    TheLAN->RequestGameOptions( GenerateGameOptionsString(), true );
+    lanUpdateSlotList();
+  }
+}
+
+static void handleCameraHeightEntry()
+{
+  LANGameInfo *myGame = TheLAN ? TheLAN->GetMyGame() : nullptr;
+  if ( myGame == nullptr || !myGame->amIHost() )
+    return;
+  const Int current = myGame->getMaxCameraHeight() > 0 ? myGame->getMaxCameraHeight() : GENONLINE_DEFAULT_LOBBY_CAMERA_ZOOM;
+  const Int height = GenOnlineCameraFieldRead( textEntryCameraHeight, current );
+  GenOnlineCameraFieldShow( textEntryCameraHeight, height );
+  if ( height == current )
+    return;
+  myGame->setMaxCameraHeight( height );
+  sendLanSetupChange( myGame );
+}
+
+// Observer is an army choice of a human slot while the host allows observers.
+static void populateArmies( GameInfo *myGame )
+{
+  for ( Int i = 0; i < lanSlots(); ++i )
+  {
+    PopulatePlayerTemplateComboBox( i, comboBoxPlayerTemplate, myGame, myGame->getAllowObservers() && !myGame->getConstSlot( i )->isAI() );
+  }
+}
+
+// A slot on Observer goes to Random once the host stops allowing observers.
+static void handleAllowObserversClick()
+{
+  LANGameInfo *myGame = TheLAN ? TheLAN->GetMyGame() : nullptr;
+  if ( myGame == nullptr || checkBoxAllowObservers == nullptr || !myGame->amIHost() )
+    return;
+  myGame->setAllowObservers( GadgetCheckBoxIsChecked( checkBoxAllowObservers ) );
+  for ( Int i = 0; i < lanSlots() && !myGame->getAllowObservers(); ++i )
+  {
+    GameSlot *slot = myGame->getSlot( i );
+    if ( slot != nullptr && slot->getPlayerTemplate() == PLAYERTEMPLATE_OBSERVER )
+      slot->setPlayerTemplate( PLAYERTEMPLATE_RANDOM );
+  }
+  populateArmies( myGame );
+  sendLanSetupChange( myGame );
+}
+#endif
+
+static void handleStartingCashSelection()
+{
+	LANGameInfo *myGame = TheLAN->GetMyGame();
+
+	if (myGame && comboBoxStartingCash)
+	{
+		// the field takes a typed amount, an empty field keeps the current one
+		UnsignedInt value = GenOnlineStartingCashParse(GadgetComboBoxGetText(comboBoxStartingCash));
+		if (value == 0)
+			value = myGame->getStartingCash().countMoney();
+		GenOnlineStartingCashShow(comboBoxStartingCash, value);
+		Money startingCash;
+		startingCash.deposit( value, FALSE, FALSE );
+		myGame->setStartingCash( startingCash );
+		myGame->resetAccepted();
+
+		if (myGame->amIHost())
+		{
+			if (!s_isIniting)
+			{
+				TheLAN->RequestGameOptions(GenerateGameOptionsString(), true);
+				lanUpdateSlotList();
+			}
+		}
+	}
+}
+#endif
 
 static void handleTeamSelection(int index)
 {
@@ -613,12 +732,101 @@ static void handleTeamSelection(int index)
 	}
 }
 
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 11/12/2026 The host removes a player, keeps one out or hands the game over from the player's drop-down.
+enum { LAN_PLAYER_MENU_KICK = 1, LAN_PLAYER_MENU_KEEP_OUT, LAN_PLAYER_MENU_MAKE_HOST };
+static Bool s_playerMenuHuman[MAX_SLOTS];	///< whether the drop-down of a slot holds the entries for a human
+static UnicodeString s_hostStartText;			///< the text of the start button for the host, as the layout has it
+static UnicodeString s_hostMapText;				///< the text of the map button for the host, as the layout has it
+
+// The host picks the map with the map button, a player suggests one with it.
+static void applyMapButton()
+{
+	if (buttonSelectMap == nullptr || TheLAN == nullptr)
+		return;
+	buttonSelectMap->winEnable(TRUE);
+	buttonSelectMap->winSetText(TheLAN->AmIHost() ? s_hostMapText : TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineSuggestMap", L"Suggest map"));
+}
+
+static void populatePlayerMenu(Int i, Bool human)
+{
+	GadgetComboBoxReset(comboBoxPlayer[i]);
+	s_playerMenuHuman[i] = human;
+	LANGameInfo *game = TheLAN->GetMyGame();
+	if (game == nullptr || i == game->getLocalSlotNum())
+		return;
+	static const char *const states[] = { "GUI:Open", "GUI:Closed", "GUI:EasyAI", "GUI:MediumAI", "GUI:HardAI" };
+	for (const char *state : states)
+		GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->fetch(state), white);
+	if (human)
+	{
+		GadgetComboBoxSetItemData(comboBoxPlayer[i], GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOSetupRemove", L"Remove"), white), (void *)LAN_PLAYER_MENU_KICK);
+		GadgetComboBoxSetItemData(comboBoxPlayer[i], GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOSetupRemoveKeepOut", L"Remove and keep out"), white), (void *)LAN_PLAYER_MENU_KEEP_OUT);
+		GadgetComboBoxSetItemData(comboBoxPlayer[i], GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOSetupMakeHost", L"Make host"), white), (void *)LAN_PLAYER_MENU_MAKE_HOST);
+	}
+	GadgetComboBoxSetSelectedPos(comboBoxPlayer[i], 0);
+}
+
+// The drop-downs follow who sits in a slot. Outside the handler of a selection, which may be the one of the drop-down that changes.
+static void updatePlayerMenus()
+{
+	LANGameInfo *game = TheLAN != nullptr ? TheLAN->GetMyGame() : nullptr;
+	if (game == nullptr || !game->isInGame() || buttonStart == nullptr || !TheLAN->AmIHost())
+		return;
+	Bool changed = FALSE;
+	for (Int i = 0; i < lanSlots(); ++i)
+	{
+		const Bool human = i != game->getLocalSlotNum() && game->getLANSlot(i)->isHuman();
+		if (comboBoxPlayer[i] != nullptr && human != s_playerMenuHuman[i])
+		{
+			populatePlayerMenu(i, human);
+			changed = TRUE;
+		}
+	}
+	if (changed)
+		lanUpdateSlotList();
+}
+
+void lanApplyRole()
+{
+	LANGameInfo *game = TheLAN != nullptr ? TheLAN->GetMyGame() : nullptr;
+	if (game == nullptr || buttonStart == nullptr)
+		return;
+	const Bool host = TheLAN->AmIHost();
+	buttonStart->winSetText(host ? s_hostStartText : TheGameText->fetch("GUI:Accept"));
+	applyMapButton();
+	comboBoxStartingCash->winEnable(host);
+	if (textEntryCameraHeight != nullptr)
+		textEntryCameraHeight->winEnable(host);
+	if (checkBoxAllowObservers != nullptr)
+		checkBoxAllowObservers->winEnable(host);
+	for (Int i = 0; i < lanSlots(); ++i)
+	{
+		populatePlayerMenu(i, FALSE);
+		comboBoxPlayer[i]->winEnable(host && i != game->getLocalSlotNum());
+	}
+	lanUpdateSlotList();
+	updateGameOptions();
+}
+#endif
+
 void lanUpdateSlotList()
 {
 	if(!AreSlotListUpdatesEnabled() || s_isIniting)
 		return;
 	UpdateSlotList( TheLAN->GetMyGame(), comboBoxPlayer, comboBoxColor,
 		comboBoxPlayerTemplate, comboBoxTeam, buttonAccept, buttonStart, buttonMapStartPosition);
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 11/12/2026 A player who accepted keeps the button, which takes the accept back.
+	LANGameInfo *game = TheLAN->GetMyGame();
+	if (game != nullptr && buttonStart != nullptr && game->isInGame() && !game->amIHost() && game->getLocalSlotNum() >= 0)
+	{
+		const Bool accepted = game->getLANSlot(game->getLocalSlotNum())->isAccepted();
+		if (accepted)
+			buttonStart->winEnable(TRUE);
+		buttonStart->winSetText(accepted ? TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOUnaccept", L"UNACCEPT") : TheGameText->fetch("GUI:Accept"));
+	}
+#endif
 
 	updateMapStartSpots(TheLAN->GetMyGame(), buttonMapStartPosition);
 }
@@ -637,6 +845,10 @@ void InitLanGameGadgets()
 	listboxChatWindowLanGameID = TheNameKeyGenerator->nameToKey( "LanGameOptionsMenu.wnd:ListboxChatWindowLanGame" );
 	buttonChatID = TheNameKeyGenerator->nameToKey( "LanGameOptionsMenu.wnd:ButtonEmote" ); // TODO Rename ButtonEmote to ButtonChat in .wnd file
 	buttonSelectMapID = TheNameKeyGenerator->nameToKey( "LanGameOptionsMenu.wnd:ButtonSelectMap" );
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 02/12/2026 The starting cash combo box is optional so the retail layout still loads.
+	comboBoxStartingCashID = TheNameKeyGenerator->nameToKey( "LanGameOptionsMenu.wnd:ComboBoxStartingCash" );
+#endif
 	windowMapID = TheNameKeyGenerator->nameToKey( "LanGameOptionsMenu.wnd:MapWindow" );
 
 	// Initialize the pointers to our gadgets
@@ -645,8 +857,15 @@ void InitLanGameGadgets()
 	buttonChat = TheWindowManager->winGetWindowFromId( parentLanGameOptions,buttonChatID  );
 	DEBUG_ASSERTCRASH(buttonChat, ("Could not find the buttonChat"));
 	buttonSelectMap = TheWindowManager->winGetWindowFromId( parentLanGameOptions,buttonSelectMapID  );
+#if defined(GENONLINE)
+	s_hostMapText = buttonSelectMap->winGetText();
+#endif
 	DEBUG_ASSERTCRASH(buttonSelectMap, ("Could not find the buttonSelectMap"));
 	buttonStart = TheWindowManager->winGetWindowFromId( parentLanGameOptions,buttonStartID  );
+#if defined(GENONLINE)
+	s_hostStartText = buttonStart->winGetText();
+	memset(s_playerMenuHuman, 0, sizeof(s_playerMenuHuman));
+#endif
 	DEBUG_ASSERTCRASH(buttonStart, ("Could not find the buttonStart"));
 	buttonBack = TheWindowManager->winGetWindowFromId( parentLanGameOptions,  buttonBackID);
 	DEBUG_ASSERTCRASH(buttonBack, ("Could not find the buttonBack"));
@@ -656,6 +875,27 @@ void InitLanGameGadgets()
 	DEBUG_ASSERTCRASH(textEntryChat, ("Could not find the textEntryChat"));
 	textEntryMapDisplay = TheWindowManager->winGetWindowFromId( parentLanGameOptions, textEntryMapDisplayID );
 	DEBUG_ASSERTCRASH(textEntryMapDisplay, ("Could not find the textEntryMapDisplay"));
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 02/12/2026 The starting cash combo box is filled once the gadgets are found.
+	comboBoxStartingCash = TheWindowManager->winGetWindowFromId( parentLanGameOptions, comboBoxStartingCashID );
+	if (comboBoxStartingCash)
+	{
+		PopulateStartingCashComboBox(comboBoxStartingCash, TheLAN->GetMyGame());
+		GenOnlineStartingCashSetup(comboBoxStartingCash);
+		s_startingCashFocused = FALSE;
+		cameraHeightLabel = TheWindowManager->winGetWindowFromId( parentLanGameOptions, TheNameKeyGenerator->nameToKey( "LanGameOptionsMenu.wnd:MaxCameraHeightLabel" ) );
+		textEntryCameraHeight = TheWindowManager->winGetWindowFromId( parentLanGameOptions, TheNameKeyGenerator->nameToKey( "LanGameOptionsMenu.wnd:TextEntryMaxCameraHeight" ) );
+		s_cameraHeightFocused = FALSE;
+		GenOnlineCameraFieldSetup( cameraHeightLabel, textEntryCameraHeight );
+		GenOnlineCameraFieldShow( textEntryCameraHeight, TheLAN->GetMyGame()->getMaxCameraHeight() );
+		checkBoxAllowObservers = TheWindowManager->winGetWindowFromId( parentLanGameOptions, TheNameKeyGenerator->nameToKey( "LanGameOptionsMenu.wnd:CheckBoxAllowObservers" ) );
+		if ( checkBoxAllowObservers != nullptr )
+		{
+			GadgetCheckBoxSetText( checkBoxAllowObservers, TheGameText->FETCH_OR_SUBSTITUTE( "GUI:AllowObservers", L"Allow Observers" ) );
+			GadgetCheckBoxSetChecked( checkBoxAllowObservers, TheLAN->GetMyGame()->getAllowObservers() );
+		}
+	}
+#endif
 
 	windowMap = TheWindowManager->winGetWindowFromId( parentLanGameOptions,windowMapID  );
 	DEBUG_ASSERTCRASH(windowMap, ("Could not find the LanGameOptionsMenu.wnd:MapWindow" ));
@@ -666,7 +906,7 @@ void InitLanGameGadgets()
 	//Tooltip function is being set for techBuildings, and supplyDocks
 	windowMap->winSetTooltipFunc(MapSelectorTooltip);
 
-	for (Int i = 0; i < MAX_SLOTS; i++)
+	for (Int i = 0; i < lanSlots(); i++)
 	{
 		AsciiString tmpString;
 		tmpString.format("LanGameOptionsMenu.wnd:ComboBoxPlayer%d", i);
@@ -732,6 +972,9 @@ void InitLanGameGadgets()
 	}
 	if( buttonAccept[0] )
 		GadgetButtonSetEnabledColor(buttonAccept[0], acceptTrueColor );
+#if defined(GENONLINE)
+	GenOnlineLanReadyBoxes(buttonAccept, lanSlots());
+#endif
 
 }
 
@@ -745,12 +988,16 @@ void DeinitLanGameGadgets()
 	listboxChatWindowLanGame = nullptr;
 	textEntryChat = nullptr;
 	textEntryMapDisplay = nullptr;
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 02/12/2026 The starting cash combo box pointer is cleared with the other gadgets.
+	comboBoxStartingCash = nullptr;
+#endif
 	if (windowMap)
 	{
 		windowMap->winSetUserData(nullptr);
 		windowMap = nullptr;
 	}
-	for (Int i = 0; i < MAX_SLOTS; i++)
+	for (Int i = 0; i < lanSlots(); i++)
 	{
 		comboBoxPlayer[i] = nullptr;
 		comboBoxColor[i] = nullptr;
@@ -821,14 +1068,15 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 		slot->setColor( pref.getPreferredColor() );
 		slot->setPlayerTemplate( pref.getPreferredFaction() );
 		slot->setNATBehavior(FirewallHelperClass::FIREWALL_TYPE_SIMPLE);
-		AsciiString mapName = pref.getPreferredMap();
-		const MapMetaData *mapData = TheMapCache->findMap(mapName);
-		if (mapData != nullptr)
-		{
-			mapName = mapData->m_fileName;
-		}
-		game->setMap(mapName);
-		if (mapData != nullptr)
+		game->setMap( pref.getPreferredMap() );
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 02/12/2026 The host restores the saved starting cash from the LAN preferences.
+		game->setStartingCash( pref.getStartingCash() );
+#endif
+		AsciiString lowerMap = pref.getPreferredMap();
+		lowerMap.toLower();
+		std::map<AsciiString, MapMetaData>::iterator it = TheMapCache->find(lowerMap);
+		if (it != TheMapCache->end())
 		{
 			TheLAN->GetMyGame()->getSlot(0)->setMapAvailability(true);
 			TheLAN->GetMyGame()->setMapCRC( mapData->m_CRC );
@@ -851,13 +1099,26 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 		//DEBUG_LOG(("LanGameOptionsMenuInit(): map is %s", TheLAN->GetMyGame()->getMap().str()));
 		buttonStart->winSetText(TheGameText->fetch("GUI:Accept"));
 		buttonSelectMap->winEnable( FALSE );
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 02/12/2026 Only the host may change the starting cash.
+		if (comboBoxStartingCash)
+		{
+			comboBoxStartingCash->winEnable( FALSE );
+#if defined(GENONLINE)
+			if ( textEntryCameraHeight != nullptr )
+				textEntryCameraHeight->winEnable( FALSE );
+			if ( checkBoxAllowObservers != nullptr )
+				checkBoxAllowObservers->winEnable( FALSE );
+#endif
+		}
+#endif
 		TheLAN->GetMyGame()->setMapCRC( TheLAN->GetMyGame()->getMapCRC() );		// force a recheck
 		TheLAN->GetMyGame()->setMapSize( TheLAN->GetMyGame()->getMapSize() ); // of if we have the map
 		TheLAN->RequestHasMap();
 		lanUpdateSlotList();
 		updateGameOptions();
 	}
-	for (Int i = start; i < MAX_SLOTS; ++i)
+	for (Int i = start; i < lanSlots(); ++i)
 	{
 		//I'm a client, disable the controls I can't touch.
 		if (!TheLAN->AmIHost())
@@ -869,7 +1130,7 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 //		buttonStartPosition[i]->winEnable(FALSE);
 	}
 
-//	for (i = 0; i < MAX_SLOTS; ++i)
+//	for (i = 0; i < lanSlots(); ++i)
 //	{
 //		if (buttonStartPosition[i])
 //			buttonStartPosition[i]->winHide(TRUE); // not picking start spots this way any more
@@ -882,6 +1143,9 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	TheWindowManager->winSetFocus( parentLanGameOptions );
 
 	s_isIniting = FALSE;
+#if defined(GENONLINE)
+	applyMapButton();
+#endif
 
 	if (TheLAN->AmIHost())
 	{
@@ -925,6 +1189,21 @@ void updateGameOptions()
 		if(old.compare(mapDisplayName) != 0)
 			LanPositionStartSpots();
 		GadgetStaticTextSetText(textEntryMapDisplay, mapDisplayName);
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 02/12/2026 The combo box shows the starting cash of the current LAN game.
+		if (comboBoxStartingCash)
+		{
+			if (TheWindowManager->winGetFocus() != GadgetComboBoxGetEditBox(comboBoxStartingCash))
+				GenOnlineStartingCashShow(comboBoxStartingCash, theGame->getStartingCash().countMoney());
+				if ( TheWindowManager->winGetFocus() != textEntryCameraHeight )
+					GenOnlineCameraFieldShow( textEntryCameraHeight, theGame->getMaxCameraHeight() );
+				if ( checkBoxAllowObservers != nullptr && ( GadgetCheckBoxIsChecked( checkBoxAllowObservers ) != FALSE ) != ( theGame->getAllowObservers() != FALSE ) )
+				{
+					GadgetCheckBoxSetChecked( checkBoxAllowObservers, theGame->getAllowObservers() );
+					populateArmies( theGame );
+				}
+		}
+#endif
 	}
 }
 
@@ -1023,6 +1302,14 @@ void LanGameOptionsMenuShutdown( WindowLayout *layout, void *userData )
 //-------------------------------------------------------------------------------------------------
 void LanGameOptionsMenuUpdate( WindowLayout * layout, void *userData)
 {
+#if defined(GENONLINE)
+	if (GenOnlineStartingCashLeft(comboBoxStartingCash, s_startingCashFocused))
+		handleStartingCashSelection();
+	if (GenOnlineFieldLeft(textEntryCameraHeight, s_cameraHeightFocused))
+		handleCameraHeightEntry();
+	updatePlayerMenus();
+#endif
+
 	if(LANisShuttingDown && TheShell->isAnimFinished() && TheTransitionHandler->isFinished())
 		shutdownComplete(layout);
 	//TheLAN->update(); // this is handled in the lobby
@@ -1101,6 +1388,31 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				return MSG_HANDLED;
 			}
 		//-------------------------------------------------------------------------------------------------
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 11/12/2026 The host takes a suggested map with a double click on its chat line.
+		case GLM_DOUBLE_CLICKED:
+			{
+				GameWindow *control = (GameWindow *)mData1;
+				if (control == nullptr || control != listboxChatWindowLanGame || !TheLAN->AmIHost() || (Int)mData2 < 0)
+					break;
+				const std::wstring line = GadgetListBoxGetText(control, (Int)mData2, 0).str();
+				const std::wstring marker = L" suggests ";
+				const size_t at = line.find(marker);
+				if (at == std::wstring::npos)
+					break;
+				std::wstring name = line.substr(at + marker.size());
+				name.erase(std::remove(name.begin(), name.end(), L'\n'), name.end());
+				for (std::map<AsciiString, MapMetaData>::const_iterator it = TheMapCache->begin(); it != TheMapCache->end(); ++it)
+				{
+					if (name == it->second.m_displayName.str())
+					{
+						LanMapSelectMenuApplyMap(it->first);
+						break;
+					}
+				}
+				break;
+			}
+#endif
 		case GCM_SELECTED:
 			{
 
@@ -1109,7 +1421,15 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				GameWindow *control = (GameWindow *)mData1;
 				Int controlID = control->winGetWindowId();
 				LANGameInfo *myGame = TheLAN->GetMyGame();
-				for (Int i = 0; i < MAX_SLOTS; i++)
+#if defined(GENONLINE)
+				// GenOnline @feature arcticdolphin 02/12/2026 A starting cash selection is handled before the per slot combo boxes.
+				if (comboBoxStartingCash && controlID == comboBoxStartingCashID)
+				{
+					handleStartingCashSelection();
+					break;
+				}
+#endif
+				for (Int i = 0; i < lanSlots(); i++)
 				{
 					if (controlID == comboBoxColorID[i])
 					{
@@ -1131,6 +1451,23 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 						// Get
 						Int pos = -1;
 						GadgetComboBoxGetSelectedPos(comboBoxPlayer[i], &pos);
+#if defined(GENONLINE)
+						const Int choice = pos >= 0 ? (Int)(intptr_t)GadgetComboBoxGetItemData(comboBoxPlayer[i], pos) : 0;
+						if (choice != 0)
+						{
+							if (choice == LAN_PLAYER_MENU_MAKE_HOST || !myGame->getLANSlot(i)->isHuman())
+							{
+								if (myGame->getLANSlot(i)->isHuman())
+									TheLAN->MakeHost(i);
+								else
+									lanUpdateSlotList();
+								break;
+							}
+							if (choice == LAN_PLAYER_MENU_KEEP_OUT)
+								TheLAN->KeepOut(myGame->getIP(i));
+							pos = SLOT_OPEN;
+						}
+#endif
 						if( pos != SLOT_PLAYER && pos >= 0)
 						{
 							if( myGame->getLANSlot(i)->getState() == SLOT_PLAYER )
@@ -1148,7 +1485,11 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 								if (wasAI || isAI)
 									myGame->resetAccepted();
 								if (wasAI ^ isAI)
+#if defined(GENONLINE)
+									PopulatePlayerTemplateComboBox(i, comboBoxPlayerTemplate, myGame, wasAI && myGame->getAllowObservers());
+#else
 									PopulatePlayerTemplateComboBox(i, comboBoxPlayerTemplate, myGame, wasAI);
+#endif
 								if (!s_isIniting)
 								{
 									TheLAN->RequestGameOptions(GenerateGameOptionsString(), true);
@@ -1168,6 +1509,13 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				GameWindow *control = (GameWindow *)mData1;
 				Int controlID = control->winGetWindowId();
 
+#if defined(GENONLINE)
+				if ( checkBoxAllowObservers != nullptr && controlID == checkBoxAllowObservers->winGetWindowId() )
+				{
+					handleAllowObserversClick();
+					break;
+				}
+#endif
 				if ( controlID == buttonBackID )
 				{
 					if( mapSelectLayout )
@@ -1198,7 +1546,12 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				{
 					//buttonBack->winEnable( false );
 
+#if defined(GENONLINE)
+					// GenOnline @feature arcticdolphin 11/12/2026 A 12 slot game shows the 12 start positions of the 12 row layout.
+					mapSelectLayout = TheWindowManager->winCreateLayout( GenOnlineLayoutForSlots("Menus/LanMapSelectMenu.wnd", lanSlots()) );
+#else
 					mapSelectLayout = TheWindowManager->winCreateLayout( "Menus/LanMapSelectMenu.wnd" );
+#endif
 					mapSelectLayout->runInit();
 					mapSelectLayout->hide( FALSE );
 					mapSelectLayout->bringForward();
@@ -1224,13 +1577,13 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				}
 				else
 				{
-					for (Int i = 0; i < MAX_SLOTS; i++)
+					for (Int i = 0; i < lanSlots(); i++)
 					{
 						if (controlID == buttonMapStartPositionID[i])
 						{
 							LANGameInfo *game = TheLAN->GetMyGame();
 							Int playerIdxInPos = -1;
-							for (Int j=0; j<MAX_SLOTS; ++j)
+							for (Int j=0; j<lanSlots(); ++j)
 							{
 								LANGameSlot *slot = game->getLANSlot(j);
 								if (slot && slot->getStartPos() == i)
@@ -1275,13 +1628,13 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 
 			GameWindow *control = (GameWindow *)mData1;
 			Int controlID = control->winGetWindowId();
-			for (Int i = 0; i < MAX_SLOTS; i++)
+			for (Int i = 0; i < lanSlots(); i++)
 			{
 				if (controlID == buttonMapStartPositionID[i])
 				{
 					LANGameInfo *game = TheLAN->GetMyGame();
 					Int playerIdxInPos = -1;
-					for (Int j=0; j<MAX_SLOTS; ++j)
+					for (Int j=0; j<lanSlots(); ++j)
 					{
 						LANGameSlot *slot = game->getLANSlot(j);
 						if (slot && slot->getStartPos() == i)
@@ -1351,6 +1704,11 @@ void PostToLanGameOptions( PostToLanGameType post )
 			//-------------------------------------------------------------------------------------------------
 		case SEND_GAME_OPTS:
 		{
+#if defined(GENONLINE)
+			// a player who suggested a map changed nothing of the game
+			if (!TheLAN->AmIHost())
+				break;
+#endif
 			LANGameInfo *game = TheLAN->GetMyGame();
 			game->resetAccepted();
 			updateGameOptions();
@@ -1358,7 +1716,7 @@ void PostToLanGameOptions( PostToLanGameType post )
 
 			//buttonBack->winEnable( true );
 
-			for(Int i = 0; i < MAX_SLOTS; ++i)
+			for(Int i = 0; i < lanSlots(); ++i)
 			{
 				game->getSlot(i)->setStartPos(-1);
 			}

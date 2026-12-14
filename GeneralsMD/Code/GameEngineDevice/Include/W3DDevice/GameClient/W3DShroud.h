@@ -42,16 +42,18 @@ typedef UnsignedByte W3DShroudLevel;
 class W3DShroudMaterialPassClass : public MaterialPassClass
 {
 public:
-	W3DShroudMaterialPassClass() : m_isTransparentObjectPass(FALSE) {}
+	W3DShroudMaterialPassClass() : m_isTransparentObjectPass(FALSE), m_contextTexture(nullptr) {}
 	virtual void	Install_Materials() const override;
 	virtual void	UnInstall_Materials() const override;
 	// Ronin @bugfix 19/09/2026 DX9: lets a mesh that already sampled the shroud in its own pixel shader skip this pass.
 	virtual bool	Is_Shroud_Pass() const override { return true; }
+	virtual void	Set_Context_Texture(TextureClass * Texture,int stage = 0) override;
 	void enableTransparentObjectPass(Bool enable) {m_isTransparentObjectPass = enable;}
 
 protected:
 	//customized version to deal with transparent (alpha-tested) polys.
 	Bool m_isTransparentObjectPass;
+	TextureClass *m_contextTexture;
 };
 
 /** Custom W3D material pass which has been modified to apply
@@ -130,4 +132,5 @@ protected:
 	void interpolateFogLevels();				///<fade current fog levels to actual logic side levels.
 	void applyFogSnap();						///<move current fog levels to the final levels
 	void fillBorderShroudData(W3DShroudLevel level, SurfaceClass* pDestSurface);	///<fill the destination texture with a known value
+	UnsignedShort computeShroudPixel(W3DShroudLevel level);
 };

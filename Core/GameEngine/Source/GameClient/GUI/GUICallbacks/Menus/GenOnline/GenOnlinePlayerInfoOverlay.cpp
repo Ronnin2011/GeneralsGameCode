@@ -50,6 +50,7 @@
 #include "GameClient/GadgetStaticText.h"
 #include "GameClient/Display.h"
 #include "GameClient/MessageBox.h"
+#include "GameClient/GenOnlineMiniProfile.h"
 #include "GameNetwork/GameSpyOverlay.h"
 #include "GameNetwork/GameSpy/PeerDefs.h"
 #include "GameNetwork/GameSpy/PeerThread.h"
@@ -392,8 +393,11 @@ void GenOnlineInsertBattleHonor(GameWindow *list, const Image *image, Bool enabl
 	if(++column >= GadgetListBoxGetNumColumns(list))
 	{
 		column = 0;
+		// A spacer row above each honor row holds the extra data of its honors and keeps the rows evenly apart.
 		row = row + 1 + rowsToSkip;
 		rowsToSkip = max(rowsToSkip-1, 0);
+		GadgetListBoxAddEntryImage(list, NULL, row, 0, 10, 10, TRUE, GameMakeColor(255,255,255,255));
+		++row;
 	}
 }
 
@@ -444,9 +448,6 @@ static void populateBattleHonors(const PSPlayerStats& stats, Int battleHonors, I
 	GenOnlineInsertBattleHonor(list, TheMappedImageCollection->findImageByName("Apocalypse"), BitIsSet(battleHonors, BATTLE_HONOR_APOCALYPSE),
 		BATTLE_HONOR_APOCALYPSE, row, column);
 
-	// create a spacer for row 2 and start the images on row 3
-	GadgetListBoxAddEntryImage(list, NULL, 2, 0, 10, 10, TRUE, GameMakeColor(255,255,255,255));
-	row = 3;
 
 	if (BitIsSet(battleHonors, BATTLE_HONOR_BLITZ5))
 	{
@@ -618,6 +619,13 @@ void GenOnlineGetPersona( const PSPlayerStats& stats, const Image **rankImage, c
 	*rankName = TheGameText->fetch(rankKey);
 
 	const Int favorite = GenOnlineGetFavoriteSide(stats);
+	// A player who plays Random most has the elite rank images.
+	if (rankPoints > 0 && favorite == 0)
+	{
+		if (const Image *image = lookupRankImage("Random", rank))
+			*rankImage = image;
+		return;
+	}
 	const PlayerTemplate *side = favorite > 0 && ThePlayerTemplateStore ? ThePlayerTemplateStore->getNthPlayerTemplate(favorite) : NULL;
 	if (rankPoints == 0 || side == NULL)
 		return;
@@ -736,13 +744,21 @@ void GenOnlinePopulatePlayerInfoWindows( AsciiString parentWindowName )
 			win = findWindow(parentWindow, parentWindowName, "StaticTextGamesPlayedValue");
 			if (win)
 			{
-				uStr.format(L"%d (%d QM)", numGames, stats.elo_num_matches);
+				uStr = TheGameText->FETCH_OR_SUBSTITUTE_FORMAT("GUI:GOProfileGamesRanked", L"%d (%d ranked)", numGames, stats.elo_num_matches);
 				GadgetStaticTextSetText(win, uStr);
 			}
 			win = findWindow(parentWindow, parentWindowName, "StaticTextWinsValue");
 			if (win)
 			{
-				uStr.format(L"%d (Elo: %d)", numWins, stats.elo_rating);
+				// A player without a quick match has only the starting rating, which is no rating yet.
+				if (stats.elo_num_matches > 0)
+				{
+					uStr.format(L"%d (Elo: %d)", numWins, stats.elo_rating);
+				}
+				else
+				{
+					uStr.format(L"%d (Elo: -)", numWins);
+				}
 				GadgetStaticTextSetText(win, uStr);
 			}
 			win = findWindow(parentWindow, parentWindowName, "StaticTextLossesValue");
@@ -755,16 +771,23 @@ void GenOnlinePopulatePlayerInfoWindows( AsciiString parentWindowName )
 			if (win)
 			{
 #if defined(WORLD_SERIES_CLIENT)
-				uStr.format(L"World Series Elo:");
+				uStr.format(L"World Series Elo");
 #else
-				uStr.format(L"Monthly Elo:");
+				uStr.format(L"Monthly Elo");
 #endif
 				GadgetStaticTextSetText(win, uStr);
 			}
 			win = findWindow(parentWindow, parentWindowName, "StaticTextDisconnectsValue");
 			if (win)
 			{
-				uStr.format(L"%d", stats.monthly_elo_rating);
+				if (stats.elo_num_matches > 0)
+				{
+					uStr.format(L"%d", stats.monthly_elo_rating);
+				}
+				else
+				{
+					uStr = L"-";
+				}
 				GadgetStaticTextSetText(win, uStr);			
 			}
 
@@ -1061,7 +1084,9 @@ void GenOnlinePlayerInfoOverlayInit( WindowLayout *layout, void *userData )
 		}
 	}
 
-	//TheWindowManager->winSetModal(parent);
+	// The popup takes the input and the hover of the screen behind it, so only the communicator stays usable over it.
+	GenOnlineHidePlayerCard();
+	TheWindowManager->winSetModal(parent);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1070,6 +1095,7 @@ void GenOnlinePlayerInfoOverlayInit( WindowLayout *layout, void *userData )
 void GenOnlinePlayerInfoOverlayShutdown( WindowLayout *layout, void *userData )
 {
 	// hide menu
+	TheWindowManager->winUnsetModal(parent);
 	layout->hide( TRUE );
 
 	parent = NULL;

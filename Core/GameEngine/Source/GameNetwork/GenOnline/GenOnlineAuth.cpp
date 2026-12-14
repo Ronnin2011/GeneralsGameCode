@@ -12,6 +12,7 @@
 #include <windows.h>
 #include "GameNetwork/GenOnline/CredentialStore.h"
 #include "GameNetwork/GenOnline/GenOnlineClientFile.h"
+#include "GameNetwork/GenOnline/GenOnlineDefines.h"
 #include <filesystem>
 #include "GameNetwork/GameSpyOverlay.h"
 #include "Common/GameEngine.h"
@@ -22,6 +23,7 @@
 
 #include <curl/curl.h>
 #include "GameClient/ClientInstance.h"
+#include "GameNetwork/GenOnline/GenOnlineBotRunner.h"
 
 void GenOnlineAuthInterface::GoToDetermineNetworkCaps()
 {
@@ -146,7 +148,8 @@ void GenOnlineAuthInterface::SendMiddlewareToken(const std::string& strProvider,
 
 bool GenOnlineAuthInterface::ReportLoginFailure(const wchar_t* szTitle, const wchar_t* szText)
 {
-	if (!m_bSignInDialog)
+	// The bot runner has no windows, so it takes the failure through the login callback.
+	if (!m_bSignInDialog && !GenOnlineBotRunner::IsActive())
 	{
 		return false;
 	}
@@ -348,7 +351,13 @@ void GenOnlineAuthInterface::FinishLogout()
 
 void GenOnlineAuthInterface::DeleteSavedCredentials()
 {
+	// The token file of the bot is not a saved login of this machine.
+	if (GenOnlineBotRunner::IsActive())
+	{
+		return;
+	}
 	ServiceConnection::DeleteRefreshToken(CredentialServerKey());
+	GenOnlineRealtimeBridge::ForgetPermissionTicket();
 }
 
 void GenOnlineAuthInterface::LoginAsSecondaryDevAccount()
@@ -358,21 +367,33 @@ void GenOnlineAuthInterface::LoginAsSecondaryDevAccount()
 
 bool GenOnlineAuthInterface::GetCredentials()
 {
+	if (GenOnlineBotRunner::IsActive())
+	{
+		return GenOnlineBotRunner::LoadRefreshToken(m_strRefreshToken);
+	}
 #if defined(_DEBUG) && !defined(GENONLINE_BUILD_ENVIRONMENT)
 	return false;
 #endif
 	std::string strToken;
-	if (!ServiceConnection::LoadRefreshToken(CredentialServerKey(), strToken))
+	const std::string serverKey = CredentialServerKey();
+	if (!ServiceConnection::LoadRefreshToken(serverKey, strToken))
 	{
-		return false;
+		// A login saved before each game kept its own goes to the first game that asks, and the service refuses it to the other game.
+		const std::string legacyKey = ServiceConnection::CredentialServerKey(GenOnlineServicesManager::Settings.Network_GetConnectionSettings());
+		if (!ServiceConnection::ClaimLegacyLogin(legacyKey, serverKey) || !ServiceConnection::LoadRefreshToken(serverKey, strToken))
+		{
+			return false;
+		}
 	}
 	m_strRefreshToken = strToken;
 	return true;
 }
 
+// Generals and Zero Hour sign in as different OAuth clients and share the credentials file, so each keeps its own login.
 std::string GenOnlineAuthInterface::CredentialServerKey()
 {
-	return ServiceConnection::CredentialServerKey(GenOnlineServicesManager::Settings.Network_GetConnectionSettings());
+	const std::string serverKey = ServiceConnection::CredentialServerKey(GenOnlineServicesManager::Settings.Network_GetConnectionSettings());
+	return serverKey.empty() ? serverKey : serverKey + "|" + GENONLINE_CLIENT_ID;
 }
 
 // The test and the live services keep their logins in separate files
@@ -397,13 +418,17 @@ std::string GenOnlineAuthInterface::GetCredentialsFilePath()
 #else
 	const std::wstring file = std::filesystem::path(CredentialsFileName()).wstring();
 #endif
+#if !defined(_WIN32)
+	return (std::filesystem::path(root) / file).string();
+#else
 	return std::filesystem::path(root + L"\\" + file).string();
+#endif
 }
 
 
 static int64_t UtcNowMs()
 {
-	return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::utc_clock::now().time_since_epoch()).count();
+	return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
 std::string GenOnlineAuthInterface::ServiceOrigin()
@@ -453,6 +478,13 @@ void GenOnlineAuthInterface::BeginLoginOnSelectedRoute()
 
 void GenOnlineAuthInterface::StartBrowserSignIn(int loginAttempt, bool promptLogin)
 {
+	// The bot runner never opens the browser, a missing or revoked token file ends the login.
+	if (GenOnlineBotRunner::IsActive())
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[BOT] The token file has no valid login, the browser sign-in is not used");
+		FailLogin(L"The bot login is missing or no longer valid.");
+		return;
+	}
 	AbandonRefresh();
 	// The accounts page offers every sign-in provider, so the client opens it directly.
 	m_loginStage = ELoginStage::WaitingForBrowser;
@@ -535,6 +567,11 @@ void GenOnlineAuthInterface::CompleteSignIn(const GenOnlineRealtime::TokenRespon
 					FailLogin(GenOnlineRealtimeBridge::FailureText(error.code, error.params).c_str());
 					return;
 				}
+				if (GenOnlineBotRunner::IsActive())
+				{
+					FailLogin(L"The bot account is banned.");
+					return;
+				}
 				m_loginStage = ELoginStage::Failed;
 				ClearGSMessageBoxes();
 				ShowLoginBanDialog(BanDetailsFromError(error));
@@ -561,7 +598,14 @@ void GenOnlineAuthInterface::ApplyTokens(const GenOnlineRealtime::TokenResponse&
 	m_strToken = tokens.access_token;
 	m_strRefreshToken = tokens.refresh_token;
 	// A failed save keeps the token for this session.
-	ServiceConnection::SaveRefreshToken(CredentialServerKey(), m_strRefreshToken);
+	if (GenOnlineBotRunner::IsActive())
+	{
+		GenOnlineBotRunner::SaveRefreshToken(m_strRefreshToken);
+	}
+	else
+	{
+		ServiceConnection::SaveRefreshToken(CredentialServerKey(), m_strRefreshToken);
+	}
 	// The refresh runs 2 minutes before the expiry, or halfway through a token that lasts 4 minutes or less.
 	const int64_t lifetimeMs = std::max<int64_t>(tokens.expires_in, 60) * 1000;
 	const int64_t now = UtcNowMs();
@@ -651,6 +695,8 @@ void GenOnlineAuthInterface::RefreshTokens(std::function<void(bool bRefreshed)> 
 			{
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "[AUTH]: The sign-in was revoked, tearing down");
 				DeleteSavedCredentials();
+				m_strRefreshToken = std::string();
+				StopRefreshing();
 				GenOnlineServicesManager::GetInstance()->SetPendingFullTeardown(EGOTearDownReason::AUTH_FAILED);
 			}
 			else if (UtcNowMs() + m_secondsUntilRefreshRetry * 1000 < m_accessTokenExpiry)
@@ -661,6 +707,7 @@ void GenOnlineAuthInterface::RefreshTokens(std::function<void(bool bRefreshed)> 
 			else
 			{
 				NetworkLog(ELogVerbosity::LOG_RELEASE, "[AUTH]: Token refresh failed before the token expired, tearing down");
+				StopRefreshing();
 				GenOnlineServicesManager::GetInstance()->SetPendingFullTeardown(EGOTearDownReason::AUTH_FAILED);
 			}
 
@@ -739,6 +786,14 @@ void GenOnlineAuthInterface::ClearSession()
 	m_strRefreshToken = std::string();
 	m_userID = -1;
 	ClearChatMutes();
+	ClearModerationWarnings();
+	ClearReportOutcomes();
+	StopRefreshing();
+}
+
+// The teardown waits for the menus, so a match keeps ticking, so without this the tick refreshes again at once every time.
+void GenOnlineAuthInterface::StopRefreshing()
+{
 	m_accessTokenExpiry = -1;
 	m_accessTokenRefreshAt = -1;
 	m_nextRefreshRetry = -1;

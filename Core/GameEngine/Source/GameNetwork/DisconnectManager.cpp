@@ -34,6 +34,9 @@
 #include "GameNetwork/networkutil.h"
 #include "GameNetwork/GameSpy/PingThread.h"
 #include "GameNetwork/GameSpy/GSConfig.h"
+#if defined(GENONLINE)
+#include "../GenOnlineInclude.h"
+#endif
 
 #if defined(GENONLINE)
 #if !RETAIL_COMPATIBLE_NETWORKING
@@ -549,7 +552,7 @@ void DisconnectManager::processDisconnectPlayer(NetCommandMsg *msg, ConnectionMa
 			if (DoesCommandRequireACommandID(noticeMsg->getNetCommandType())) {
 				noticeMsg->setID(GenerateNextCommandID());
 			}
-			conMgr->sendLocalCommandDirect(noticeMsg, (UnsignedByte)(0xff & ~(1 << conMgr->getLocalPlayerID()) & ~(1 << slot)));
+			conMgr->sendLocalCommandDirect(noticeMsg, (SlotMaskType)(AllSlotsMask() & ~(1 << conMgr->getLocalPlayerID()) & ~(1 << slot)));
 			noticeMsg->detach();
 		}
 		return;
@@ -558,6 +561,7 @@ void DisconnectManager::processDisconnectPlayer(NetCommandMsg *msg, ConnectionMa
 	// a router being removed may have timed out on the sender first, so the next router in line can remove it
 	if ((Int)msg->getPlayerID() != getActingPacketRouterSlot(conMgr, slot)) {
 		DEBUG_LOG(("DisconnectManager::processDisconnectPlayer - player %d is not the acting packet router, removal of player %d held", msg->getPlayerID(), slot));
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] removal of slot %d from slot %d held until that slot is the acting packet router", slot, msg->getPlayerID());
 		// the removal of a router ahead of the sender can still be on its way, so this one waits for it
 		if (slot < MAX_SLOTS) {
 			m_heldRemovalFrom[slot] = (Int)msg->getPlayerID();
@@ -584,7 +588,7 @@ void DisconnectManager::processDisconnectPlayer(NetCommandMsg *msg, ConnectionMa
 		m_relayTo[slot] = 0;
 		for (Int i = 0; i < MAX_SLOTS; ++i) {
 			if ((i != slot) && (i != (Int)conMgr->getLocalPlayerID()) && (conMgr->isPlayerConnected(i) == TRUE)) {
-				m_relayTo[slot] |= (UnsignedByte)(1 << i);
+				m_relayTo[slot] |= (SlotMaskType)(1 << i);
 			}
 		}
 	}
@@ -605,19 +609,19 @@ void DisconnectManager::sendPendingRelays(ConnectionManager *conMgr) {
 			m_relayTo[slot] = 0;
 			continue;
 		}
-		UnsignedByte sendTo = 0;
+		SlotMaskType sendTo = 0;
 		for (Int i = 0; i < MAX_SLOTS; ++i) {
-			const UnsignedByte bit = (UnsignedByte)(1 << i);
+			const SlotMaskType bit = (SlotMaskType)(1 << i);
 			if ((m_relayTo[slot] & bit) == 0) {
 				continue;
 			}
 			if (conMgr->isPlayerConnected(i) == FALSE) {
-				m_relayTo[slot] &= (UnsignedByte)~bit;
+				m_relayTo[slot] &= (SlotMaskType)~bit;
 			}
 			// A leave is applied on the frame its receiver is on, so it only goes to a player that reported being stalled on the frame of the leave.
 			else if ((m_disconnectFramesReceived[i] == TRUE) && (m_disconnectFrames[i] == m_relayFrame[slot])) {
 				sendTo |= bit;
-				m_relayTo[slot] &= (UnsignedByte)~bit;
+				m_relayTo[slot] &= (SlotMaskType)~bit;
 			}
 		}
 		if (sendTo == 0) {
@@ -791,6 +795,10 @@ void DisconnectManager::allCommandsReady(UnsignedInt frame, ConnectionManager *c
 		if (m_disconnectState != DISCONNECTSTATETYPE_SCREENOFF) {
 			DEBUG_LOG(("DisconnectManager::allCommandsReady - setting screen state to off."));
 #if defined(GENONLINE)
+			// GenOnline @tweak arcticdolphin 09/12/2026 Support logs name the stalled frames and removed slots.
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] screen off at frame %u after %lld ms", frame, (long long)(timeGetTime() - m_timeOfDisconnectScreenOn));
+#endif
+#if defined(GENONLINE)
 #if !RETAIL_COMPATIBLE_NETWORKING
 			// no removal: a stall on the next frame brings the screen back soon
 			m_catchUpFrame = (m_removedInRound == TRUE) ? 0 : frame + 1;
@@ -836,7 +844,7 @@ void DisconnectManager::sendKeepAlive(ConnectionManager *conMgr) {
 		if (DoesCommandRequireACommandID(msg->getNetCommandType()) == TRUE) {
 			msg->setID(GenerateNextCommandID());
 		}
-		conMgr->sendLocalCommandDirect(msg, ALL_SLOTS ^ (1 << msg->getPlayerID()));
+		conMgr->sendLocalCommandDirect(msg, AllSlotsMask() ^ (1 << msg->getPlayerID()));
 		msg->detach();
 
 		m_lastKeepAliveSendTime = curTime;
@@ -942,6 +950,10 @@ void DisconnectManager::turnOnScreen(ConnectionManager *conMgr) {
 
 	m_timeOfDisconnectScreenOn = timeGetTime();
 	DEBUG_LOG(("DisconnectManager::turnOnScreen - turned on screen at time %d", m_timeOfDisconnectScreenOn));
+#if defined(GENONLINE)
+	// GenOnline @tweak arcticdolphin 09/12/2026 Support logs name the stalled frames and removed slots.
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] screen on at frame %u", TheGameLogic->getFrame());
+#endif
 }
 
 void DisconnectManager::disconnectPlayer(Int slot, ConnectionManager *conMgr) {
@@ -951,6 +963,10 @@ void DisconnectManager::disconnectPlayer(Int slot, ConnectionManager *conMgr) {
 #endif
 #endif
 	DEBUG_LOG(("DisconnectManager::disconnectPlayer - Disconnecting slot number %d on frame %d", slot, TheGameLogic->getFrame()));
+#if defined(GENONLINE)
+	// GenOnline @tweak arcticdolphin 09/12/2026 Support logs name the stalled frames and removed slots.
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "[DISCONNECT] removing slot %d on frame %u", slot, TheGameLogic->getFrame());
+#endif
 	DEBUG_ASSERTCRASH((slot >= 0) && (slot < MAX_SLOTS), ("Attempting to disconnect an invalid slot number"));
 	if ((slot < 0) || (slot >= (MAX_SLOTS))) {
 		return;
@@ -1025,7 +1041,7 @@ void DisconnectManager::sendVoteCommand(Int slot, ConnectionManager *conMgr) {
 		msg->setID(GenerateNextCommandID());
 	}
 
-	conMgr->sendLocalCommandDirect(msg, ALL_SLOTS & ~(1 << conMgr->getLocalPlayerID()));
+	conMgr->sendLocalCommandDirect(msg, AllSlotsMask() & ~(1 << conMgr->getLocalPlayerID()));
 
 	msg->detach();
 }

@@ -34,6 +34,7 @@
 static void drawFramerateBar();
 
 // SYSTEM INCLUDES ////////////////////////////////////////////////////////////
+#include <cmath>
 #include <numeric>
 #include <algorithm>
 #include <functional>
@@ -46,7 +47,7 @@ static void drawFramerateBar();
 #include "Common/FramePacer.h"
 #if defined(GENONLINE)
 #include "Common/AdaptiveQuality.h"
-#include "GameClient/GenOnlineCameraMenu.h"
+#include "GameClient/GenOnlineInGamePanel.h"
 #endif
 #include "Common/ThingFactory.h"
 #include "Common/GlobalData.h"
@@ -122,6 +123,7 @@ static void drawFramerateBar();
 #include "WW3D2/dx8wrapper.h"
 #if defined(GENONLINE)
 #include "GameNetwork/GenOnline/GenOnlineInit.h"
+#include "Common/GameEngine.h"
 #endif
 #include "WWLib/TARGA.h"
 
@@ -146,6 +148,50 @@ static Real theLightXOffset = 0.1f;
 static Real theLightYOffset = 0.07f;
 static Int theFlashCount = 0;
 #endif
+
+static RectClass makeAtlasSafeUVRect(const Image *image)
+{
+	const Region2D *uv = image->getUV();
+	RectClass uvRect(uv->lo.x, uv->lo.y, uv->hi.x, uv->hi.y);
+
+	if (!Renderer::Has_Shader_Pipeline())
+	{
+		return uvRect;
+	}
+
+	if (BitIsSet(image->getStatus(), IMAGE_STATUS_RAW_TEXTURE))
+	{
+		return uvRect;
+	}
+
+	const ICoord2D *textureSize = image->getTextureSize();
+	if (textureSize == nullptr || textureSize->x <= 0 || textureSize->y <= 0)
+	{
+		return uvRect;
+	}
+
+	const bool isAtlasSubRect =
+		uvRect.Left > 0.0f || uvRect.Top > 0.0f ||
+		uvRect.Right < 1.0f || uvRect.Bottom < 1.0f;
+	if (!isAtlasSubRect)
+	{
+		return uvRect;
+	}
+
+	const float halfU = 0.5f / static_cast<float>(textureSize->x);
+	const float halfV = 0.5f / static_cast<float>(textureSize->y);
+	if (uvRect.Width() > halfU * 2.0f)
+	{
+		uvRect.Left += halfU;
+		uvRect.Right -= halfU;
+	}
+	if (uvRect.Height() > halfV * 2.0f)
+	{
+		uvRect.Top += halfV;
+		uvRect.Bottom -= halfV;
+	}
+	return uvRect;
+}
 
 //*****************************************************************************************
 //*****************************************************************************************
@@ -406,7 +452,7 @@ inline Int64 getPerformanceCounterFrequency()
 	return tmp;
 }
 
-#if defined(GENONLINE)
+#if defined(GENONLINE) && defined(_WIN32)
 // Startup splash window created by WinMain; the game window stays hidden until handed over here
 HWND ApplicationSplashHWnd = nullptr;
 
@@ -452,6 +498,16 @@ static void updateStartupSplash()
 	}
 
 	finishStartupSplash();
+}
+
+#elif defined(GENONLINE)
+// GenOnline @fix bobtista 03/12/2026 Only WinMain creates the startup splash, so the other platforms have none to update.
+static void finishStartupSplash()
+{
+}
+
+static void updateStartupSplash()
+{
 }
 
 #endif
@@ -583,9 +639,159 @@ inline Bool isResolutionSupported(const ResolutionDescClass &res)
 	return res.Width >= DEFAULT_DISPLAY_WIDTH && res.BitDepth >= minBitDepth;
 }
 
+#if defined(SAGE_USE_SDL3)
+// TheSuperHackers @bugfix bobtista 11/06/2026 Offer a curated set of standard resolutions clamped
+// to the desktop size (raw SDL fullscreen modes are non-standard on HiDPI and omit 800x600);
+// setDisplayMode already snaps requests to the nearest real fullscreen mode.
+struct OptionsResolution { int w; int h; };
+
+extern SDL_Window *TheSDL3Window;
+
+// Sizes a window in game resolution units. On Linux the window has SDL_WINDOW_HIGH_PIXEL_DENSITY, so on a scaled
+// desktop the game resolution is the window size in pixels and SDL takes the size in points: divide by the density.
+// Elsewhere everything stays in points. SDL rounds, so read the real size back with GetGameWindowSize.
+static void SetGameWindowSize(int pixelW, int pixelH)
+{
+	float density = 1.0f;
+#if defined(__linux__)
+	const float windowDensity = SDL_GetWindowPixelDensity(TheSDL3Window);
+	if (windowDensity > 0.0f)
+	{
+		density = windowDensity;
+	}
+#endif
+	SDL_SetWindowSize(TheSDL3Window, (int)std::lround(pixelW / density), (int)std::lround(pixelH / density));
+}
+
+static void GetGameWindowSize(int *w, int *h)
+{
+#if defined(__linux__)
+	SDL_GetWindowSizeInPixels(TheSDL3Window, w, h);
+#else
+	SDL_GetWindowSize(TheSDL3Window, w, h);
+#endif
+}
+
+// One release log line with the window size in points and pixels next to what the game uses.
+static void LogGameWindow(const char *what, int gameW, int gameH)
+{
+	int pointW = 0, pointH = 0, pixelW = 0, pixelH = 0;
+	SDL_GetWindowSize(TheSDL3Window, &pointW, &pointH);
+	SDL_GetWindowSizeInPixels(TheSDL3Window, &pixelW, &pixelH);
+	DX8Wrapper::GenOnline_Log("[DISPLAY] %s: game %dx%d, window %dx%d points, %dx%d pixels, density %.2f, fullscreen %d",
+		what, gameW, gameH, pointW, pointH, pixelW, pixelH, SDL_GetWindowPixelDensity(TheSDL3Window),
+		(SDL_GetWindowFlags(TheSDL3Window) & SDL_WINDOW_FULLSCREEN) != 0 ? 1 : 0);
+}
+
+// The desktop size in game resolution units (pixels on Linux, points elsewhere).
+static bool GetGameDesktopSize(int *w, int *h)
+{
+	const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(TheSDL3Window));
+	if (desktop == nullptr || desktop->w <= 0 || desktop->h <= 0)
+	{
+		return false;
+	}
+	float density = 1.0f;
+#if defined(__linux__)
+	density = desktop->pixel_density > 0.0f ? desktop->pixel_density : 1.0f;
+#endif
+	*w = (int)std::lround(desktop->w * density);
+	*h = (int)std::lround(desktop->h * density);
+	return true;
+}
+
+// Exclusive fullscreen at the closest mode to a game size; the desktop size itself uses the desktop mode. Returns the
+// size the chosen mode gives, which a size that is not a real mode snaps to. It is known before the window applies the
+// mode: a hidden window, or Wayland, applies it later, so reading the window back right away gets the old size.
+static void SetGameFullscreenMode(int &xres, int &yres)
+{
+	const SDL_DisplayID display = SDL_GetDisplayForWindow(TheSDL3Window);
+	SDL_DisplayMode mode;
+	bool isDesktopSize = false;
+#if defined(__linux__)
+	// The native size in pixels is the desktop itself; a mode search would match it in points. The other
+	// modes report a density of 1 (Wayland emulates them), so they are searched with the size as it is.
+	int desktopW = 0;
+	int desktopH = 0;
+	isDesktopSize = GetGameDesktopSize(&desktopW, &desktopH) && desktopW == xres && desktopH == yres;
+#endif
+	if (isDesktopSize)
+	{
+		SDL_SetWindowFullscreenMode(TheSDL3Window, nullptr);
+	}
+	else if (SDL_GetClosestFullscreenDisplayMode(display, xres, yres, 0.0f, false, &mode))
+	{
+		SDL_SetWindowFullscreenMode(TheSDL3Window, &mode);
+		xres = (int)std::lround(mode.w * mode.pixel_density);
+		yres = (int)std::lround(mode.h * mode.pixel_density);
+	}
+	else
+	{
+		SDL_SetWindowFullscreenMode(TheSDL3Window, nullptr);
+	}
+	SDL_SetWindowFullscreen(TheSDL3Window, true);
+	SDL_SyncWindow(TheSDL3Window);
+}
+
+static int Build_Options_Resolution_List(OptionsResolution * out, int cap)
+{
+	int maxW = 1920;
+	int maxH = 1080;
+	if (TheSDL3Window != nullptr)
+	{
+		GetGameDesktopSize(&maxW, &maxH);
+	}
+	static const OptionsResolution standard[] = {
+		{ 800, 600 }, { 1024, 768 }, { 1152, 864 }, { 1280, 720 }, { 1280, 800 },
+		{ 1280, 960 }, { 1280, 1024 }, { 1360, 768 }, { 1366, 768 }, { 1440, 900 },
+		{ 1600, 900 }, { 1600, 1200 }, { 1680, 1050 }, { 1920, 1080 }, { 1920, 1200 },
+		{ 2560, 1440 }, { 2560, 1600 }, { 3840, 2160 }
+	};
+	const int standardCount = sizeof(standard) / sizeof(standard[0]);
+	int n = 0;
+	bool hasNative = false;
+	for (int i = 0; i < standardCount && n < cap; ++i)
+	{
+		if (standard[i].w >= DEFAULT_DISPLAY_WIDTH && standard[i].h >= DEFAULT_DISPLAY_HEIGHT
+			&& standard[i].w <= maxW && standard[i].h <= maxH)
+		{
+			out[n] = standard[i];
+			++n;
+			if (standard[i].w == maxW && standard[i].h == maxH)
+			{
+				hasNative = true;
+			}
+		}
+	}
+	if (!hasNative && n < cap && maxW >= DEFAULT_DISPLAY_WIDTH && maxH >= DEFAULT_DISPLAY_HEIGHT)
+	{
+		out[n].w = maxW;
+		out[n].h = maxH;
+		++n;
+	}
+	DEBUG_LOG(("Options resolution list: %d entries (desktop %dx%d)", n, maxW, maxH));
+	static int loggedW = 0;
+	static int loggedH = 0;
+	if (maxW != loggedW || maxH != loggedH)  // the menus ask for this list often, log it once per desktop size
+	{
+		DX8Wrapper::GenOnline_Log("[DISPLAY] resolution list: %d entries, largest %dx%d (the desktop)", n, maxW, maxH);
+		loggedW = maxW;
+		loggedH = maxH;
+	}
+	return n;
+}
+#endif
 /*Return number of screen modes supported by the current device*/
 Int W3DDisplay::getDisplayModeCount()
 {
+#if defined(SAGE_USE_SDL3)
+	extern SDL_Window *TheSDL3Window;
+	if (TheSDL3Window != nullptr)
+	{
+		OptionsResolution list[32];
+		return Build_Options_Resolution_List(list, 32);
+	}
+#endif
 	const RenderDeviceDescClass &devDesc=WW3D::Get_Render_Device_Desc(0);
 	const DynamicVectorClass <ResolutionDescClass> &resolutions=devDesc.Enumerate_Resolutions();
 
@@ -617,6 +823,21 @@ Int W3DDisplay::getDisplayModeCount()
 
 void W3DDisplay::getDisplayModeDescription(Int modeIndex, Int *xres, Int *yres, Int *bitDepth)
 {
+#if defined(SAGE_USE_SDL3)
+	extern SDL_Window *TheSDL3Window;
+	if (TheSDL3Window != nullptr)
+	{
+		OptionsResolution list[32];
+		int n = Build_Options_Resolution_List(list, 32);
+		if (modeIndex >= 0 && modeIndex < n)
+		{
+			*xres = list[modeIndex].w;
+			*yres = list[modeIndex].h;
+			*bitDepth = 32;
+		}
+		return;
+	}
+#endif
 	Int numResolutions=0;
 	const RenderDeviceDescClass &devDesc=WW3D::Get_Render_Device_Desc(0);
 	const DynamicVectorClass <ResolutionDescClass> &resolutions=devDesc.Enumerate_Resolutions();
@@ -641,8 +862,14 @@ void W3DDisplay::getDisplayModeDescription(Int modeIndex, Int *xres, Int *yres, 
 
 void W3DDisplay::setGamma(Real gamma, Real bright, Real contrast, Bool calibrate)
 {
+#if defined(GENONLINE) && !defined(GGC_RENDER_BACKEND_BGFX)
+	// GenOnline @bugfix arcticdolphin 07/12/2026 The D3D9Ex backend changes only the game picture, so a window takes the brightness too.
+	if (m_windowed && !DX8Wrapper::Is_GenOnline_Shader_Gamma())
+		return;
+#else
 	if (m_windowed)
 		return;	//we don't allow gamma to change in window because it would affect desktop.
+#endif
 
 	Renderer::Set_Gamma(gamma,bright,contrast,calibrate, false);
 }
@@ -660,11 +887,56 @@ Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt
 	const UnsignedInt oldBitDepth = getBitDepth();
 	const Bool oldWindowed = getWindowed();
 	const bool oldBorderless = DX8Wrapper::Is_Borderless_Running();	// Ronin @feature 05/12/2026 DX9: put back if the change fails
-#if defined(GENONLINE)
+#if defined(GENONLINE) && !defined(GGC_RENDER_BACKEND_BGFX)
 	// GenOnline @feature arcticdolphin 01/12/2026 The fullscreen mode of settings.client.json comes with every mode change, so it can change while running.
 	DX8Wrapper::Set_GenOnline_Borderless(GenOnlineServicesManager::Settings.Render_UseBorderless());
+	// GenOnline @feature arcticdolphin 03/12/2026 A change of the vsync setting reaches the running device through this reset.
+	DX8Wrapper::Set_GenOnline_VSync(GenOnlineServicesManager::Settings.Graphics_VSync());
+	// GenOnline @feature arcticdolphin 09/12/2026 A change of the antialiasing level reaches the running device through this reset.
+	DX8Wrapper::Set_GenOnline_MSAA(static_cast<D3DMULTISAMPLE_TYPE>(TheGlobalData->m_antiAliasLevel));
+	TheWritableGlobalData->m_antiAliasLevel = static_cast<UnsignedInt>(DX8Wrapper::Get_Anti_Aliasing_Level());	// Ronin @build 14/12/2026 DX9: our AA level
 #endif
 
+#if defined(SAGE_USE_SDL3)
+	extern SDL_Window *TheSDL3Window;
+	if (TheSDL3Window != nullptr)
+	{
+		if (windowed)
+		{
+			SDL_SetWindowFullscreen(TheSDL3Window, false);
+			SetGameWindowSize((int)xres, (int)yres);
+			SDL_SyncWindow(TheSDL3Window);
+#if defined(__linux__)
+			// the pixel size after rounding through points is the size bgfx renders, so the game uses it
+			int realW = 0;
+			int realH = 0;
+			GetGameWindowSize(&realW, &realH);
+			if (realW > 0 && realH > 0)
+			{
+				xres = (UnsignedInt)realW;
+				yres = (UnsignedInt)realH;
+			}
+#endif
+		}
+		else
+		{
+			// TheSuperHackers @feature bobtista 07/06/2026 Real fullscreen at non-native
+			// resolutions. Startup and the old code only ever used SDL_SetWindowFullscreenMode
+			// with nullptr (desktop fullscreen), which forces native resolution. Select the
+			// closest real fullscreen mode for the requested size and switch to exclusive
+			// fullscreen so non-native resolutions actually mode-switch and fill the screen.
+			int modeW = (int)xres;
+			int modeH = (int)yres;
+			SetGameFullscreenMode(modeW, modeH);
+#if defined(__linux__)
+			// the size of the mode SDL switches to is the size bgfx renders, so the game uses it
+			xres = (UnsignedInt)modeW;
+			yres = (UnsignedInt)modeH;
+#endif
+		}
+		LogGameWindow(windowed ? "mode change, windowed" : "mode change, fullscreen", (int)xres, (int)yres);
+	}
+#endif
 	if (WW3D_ERROR_OK == WW3D::Set_Device_Resolution(xres,yres,bitdepth,windowed,true))
 	{
 		Render2DClass::Set_Screen_Resolution(RectClass(0, 0, xres, yres));
@@ -675,16 +947,15 @@ Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt
 		// with a clean slate.
 		WW3DAssetManager::Get_Instance()->Free_All_FontChars_Glyph_Caches();
 
-		// GenOnline @feature arcticdolphin 01/12/2026 The window moved, so the cursor clip follows it, and a fullscreen display takes the gamma again.
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 01/12/2026 The window moved, so the cursor clip follows it, and the display takes the gamma again where setGamma allows it.
 		setWindowed(windowed);
 		if (TheMouse != nullptr)
 		{
 			TheMouse->refreshCursorCapture();
 		}
-		if (!windowed)
-		{
-			setGamma(TheGlobalData->m_displayGamma, 0.0f, 1.0f, FALSE);
-		}
+		setGamma(TheGlobalData->m_displayGamma, 0.0f, 1.0f, FALSE);
+#endif
 		return TRUE;
 	}
 
@@ -855,6 +1126,13 @@ void W3DDisplay::init2DScene()
 /** Initialize or re-initialize the W3D display system.  Here we need to
   * create our window, and get our 3D hardware setup and online */
 //=============================================================================
+#if defined(GENONLINE)
+static void genOnlineRenderLog(const char *line)
+{
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "%s", line);
+}
+
+#endif
 void W3DDisplay::init()
 {
 
@@ -945,8 +1223,14 @@ void W3DDisplay::init()
 		TextureBaseClass::Set_Pool_Emulation(true);
 		DX8Wrapper::Set_Ex_Requested(true);
 #if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 02/12/2026 Render backend lines go to the release log, so a tester log shows device and texture failures.
+		DX8Wrapper::Set_GenOnline_Log(genOnlineRenderLog);
+#endif
+#if defined(GENONLINE) && !defined(GGC_RENDER_BACKEND_BGFX)
 		// GenOnline @feature arcticdolphin 22/11/2026 The render settings of settings.client.json pick the Direct3D backend before it starts.
 		DX8Wrapper::Set_GenOnline_Render_Backend(GenOnlineServicesManager::Settings.Render_UseD3D9Ex(), GenOnlineServicesManager::Settings.Render_UseBorderless());
+		// GenOnline @feature arcticdolphin 03/12/2026 The vsync setting of settings.client.json is in place before the first device is created.
+		DX8Wrapper::Set_GenOnline_VSync(GenOnlineServicesManager::Settings.Graphics_VSync());
 #else
 		// Ronin @feature 05/12/2026 DX9: Options.ini DisplayMode = Borderless, before the device exists (GO's build: its settings)
 		DX8Wrapper::Set_Borderless(OptionPreferences().getDisplayMode(0) == 1);
@@ -959,14 +1243,20 @@ void W3DDisplay::init()
 			TheWritableGlobalData->m_xResolution = monitor.rcMonitor.right - monitor.rcMonitor.left;
 			TheWritableGlobalData->m_yResolution = monitor.rcMonitor.bottom - monitor.rcMonitor.top;
 		}
+#if defined(SAGE_USE_SDL3)
+		// TheSuperHackers @bugfix bobtista 04/12/2026 The bgfx backend takes the SDL window. ApplicationHWnd is the native window on Windows and null when headless.
+		extern SDL_Window *TheSDL3Window;
+		if (WW3D::Init( ApplicationHWnd != nullptr ? (void *)TheSDL3Window : nullptr ) != WW3D_ERROR_OK)
+#else
 		if (WW3D::Init( ApplicationHWnd ) != WW3D_ERROR_OK)
+#endif
 			throw ERROR_INVALID_D3D;	//failed to initialize.  User probably doesn't have DX 8.1
 
 		WW3D::Set_Prelit_Mode( WW3D::PRELIT_MODE_LIGHTMAP_MULTI_PASS );
 		WW3D::Set_Collision_Box_Display_Mask(0x00);	///<set to 0xff to make collision boxes visible
 		WW3D::Enable_Static_Sort_Lists(true);
 		WW3D::Set_Thumbnail_Enabled(false);
-		WW3D::Set_Screen_UV_Bias( TRUE );  ///< this makes text look good :)
+		WW3D::Set_Screen_UV_Bias( Renderer::Has_Shader_Pipeline() ? FALSE : TRUE );  ///< this makes text look good :)
 
 		setWindowed( TheGlobalData->m_windowed );
 
@@ -1040,6 +1330,71 @@ void W3DDisplay::init()
 			// TheSuperHackers @feature Mauller 13/03/2026 Add native MSAA support, must be set before creating render device
 			WW3D::Set_MSAA_Mode((WW3D::MultiSampleModeEnum)TheWritableGlobalData->m_antiAliasLevel);
 
+#endif
+#if defined(SAGE_USE_SDL3)
+			extern SDL_Window *TheSDL3Window;
+			if (TheSDL3Window != nullptr)
+			{
+				// TheSuperHackers @bugfix bobtista 25/06/2026 In windowed mode the SDL window is created at
+				// a fixed default size before the saved Option Preferences (or -xres/-yres) are parsed, so
+				// size it to the resolution set above (TheGlobalData->m_xResolution) rather than overwriting
+				// that resolution with the default window size - otherwise the saved windowed resolution
+				// never persists across launches. Fullscreen still adopts the actual drawable size.
+				if (TheGlobalData->m_windowed)
+				{
+					// GenOnline @fix bobtista 05/12/2026 The saved settings can choose windowed after the window went fullscreen at startup.
+					if ((SDL_GetWindowFlags(TheSDL3Window) & SDL_WINDOW_FULLSCREEN) != 0)
+					{
+						SDL_SetWindowFullscreen(TheSDL3Window, false);
+						SDL_SyncWindow(TheSDL3Window);
+					}
+					SetGameWindowSize((int)getWidth(), (int)getHeight());
+					// TheSuperHackers @bugfix bobtista 25/06/2026 Re-center after resizing: SDL_SetWindowSize
+					// keeps the top-left corner, so growing from the default window size leaves the window
+					// off-center (and partly off-screen at larger resolutions).
+					SDL_SetWindowPosition(TheSDL3Window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+					SDL_SyncWindow(TheSDL3Window);
+				}
+#if !defined(__linux__)
+				else
+#endif
+				{
+#if defined(__linux__)
+					// Fullscreen starts at the desktop size; switch to the saved resolution when it is another one,
+					// or the choice from the options never survives a restart.
+					int startW = 0, startH = 0;
+					GetGameWindowSize(&startW, &startH);
+					bool switched = false;
+					if (!TheGlobalData->m_windowed && getWidth() > 0 && getHeight() > 0
+						&& ((int)getWidth() != startW || (int)getHeight() != startH))
+					{
+						int modeW = (int)getWidth();
+						int modeH = (int)getHeight();
+						SetGameFullscreenMode(modeW, modeH);
+						// the window is still hidden and applies the mode when shown, so take the mode's size now
+						setWidth(modeW);
+						setHeight(modeH);
+						TheWritableGlobalData->m_xResolution = modeW;
+						TheWritableGlobalData->m_yResolution = modeH;
+						switched = true;
+					}
+					if (!switched)
+#endif
+					{
+						// Linux takes the real pixel size in windowed mode too: sizing through points can round it
+						int wPts = 0, hPts = 0;
+						GetGameWindowSize(&wPts, &hPts);
+						if (wPts > 0 && hPts > 0)
+						{
+							setWidth(wPts);
+							setHeight(hPts);
+							TheWritableGlobalData->m_xResolution = wPts;
+							TheWritableGlobalData->m_yResolution = hPts;
+						}
+					}
+				}
+				LogGameWindow("startup", (int)getWidth(), (int)getHeight());
+			}
 #endif
 #if defined(GENONLINE)
 			renderDeviceError = WW3D::Set_Render_Device(
@@ -2115,13 +2470,26 @@ void W3DDisplay::update()
 			TheTerrainTracksRenderObjClassSystem->update();
 	}
 
+#if defined(GENONLINE)
+	{
+		// GenOnline @bugfix arcticdolphin 11/12/2026 The animation clock moves by the logic frames that ran: one-shot animations keep pace with catch-up,
+		// and a drawn frame without logic adds nothing when the drawing is not faster than the logic, so its time is not counted again.
+		const Real stepMs = TheFramePacer->getLogicTimeStepMilliseconds();
+		const Bool updated = TheGameLogic->hasUpdated();
+		Real animMs = stepMs < MSEC_PER_LOGICFRAME_REAL ? stepMs : (updated ? stepMs : 0.0f);
+		if (updated)
+			animMs += MSEC_PER_LOGICFRAME_REAL * (Real)TheFramePacer->getCaughtUpLogicFrames();
+		WW3D::Update_Logic_Frame_Time(animMs);
+	}
+#else
 	WW3D::Update_Logic_Frame_Time(TheFramePacer->getLogicTimeStepMilliseconds());
+#endif
 
 	// TheSuperHackers @info This binds the WW3D update to the logic update.
 	WW3D::Sync(TheGameLogic->hasUpdated());
 
 	// update all views of the world - recomputes data which will affect drawing
-	if (DX8Wrapper::_Get_D3D_Device8() && (DX8Wrapper::_Get_D3D_Device8()->TestCooperativeLevel()) == D3D_OK)
+	if (Renderer::Is_Device_Ready())
 	{
 		// Checking if we have the device before updating views because the heightmap crashes otherwise while
 		// trying to refresh the visible terrain geometry.
@@ -2155,6 +2523,20 @@ void W3DDisplay::draw()
 		return;
 
 #if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 02/12/2026 A removed or hung device takes no reset, so the game says why and quits instead of freezing.
+	if (DX8Wrapper::Is_Device_Removed())
+	{
+		static Bool told = FALSE;
+		if (!told)
+		{
+			told = TRUE;
+			::MessageBoxA(ApplicationHWnd, "The graphics driver stopped responding, so Generals Online has to close. Updating the graphics driver often helps.",
+				"Generals Online", MB_OK | MB_ICONERROR | MB_TOPMOST);
+			TheGameEngine->setQuitting(TRUE);
+		}
+		return;
+	}
+
 	updateStartupSplash();
 
 #endif
@@ -2300,7 +2682,7 @@ AGAIN:
 
 	do {
 
-		if (DX8Wrapper::_Get_D3D_Device8() && (DX8Wrapper::_Get_D3D_Device8()->TestCooperativeLevel()) == D3D_OK)
+		if (Renderer::Is_Device_Ready())
 		{
 			// TheSuperHackers @info The views are updated in W3DDisplay::update, except in the repeated passes
 			// of this loop, which keep moving the camera while the time is frozen for a camera movement.
@@ -2338,9 +2720,18 @@ AGAIN:
 
 		// start render block
 		#if defined(_ALLOW_DEBUG_CHEATS_IN_RELEASE)
+#if defined(GENONLINE)
+    // GenOnline @bugfix arcticdolphin 09/12/2026 The fast replay renders once a second.
+    if ( (TheGameLogic->getFrame() % LOGICFRAMES_PER_SECOND == 1) || ( ! ( !TheGameLogic->isGamePaused() && TheGlobalData->m_TiVOFastMode) ) )
+#else
     if ( (TheGameLogic->getFrame() % 30 == 1) || ( ! ( !TheGameLogic->isGamePaused() && TheGlobalData->m_TiVOFastMode) ) )
+#endif
 		#else
+#if defined(GENONLINE)
+	    if ( (TheGameLogic->getFrame() % LOGICFRAMES_PER_SECOND == 1) || ( ! (!TheGameLogic->isGamePaused() && TheGlobalData->m_TiVOFastMode && TheGameLogic->isInReplayGame())) )
+#else
 	    if ( (TheGameLogic->getFrame() % 30 == 1) || ( ! (!TheGameLogic->isGamePaused() && TheGlobalData->m_TiVOFastMode && TheGameLogic->isInReplayGame())) )
+#endif
     #endif
 #if defined(GENONLINE)
 		if (!skipRender)
@@ -2387,8 +2778,8 @@ AGAIN:
 
 				// draw the user interface
 #if defined(GENONLINE)
-				// GenOnline @feature arcticdolphin 01/12/2026 The camera menu can hide the whole interface for clean screenshots and recordings.
-				if (!GenOnlineCameraMenuIsInterfaceHidden())
+				// GenOnline @feature arcticdolphin 01/12/2026 TOGGLE_ALL_INTERFACE hides the whole interface for clean screenshots and recordings.
+				if (!GenOnlineInGamePanelIsInterfaceHidden())
 #endif
 				TheInGameUI->DRAW();
 
@@ -3212,8 +3603,6 @@ void W3DDisplay::drawImage( const Image *image, Int startX, Int startY,
 	// but it not derived on the W3DDisplay
 	// !!
 
-	const Region2D *uv = image->getUV();
-
 	TextureClass *tex = nullptr;
 	if (BitIsSet(image->getStatus(), IMAGE_STATUS_RAW_TEXTURE))
 		tex = (TextureClass *)(image->getRawTextureData());
@@ -3224,7 +3613,7 @@ void W3DDisplay::drawImage( const Image *image, Int startX, Int startY,
 	setup2DRenderState(tex, mode, grayscale);
 
 	RectClass screen_rect(startX,startY,endX,endY);
-	RectClass uv_rect(uv->lo.x,uv->lo.y,uv->hi.x,uv->hi.y);
+	RectClass uv_rect = makeAtlasSafeUVRect(image);
 
 #if defined(GENONLINE)
 	const Bool rotated = BitIsSet( image->getStatus(), IMAGE_STATUS_ROTATED_90_CLOCKWISE );
@@ -3232,8 +3621,9 @@ void W3DDisplay::drawImage( const Image *image, Int startX, Int startY,
 	// A stretched image samples half a texel inside its rect so atlas neighbours do not bleed in.
 	const Int imageWidth = image->getImageWidth();
 	const Int imageHeight = image->getImageHeight();
-	const Bool stretchedX = endX - startX != imageWidth;
-	const Bool stretchedY = endY - startY != imageHeight;
+	const Bool sampleEdges = BitIsSet( image->getStatus(), IMAGE_STATUS_SAMPLE_EDGES );
+	const Bool stretchedX = !sampleEdges && endX - startX != imageWidth;
+	const Bool stretchedY = !sampleEdges && endY - startY != imageHeight;
 	const Int texelsU = rotated ? imageHeight : imageWidth;
 	const Int texelsV = rotated ? imageWidth : imageHeight;
 	if ((rotated ? stretchedY : stretchedX) && texelsU > 1)

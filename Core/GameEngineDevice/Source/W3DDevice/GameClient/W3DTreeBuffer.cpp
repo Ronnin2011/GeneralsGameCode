@@ -97,6 +97,9 @@ enum
 #include "WW3D2/meshmdl.h"
 #include "d3dx9tex.h"
 #include <algorithm>
+#if defined(GGC_RENDER_BACKEND_BGFX)
+#include "WW3D2/formconv.h"
+#endif
 
 
 // If TEST_AND_BLEND is defined, it will do an alpha test and blend.  Otherwise just alpha test. jba. [5/30/2003]
@@ -144,10 +147,24 @@ int W3DTreeBuffer::W3DTreeTextureClass::update(W3DTreeBuffer *buffer)
 	IDirect3DSurface8 *surface_level;
 	D3DSURFACE_DESC surface_desc;
 	D3DLOCKED_RECT locked_rect;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	MutableTextureMipView mip = Begin_Mip_Write(0);
+	if (!mip.Is_Valid())
+	{
+		return 0;
+	}
+	surface_level = nullptr;
+	surface_desc.Format = WW3DFormat_To_D3DFormat(mip.Format);
+	surface_desc.Width = mip.Width;
+	surface_desc.Height = mip.Height;
+	locked_rect.pBits = mip.Data;
+	locked_rect.Pitch = mip.Pitch;
+#else
 	DX8_ErrorCode(Peek_Lockable_Texture()->GetSurfaceLevel(0, &surface_level));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
 	DX8_ErrorCode(surface_level->GetDesc(&surface_desc));
 
 	DX8_ErrorCode(surface_level->LockRect(&locked_rect, nullptr, 0));
+#endif
 
 	Int tilePixelExtent = TILE_PIXEL_EXTENT;
 //	Int numRows = surface_desc.Height/(tilePixelExtent+TILE_OFFSET);
@@ -196,12 +213,17 @@ int W3DTreeBuffer::W3DTreeTextureClass::update(W3DTreeBuffer *buffer)
 		}
 
 	}
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	End_Mip_Write(0);
+	Generate_Mip_Levels();
+#else
 	DX8_ErrorCode(surface_level->UnlockRect());
 	surface_level->Release();
 	DX8_ErrorCode(D3DXFilterTexture(Peek_Lockable_Texture(), nullptr, (UINT)0, D3DX_FILTER_BOX));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
 	if (WW3D::Get_Texture_Reduction()) {
 		DX8_ErrorCode(Peek_D3D_Texture()->SetLOD((DWORD)WW3D::Get_Texture_Reduction()));
 	}
+#endif
 	return(surface_desc.Height);
 }
 
@@ -1826,8 +1848,8 @@ void W3DTreeBuffer::drawTrees(CameraClass * camera, RefRenderObjListIterator *pD
 
 	Renderer::Set_Texture(0,m_treeTexture);
 	Renderer::Set_Texture(1,nullptr);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0,  D3DTSS_TEXCOORDINDEX, 0);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1,  D3DTSS_TEXCOORDINDEX, 1);
+	Renderer::Set_Texture_Coord_Source(0, RenderTexcoordSource_MeshUV, 0);
+	Renderer::Set_Texture_Coord_Source(1, RenderTexcoordSource_MeshUV, 1);
 	// Draw all the trees.
 	Renderer::Apply_Render_State_Changes();
 	// Ronin @feature 25/08/2026 DX9: §29i.4 stage 2. FALSE when there is no shroud; s1 stays NULL.
@@ -1835,24 +1857,27 @@ void W3DTreeBuffer::drawTrees(CameraClass * camera, RefRenderObjListIterator *pD
 	Renderer::Apply_Render_State_Changes();
 
 	if (m_dwTreeVertexShader) {
-		D3DXMATRIX matProj, matView, matWorld;
-		DX8Wrapper::_Get_DX8_Transform(D3DTS_WORLD, matWorld);
-		DX8Wrapper::_Get_DX8_Transform(D3DTS_VIEW, matView);
-		DX8Wrapper::_Get_DX8_Transform(D3DTS_PROJECTION, matProj);
+		Matrix4x4 worldTransform, viewTransform, projTransform;
+		Renderer::Get_Transform(RenderTransform_World, worldTransform);
+		Renderer::Get_Transform(RenderTransform_View, viewTransform);
+		Renderer::Get_Transform(RenderTransform_Projection, projTransform);
+		D3DXMATRIX matProj = To_D3DMATRIX(projTransform);
+		D3DXMATRIX matView = To_D3DMATRIX(viewTransform);
+		D3DXMATRIX matWorld = To_D3DMATRIX(worldTransform);
 		D3DXMATRIX mat;
 		D3DXMatrixMultiply( &mat, &matView, &matProj );
 		D3DXMatrixMultiply( &mat, &matWorld, &mat );
 		D3DXMatrixTranspose( &mat, &mat );
 
 		// c4  - Composite World-View-Projection Matrix
-		DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstantF(  4, (const float*)&mat,  4 );
+		Renderer::Set_Vertex_Shader_Constant(  4, &mat,  4 );
 		Vector4 noSway(0,0,0,0);
-		DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstantF(  8, (const float*)&noSway,  1 );
+		Renderer::Set_Vertex_Shader_Constant(  8, &noSway,  1 );
 
 		// c8 - c8+MAX_SWAY_TYPES - the sway amount.
 		for	(i=0; i<MAX_SWAY_TYPES; i++) {
 			Vector4 sway4(swayFactor[i].X, swayFactor[i].Y, swayFactor[i].Z, 0);
-			DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstantF(  9+i, (const float*)&sway4,  1 );
+			Renderer::Set_Vertex_Shader_Constant(  9+i, &sway4,  1 );
 		}
 
 		W3DShroud *shroud;
@@ -1866,11 +1891,11 @@ void W3DTreeBuffer::drawTrees(CameraClass * camera, RefRenderObjListIterator *pD
 			xoffset = -(float)shroud->getDrawOriginX() + width;
 			yoffset = -(float)shroud->getDrawOriginY() + height;
 			Vector4 offset(xoffset, yoffset, 0, 0);
-			DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstantF(  32, (const float*)&offset,  1 );
+			Renderer::Set_Vertex_Shader_Constant(  32, &offset,  1 );
 			width = 1.0f/(width*shroud->getTextureWidth());
 			height = 1.0f/(height*shroud->getTextureHeight());
 			offset.Set(width, height, 1, 1);
-			DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstantF(  33, (const float*)&offset,  1 );
+			Renderer::Set_Vertex_Shader_Constant(  33, &offset,  1 );
 
 		}
 		else {
@@ -2056,10 +2081,16 @@ void W3DTreeBuffer::drawTrees(CameraClass * camera, RefRenderObjListIterator *pD
 		// Render the waving grass
 		Renderer::Apply_Render_State_Changes();
 		if (m_dwTreeVertexShader) {
-			DX8Wrapper::_Get_D3D_Device8()->SetVertexShader(m_dwTreeVertexShader);
+			DX8Wrapper::_Get_D3D_Device8()->SetVertexShader(m_dwTreeVertexShader);	// Ronin @build 14/12/2026 DX9: a COM pointer, not an FVF handle
+#if defined(GGC_RENDER_BACKEND_BGFX)
+			Renderer::Set_Texture_Coord_Source(0, RenderTexcoordSource_MeshUV, 0);
+			Renderer::Set_Texture_Coord_Source(1, RenderTexcoordSource_MeshUV, 1);
+			Renderer::Set_Texture_Transform_Count(1, 0);
+#else
 			DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(0,  D3DTSS_TEXCOORDINDEX, 0);
 			DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(1,  D3DTSS_TEXCOORDINDEX, 1);
 			DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(1,  D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+#endif
 		}
 		Renderer::Draw_Triangles(	0, m_curNumTreeIndices[bNdx]/3, 0,	m_curNumTreeVertices[bNdx]);
 	}

@@ -345,11 +345,13 @@ void RmlGOCommunicator::load()
 		}
 
 		constructor.Bind("tab", &m_model.tab);
+		constructor.Bind("unread", &m_model.unread);
 		constructor.Bind("requests", &m_model.requests);
-		constructor.Bind("tab_friends", &m_model.tabFriends);
-		constructor.Bind("tab_requests", &m_model.tabRequests);
-		constructor.Bind("tab_recent", &m_model.tabRecent);
-		constructor.Bind("tab_blocked", &m_model.tabBlocked);
+		constructor.Bind("invites", &m_model.invites);
+		constructor.Bind("clan_tab", &m_model.clanTab);
+		constructor.Bind("tab_messages", &m_model.tabMessages);
+		constructor.Bind("tab_players", &m_model.tabPlayers);
+		constructor.Bind("tab_clan", &m_model.tabClan);
 		constructor.Bind("self_name", &m_model.selfName);
 		constructor.Bind("presence_label", &m_model.presenceLabel);
 		constructor.Bind("presence_color", &m_model.presenceColor);
@@ -432,10 +434,9 @@ void RmlGOCommunicator::open()
 	m_model.searchText.clear();
 	// Ronin @bugfix 02/12/2026 DX9: in capitals here - a flex row sizes text before text-transform, and the Requests badge
 	// landed on the wider capitals.
-	m_model.tabFriends = fetchUpper("GUI:GOFriendsTab", L"Friends");
-	m_model.tabRequests = fetchUpper("GUI:GORequestsTab", L"Requests");
-	m_model.tabRecent = fetchUpper("GUI:GORecentTab", L"Recent");
-	m_model.tabBlocked = fetchUpper("GUI:GOBlockedTab", L"Blocked");
+	m_model.tabMessages = fetchUpper("GUI:GOMessagesTab", L"Messages");	// Ronin @bugfix 14/12/2026 GO: GO's three tabs
+	m_model.tabPlayers = fetchUpper("GUI:GOPlayersTab", L"Players");
+	m_model.tabClan = fetchUpper("GUI:GOClanTab", L"Clan");
 	m_model.searchHint = fetch("GUI:GOFindOrAddPlayer", L"Find or add a player");
 	m_model.addLabel = fetch("GUI:GOAddFriend", L"Add friend");
 	m_model.profileLabel = fetch("GUI:GOProfile", L"Profile");
@@ -494,9 +495,12 @@ void RmlGOCommunicator::read()
 void RmlGOCommunicator::readHeader()
 {
 	set(m_modelHandle, "tab", m_model.tab, GenOnlineCommunicatorTab());
-	int requests = 0, online = 0, total = 0;
-	GenOnlineCommunicatorCounts(requests, online, total);
-	set(m_modelHandle, "requests", m_model.requests, requests);
+	GenOnlineCommunicatorStatus counts;
+	GenOnlineCommunicatorStatusOf(counts);
+	set(m_modelHandle, "unread", m_model.unread, counts.messagesUnread);
+	set(m_modelHandle, "requests", m_model.requests, counts.requestsReceived);
+	set(m_modelHandle, "invites", m_model.invites, counts.invitesOpen);
+	set(m_modelHandle, "clan_tab", m_model.clanTab, counts.clanTab);
 
 	GenOnlineAuthInterface *auth = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
 	set(m_modelHandle, "self_name", m_model.selfName, auth != nullptr ? utf8(auth->GetDisplayNameW()) : Rml::String());
@@ -508,31 +512,19 @@ void RmlGOCommunicator::readHeader()
 	set(m_modelHandle, "presence_label", m_model.presenceLabel, fetch(presence->key, presence->text));
 	set(m_modelHandle, "presence_color", m_model.presenceColor, presenceColor(presence->value));
 
-	static const wchar_t *const kEmpty[GENONLINE_COMMUNICATOR_TABS] =
+	static const wchar_t *const kEmpty[GENONLINE_COMMUNICATOR_TABS] =	// Ronin @bugfix 14/12/2026 GO: GO's empty lists
 	{
-		L"No friends yet. Find a player above to add them.",
-		L"No friend requests",
-		L"The players of your next games show here.",
-		L"Nobody is blocked",
+		L"No conversations yet. Start a new chat.",
+		L"No requests, recent players or blocked players yet.",
+		L"You are not in a clan. Create one above or wait for an invite.",
 	};
 	const int tab = std::clamp(m_model.tab, 0, (int)GENONLINE_COMMUNICATOR_TABS - 1);
-	std::wstring left;
-	Rml::String right;
-	if (tab == GENONLINE_COMMUNICATOR_FRIENDS)
-	{
-		left = std::to_wstring(total) + (total == 1 ? L" friend \u00B7 " : L" friends \u00B7 ") + std::to_wstring(online) + L" online";
-		right = "Right-click a player for actions";
-	}
-	else if (tab == GENONLINE_COMMUNICATOR_RECENT)
-		left = L"Players from your last 10 games";
-	else if (tab == GENONLINE_COMMUNICATOR_BLOCKED)
-		left = L"Blocked players cannot message you";
 	set(m_modelHandle, "empty_text", m_model.emptyText, utf8(kEmpty[tab]));
-	set(m_modelHandle, "foot_left", m_model.footLeft, utf8(left));
-	set(m_modelHandle, "foot_right", m_model.footRight, right);
+	set(m_modelHandle, "foot_left", m_model.footLeft, utf8(counts.footLeft));
+	set(m_modelHandle, "foot_right", m_model.footRight, utf8(counts.footRight));
 }
 
-// GO's rows for the open tab: group headings (the Offline one folds) and players, each with GO's dot, activity, unread count
+// GO's rows for the open tab: group headings (the folding sections fold) and players, each with GO's dot, activity, unread count
 // and up to two buttons.
 void RmlGOCommunicator::readRows()
 {
@@ -956,7 +948,7 @@ void RmlGOCommunicator::onRowPress(Rml::DataModelHandle, Rml::Event &ev, const R
 		return;
 	const int64_t user = m_rows[index].user;
 	const int button = ev.GetParameter<int>("button", 0);
-	if (button == 1 || (button == 0 && m_model.tab == GENONLINE_COMMUNICATOR_BLOCKED))
+	if (button == 1 || (button == 0 && m_model.tab == GENONLINE_COMMUNICATOR_FRIENDS))	// Ronin @bugfix 14/12/2026 GO: a Players row opens its actions
 		openMenu(MENU_PLAYER, user, ev);
 	else if (button == 0)
 	{
@@ -992,13 +984,13 @@ void RmlGOCommunicator::onRowButton(Rml::DataModelHandle, Rml::Event &, const Rm
 	run(row.buttons[slot], row.user);
 }
 
-// GO's Offline heading folds its group; the other headings are labels.
+// GO's folding headings (Requests, Offline, Recent, Blocked) fold their group; the other headings are labels.
 void RmlGOCommunicator::onFold(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
 {
 	const int index = args.empty() ? -1 : args[0].Get<int>();
 	if (index < 0 || index >= (int)m_rows.size() || !m_rows[index].foldable)
 		return;
-	GenOnlineCommunicatorToggleOffline();
+	GenOnlineCommunicatorToggleGroup(m_rows[index].group);
 	m_lastRead = 0;
 }
 

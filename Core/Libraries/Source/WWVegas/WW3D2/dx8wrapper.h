@@ -81,6 +81,11 @@ typedef IDirect3DSurface9 IDirect3DSurface8;
 #include "WWMath/vector4.h"
 #include "WWLib/cpudetect.h"
 #include "dx8caps.h"
+#include "RenderTypes.h"
+#if defined(GGC_RENDER_BACKEND_BGFX)
+#include "FixedFunctionState.h"
+#include "Renderer.h"
+#endif
 
 #include "texture.h"
 #include "dx8vertexbuffer.h"
@@ -217,7 +222,6 @@ struct PipelineStateSnapshot {
 #define	VALUE_NAME_RENDER_DEVICE_WINDOWED			"RenderDeviceWindowed"
 #define	VALUE_NAME_RENDER_DEVICE_TEXTURE_DEPTH		"RenderDeviceTextureBitDepth"
 
-const unsigned MAX_TEXTURE_STAGES=8;
 const unsigned MAX_VERTEX_STREAMS=2;
 const unsigned MAX_VERTEX_SHADER_CONSTANTS=96;
 const unsigned MAX_PIXEL_SHADER_CONSTANTS=8;
@@ -355,6 +359,17 @@ inline DWORD F2DW(FLOAT f) { return std::bit_cast<DWORD>(f); }
 #define DX8_THREAD_ASSERT() ;
 #endif
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+#undef DX8CALL_HRES
+#undef DX8CALL
+#undef DX8CALL_D3D
+#undef DX8_THREAD_ASSERT
+#define DX8CALL_HRES(x,res) res = D3DERR_NOTAVAILABLE; (void)sizeof(DX8Wrapper::_Get_D3D_Device8()->x); DX8Wrapper::Increment_DX8_CallCount();
+#define DX8CALL(x) (void)sizeof(DX8Wrapper::_Get_D3D_Device8()->x); DX8Wrapper::Increment_DX8_CallCount();
+#define DX8CALL_D3D(x) (void)sizeof(DX8Wrapper::_Get_D3D8()->x); DX8Wrapper::Increment_DX8_CallCount();
+#define DX8_THREAD_ASSERT() ;
+#endif
+
 
 #define no_EXTENDED_STATS
 // EXTENDED_STATS collects additional timing statistics by turning off parts
@@ -409,6 +424,16 @@ struct RenderStateStruct
 	VertexBufferClass* vertex_buffers[MAX_VERTEX_STREAMS];
 	IndexBufferClass* index_buffer;
 	unsigned short index_base_offset;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	unsigned int sorted_draw_flags;
+	int sorted_array_page;
+	int sorted_array_layer;
+	float sorted_array_scale_u;
+	float sorted_array_scale_v;
+	unsigned int resolved_state_lo;
+	unsigned int resolved_state_hi;
+	bool resolved_state_valid;
+#endif
 
 	// Ronin @bugfix 15/01/2026 DX9: Track DynamicVBAccess FVF for correct stride verification
 	DWORD vba_fvf;
@@ -502,6 +527,9 @@ public:
 	// Ronin @feature 10/03/2026 DX9: Bind existing GUI AntiAliasing option to DX9 multisampling.
 	static void Set_Anti_Aliasing_Level(int level);
 	static int Get_Anti_Aliasing_Level() { return AntiAliasingLevel; }
+	// Ronin @feature 14/12/2026 DX9: the tactical view capture's D3D texture, and its remake in another format (HDR).
+	static IDirect3DTexture8 *Peek_View_Capture_Texture();
+	static bool Remake_View_Capture_Texture(D3DFORMAT format);
 
 	// Ronin @bugfix 19/02/2026 DX9: Dirty VB/IB change flags without clearing the tracked pointers.
 	// Used after instanced drawing so Apply_Render_State_Changes re-binds the container's buffers.
@@ -612,6 +640,28 @@ public:
 	// GenOnline @feature arcticdolphin 01/12/2026 Fullscreen runs as a borderless window from the next device reset on.
 	static void Set_GenOnline_Borderless(bool borderless);
 	static bool Is_GenOnline_Borderless();
+	// GenOnline @bugfix arcticdolphin 07/12/2026 The D3D9Ex backend draws the brightness over the game picture and never changes the gamma of the desktop.
+	static bool Is_GenOnline_Shader_Gamma();
+	// GenOnline @feature arcticdolphin 03/12/2026 Presents wait for the vertical blank in every display mode, the next device reset applies it to a running device.
+	static void Set_GenOnline_VSync(bool vsync);
+	// GenOnline @feature arcticdolphin 09/12/2026 The antialiasing level reaches a running device through the next reset, an unsupported level turns it off.
+	static void Set_GenOnline_MSAA(D3DMULTISAMPLE_TYPE mode);
+
+	typedef void (*GenOnlineLogFunction)(const char *line);
+	// GenOnline @feature arcticdolphin 02/12/2026 Sends render lines to the release log of the engine, which WW3D2 cannot call itself.
+	static void Set_GenOnline_Log(GenOnlineLogFunction log);
+	static void GenOnline_Log(const char *format, ...);
+
+	// GenOnline @bugfix arcticdolphin 02/12/2026 A failed D3D9Ex device falls back to the system D3D8 for the rest of the session.
+	static bool Should_Fall_Back_To_D3D8(bool d3d9ex, long result);
+	static bool Is_GenOnline_D3D8_Fallback() { return GenOnlineD3D8Fallback; }
+
+	// GenOnline @bugfix arcticdolphin 02/12/2026 A removed or hung device cannot be reset, so the engine stops rendering and exits.
+	static bool Is_Device_Removed_Result(long result);
+	static bool Is_Device_Removed() { return DeviceRemoved; }
+
+	// GenOnline @bugfix arcticdolphin 02/12/2026 The rectangle of a fullscreen window. Borderless covers the monitor and exclusive starts at its corner.
+	static void Fullscreen_Window_Rect(const RECT &monitor, bool borderless, int width, int height, RECT &result);
 #endif
 
 	static void SetCleanupHook(DX8_CleanupHook *pCleanupHook) {m_pCleanupHook = pCleanupHook;};
@@ -909,9 +959,21 @@ public:
 	static IDirect3DDevice9* _Get_D3D_Device8() { return D3DDevice; }
 	static IDirect3D9* _Get_D3D8() { return D3DInterface; }
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	static RenderStateStruct& _Bgfx_Render_State() { return render_state; }
+	static unsigned& _Bgfx_Render_State_Changed() { return render_state_changed; }
+	static unsigned* _Bgfx_Render_State_Values() { return RenderStates; }
+	static unsigned (*_Bgfx_Texture_Stage_State_Values())[32] { return TextureStageStates; }
+	static D3DMATRIX* _Bgfx_Transforms() { return DX8Transforms; }
+	static IDirect3DBaseTexture8** _Bgfx_Raw_Textures() { return Textures; }
+#endif
 	/// Returns the display format - added by TR for video playback - not part of W3D
 	static WW3DFormat	getBackBufferFormat();
 	static bool Reset_Device(bool reload_assets=true);
+#if defined(GENONLINE)
+	/// Presents composed while the window is minimized, so the driver leaves its fullscreen refresh mode, and through the flip model again on restore. Only the D3D9Ex backend changes.
+	static void Set_GenOnline_Minimized(bool minimized);
+#endif
 
 	static const DX8Caps*	Get_Current_Caps() { WWASSERT(CurrentCaps); return CurrentCaps; }
 
@@ -1017,6 +1079,12 @@ protected:
 	static bool								IsDeviceLost;
 #if defined(GENONLINE)
 	static bool								DeviceResetFailed;	///< Until a Reset() succeeds the device only takes TestCooperativeLevel, Reset and Release
+	static bool								DeviceRemoved;
+	static bool								GenOnlineD3D8Fallback;
+	static bool								GenOnlineVSync;
+	static void Apply_GenOnline_VSync();
+	static IDirect3D8 *GenOnlineCreateSystemD3D8();
+	static void GenOnline_Mark_Device_Removed(long result);
 #endif
 	static void *							Hwnd;
 	static unsigned						_MainThreadID;
@@ -1201,6 +1269,9 @@ WWINLINE void DX8Wrapper::Set_Vertex_Shader(DWORD vertex_shader)
 #endif
 
 	Vertex_Shader=vertex_shader;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	Renderer::Set_Vertex_Shader(Vertex_Shader);
+#else
 
 	// DEBUG: Log what's being passed
 #ifdef _DEBUG
@@ -1226,6 +1297,7 @@ WWINLINE void DX8Wrapper::Set_Vertex_Shader(DWORD vertex_shader)
 	// Assume it's an FVF code
 	pDev->SetFVF(vertex_shader);
 	DX8_RECORD_DX8_CALLS();
+#endif
 }
 
 WWINLINE void DX8Wrapper::Set_Pixel_Shader(DWORD pixel_shader)
@@ -1234,9 +1306,13 @@ WWINLINE void DX8Wrapper::Set_Pixel_Shader(DWORD pixel_shader)
 	if (Pixel_Shader==pixel_shader) return;
 
 	Pixel_Shader=pixel_shader;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	Renderer::Set_Pixel_Shader(Pixel_Shader);
+#else
 	// Ronin @build 27/10/2025 DX9: Cast DWORD handle to IDirect3DPixelShader9*
 	// DX9 treats NULL or small values as "no shader", otherwise uses as shader pointer
 	DX8CALL(SetPixelShader((IDirect3DPixelShader9*)(DWORD_PTR)Pixel_Shader));
+#endif
 }
 
 // Ronin @build 24/10/2025 DX9: SetVertexShaderConstant -> SetVertexShaderConstantF
@@ -1248,7 +1324,11 @@ WWINLINE void DX8Wrapper::Set_Vertex_Shader_Constant(int reg, const void* data, 
 	if (memcmp(data, &Vertex_Shader_Constants[reg],memsize)==0) return;
 
 	memcpy(&Vertex_Shader_Constants[reg],data,memsize);
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	Renderer::Set_Vertex_Shader_Constant(reg,data,count);
+#else
 	DX8CALL(SetVertexShaderConstantF(reg,(const float*)data,count));
+#endif
 }
 
 // Ronin @build 24/10/2025 DX9: SetPixelShaderConstant -> SetPixelShaderConstantF
@@ -1260,7 +1340,11 @@ WWINLINE void DX8Wrapper::Set_Pixel_Shader_Constant(int reg, const void* data, i
 	if (memcmp(data, &Pixel_Shader_Constants[reg],memsize)==0) return;
 
 	memcpy(&Pixel_Shader_Constants[reg],data,memsize);
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	Renderer::Set_Pixel_Shader_Constant(reg,data,count);
+#else
 	DX8CALL(SetPixelShaderConstantF(reg,(const float*)data,count));
+#endif
 }
 // shader system updates KJM ^
 
@@ -1278,13 +1362,21 @@ WWINLINE void DX8Wrapper::_Set_DX8_Transform(D3DTRANSFORMSTATETYPE transform, co
 			m.m[1][0],m.m[1][1],m.m[1][2],m.m[1][3],
 			m.m[2][0],m.m[2][1],m.m[2][2],m.m[2][3]));
 		DX8_RECORD_MATRIX_CHANGE();
+#if defined(GGC_RENDER_BACKEND_BGFX)
+		Bgfx_Set_Legacy_Transform((unsigned)transform,m);
+#else
 		DX8CALL(SetTransform(transform,&m));
+#endif
 	}
 }
 
 WWINLINE void DX8Wrapper::_Get_DX8_Transform(D3DTRANSFORMSTATETYPE transform, D3DMATRIX& m)
 {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	FixedFunctionState::Cached_Transform((unsigned)transform,m);
+#else
 	DX8CALL(GetTransform(transform,&m));
+#endif
 }
 
 // ----------------------------------------------------------------------------
@@ -1400,10 +1492,14 @@ WWINLINE void DX8Wrapper::Set_DX8_Render_State(D3DRENDERSTATETYPE state, unsigne
 	}
 #endif
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	Bgfx_Set_Legacy_Render_State((unsigned)state,value);
+#else
 	// Ronin @refactor 10/03/2026 DX9: Keep render-state cache write-through only for now.
 	// Raw device SetRenderState callers still exist, so render-state early-outs remain unsafe.
 	RenderStates[state] = value;
 	DX8CALL(SetRenderState(state, value));
+#endif
 	DX8_RECORD_RENDER_STATE_CHANGE();
 
 }
@@ -1441,7 +1537,11 @@ WWINLINE void DX8Wrapper::Set_DX8_Texture_Stage_State(unsigned stage, D3DTEXTURE
 	}
 #endif
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	Bgfx_Set_Legacy_Texture_Stage_State(stage,(unsigned)state,value);
+#else
 	DX8CALL(SetTextureStageState(stage, state, value));
+#endif
 	DX8_RECORD_TEXTURE_STAGE_STATE_CHANGE();
 }
 
@@ -1481,6 +1581,9 @@ WWINLINE void DX8Wrapper::Set_DX8_Texture(unsigned int stage, IDirect3DBaseTextu
   		return;
   	}
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	FixedFunctionState::Set_Raw_Texture(stage,texture);
+#else
 	if (Textures[stage]==texture) return;
 
 	SNAPSHOT_SAY(("DX8 - SetTexture(%x) ",texture));
@@ -1490,6 +1593,7 @@ WWINLINE void DX8Wrapper::Set_DX8_Texture(unsigned int stage, IDirect3DBaseTextu
 	if (Textures[stage]) Textures[stage]->AddRef();
 	DX8CALL(SetTexture(stage, texture));
 	DX8_RECORD_TEXTURE_CHANGE();
+#endif
 }
 
 // Ronin @bugfix 25/01/2026 DX9: CopyRects removed in DX9, use StretchRect or UpdateSurface
@@ -2027,6 +2131,16 @@ WWINLINE RenderStateStruct::RenderStateStruct()
 	for (i = 0; i < MAX_VERTEX_STREAMS; ++i) vertex_buffers[i] = 0;
 	for (i = 0; i < MAX_TEXTURE_STAGES; ++i) Textures[i] = 0;
 	for (i = 0; i < MAX_LIGHTS; ++i) LightEnable[i] = false;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	sorted_draw_flags=0;
+	sorted_array_page=-1;
+	sorted_array_layer=-1;
+	sorted_array_scale_u=1.0f;
+	sorted_array_scale_v=1.0f;
+	resolved_state_lo=0;
+	resolved_state_hi=0;
+	resolved_state_valid=false;
+#endif
 }
 
 WWINLINE RenderStateStruct::~RenderStateStruct()
@@ -2084,6 +2198,16 @@ WWINLINE RenderStateStruct& RenderStateStruct::operator= (const RenderStateStruc
 	vba_count=src.vba_count;
 	iba_offset=src.iba_offset;
 	index_base_offset=src.index_base_offset;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	sorted_draw_flags=src.sorted_draw_flags;
+	sorted_array_page=src.sorted_array_page;
+	sorted_array_layer=src.sorted_array_layer;
+	sorted_array_scale_u=src.sorted_array_scale_u;
+	sorted_array_scale_v=src.sorted_array_scale_v;
+	resolved_state_lo=src.resolved_state_lo;
+	resolved_state_hi=src.resolved_state_hi;
+	resolved_state_valid=src.resolved_state_valid;
+#endif
 
 	// Ronin @bugfix 15/01/2026 DX9: Carry DynamicVBAccess FVF tracking through state copies
 	vba_fvf = src.vba_fvf;

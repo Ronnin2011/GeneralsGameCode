@@ -83,6 +83,7 @@ static Bool s_inQM = FALSE;
 #endif // DEBUG_LOGGING
 
 #include "GameNetwork/GenOnline/GenOnlineInit.h"
+#include "GameNetwork/GenOnline/GenOnlineAnticheatKind.h"
 #include "GameNetwork/GenOnline/GenOnlineAuth.h"
 #include "GameNetwork/GenOnline/GenOnlineGame.h"
 extern GenOnlineGame* TheGenOnlineGame;
@@ -216,6 +217,57 @@ static const Int defaultMatchStartCountdownMs = 5000;
 static Int matchStartCountdownDurationMs = defaultMatchStartCountdownMs;
 static Int matchStartCountdownLastSecond = 0;
 
+// The service starts the match on its own clock, so a key still on its way gets this long before the launch goes ahead.
+static const UnsignedInt keyWaitMs = 5000;
+static UnsignedInt s_keyWaitStart = 0;
+static void (*s_startQuickMatch)() = nullptr;
+
+static Bool quickMatchKeysReady()
+{
+	GenOnlineLobbyInterface* pLobbyInterface = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+	GenOnlineAuthInterface* pAuth = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
+	NetworkMesh* pMesh = GenOnlineServicesManager::GetNetworkMesh();
+	GenOnlineGame* pGame = pLobbyInterface == nullptr ? nullptr : pLobbyInterface->GetCurrentGame();
+	if (pAuth == nullptr || pMesh == nullptr || pGame == nullptr)
+	{
+		return TRUE;
+	}
+
+	std::vector<int64_t> peers;
+	for (Int slot = 0; slot < MAX_SLOTS; ++slot)
+	{
+		const int64_t userID = pGame->getUserOfSlot(slot);
+		if (userID >= 0 && userID != pAuth->GetUserID())
+		{
+			peers.push_back(userID);
+		}
+	}
+	return pMesh->HasMatchKeysOf(peers);
+}
+
+static void tryQuickMatchStart()
+{
+	if (s_keyWaitStart == 0)
+	{
+		return;
+	}
+	const Bool ready = quickMatchKeysReady();
+	const UnsignedInt waitedMs = timeGetTime() - s_keyWaitStart;
+	if (!ready && waitedMs < keyWaitMs)
+	{
+		return;
+	}
+	if (!ready)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[QUICKMATCH] Starting without every match key after %u ms", waitedMs);
+	}
+	s_keyWaitStart = 0;
+	if (s_startQuickMatch != nullptr)
+	{
+		s_startQuickMatch();
+	}
+}
+
 static const LadderInfo * getLadderInfo();
 static Bool selectedPlaylistLocksArmy();
 
@@ -300,6 +352,13 @@ static Int MAX_DISCONNECTS[MAX_DISCONNECTS_COUNT] = {
 	MAX_DISCONNECTS_25,
 	MAX_DISCONNECTS_50
 };
+// The check box of a map row fills the text row less a small margin, so every row keeps the height of its text.
+static Int mapCheckBoxSize()
+{
+	const Int size = TheWindowManager->winFontHeight(listboxMapSelect->winGetFont()) - GameWindowManager::winScaleLayoutSize(2);
+	return (std::max)(1, (std::min)(GadgetListBoxGetColumnWidth(listboxMapSelect, 0), size));
+}
+
 void GenOnlineUpdateMapHoverPreview(GameWindow* window, WinInstanceData* instData)
 {
 	if (mapListboxPreviewFunc)
@@ -330,9 +389,12 @@ void GenOnlineUpdateMapHoverPreview(GameWindow* window, WinInstanceData* instDat
 	Real hScale = TheDisplay->getHeight() / (Real)DEFAULT_DISPLAY_HEIGHT;
 	Real scale = (wScale + hScale) * 0.5f;
 	Int  previewSize = (Int)(50 * scale);
-	Int  offset = (Int)(20 * scale);
-	Int  previewX = mouseX + offset;
-	Int  previewY = mouseY - (previewSize / 2);
+	Int  offset = (Int)(6 * scale);
+	// The preview follows the cursor like a tooltip, right of it or left of it at the screen edge.
+	Int  previewX = mouseX + 3 * offset;
+	if (previewX + previewSize > (Int)TheDisplay->getWidth())
+		previewX = mouseX - 3 * offset - previewSize;
+	Int  previewY = (std::max)(0, (std::min)(mouseY - (previewSize / 2), (Int)TheDisplay->getHeight() - previewSize));
 	TheWindowManager->winDrawImage(mapHoverPreview, previewX, previewY, previewX + previewSize, previewY + previewSize);
 }
 
@@ -383,7 +445,11 @@ static void populateQMColorComboBox(QuickMatchPreferences& pref)
 		if (!def)
 			continue;
 
-		colorName = TheGameText->fetch(def->getTooltipName().str());
+		// A colour name missing from the game text shows the part of its key after the colon, as on the setup screens.
+		const char *rawName = strchr(def->getTooltipName().str(), ':');
+		UnicodeString placeholder;
+		placeholder.format(L"%hs", rawName != nullptr ? rawName + 1 : def->getTooltipName().str());
+		colorName = TheGameText->FETCH_OR_SUBSTITUTE(def->getTooltipName().str(), placeholder.str());
 		newIndex = GadgetComboBoxAddEntry(comboBoxColor, colorName, def->getColor());
 		GadgetComboBoxSetItemData(comboBoxColor, newIndex, (void *)c);
 	}
@@ -715,14 +781,9 @@ static void populateQuickMatchMapSelectListbox( QuickMatchPreferences& pref )
 			Bool isSelected = pref.isMapSelected(theMap);
 			if (li && li->randomMaps)
 				isSelected = TRUE;
-			Int width = 10;
-			Int height = 10;
+			const Int width = mapCheckBoxSize();
+			const Int height = width;
 			const Image *img = (isSelected)?selectedImage:unselectedImage;
-			if ( img )
-			{
-				width = min(GadgetListBoxGetColumnWidth(listboxMapSelect, 0), GameWindowManager::winScaleLayoutSize(img->getImageWidth()));
-				height = width;
-			}
 			Int index = GadgetListBoxAddEntryImage(listboxMapSelect, img, -1, 0, height, width);
 			GadgetListBoxAddEntryText(listboxMapSelect, displayName, GameSpyColor[(isSelected)?GSCOLOR_MAP_SELECTED:GSCOLOR_MAP_UNSELECTED], index, 1);
 			GadgetListBoxSetItemData(listboxMapSelect, (void *)isSelected, index);
@@ -836,6 +897,7 @@ void GenOnlineQuickMatchMenuInit( WindowLayout *layout, void *userData )
 	matchFoundTimeoutStart = 0;
 	matchFoundTimeoutDurationMs = lobbyTimeoutMs;
 	matchStartCountdownLastSecond = 0;
+	s_keyWaitStart = 0;
 
 	delete TheNAT;
 	TheNAT = nullptr;
@@ -941,6 +1003,9 @@ void GenOnlineQuickMatchMenuInit( WindowLayout *layout, void *userData )
 	if (buttonStart) buttonStart->winHide( FALSE );
 	if (GenOnlineQuickMatchTextWindow) GadgetListBoxReset(GenOnlineQuickMatchTextWindow);
 	enableOptionsGadgets(TRUE);
+	// The player info and the setup share one screen, so both show and the button that swapped them stays hidden.
+	hideInfoGadgets(FALSE);
+	hideOptionsGadgets(FALSE);
 
 	// Show Menu
 	layout->hide( FALSE );
@@ -949,8 +1014,14 @@ void GenOnlineQuickMatchMenuInit( WindowLayout *layout, void *userData )
 	TheWindowManager->winSetFocus( parentWOLQuickMatch );
 
 	// fill in preferences
-	selectedImage = TheMappedImageCollection->findImageByName("CustomMatch_selected");
-	unselectedImage = TheMappedImageCollection->findImageByName("CustomMatch_deselected");
+	// The map rows take the check box art of the UI kit, the retail custom match images are the fallback.
+	selectedImage = TheMappedImageCollection->findImageByName("Active-Checked");
+	unselectedImage = TheMappedImageCollection->findImageByName("Active-Unchecked");
+	if (selectedImage == nullptr || unselectedImage == nullptr)
+	{
+		selectedImage = TheMappedImageCollection->findImageByName("CustomMatch_selected");
+		unselectedImage = TheMappedImageCollection->findImageByName("CustomMatch_deselected");
+	}
 	QuickMatchPreferences pref;
 
 
@@ -1100,7 +1171,19 @@ void GenOnlineQuickMatchMenuInit( WindowLayout *layout, void *userData )
 				for (PlaylistEntry& playlist : vecPlaylists)
 				{
 					s = UnicodeString(from_utf8(playlist.Name).c_str());
-					GadgetComboBoxAddEntry(comboBoxNumPlayers, s, GameSpyColor[GSCOLOR_DEFAULT]);
+					Color color = GameSpyColor[GSCOLOR_DEFAULT];
+					if (playlist.RequireEasyAnticheat)
+					{
+						s.concat(L" (");
+						s.concat(AnticheatKindText(EAnticheatKind::Eac));
+						s.concat(L")");
+						// The service refuses a client without Easy Anti-Cheat from this queue.
+						if (LocalAnticheatKind() != EAnticheatKind::Eac)
+						{
+							color = GameSpyColor[GSCOLOR_GAME_CRCMISMATCH];
+						}
+					}
+					GadgetComboBoxAddEntry(comboBoxNumPlayers, s, color);
 				}
 
 				GadgetComboBoxSetSelectedPos(comboBoxNumPlayers, 0);
@@ -1188,7 +1271,13 @@ void GenOnlineQuickMatchMenuInit( WindowLayout *layout, void *userData )
 				matchFoundTimeoutStart = 0;
 				matchStartCountdownLastSecond = 0;
 				NetworkLog(ELogVerbosity::LOG_DEBUG, "[QUICKMATCH] GOT START GAME EVENT");
+				const UnsignedInt now = timeGetTime();
+				s_keyWaitStart = now != 0 ? now : 1;
+				tryQuickMatchStart();
+			});
 
+		static auto startMatch = []()
+			{
 				if (!TheGenOnlineGame)
 				{
 					NetworkLog(ELogVerbosity::LOG_DEBUG, "[QUICKMATCH] NO GenOnline GAME INSTANCE");
@@ -1227,7 +1316,8 @@ void GenOnlineQuickMatchMenuInit( WindowLayout *layout, void *userData )
 
 				*TheGenOnlineGame = *myGame;
 				TheGenOnlineGame->startGame(0);
-			});
+			};
+		s_startQuickMatch = startMatch;
 
 		pLobbyInterface->RegisterForJoinLobbyCallback([](EJoinLobbyResult result)
 			{
@@ -1454,6 +1544,7 @@ void GenOnlineQuickMatchMenuShutdown( WindowLayout *layout, void *userData )
 	selectedImage = unselectedImage = nullptr;
 	matchFoundTimeoutStart = 0;
 	matchStartCountdownLastSecond = 0;
+	s_keyWaitStart = 0;
 
 	isShuttingDown = true;
 
@@ -1596,6 +1687,7 @@ void GenOnlineQuickMatchMenuUpdate( WindowLayout * layout, void *userData)
 
 	/// @todo: MDC handle disconnects in-game the same way as Custom Match!
 
+	tryQuickMatchStart();
 	pollQueue();
 
 }
@@ -1907,7 +1999,7 @@ WindowMsgHandledType GenOnlineQuickMatchMenuSystem( GameWindow *window, Unsigned
 					Int numMaps = GadgetListBoxGetNumEntries(listboxMapSelect);
 					for ( Int i=0; i<numMaps; ++i )
 					{
-						GadgetListBoxAddEntryImage(listboxMapSelect, selectedImage, i, 0);
+						GadgetListBoxAddEntryImage(listboxMapSelect, selectedImage, i, 0, mapCheckBoxSize(), mapCheckBoxSize());
 						GadgetListBoxSetItemData(listboxMapSelect, (void *)1, i);
 						GadgetListBoxAddEntryText(listboxMapSelect, GadgetListBoxGetText(listboxMapSelect, i, 1), GameSpyColor[GSCOLOR_MAP_SELECTED], i, 1);
 					}
@@ -1917,7 +2009,7 @@ WindowMsgHandledType GenOnlineQuickMatchMenuSystem( GameWindow *window, Unsigned
 					Int numMaps = GadgetListBoxGetNumEntries(listboxMapSelect);
 					for ( Int i=0; i<numMaps; ++i )
 					{
-						GadgetListBoxAddEntryImage(listboxMapSelect, unselectedImage, i, 0);
+						GadgetListBoxAddEntryImage(listboxMapSelect, unselectedImage, i, 0, mapCheckBoxSize(), mapCheckBoxSize());
 						GadgetListBoxSetItemData(listboxMapSelect, (void *)nullptr, i);
 						GadgetListBoxAddEntryText(listboxMapSelect, GadgetListBoxGetText(listboxMapSelect, i, 1), GameSpyColor[GSCOLOR_MAP_UNSELECTED], i, 1);
 					}
@@ -1941,11 +2033,8 @@ WindowMsgHandledType GenOnlineQuickMatchMenuSystem( GameWindow *window, Unsigned
 						Int width = 10;
 						Int height = 10;
 						const Image *img = (!wasSelected)?selectedImage:unselectedImage;
-						if ( img )
-						{
-							width = min(GadgetListBoxGetColumnWidth(control, 0), GameWindowManager::winScaleLayoutSize(img->getImageWidth()));
-							height = width;
-						}
+						width = mapCheckBoxSize();
+						height = width;
 						GadgetListBoxAddEntryImage(control, img, selected, 0, height, width);
 						GadgetListBoxAddEntryText(control, GadgetListBoxGetText(control, selected, 1), GameSpyColor[(wasSelected)?GSCOLOR_MAP_UNSELECTED:GSCOLOR_MAP_SELECTED], selected, 1);
 					}

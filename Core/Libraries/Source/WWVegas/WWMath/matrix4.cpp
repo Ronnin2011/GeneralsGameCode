@@ -39,7 +39,12 @@
 #include <assert.h>
 
 #include "WWLib/win.h"
+#include "legacyd3dmatrix.h"
+#if defined(GGC_RENDER_BACKEND_BGFX)
+struct D3DXMATRIX : public D3DMATRIX {};
+#else
 #include <d3dx9math.h>
+#endif
 
 // The result must not point to a or b.
 void Matrix4x4::Multiply(const Matrix4x4 &a,const Matrix4x4 &b,Matrix4x4 * res)
