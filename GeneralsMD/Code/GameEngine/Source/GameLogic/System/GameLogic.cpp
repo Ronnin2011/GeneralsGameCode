@@ -2540,7 +2540,7 @@ void GameLogic::processDestroyList()
 {
 	//USE_PERF_TIMER(processDestroyList)
 
-#if RTS_ZEROHOUR && RETAIL_COMPATIBLE_CRC
+#if RTS_ZEROHOUR && RETAIL_COMPATIBLE_PATHFINDING
 	// TheSuperHackers @info Set m_classifyFenceZeroInit to true for the first object. It's set to false when this function exits.
 	// Pathfinder::classifyFence may be called indirectly from Object::~Object.
 	TheAI->pathfinder()->m_classifyFenceZeroInit = !m_objectsToDestroy.empty();
@@ -2605,7 +2605,7 @@ void GameLogic::processDestroyList()
 
 		Object::friend_deleteInstance(currentObject);//actual delete
 
-#if RTS_ZEROHOUR && RETAIL_COMPATIBLE_CRC
+#if RTS_ZEROHOUR && RETAIL_COMPATIBLE_PATHFINDING
 		TheAI->pathfinder()->m_classifyFenceZeroInit = false;
 #endif
 	}
@@ -3717,13 +3717,7 @@ void GameLogic::update()
 		Total_Load_3D_Assets=0;
 	#endif
 
-#ifdef RTS_PROFILE_LEGACY
-    Profile::StartRange("map_load");
-#endif
 		startNewGame( FALSE );
-#ifdef RTS_PROFILE_LEGACY
-    Profile::StopRange("map_load");
-#endif
 		m_startNewGame = FALSE;
 
 	#ifdef DUMP_PERF_STATS
