@@ -436,7 +436,7 @@ void MapCache::writeCacheINI( const AsciiString &mapDir )
 			fprintf(fp, "  isMultiplayer = %s\n", (md.m_isMultiplayer)?"yes":"no");
 #if defined(GENONLINE)
 			// GenOnline @tweak arcticdolphin 27/11/2026 Retail builds reject more than eight players, so mapcache.json holds the other starts.
-			fprintf(fp, "  numPlayers = %d\n", min(md.m_numPlayers, (Int)MAP_CACHE_INI_MAX_PLAYERS));
+			fprintf(fp, "  numPlayers = %d\n", std::min(md.m_numPlayers, (Int)MAP_CACHE_INI_MAX_PLAYERS));
 #else
 			fprintf(fp, "  numPlayers = %d\n", md.m_numPlayers);
 #endif

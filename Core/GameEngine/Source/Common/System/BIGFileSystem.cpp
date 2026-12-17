@@ -48,9 +48,9 @@
 
 #include "Utility/endian_compat.h"
 
+#include <cstdio>
 #include <vector>
 
-#include <cstdio>
 
 static const char BIGFileIdentifier[] = { 'B', 'I', 'G', 'F' };
 
@@ -133,8 +133,6 @@ void BIGFileSystem::init() {
 #else
     AsciiString installPath;
     GetStringFromGeneralsRegistry("", "InstallPath", installPath );
-    //@todo this will need to be ramped up to a crash for release
-    DEBUG_ASSERTCRASH(!installPath.isEmpty(), ("Be 1337! Go install Generals!"));
     if (!installPath.isEmpty())
       loadArchiveFilesFromDirectory(installPath, "*.big");
 #endif
@@ -325,6 +323,12 @@ Bool BIGFileSystem::loadArchiveFilesFromDirectory(AsciiString dir, AsciiString f
 #endif
 
 #if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 15/12/2026 The archive of a map is mounted with its map only, where it cannot replace a file.
+		if (it->endsWithNoCase("\\map.big") || it->endsWithNoCase("/map.big")) {
+			it++;
+			continue;
+		}
+
 #if RTS_ZEROHOUR
 		const Bool zeroHour = TRUE;
 #else
@@ -339,14 +343,13 @@ Bool BIGFileSystem::loadArchiveFilesFromDirectory(AsciiString dir, AsciiString f
 		}
 
 #endif
-
 		// An archive that is already loaded is not opened again, which would replace and leak the loaded one.
 		// An overwrite still puts its files ahead of the files of the other archives.
 		ArchiveFileMap::iterator loaded = m_archiveFileMap.find(*it);
 		if (loaded != m_archiveFileMap.end()) {
 			if (overwrite) {
 #if defined(GENONLINE)
-				// Ronin @bugfix 13/12/2026 DX9: GO's directory tree takes the archive's priority, not the overwrite flag
+				// GenOnline @fix arcticdolphin 15/12/2026 The directory tree takes the mod priority in place of the overwrite flag.
 				loadIntoDirectoryTree(loaded->second, priority);
 #else
 				loadIntoDirectoryTree(loaded->second, TRUE);

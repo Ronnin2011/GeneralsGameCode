@@ -582,7 +582,12 @@ static const OptionText optionTexts[] =
 	{ "SliderTransitionSpeedLabel", L"Menu animation speed", "SliderTransitionSpeed", L"How fast menu windows slide in and out." },
 	{ "ComboBoxFpsLimitLabel", L"Frame rate limit", "ComboBoxFpsLimit", L"The most frames the game draws per second." },
 	{ "CheckAdaptiveQualityLabel", L"Adaptive quality", "CheckAdaptiveQuality", L"Lowers effects for a moment when the frame rate drops." },
+	{ "CheckSuperweaponEffectsLabel", L"Superweapon effects", "CheckSuperweaponEffects", L"Nukes and particle cannons light up nearby units and cast shadows. The particle cannon also adds lightning and camera shake. Not in the original game." },
+	{ "CheckSunShadowsLabel", L"Sun shadows", "CheckSunShadows", L"Units and buildings cast shadows from the sun in place of the 3D and 2D shadows. Not in the original game." },
+	{ "CheckFxaaLabel", L"FXAA", "CheckFxaa", L"Smooths jagged edges with a screen filter. It also softens fine texture detail. Not in the original game." },
+	{ "CheckSharpenLabel", L"Sharpen", "CheckSharpen", L"Sharpens the picture and slightly raises color and contrast. Not in the original game." },
 	{ "ComboBoxAntiAliasingLabel", L"Antialiasing", "ComboBoxAntiAliasing", L"Smooths the jagged edges of units, buildings and terrain. Higher levels cost more frame rate." },
+	{ "ComboBoxTextureFilterLabel", L"Texture filtering", "ComboBoxTextureFilter", L"How textures are smoothed. Anisotropic keeps surfaces seen at an angle sharp." },
 	{ "LowResSliderLabel", nullptr, "LowResSlider", L"The detail of the textures. Lower uses less video memory." },
 	{ "ParticleCapSliderLabel", nullptr, "ParticleCapSlider", L"The most smoke, fire and debris particles shown at once. Lower helps the frame rate in big fights." },
 	{ "CheckVSyncLabel", L"VSync", "CheckVSync", L"Waits for the monitor refresh before each frame, which stops screen tearing but can add input delay. Windowed with antialiasing keeps it off." },
@@ -631,8 +636,13 @@ struct OptionLater
 static const OptionLater optionsLater[] =
 {
 	{ "CheckPlayerObserverLabel", false },
-	{ "CheckShowPropsLabel", false },
-	{ "CheckExtraAnimationsLabel", false },
+};
+
+// The graphics settings a match reads when it loads, so their description says when they apply.
+static const char *const optionsNextGame[] =
+{
+	"CheckShowProps",
+	"CheckExtraAnimations",
 };
 
 static void optionLaterInit()
@@ -657,6 +667,32 @@ static void optionLaterInit()
 		text.concat(L" ");
 		text.concat(note);
 		GadgetStaticTextSetText(window, text);
+	}
+	const UnicodeString nextGame = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineAppliesNextGame", L"Takes effect in the next game.");
+	const std::wstring nextGameSuffix(nextGame.str());
+	for (const char *name : optionsNextGame)
+	{
+		GameWindow *window = optionControl(name);
+		if (window == nullptr)
+		{
+			continue;
+		}
+		UnicodeString tip = window->winGetInstanceData()->getTooltipText();
+		const std::wstring current(tip.str());
+		if (current.size() >= nextGameSuffix.size() && current.compare(current.size() - nextGameSuffix.size(), nextGameSuffix.size(), nextGameSuffix) == 0)
+		{
+			continue;
+		}
+		if (!current.empty())
+		{
+			if (current.back() != L'.')
+			{
+				tip.concat(L".");
+			}
+			tip.concat(L" ");
+		}
+		tip.concat(nextGame);
+		window->winSetTooltip(tip);
 	}
 }
 
@@ -773,6 +809,47 @@ static void optionFillValues(const char *name, const std::vector<int> &base, int
 	optionLists[name] = values;
 }
 
+// A texture filtering entry holds the filter mode times this scale plus the anisotropy level, or 0 for no level.
+static const int optionTextureFilterScale = 100;
+
+// bgfx has no anisotropy level, an anisotropic sampler takes the device maximum, so its menu offers one anisotropic entry.
+static std::vector<int> optionTextureFilterValues()
+{
+	const int anisotropic = TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC * optionTextureFilterScale;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	return { TextureFilterClass::TEXTURE_FILTER_BILINEAR * optionTextureFilterScale, TextureFilterClass::TEXTURE_FILTER_TRILINEAR * optionTextureFilterScale, anisotropic };
+#else
+	return { TextureFilterClass::TEXTURE_FILTER_BILINEAR * optionTextureFilterScale, TextureFilterClass::TEXTURE_FILTER_TRILINEAR * optionTextureFilterScale,
+		anisotropic + TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_2X, anisotropic + TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_4X,
+		anisotropic + TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_8X, anisotropic + TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_16X };
+#endif
+}
+
+static int optionTextureFilterSaved(const OptionPreferences &pref)
+{
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	const int mode = pref.getTextureFilterMode();
+	return mode * optionTextureFilterScale;
+#else
+	// Ronin @build 17/12/2026 DX9: our texturefilter.cpp has no Options.ini filter modes (upstream #2482), so the row hides
+	(void)pref;
+	return TextureFilterClass::TEXTURE_FILTER_BILINEAR * optionTextureFilterScale;
+#endif
+}
+
+static std::wstring optionTextureFilterName(int value)
+{
+	const int level = value % optionTextureFilterScale;
+	switch (value / optionTextureFilterScale)
+	{
+	case TextureFilterClass::TEXTURE_FILTER_NONE: return L"None";
+	case TextureFilterClass::TEXTURE_FILTER_POINT: return L"Point";
+	case TextureFilterClass::TEXTURE_FILTER_BILINEAR: return L"Bilinear";
+	case TextureFilterClass::TEXTURE_FILTER_TRILINEAR: return L"Trilinear";
+	default: return level > 0 ? L"Anisotropic " + std::to_wstring(level) + L"x" : std::wstring(L"Anisotropic");
+	}
+}
+
 static int optionComboValue(const char *name, int fallback)
 {
 	const auto list = optionLists.find(name);
@@ -808,6 +885,79 @@ static Bool optionChecked(const std::string &name, Bool fallback)
 {
 	GameWindow *check = optionControl(name);
 	return check != nullptr ? GadgetCheckBoxIsChecked(check) : fallback;
+}
+
+#if !(defined(GGC_RENDER_BACKEND_BGFX) && RTS_ZEROHOUR)
+// The windows under a hidden row move up into its place.
+static void optionRowCollapse(const char *row, const char *rowAbove)
+{
+	GameWindow *rowWindow = optionControl(row);
+	GameWindow *aboveWindow = optionControl(rowAbove);
+	if (rowWindow == nullptr || aboveWindow == nullptr || rowWindow->winGetParent() == nullptr)
+	{
+		return;
+	}
+	Int x = 0;
+	Int rowY = 0;
+	Int aboveY = 0;
+	rowWindow->winGetPosition(&x, &rowY);
+	aboveWindow->winGetPosition(&x, &aboveY);
+	const Int pitch = rowY - aboveY;
+	for (GameWindow *window = rowWindow->winGetParent()->winGetChild(); window != nullptr; window = window->winGetNext())
+	{
+		Int windowX = 0;
+		Int windowY = 0;
+		window->winGetPosition(&windowX, &windowY);
+		if (window != rowWindow && windowY > rowY)
+		{
+			window->winSetPosition(windowX, windowY - pitch);
+		}
+	}
+}
+#endif
+
+// Only the bgfx renderer of Zero Hour draws the superweapon effects and the sun shadows, so other builds hide their rows.
+static void optionLightingShow()
+{
+#if !(defined(GGC_RENDER_BACKEND_BGFX) && RTS_ZEROHOUR)
+	GameWindow *sunShadows = optionControl("CheckSunShadowsLabel");
+	if (sunShadows == nullptr || sunShadows->winIsHidden())
+	{
+		return;
+	}
+	for (const char *name : { "CheckSuperweaponEffectsLabel", "CheckSuperweaponEffects", "CheckSunShadowsLabel", "CheckSunShadows" })
+	{
+		if (GameWindow *window = optionControl(name))
+		{
+			window->winHide(TRUE);
+		}
+	}
+	optionRowCollapse("CheckSunShadowsLabel", "Check2DShadowsLabel");
+#endif
+}
+
+// Only the bgfx renderer of Zero Hour has the FXAA and sharpen passes, so other builds hide their rows.
+static void optionPostEffectsShow()
+{
+#if !(defined(GGC_RENDER_BACKEND_BGFX) && RTS_ZEROHOUR)
+	for (const char *name : { "CheckFxaaLabel", "CheckFxaa", "CheckSharpenLabel", "CheckSharpen" })
+	{
+		if (GameWindow *window = optionControl(name))
+		{
+			window->winHide(TRUE);
+		}
+	}
+#endif
+#if !defined(GGC_RENDER_BACKEND_BGFX)
+	// Ronin @build 17/12/2026 DX9: the texture filtering row too - our filtering has no Options.ini modes
+	for (const char *name : { "ComboBoxTextureFilterLabel", "ComboBoxTextureFilter" })
+	{
+		if (GameWindow *window = optionControl(name))
+		{
+			window->winHide(TRUE);
+		}
+	}
+#endif
 }
 
 // A slider shows a value clamped to its range. The value from the file is kept unless the player moves the slider.
@@ -1181,7 +1331,14 @@ static void optionValuesInit(OptionPreferences &pref)
 	optionAspectRatioInit();
 	optionSliderShow("SliderTransitionSpeed", optionTransitionSpeedPosition(pref.getGameWindowTransitionSpeedMultiplier()), optionSpeedMinimum, optionSpeedMaximum);
 	optionFillValues("ComboBoxFpsLimit", optionFpsValues(), settings.Graphics_GetFPSLimit(), optionFps);
+	optionFillValues("ComboBoxTextureFilter", optionTextureFilterValues(), optionTextureFilterSaved(pref), optionTextureFilterName);
 	optionCheck("CheckAdaptiveQuality", settings.Graphics_AdaptiveQuality());
+	optionCheck("CheckSuperweaponEffects", settings.Graphics_SuperweaponEffects());
+	optionCheck("CheckSunShadows", settings.Graphics_SunShadows());
+	optionLightingShow();
+	optionCheck("CheckFxaa", settings.Graphics_Fxaa());
+	optionCheck("CheckSharpen", settings.Graphics_Sharpen());
+	optionPostEffectsShow();
 	optionCheck("CheckVSync", settings.Graphics_VSync());
 	optionDisplayTipsShow();
 	optionFillValues("ComboBoxJpegQuality", GenOnlineOptionValues::JpegQualities(), pref.getJpegQuality(), optionNumber);
@@ -1306,9 +1463,14 @@ static void optionDefaults()
 		optionDisplayModeShow(mode);
 	}
 	optionCheck("CheckAdaptiveQuality", TRUE);
+	optionCheck("CheckSuperweaponEffects", FALSE);
+	optionCheck("CheckSunShadows", FALSE);
+	optionCheck("CheckFxaa", FALSE);
+	optionCheck("CheckSharpen", FALSE);
 	optionCheck("CheckVSync", GenOnlineClientOptions::VSyncDefault);
 	optionDisplayTipsShow();
 	optionSelectValue("ComboBoxJpegQuality", DEFAULT_JPEG_QUALITY);
+	optionSelectValue("ComboBoxTextureFilter", TextureFilterClass::TEXTURE_FILTER_BILINEAR * optionTextureFilterScale);
 	for (const OptionPrefCheck &check : optionPrefChecks)
 	{
 		optionCheck(check.window, check.defaultValue);
@@ -1391,6 +1553,34 @@ static void optionVSyncApply(Bool vsync)
 	}
 }
 
+#if defined(GGC_RENDER_BACKEND_BGFX)	// Ronin @build 17/12/2026 DX9: the row is hidden on our renderer
+// The filter tables apply at every texture bind, so the new filtering shows at once on both renderers.
+static void optionTextureFilterApply(OptionPreferences &pref, int value)
+{
+	const int mode = value / optionTextureFilterScale;
+	int level = value % optionTextureFilterScale;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	if (mode == TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC)
+	{
+		level = TextureFilterClass::TEXTURE_FILTER_ANISOTROPIC_16X;
+	}
+#endif
+	if (mode < TextureFilterClass::TEXTURE_FILTER_NONE || mode >= TextureFilterClass::TEXTURE_FILTER_COUNT)
+	{
+		return;
+	}
+	optionSetKey(pref, "TextureFilter", TextureFilterClass::TextureFilterModeString[mode]);
+	if (level > 0)
+	{
+		optionSetKey(pref, "AnisotropyLevel", std::to_string(level));
+		TheWritableGlobalData->m_textureAnisotropyLevel = level;
+		WW3D::Set_Anisotropy_Level(level);
+	}
+	TheWritableGlobalData->m_textureFilteringMode = mode;
+	WW3D::Set_Texture_Filter(mode);
+}
+#endif
+
 // The Options.ini values are written to the preferences, saveOptions of the menu applies them and the file is written after it.
 static void optionPrefsAccept(OptionPreferences &pref)
 {
@@ -1403,6 +1593,12 @@ static void optionPrefsAccept(OptionPreferences &pref)
 	{
 		optionSetKey(pref, "JpegQuality", std::to_string(optionComboValue("ComboBoxJpegQuality", pref.getJpegQuality())));
 	}
+#if defined(GGC_RENDER_BACKEND_BGFX)	// Ronin @build 17/12/2026 DX9: the row is hidden on our renderer
+	if (optionControl("ComboBoxTextureFilter") != nullptr)
+	{
+		optionTextureFilterApply(pref, optionComboValue("ComboBoxTextureFilter", optionTextureFilterSaved(pref)));
+	}
+#endif
 	for (const OptionPrefCheck &check : optionPrefChecks)
 	{
 		if (optionControl(check.window) != nullptr)
@@ -1449,6 +1645,10 @@ static void optionSettingsAccept()
 		optionFrameRateApply(optionComboValue("ComboBoxFpsLimit", settings.Graphics_GetFPSLimit()));
 	}
 	settings.Graphics_SetAdaptiveQuality(optionChecked("CheckAdaptiveQuality", settings.Graphics_AdaptiveQuality()));
+	settings.Graphics_SetSuperweaponEffects(optionChecked("CheckSuperweaponEffects", settings.Graphics_SuperweaponEffects()));
+	settings.Graphics_SetSunShadows(optionChecked("CheckSunShadows", settings.Graphics_SunShadows()));
+	settings.Graphics_SetFxaa(optionChecked("CheckFxaa", settings.Graphics_Fxaa()));
+	settings.Graphics_SetSharpen(optionChecked("CheckSharpen", settings.Graphics_Sharpen()));
 	optionVSyncApply(optionChecked("CheckVSync", settings.Graphics_VSync()));
 	optionAntiAliasingApply();
 	settings.Camera_SetFactors(
@@ -1573,7 +1773,13 @@ static void optionTipShow(const char *control, const char *key, const wchar_t *t
 static void optionDisplayTipsShow()
 {
 	GenOnlineSettings &settings = GenOnlineServicesManager::Settings;
-	if (!settings.Render_UseD3D9Ex())
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// GenOnline @bugfix bobtista 13/12/2026 The flip model hints describe D3D9Ex, which a bgfx build does not use.
+	const Bool useD3D9Ex = FALSE;
+#else
+	const Bool useD3D9Ex = settings.Render_UseD3D9Ex();
+#endif
+	if (!useD3D9Ex)
 	{
 		return;
 	}

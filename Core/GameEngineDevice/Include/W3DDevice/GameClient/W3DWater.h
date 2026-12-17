@@ -397,6 +397,10 @@ protected:
 	void bindWaterSea(IDirect3DBaseTexture9 *water, IDirect3DBaseTexture9 *edge, Real edgeScaleU, Bool riverShroud, Bool standing);	///< fill and bind the R3DWaterSea.h inputs this object owns
 	void bindReflectiveShaders();				///< after the draw's BindLayoutFVF, which clears the vertex shader
 	void unbindReflectiveShaders(DWORD fvf);	///< back to fixed function, texture references dropped
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// GenOnline @feature bobtista 14/12/2026 Fills the textures and settings shared by the bgfx water draws.
+	void fillWaterDraw(RenderWaterDraw &water);
+#endif
 
 	//Methods used for GeForce3 specific water
 	HRESULT generateIndexBuffer(int sizeX, int sizeY);	///<Generate static index buufer

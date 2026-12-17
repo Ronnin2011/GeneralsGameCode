@@ -8,7 +8,7 @@ uniform vec4 u_shroudParams; // xy = offset, zw = scale
 
 // TheSuperHackers @performance bobtista 15/06/2026 Packed per-draw material uniforms.
 // Index order MUST match MaterialUniformSlot in BgfxBackend.cpp.
-uniform vec4 u_material[25];
+uniform vec4 u_material[26];
 #define u_matDiffuse            u_material[0]
 #define u_matAmbient            u_material[1]
 #define u_matEmissive           u_material[2]
@@ -51,7 +51,13 @@ void main()
 	// gl_Position.z is in clip space ahead of the perspective divide, so
 	// scaling the offset by .w keeps the NDC bias roughly constant across
 	// depths. Backend leaves u_zBias.x at 0 for normal draws.
-	gl_Position.z -= u_zBias.x * gl_Position.w;
+	float zPull = u_zBias.x * gl_Position.w;
+	// GenOnline @bugfix bobtista 15/12/2026 u_zBias.z caps the pull at a fixed view depth, since a fixed NDC pull grows with the square of the distance.
+	if (u_zBias.z > 0.0)
+	{
+		zPull = min(zPull, u_zBias.z / max(gl_Position.w, 1.0));
+	}
+	gl_Position.z -= zPull;
 	// TheSuperHackers @bugfix bobtista 05/06/2026 The old near-plane "nuke the
 	// vertex" guard is gone. The fullscreen-tint balloon it worked around was
 	// caused by BGFX_RESET_DEPTH_CLAMP disabling DX11 near-plane clipping; with

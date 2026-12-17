@@ -652,6 +652,10 @@ public:
 	AsciiString getName() { return m_name; }
 	void setName( AsciiString name){ m_name = name;	}
 	void addWindow( TransitionWindow *transWin );
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 16/12/2026 A window of the group by its name, so a window made in code joins the group only once.
+	TransitionWindow *findWindow( const AsciiString &winName );
+#endif
 	Bool isReversed();
 	Bool isFireOnce() { return m_fireOnce; }
 	Int getSoundCues( Bool reversed, TransitionSoundCues &cues );	// Ronin @feature 30/10/2026 DX9: see getGroupSounds()
@@ -689,6 +693,10 @@ public:
 	// Ronin @feature 30/10/2026 DX9: the sounds the group's styles fire, forward or reversed, with their frames (a reversed
 	// group runs from its last frame down); returns its length in frames, 0 for no such group. Typing and count-up ticks are not listed.
 	Int getGroupSounds( AsciiString groupName, Bool reversed, TransitionSoundCues &cues );
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 16/12/2026 A window made in code animates like the window of the group it copies.
+	void addWindowLike( AsciiString groupName, const AsciiString &winName, const AsciiString &likeWinName );
+#endif
 private:
 	TransitionGroup *findGroup( AsciiString groupName );
 	typedef std::list<TransitionGroup *> TransitionGroupList;

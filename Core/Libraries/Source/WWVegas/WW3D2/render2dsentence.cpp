@@ -98,7 +98,7 @@ namespace
 {
 int Apple_Font_Pixel_Size(int point_size)
 {
-	return max(1, MulDiv(point_size, 96, 72));
+	return std::max(1, MulDiv(point_size, 96, 72));
 }
 
 CFStringRef Create_Font_Name(const char *font_name)
@@ -854,7 +854,7 @@ Render2DSentenceClass::Record_Sentence_Chunk ()
 		if ((CurrentSpanStyle & SENTENCE_STYLE_BOX) != 0) {
 			const int caps_top = span_font->Get_Char_Internal_Leading ();
 			const int caps_height = span_font->Get_Char_Ascent () - caps_top;
-			const int pad = max (1, (span_font->Get_Char_Height () - caps_height) / 2);
+			const int pad = std::max (1, (span_font->Get_Char_Height () - caps_height) / 2);
 			sentence_data.BoxRect.Top		= sentence_data.ScreenRect.Top + caps_top - pad;
 			sentence_data.BoxRect.Bottom	= sentence_data.ScreenRect.Top + caps_top + caps_height + pad;
 		}
@@ -1327,7 +1327,7 @@ Vector2	Render2DSentenceClass::Build_Sentence_Not_Centered (const WCHAR *text, i
 				Record_Sentence_Chunk ();
 			}
 			Cursor.X			+= (TextureOffset.I - TextureStartX);
-			maxX				= max(maxX, Cursor.X);
+			maxX				= std::max(maxX, Cursor.X);
 			TextureStartX	= TextureOffset.I;
 			if (span_length == 4) {
 				CurrentSpanColor = 0xFF000000 | ((remaining_text[1] - SENTENCE_SPAN_CHANNEL) << 16) | ((remaining_text[2] - SENTENCE_SPAN_CHANNEL) << 8) | (remaining_text[3] - SENTENCE_SPAN_CHANNEL);
@@ -1752,7 +1752,7 @@ FontCharsClass::Blit_Char (WCHAR ch, uint16 *dest_ptr, int dest_stride, int x, i
 
 		// GenOnline @bugfix arcticdolphin 08/11/2026 The left overhang lands on the previous glyph and blends with it, but never left of the surface.
 		const int left_offset = data->LeftOffset;
-		const int first_col = max (left_offset - x, 0);
+		const int first_col = std::max (left_offset - x, 0);
 		const int blend_cols = left_offset + PixelOverlap;
 		dest_ptr				+= (dest_inc * y) + x - left_offset + first_col;
 
@@ -1859,8 +1859,8 @@ FontCharsClass::Store_GDI_Char (WCHAR ch)
 	int glyph_width = static_cast<int>(std::ceil(bounds.size.width)) + left_pad + PixelOverlap + 1;
 	// GenOnline @fix bobtista 07/12/2026 The advance is rounded to the nearest pixel, as GDI reports it, so text is as wide as on Windows.
 	int advance_width = static_cast<int>(std::lround(advance.width)) + PixelOverlap;
-	int char_width = max(1, max(glyph_width, advance_width));
-	int bitmap_height = max(1, CharHeight);
+	int char_width = std::max(1, std::max(glyph_width, advance_width));
+	int bitmap_height = std::max(1, CharHeight);
 
 	std::vector<uint8> glyph_bitmap(static_cast<size_t>(char_width) * static_cast<size_t>(bitmap_height), 0);
 	CGColorSpaceRef color_space = CGColorSpaceCreateDeviceGray();
@@ -1881,7 +1881,7 @@ FontCharsClass::Store_GDI_Char (WCHAR ch)
 		CGContextSetAllowsAntialiasing(context, true);
 		CGContextSetGrayFillColor(context, 1.0, 1.0);
 		CGContextSetTextMatrix(context, CGAffineTransformIdentity);
-		CGPoint glyph_position = CGPointMake(left_pad, max(1, bitmap_height - CharAscent));
+		CGPoint glyph_position = CGPointMake(left_pad, std::max(1, bitmap_height - CharAscent));
 		CTFontDrawGlyphs(font, &glyph, &glyph_position, 1, context);
 		CGContextRelease(context);
 	}
@@ -1945,7 +1945,7 @@ FontCharsClass::Store_GDI_Char (WCHAR ch)
 	int glyph_right = glyph_x + static_cast<int>(bitmap.width);
 	// GenOnline @fix bobtista 07/12/2026 The advance is rounded to the nearest pixel, as GDI reports it, so text is as wide as on Windows.
 	int advance_width = static_cast<int>((glyph->advance.x + 32) >> 6);
-	int char_width = max(1, max(x_origin + left_pad + advance_width, glyph_right) + PixelOverlap);
+	int char_width = std::max(1, std::max(x_origin + left_pad + advance_width, glyph_right) + PixelOverlap);
 
 	Update_Current_Buffer(char_width);
 	uint8 *char_buffer = BufferList[BufferList.Count() - 1].Buffer + CurrPixelOffset;
@@ -2015,7 +2015,7 @@ FontCharsClass::Store_GDI_Char (WCHAR ch)
 	int left_offset = 0;
 	ABC abc_width = { 0 };
 	if (::GetCharABCWidthsW( MemDC, ch, ch, &abc_width ) && abc_width.abcA < 0) {
-		left_offset = min ((int)-abc_width.abcA, PixelOverlap);
+		left_offset = std::min ((int)-abc_width.abcA, PixelOverlap);
 	}
 
 #endif
@@ -2136,7 +2136,7 @@ FontCharsClass::Store_GDI_Char (WCHAR ch)
 	char_data->Value				= ch;
 	char_data->Width				= char_size.cx;
 #if defined(GENONLINE)
-	char_data->LeftOffset		= (short)min (left_offset, (int)char_size.cx);
+	char_data->LeftOffset		= (short)std::min (left_offset, (int)char_size.cx);
 #endif
 	char_data->Advance			= char_size.cx;
 	char_data->Buffer				= glyph_buffer_p;
@@ -2200,11 +2200,11 @@ FontCharsClass::Update_Current_Buffer (int char_width)
 		//	Halving rather than one small first block is what keeps such a font from being pushed
 		//	into a full sized second block.
 		//
-		const int shift = 2 - min( 2, BufferList.Count() );
+		const int shift = 2 - std::min( BufferList.Count(), 2 );
 		// GenOnline @bugfix bobtista 29/10/2026 The CoreText and FreeType font paths do not size the
 		// glyph cell from GDI metrics, so fall back to the minimum block and never allocate less than this glyph.
 		const int blockBytes = GlyphBlockBytes > 0 ? GlyphBlockBytes : (int)GLYPH_BLOCK_MIN_BYTES;
-		const int length = max( max( blockBytes >> shift, GlyphCellBytes ), char_len );
+		const int length = std::max( std::max( blockBytes >> shift, GlyphCellBytes ), char_len );
 		WWASSERT( char_len <= length );
 
 		BufferList.Add( FontCharsBuffer( length, W3DNEWARRAY uint8[length] ) );
@@ -2334,11 +2334,15 @@ FontCharsClass::Create_GDI_Font (const char *font_name)
 		return false;
 	}
 
-	CharAscent = max(1, static_cast<int>(std::ceil(CTFontGetAscent(font))));
-	int descent = max(1, static_cast<int>(std::ceil(CTFontGetDescent(font))));
-	int leading = max(0, static_cast<int>(std::ceil(CTFontGetLeading(font))));
-	CharHeight = max(1, CharAscent + descent + leading);
+	CharAscent = std::max(1, static_cast<int>(std::ceil(CTFontGetAscent(font))));
+	int descent = std::max(1, static_cast<int>(std::ceil(CTFontGetDescent(font))));
+	int leading = std::max(0, static_cast<int>(std::ceil(CTFontGetLeading(font))));
+	CharHeight = std::max(1, CharAscent + descent + leading);
 	CharOverhang = doingGenerals ? 0 : 0;
+#if defined(GENONLINE)
+	// GenOnline @bugfix bobtista 13/12/2026 The internal leading of Windows, the cell above and below the em square, places the boxed chat tags on the capitals.
+	CharInternalLeading = std::max(0, CharAscent + descent - font_height);
+#endif
 
 	CFRelease(font);
 	return true;
@@ -2414,7 +2418,7 @@ FontCharsClass::Create_GDI_Font (const char *font_name)
 	}
 #endif
 
-	int font_height = max(1, static_cast<int>(FT_MulDiv(PointSize, 96, 72)));
+	int font_height = std::max(1, static_cast<int>(FT_MulDiv(PointSize, 96, 72)));
 	if (FT_Set_Pixel_Sizes(FTFace, 0, static_cast<FT_UInt>(font_height)) != 0) {
 		FT_Done_Face(FTFace);
 		FT_Done_FreeType(FTLibrary);
@@ -2427,11 +2431,15 @@ FontCharsClass::Create_GDI_Font (const char *font_name)
 	if (PixelOverlap < 0) PixelOverlap = 0;
 	if (PixelOverlap > 4) PixelOverlap = 4;
 
-	CharAscent = max(1, static_cast<int>((FTFace->size->metrics.ascender + 63) >> 6));
-	int descent = max(0, static_cast<int>((-FTFace->size->metrics.descender + 63) >> 6));
-	int metrics_height = max(1, static_cast<int>((FTFace->size->metrics.height + 63) >> 6));
-	CharHeight = max(CharAscent + descent, metrics_height);
+	CharAscent = std::max(1, static_cast<int>((FTFace->size->metrics.ascender + 63) >> 6));
+	int descent = std::max(0, static_cast<int>((-FTFace->size->metrics.descender + 63) >> 6));
+	int metrics_height = std::max(1, static_cast<int>((FTFace->size->metrics.height + 63) >> 6));
+	CharHeight = std::max(CharAscent + descent, metrics_height);
 	CharOverhang = doingGenerals ? 0 : 0;
+#if defined(GENONLINE)
+	// GenOnline @bugfix bobtista 13/12/2026 The internal leading of Windows, the cell above and below the em square, places the boxed chat tags on the capitals.
+	CharInternalLeading = std::max(0, CharAscent + descent - font_height);
+#endif
 	return true;
 #else
 	HDC screen_dc = ::GetDC ((HWND)WW3D::Get_Window());

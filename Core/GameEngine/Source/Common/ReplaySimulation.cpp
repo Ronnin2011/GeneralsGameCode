@@ -236,6 +236,7 @@ int ReplaySimulation::simulateReplaysInWorkerProcesses(const std::vector<AsciiSt
 				TheDebugIgnoreReplaySyncErrors ? L" -ignoreReplaySyncErrors" : L"",
 				filenameWide.str());
 #endif
+			command.concat(dataDirArgs);
 #if defined(GENONLINE)
 			if (!TheGlobalData->m_statsUrl.isEmpty())
 			{
@@ -246,7 +247,6 @@ int ReplaySimulation::simulateReplaysInWorkerProcesses(const std::vector<AsciiSt
 				command.concat(L"\"");
 			}
 #endif
-			command.concat(dataDirArgs);
 
 			processes.push_back(WorkerProcess());
 			processes.back().startProcess(command);

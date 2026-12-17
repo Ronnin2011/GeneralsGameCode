@@ -282,6 +282,12 @@ const Int MAX_ENABLED_MODULES								= 16;
 		if (pip != nullptr)
 			const_cast<Image*>(pip)->setStatus(IMAGE_STATUS_SAMPLE_EDGES);
 	}
+	// GenOnline @tweak arcticdolphin 15/12/2026 The rank chevrons are the retail art again, drawn a little larger, so their outline keeps its look the same way.
+	for (Int level = LEVEL_REGULAR + 1; level < LEVEL_COUNT; ++level)
+	{
+		if (s_veterancyImage[level] != nullptr)
+			const_cast<Image*>(s_veterancyImage[level])->setStatus(IMAGE_STATUS_SAMPLE_EDGES);
+	}
 #endif
 
 	s_animationTemplates = NEW Anim2DTemplate* [ MAX_ICONS ];
@@ -1223,10 +1229,9 @@ void Drawable::updateDrawable(Real timeScale)
 
 	if (m_flashCount > 0)
 	{
-
 #if defined(GENONLINE)
 		// GenOnline @bugfix arcticdolphin 09/12/2026 The update runs every render, so each flash frame flashes only once.
-		if (m_flashCount > 0  && (TheGameClient->getFrame() % DRAWABLE_FRAMES_PER_FLASH) == 0 && TheGameClient->getFrame() != m_lastFlashFrame)
+		if ((TheGameClient->getFrame() % DRAWABLE_FRAMES_PER_FLASH) == 0 && TheGameClient->getFrame() != m_lastFlashFrame)
 #else
 		// TheSuperHackers @tweak bobtista 12/12/2026 Flash at most once per logic frame so the flash duration is independent of the render frame rate.
 		if (TheGameLogic->hasUpdated() && TheGameClient->getFrame() % DRAWABLE_FRAMES_PER_FLASH == 0)
@@ -1392,7 +1397,7 @@ void Drawable::applyPhysicsXform(Matrix3D* mtx)
 			}
 			m_physicsXform->m_baseFrame = baseFrame;
 		}
-		const UnsignedInt framesIn = min<UnsignedInt>(TheGameLogic->getFrame() - baseFrame * LOGICFRAMES_PER_BASEFRAME, LOGICFRAMES_PER_BASEFRAME - 1);
+		const UnsignedInt framesIn = std::min<UnsignedInt>(TheGameLogic->getFrame() - baseFrame * LOGICFRAMES_PER_BASEFRAME, LOGICFRAMES_PER_BASEFRAME - 1);
 		const Real t = (framesIn + TheFramePacer->getLogicFramePhase()) / (Real)LOGICFRAMES_PER_BASEFRAME;
 #else
 		// TheSuperHackers @tweak Advance physics only on WW Sync frames.
@@ -2744,7 +2749,7 @@ void Drawable::draw()
 // GenOnline @tweak arcticdolphin 29/11/2026 The health bar thickness follows the camera on a softened curve, the square root of the camera ratio, so it shrinks half as fast as the units. The bar width keeps following the unit.
 static Real getUnitInfoCurve()
 {
-	const Real resolution = max(TheDisplay->getWidthScale(), TheDisplay->getHeightScale());
+	const Real resolution = std::max(TheDisplay->getWidthScale(), TheDisplay->getHeightScale());
 	const Real current = TheInGameUI->getUnitInfoScaleFactor();
 	return (resolution > 0.0f && current > 0.0f) ? sqrtf(current / resolution) : 1.0f;
 }
@@ -2756,13 +2761,13 @@ static Real getRetailHealthBarHeight(const Object* obj)
 	Real width = 0.0f;
 	if (obj != nullptr)
 		obj->getHealthBoxDimensions(height, width);
-	return max(defaultHealthBoxHeight, height * floorf(TheDisplay->getHeightScale()));
+	return std::max(defaultHealthBoxHeight, height * floorf(TheDisplay->getHeightScale()));
 }
 
 // The retail height at the default camera height, following the same curve as the rest of the unit info.
 static Real getHealthBarHeight(Real retailHeight)
 {
-	return max(GENONLINE_HEALTH_BAR_MIN_HEIGHT, retailHeight * getUnitInfoCurve());
+	return std::max(GENONLINE_HEALTH_BAR_MIN_HEIGHT, retailHeight * getUnitInfoCurve());
 }
 
 // GenOnline @tweak arcticdolphin 06/12/2026 Unit status art keeps the size it has against a unit on a retail screen 768 pixels high at the default camera height, then follows the screen height
@@ -2779,35 +2784,26 @@ static const Real BOMB_ICON_ART_SIZE = 0.5f;
 static void placeStatusIcon(const IRegion2D* bar, const Anim2D* icon, Real size, Real anchor, Bool belowBar, Int& frameWidth, Int& frameHeight, ICoord2D& screen)
 {
 	const Real scale = size * getStatusArtScale();
-	frameWidth = max(1, REAL_TO_INT(icon->getCurrentFrameWidth() * scale));
-	frameHeight = max(1, REAL_TO_INT(icon->getCurrentFrameHeight() * scale));
+	frameWidth = std::max(1, REAL_TO_INT(icon->getCurrentFrameWidth() * scale));
+	frameHeight = std::max(1, REAL_TO_INT(icon->getCurrentFrameHeight() * scale));
 	screen.x = REAL_TO_INT(bar->lo.x + bar->width() * anchor - frameWidth * 0.5f);
 	screen.y = belowBar ? REAL_TO_INT(bar->hi.y + frameHeight * 0.25f) : bar->lo.y - frameHeight - 2;
 }
 
-// The colour is GENONLINE_HEALTH_BAR_THICKNESS thirds of the height in solid rows and its fraction one more row drawn as that
-// share of its colour, so the bar thins smoothly.
+// The colour is GENONLINE_HEALTH_BAR_THICKNESS thirds of the height, rounded to whole rows because a faint part row
+// shows as a gap inside the border.
 struct HealthBarLayout
 {
 	Int fillRows;
-	Real partialAlpha;
 
 	explicit HealthBarLayout(Real height)
 	{
-		const Real fill = max(1.0f, height * GENONLINE_HEALTH_BAR_THICKNESS / defaultHealthBoxHeight);
-		fillRows = (Int)floorf(fill);
-		partialAlpha = fill - INT_TO_REAL(fillRows);
+		const Real fill = std::max(1.0f, height * GENONLINE_HEALTH_BAR_THICKNESS / defaultHealthBoxHeight);
+		fillRows = (Int)floorf(fill + 0.5f);
 	}
 
-	Int rows() const { return fillRows + (partialAlpha > 0.02f ? 1 : 0); }
+	Int rows() const { return fillRows; }
 };
-
-static Color withAlpha(Color color, Real alpha)
-{
-	UnsignedByte r, g, b, a;
-	GameGetColorComponents(color, &r, &g, &b, &a);
-	return GameMakeColor(r, g, b, REAL_TO_INT(a * alpha));
-}
 
 // The fill is shaded like the pips in crisp rows: a light top row, the body stepping darker downwards and a dark bottom row.
 // A fill of fewer than three rows keeps the plain colour, as the retail bar has.
@@ -2866,7 +2862,7 @@ static Bool computeHealthRegion( const Drawable *draw, IRegion2D& region )
 
 
 	// do this so health bar doesn't get too skinny after scaling
-	healthBoxHeight = max(defaultHealthBoxHeight, healthBoxHeight);
+	healthBoxHeight = std::max(defaultHealthBoxHeight, healthBoxHeight);
 #if defined(GENONLINE)
 	// GenOnline @tweak arcticdolphin 29/11/2026 Players found the full width bar too long over their units.
 	healthBoxWidth *= GENONLINE_HEALTH_BAR_WIDTH;
@@ -3071,10 +3067,10 @@ void Drawable::drawAmmo( const IRegion2D *healthBarRegion )
 	// GenOnline @tweak arcticdolphin 30/11/2026 The pips follow the camera on the health bar curve at one scale for width and height, so the outline stays even.
 	{
 		const Real pipScale = getStatusArtScale();
-		boxHeight = max(1, REAL_TO_INT(s_emptyAmmo->getImageHeight() * pipScale + 0.5f));
+		boxHeight = std::max(1, REAL_TO_INT(s_emptyAmmo->getImageHeight() * pipScale + 0.5f));
 		const Real pipWidth = boxHeight * INT_TO_REAL(s_emptyAmmo->getImageWidth()) / INT_TO_REAL(s_emptyAmmo->getImageHeight());
-		boxWidth = max(1, REAL_TO_INT(pipWidth + 0.5f));
-		pipStep = boxWidth + max(1, REAL_TO_INT(pipScale * 0.3f + 0.5f));
+		boxWidth = std::max(1, REAL_TO_INT(pipWidth + 0.5f));
+		pipStep = boxWidth + std::max(1, REAL_TO_INT(pipScale * 0.3f + 0.5f));
 	}
 #endif
 	//Int totalWidth = (boxWidth+SPACING)*numTotal;
@@ -3160,10 +3156,10 @@ void Drawable::drawContained( const IRegion2D *healthBarRegion )
 	// GenOnline @tweak arcticdolphin 30/11/2026 The pips follow the camera on the health bar curve at one scale for width and height, so the outline stays even.
 	{
 		const Real pipScale = getStatusArtScale();
-		boxHeight = max(1, REAL_TO_INT(s_emptyContainer->getImageHeight() * pipScale + 0.5f));
+		boxHeight = std::max(1, REAL_TO_INT(s_emptyContainer->getImageHeight() * pipScale + 0.5f));
 		const Real pipWidth = boxHeight * INT_TO_REAL(s_emptyContainer->getImageWidth()) / INT_TO_REAL(s_emptyContainer->getImageHeight());
-		boxWidth = max(1, REAL_TO_INT(pipWidth + 0.5f));
-		pipStep = boxWidth + max(1, REAL_TO_INT(pipScale * 0.3f + 0.5f));
+		boxWidth = std::max(1, REAL_TO_INT(pipWidth + 0.5f));
+		pipStep = boxWidth + std::max(1, REAL_TO_INT(pipScale * 0.3f + 0.5f));
 	}
 #endif
 	//Int totalWidth = (boxWidth+SPACING)*numTotal;
@@ -4144,24 +4140,24 @@ void Drawable::drawHealthBar(const IRegion2D* healthBarRegion)
 			const HealthBarLayout layout(getHealthBarHeight(getRetailHealthBarHeight(obj)));
 			const Int left = healthBarRegion->lo.x;
 			const Int right = healthBarRegion->hi.x;
-			const Int fillEnd = left + REAL_TO_INT((right - left) * healthRatio);
+			// GenOnline @bugfix arcticdolphin 16/12/2026 The fill rounds to the nearest pixel and keeps at least one, so a unit near full health shows no dark pixel at the right end.
+			const Int fillEnd = left + std::min<Int>(std::max<Int>(REAL_TO_INT_FLOOR((right - left) * healthRatio + 0.5f), 1), right - left);
 			const Color track = GameMakeColor(20, 18, 14, 190);
 			const Int rows = layout.rows();
 			for (Int row = 0; row < rows; ++row)
 			{
 				const Int y = healthBarRegion->lo.y + row;
-				const Real rowAlpha = row < layout.fillRows ? 1.0f : layout.partialAlpha;
 				if (fillEnd > left)
-					TheDisplay->drawFillRect( left, y, fillEnd - left, 1, withAlpha(shadeHealthBarRow(color, min(row, layout.fillRows - 1), layout.fillRows), rowAlpha) );
+					TheDisplay->drawFillRect( left, y, fillEnd - left, 1, shadeHealthBarRow(color, row, layout.fillRows) );
 				if (right > fillEnd)
-					TheDisplay->drawFillRect( fillEnd, y, right - fillEnd, 1, withAlpha(track, rowAlpha) );
+					TheDisplay->drawFillRect( fillEnd, y, right - fillEnd, 1, track );
 			}
 			TheDisplay->drawOpenRect( left - 1, healthBarRegion->lo.y - 1, right - left + 2, rows + 2, 1.0f, outlineColor );
 		}
 #else
 		{
 		Real healthBoxWidth = healthBarRegion->width();
-		Real healthBoxHeight = max((Int)defaultHealthBoxHeight, healthBarRegion->height());
+		Real healthBoxHeight = std::max((Int)defaultHealthBoxHeight, healthBarRegion->height());
 		// TheSuperHackers @info For now we are integer scaling the health box height so we do the same for the health box outline
 		Real healthBoxOutlineSize = floorf( (healthBarRegion->height() / (Int)defaultHealthBoxHeight) );
 

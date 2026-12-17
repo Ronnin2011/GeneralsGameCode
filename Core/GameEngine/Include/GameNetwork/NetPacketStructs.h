@@ -130,7 +130,7 @@ inline size_t readBytes(UnsignedByte *dest, size_t destLen, NetPacketBuf src)
 // On Windows this is byte-identical to the old format (wchar_t is already 16-bit LE).
 inline size_t readStringWithoutNull(UnicodeString &str, size_t maxStrLen, NetPacketBuf src)
 {
-	const size_t strLen = min(maxStrLen, src.size() / 2u);
+	const size_t strLen = std::min(src.size() / 2u, maxStrLen);
 
 	if (strLen > 0)
 	{

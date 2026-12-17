@@ -103,7 +103,7 @@ enum GgcFlagType
 	X(GgcFlag_NoRotorShadow, "GGC_NO_ROTOR_SHADOW", NULL, GgcTier_KillSwitch, GgcFlagType_Presence, 0, 0.0f, "disable the rotor-blur alpha-tested disc shadow caster") \
 	X(GgcFlag_BgfxDepthClamp, "GGC_BGFX_DEPTH_CLAMP", NULL, GgcTier_KillSwitch, GgcFlagType_Presence, 0, 0.0f, "re-enable depth clamp (fallback for shadow-volume near/far-clip regressions)") \
 	X(GgcFlag_EnableLegacyStencilShadows, "GGC_ENABLE_LEGACY_STENCIL_SHADOWS", NULL, GgcTier_KillSwitch, GgcFlagType_Presence, 0, 0.0f, "force the legacy stencil-shadow path on even when the shadow mode disables it") \
-	X(GgcFlag_BgfxLegacyPostMeshStencilShadows, "GGC_BGFX_LEGACY_POSTMESH_STENCIL_SHADOWS", NULL, GgcTier_KillSwitch, GgcFlagType_Presence, 0, 0.0f, "submit stencil volumes in legacy post-mesh order instead of the engine view") \
+	X(GgcFlag_BgfxLegacyPostMeshStencilShadows, "GGC_BGFX_LEGACY_POSTMESH_STENCIL_SHADOWS", NULL, GgcTier_KillSwitch, GgcFlagType_Presence, 0, 0.0f, "submit stencil volumes to the separate shadow views instead of the engine view") \
 	X(GgcFlag_BgfxCullSubpixel, "GGC_BGFX_CULL_SUBPIXEL", NULL, GgcTier_KillSwitch, GgcFlagType_Presence, 0, 0.0f, "skip base-mesh submission for drawables projecting under the min pixel size") \
 	X(GgcFlag_BgfxCullMinPx, "GGC_BGFX_CULL_MIN_PX", NULL, GgcTier_KillSwitch, GgcFlagType_Float, 0, 2.0f, "projected-radius threshold in pixels for the subpixel cull") \
 	X(GgcFlag_DisableParticleCannonTrackingLight, "GGC_DISABLE_PARTICLE_CANNON_TRACKING_LIGHT", NULL, GgcTier_KillSwitch, GgcFlagType_Presence, 0, 0.0f, "disable the Particle Cannon beam-tracking dynamic light") \
@@ -120,6 +120,7 @@ enum GgcFlagType
 	/* --- Automation harness --- */ \
 	X(GgcFlag_BgfxScreenshotAfter, "GGC_BGFX_SCREENSHOT_AFTER", NULL, GgcTier_Harness, GgcFlagType_Int, 0, 0.0f, "render frame at which to take the first bgfx screenshot") \
 	X(GgcFlag_BgfxScreenshotInterval, "GGC_BGFX_SCREENSHOT_INTERVAL", NULL, GgcTier_Harness, GgcFlagType_Int, 500, 0.0f, "frames between repeated bgfx screenshots") \
+	X(GgcFlag_BgfxNoPostFx, "GGC_BGFX_NO_POSTFX", NULL, GgcTier_Harness, GgcFlagType_Presence, 0, 0.0f, "skip the bgfx post effects so captured pixels match the drawn colors") \
 	X(GgcFlag_BgfxScreenshotPath, "GGC_BGFX_SCREENSHOT_PATH", NULL, GgcTier_Harness, GgcFlagType_String, 0, 0.0f, "base output path for bgfx screenshots") \
 	X(GgcFlag_BgfxScreenshotLogicFrame, "GGC_BGFX_SCREENSHOT_LOGICFRAME", NULL, GgcTier_Harness, GgcFlagType_Int, 0, 0.0f, "logic frame that triggers one deterministic bgfx screenshot") \
 	X(GgcFlag_Dx8ScreenshotAfter, "GGC_DX8_SCREENSHOT_AFTER", NULL, GgcTier_Harness, GgcFlagType_Int, 0, 0.0f, "render frame at which to take the first DX8 backend screenshot") \

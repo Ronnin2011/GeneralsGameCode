@@ -1412,6 +1412,15 @@ void HeightMapRenderObjClass::On_Frame_Update()
 	{
 		W3DDynamicLight *pLight = (W3DDynamicLight*)pDynamicLightsIterator.Peek_Obj();
 		pLight->m_processMe = false;
+#ifdef RTS_ZEROHOUR
+		// TheSuperHackers @bugfix bobtista 15/07/2026 Lights that illuminate through the dedicated
+		// shadowed point-light path skip the legacy CPU terrain vertex lighting too: its per-channel
+		// clamp bleaches already-bright daylight vertex colors to white, flashing the terrain toward
+		// its raw (warm) albedo instead of adding the light's own colour.
+		if (pLight->getExcludeFromLightEnv()) {
+			continue;
+		}
+#endif
 		// Ronin @feature 09/10/2026 DX9: while R3DLocalLights draws the lights per pixel, the vertex re-light sees each one as off:
 		// one last update restores what it had lit, then it costs nothing.
 		const Bool lightOn = pLight->m_enabled && !R3DLocalLights::ownsDynamicLights();
@@ -3680,10 +3689,6 @@ void HeightMapRenderObjClass::renderExtraBlendTiles()
 					ib += 6;
 					vertexCount += 4;
 					indexCount += 6;
-				}
-				if (Renderer::Has_Shader_Pipeline())
-				{
-					Renderer::Set_Projected_Decal_Mode(RenderProjectedDecal_None);
 				}
 			}
 

@@ -459,7 +459,12 @@ Bool DumbProjectileBehavior::calcFlightPath(Bool recalcNumSegments)
 	if (recalcNumSegments)
 	{
 		Real flightDistance = flightCurve.getApproximateLength();
+#if defined(GENONLINE)
+		// GenOnline @bugfix arcticdolphin 16/12/2026 The flight takes a whole number of base frames, rounded up as at the base rate.
+		m_flightPathSegments = ConvertBaseFramesToFrames( (Int)WWMath::Ceil( WWMath::Div_Safe(flightDistance, m_flightPathSpeed * (Real)LOGICFRAMES_PER_BASEFRAME, 1.0f) ) );
+#else
 		m_flightPathSegments = (Int)WWMath::Ceil( WWMath::Div_Safe(flightDistance, m_flightPathSpeed, 1.0f) );
+#endif
 	}
 
 	// TheSuperHackers @info The way flight paths are used requires at least two curve points.
@@ -685,7 +690,7 @@ UpdateSleepTime DumbProjectileBehavior::update()
 				const Int highFpsPathPointCount = (Int)m_flightPath.size();
 				const Int legacyPathPointCount = (highFpsPathPointCount + LOGICFRAMES_PER_BASEFRAME - 1)
 					/ LOGICFRAMES_PER_BASEFRAME;
-				const Int legacyPathIntervalCount = max(legacyPathPointCount - 1, 1);
+				const Int legacyPathIntervalCount = std::max(legacyPathPointCount - 1, 1);
 				const Int orientationStep = (highFpsPathPointCount - 1 + legacyPathIntervalCount / 2)
 					/ legacyPathIntervalCount;
 				curPos = m_flightPath[orientationStep];

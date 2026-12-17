@@ -31,6 +31,7 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "GameClient/GameFont.h"
+#include "GameClient/GenOnlineFeedbackDialog.h"
 #include "GameClient/GenOnlineChatWrap.h"
 #include "GameClient/GenOnlineContextMenu.h"
 #include "GameClient/GenOnlineMenus.h"
@@ -1041,10 +1042,10 @@ static Int LobbyRankIconExtent()
 	Int w = GameWindowManager::winScaleLayoutSize( (preorderImg) ? preorderImg->getImageWidth() : 10 );
 	if (listboxLobbyPlayers != nullptr)
 	{
-		w = min(GadgetListBoxGetColumnWidth(listboxLobbyPlayers, 0), w);
+		w = std::min(GadgetListBoxGetColumnWidth(listboxLobbyPlayers, 0), w);
 		// The icon never makes a row taller than a line of text.
 		if (listboxLobbyPlayers->winGetFont() != nullptr)
-			w = min(listboxLobbyPlayers->winGetFont()->height, w);
+			w = std::min(listboxLobbyPlayers->winGetFont()->height, w);
 	}
 	return w;
 }
@@ -1096,8 +1097,8 @@ static void RefreshVisibleLobbyRowIcons()
 	if (top < 0) top = 0;
 	if (bottom < 0 || bottom >= rowCount) bottom = rowCount - 1;
 
-	const Int firstRow = max(0, top - VISIBLE_STATS_BUFFER);
-	const Int lastRow = min(rowCount - 1, bottom + VISIBLE_STATS_BUFFER);
+	const Int firstRow = std::max(0, top - VISIBLE_STATS_BUFFER);
+	const Int lastRow = std::min(rowCount - 1, bottom + VISIBLE_STATS_BUFFER);
 	const Int iconExtent = LobbyRankIconExtent();
 
 	for (Int row = firstRow; row <= lastRow; ++row)
@@ -1133,8 +1134,8 @@ static void RequestVisibleLobbyStats(Bool bOnlyUnrequested)
 	if (top < 0) top = 0;
 	if (bottom < 0 || bottom >= rowCount) bottom = rowCount - 1;
 
-	const Int firstRow = max(0, top - VISIBLE_STATS_BUFFER);
-	const Int lastRow = min(rowCount - 1, bottom + VISIBLE_STATS_BUFFER);
+	const Int firstRow = std::max(0, top - VISIBLE_STATS_BUFFER);
+	const Int lastRow = std::min(rowCount - 1, bottom + VISIBLE_STATS_BUFFER);
 
 	std::vector<int64_t> vecUserStatsToRequest;
 	for (Int row = firstRow; row <= lastRow; ++row)
@@ -1436,10 +1437,20 @@ static void chatTooltip(GameWindow *window, WinInstanceData *, UnsignedInt mouse
 	int64_t authorID = 0;
 	if (row >= 0 && pRoomsInterface != nullptr && pRoomsInterface->FindChatMessage((uint32_t)reinterpret_cast<uintptr_t>(GadgetListBoxGetItemData(window, row, 0)), messageID, authorID))
 	{
-		const UnicodeString translation = ChatTranslationOfMessage(messageID);
+		const UnicodeString translation = ChatTranslationTooltipOfMessage(messageID);
 		if (!translation.isEmpty())
 			TheMouse->setCursorTooltip(translation, -1, nullptr);
 	}
+}
+
+// A chat line that shows its English translation has the translated icon drawn in its indent.
+static GameWinDrawFunc s_chatBaseDraw = nullptr;
+
+static void drawRoomChat(GameWindow *window, WinInstanceData *instData)
+{
+	if (s_chatBaseDraw != nullptr)
+		s_chatBaseDraw(window, instData);
+	GenOnlineDrawChatListTranslatedIcons(window);
 }
 
 // A click on a chat line opens the card of its author at once.
@@ -1810,6 +1821,8 @@ void GenOnlineLobbyMenuInit( WindowLayout *layout, void *userData )
 	s_chatBaseInput = listboxLobbyChat->winGetInputFunc();
 	listboxLobbyChat->winSetInputFunc(roomChatInput);
 	listboxLobbyChat->winSetTooltipFunc(chatTooltip);
+	s_chatBaseDraw = listboxLobbyChat->winGetDrawFunc();
+	listboxLobbyChat->winSetDrawFunc(drawRoomChat);
 
 	comboLobbyGroupRoomsID = TheNameKeyGenerator->nameToKey("WOLCustomLobby.wnd:ComboBoxGroupRooms");
 	comboLobbyGroupRooms = TheWindowManager->winGetWindowFromId(parent, comboLobbyGroupRoomsID);
@@ -2049,6 +2062,7 @@ void GenOnlineLobbyMenuShutdown( WindowLayout *layout, void *userData )
 	listboxLobbyPlayers = nullptr;
 	s_rosterBaseDraw = nullptr;
 	s_chatBaseInput = nullptr;
+	s_chatBaseDraw = nullptr;
 
 	isShuttingDown = true;
 
@@ -2210,6 +2224,8 @@ void GenOnlineLobbyExitState()
 void GenOnlineLobbyMenuUpdate( WindowLayout * layout, void *userData)
 {
 	GenOnlineLobbyDockRaiseHandles();
+	// The bottom row has a free place between Join Game and Back.
+	GenOnlineUpdateMenuFeedbackButton(buttonHost, buttonBack, 2, 3);
 
 	// need to exit?
 	if (GenOnlineServicesManager::GetInstance() != nullptr && GenOnlineServicesManager::GetInstance()->IsPendingFullTeardown())
@@ -2469,6 +2485,12 @@ WindowMsgHandledType GenOnlineLobbyMenuSystem( GameWindow *window, UnsignedInt m
 
 				GameWindow *control = (GameWindow *)mData1;
 				Int controlID = control->winGetWindowId();
+				// Send feedback sits in a free place of the bottom row and opens the feedback screen.
+				if (GenOnlineIsMenuFeedbackButton(control))
+				{
+					GenOnlineOpenFeedbackDialog();
+					break;
+				}
 
 				if (HandleSortButton((NameKeyType)controlID))
 					break;

@@ -13,6 +13,8 @@
 #include "interface_query.hpp"
 
 void BuildPresentParameters(D3DPRESENT_PARAMETERS8 &Input, D3DPRESENT_PARAMETERS &Output, bool FlipEx, D3DDISPLAYMODEEX &FullscreenMode);
+// Remembers the kind of swap chain a successful device creation or reset built.
+void NoteSwapChain(const D3DPRESENT_PARAMETERS &Created);
 
 // Counts the failures of one kind for the rate limit of GenOnlineD3D8To9LogFailure.
 struct GenOnlineD3D8To9FailureCount
@@ -205,6 +207,9 @@ private:
 
 	DWORD CurrentZBufferBitCount = 0;
 	DWORD CurrentZBiasRenderState = 0;
+	// GenOnline: a mode change that Present reported or a reset that failed stays a pending reset until a reset succeeds,
+	// as CheckDeviceState does not always repeat what Present said.
+	bool ResetPending = false;
 	INT   CurrentBaseVertexIndex = 0;
 	DWORD CurrentVertexShaderHandle = 0, CurrentPixelShaderHandle = 0;
 

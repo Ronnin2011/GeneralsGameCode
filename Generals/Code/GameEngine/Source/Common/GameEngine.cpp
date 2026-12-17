@@ -42,6 +42,9 @@
 #include "Common/PlayerList.h"
 #include "Common/GameAudio.h"
 #include "Common/GameEngine.h"
+#if defined(GENONLINE)
+#include "Common/ExceptionDetails.h"
+#endif
 #include "Common/INI.h"
 #include "Common/INIException.h"
 #include "Common/MessageStream.h"
@@ -128,6 +131,7 @@
 #if defined(GENONLINE)
 #include "Common/LocalApiReaders.h"
 #include "Common/LocalApiLive.h"
+#include "GameNetwork/GenOnline/GenOnlineMemoryLog.h"
 #endif
 #include <Utility/algorithm_adapter.h>
 
@@ -371,6 +375,10 @@ Bool GameEngine::isGameHalted()
  */
 void GameEngine::init()
 {
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 15/12/2026 The crash of an exception nothing catches says what it was and where it was thrown.
+	InstallExceptionThrowRecorder();
+#endif
 	try {
 		//create an INI object to use for loading stuff
 		INI ini;
@@ -648,7 +656,12 @@ void GameEngine::init()
 	}
 	catch (...)
 	{
+#if defined(GENONLINE)
+		const std::string reason = "Uncaught Exception during initialization: " + DescribeCurrentException();
+		RELEASE_CRASH((reason.c_str()));
+#else
 		RELEASE_CRASH(("Uncaught Exception during initialization."));
+#endif
 	}
 
 	resetSubsystems();
@@ -766,7 +779,7 @@ Bool GameEngine::canUpdateRegularGameLogic(UnsignedInt logicTimeQueryFlags)
 		{
 			const Real targetFrameTime = 1.0f / logicTimeScaleFps;
 			const Real owed = TheFramePacer->getUpdateTime() - targetFrameTime;
-			m_logicTimeAccumulator = owed >= targetFrameTime ? min(owed, targetFrameTime * (catchUpFrames - 1)) : 0.0f;
+			m_logicTimeAccumulator = owed >= targetFrameTime ? std::min(owed, targetFrameTime * (catchUpFrames - 1)) : 0.0f;
 		}
 #endif
 		// Logic time scale is uncapped or larger equal Render FPS. Update straight away.
@@ -780,7 +793,7 @@ Bool GameEngine::canUpdateRegularGameLogic(UnsignedInt logicTimeQueryFlags)
 #if defined(GENONLINE)
 		// GenOnline @feature arcticdolphin 21/11/2026 One drawn frame credits up to catch up frames and the bound only holds a backlog the loop could not spend
 		const Real maxCredit = targetFrameTime * catchUpFrames;
-		m_logicTimeAccumulator = min(m_logicTimeAccumulator + min(TheFramePacer->getUpdateTime(), maxCredit), maxCredit + targetFrameTime);
+		m_logicTimeAccumulator = std::min(m_logicTimeAccumulator + std::min(TheFramePacer->getUpdateTime(), maxCredit), maxCredit + targetFrameTime);
 #else
 		m_logicTimeAccumulator += std::min(targetFrameTime, TheFramePacer->getUpdateTime());
 #endif
@@ -862,6 +875,8 @@ void GameEngine::update()
 		// GenOnline @feature arcticdolphin 21/11/2026 Keeps the stats readers feed up so a reader can connect from the shell
 		LocalApiReadersStart();
 		LocalApiLiveTick();
+		// GenOnline @feature arcticdolphin 13/12/2026 The log holds the memory use over time, which a crash from a full address space leaves no other trace of
+		GenOnlineMemoryLogTick();
 
 #endif
 		{
@@ -1065,6 +1080,10 @@ void GameEngine::execute()
 				}
 				catch (...)
 				{
+#if defined(GENONLINE)
+					// the cleanup below can throw and record its own exception, so the details are read first
+					const std::string reason = "Uncaught Exception in GameEngine::update: " + DescribeCurrentException();
+#endif
 					// try to save info off
 					try
 					{
@@ -1074,7 +1093,11 @@ void GameEngine::execute()
 					catch (...)
 					{
 					}
+#if defined(GENONLINE)
+					RELEASE_CRASH((reason.c_str()));
+#else
 					RELEASE_CRASH(("Uncaught Exception in GameEngine::update"));
+#endif
 				}
 			}
 

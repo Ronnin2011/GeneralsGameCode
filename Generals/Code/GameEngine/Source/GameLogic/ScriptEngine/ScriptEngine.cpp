@@ -4791,6 +4791,11 @@ void ScriptEngine::update()
 		}
 	}
 
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 16/12/2026 Map scripts are written for one evaluation per base frame, so a script that repeats every frame keeps its rate, and the enter, exit and interface events wait for the next evaluation.
+	if (isBaseFrame)
+	{
+#endif
 	// Evaluate the scripts.
 	for (i=0; i<TheSidesList->getNumSides(); i++) {
 		m_currentPlayer = ThePlayerList->getNthPlayer(i);
@@ -4816,6 +4821,9 @@ void ScriptEngine::update()
 
 	// Clear the UI Interaction flags.
 	m_uiInteractions.clear();
+#if defined(GENONLINE)
+	}
+#endif
 
 	// update all sequential stuff.
 	evaluateAndProgressAllSequentialScripts();
@@ -5614,7 +5622,7 @@ void ScriptEngine::setSway( ScriptAction *pAction )
 	m_breezeInfo.m_lean = pAction->getParameter(2)->getReal();
 #if defined(GENONLINE)
 	// GenOnline @bugfix arcticdolphin 09/12/2026 The script gives the period in base frames.
-	m_breezeInfo.m_breezePeriod = (Short)min(ConvertBaseFramesToFrames(pAction->getParameter(3)->getInt()), 32767);
+	m_breezeInfo.m_breezePeriod = (Short)std::min(ConvertBaseFramesToFrames(pAction->getParameter(3)->getInt()), 32767);
 #else
 	m_breezeInfo.m_breezePeriod = pAction->getParameter(3)->getInt();
 #endif

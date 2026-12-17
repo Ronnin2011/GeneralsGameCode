@@ -19,20 +19,9 @@
 // TheSuperHackers @refactor bobtista 04/12/2026 Settings read by the bgfx backend. These return the defaults
 // that apply when no Bgfx.ini overrides them.
 
+#include "WWLib/GgcRuntimeFlags.h"
+
 #ifdef RTS_ZEROHOUR
-
-extern "C" void GGC_GetBgfxPostProcessParams(float * params)
-{
-	if (!params)
-	{
-		return;
-	}
-
-	params[0] = 0.08f;
-	params[1] = 1.015f;
-	params[2] = 1.01f;
-	params[3] = 0.35f;
-}
 
 extern "C" void GGC_GetBgfxWipeParams(float * params)
 {
@@ -91,11 +80,6 @@ extern "C" void GGC_GetBgfxPostFx2Params(float * params)
 	params[3] = 0.0f;
 }
 
-extern "C" int GGC_GetBgfxMsaaSamples()
-{
-	return 4;
-}
-
 extern "C" float GGC_GetBgfxRenderScale()
 {
 	return 1.0f;
@@ -125,21 +109,6 @@ extern "C" void GGC_GetBgfxMaterialFxParams(float * params)
 	params[1] = 0.0f;
 	params[2] = 3.0f;
 	params[3] = 1.0f;
-}
-
-extern "C" int GGC_GetBgfxShadowMapEnabled()
-{
-	return 0;
-}
-
-extern "C" int GGC_GetBgfxDynamicLightShadowsEnabled()
-{
-	return 0;
-}
-
-extern "C" int GGC_GetPCannonEnhancedEnabled()
-{
-	return 0;
 }
 
 extern "C" float GGC_GetPCannonDimTarget()
@@ -180,11 +149,6 @@ extern "C" int GGC_GetBgfxShadowFullPcf()
 	return 0;
 }
 
-extern "C" int GGC_GetBgfxStencilShadowsEnabled()
-{
-	return 1;
-}
-
 extern "C" void GGC_GetBgfxDiagnosticFlags(int * logStats, int * noSceneFramebuffer, int * noPostFx)
 {
 	if (logStats)
@@ -197,7 +161,8 @@ extern "C" void GGC_GetBgfxDiagnosticFlags(int * logStats, int * noSceneFramebuf
 	}
 	if (noPostFx)
 	{
-		*noPostFx = 0;
+		// GenOnline @feature bobtista 15/12/2026 The rendering tests turn the post effects off to compare exact colors.
+		*noPostFx = GgcFlags::Enabled(GgcFlag_BgfxNoPostFx) ? 1 : 0;
 	}
 }
 
@@ -209,11 +174,6 @@ extern "C" int GGC_GetBgfxScreenshotFrame()
 extern "C" const char * GGC_GetBgfxScreenshotPath()
 {
 	return "";
-}
-
-extern "C" int GGC_GetCurrentLogicFrame()
-{
-	return 0;
 }
 
 extern "C" void GGC_ClearBgfxScreenshotRequest()
@@ -231,17 +191,6 @@ extern "C" void GGC_GetBgfxSoftParticleParams(float * params)
 	params[1] = 80.0f;
 	params[2] = 0.0f;
 	params[3] = 0.0f;
-}
-
-extern "C" int GGC_GetBgfxPointShadowLight(float * outPosRange, float * outDiffuseBias, float * outShadowStrength,
-                                           int * outIsTrackingLight)
-{
-	return 0;
-}
-
-extern "C" int GGC_GetBgfxPointShadowLight2(float * outPosRange, float * outDiffuseBias, float * outShadowStrength)
-{
-	return 0;
 }
 
 #endif

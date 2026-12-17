@@ -75,6 +75,7 @@
 #if defined(GENONLINE)
 #include "GameClient/GenOnlineStartingCash.h"
 #include "GameNetwork/GenOnline/GenOnlineDefines.h"
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"
 #endif
 #include "GameNetwork/IPEnumeration.h"
 #include "WWDownload/Registry.h"
@@ -148,6 +149,11 @@ static NameKeyType staticTextGameSpeedID = NAMEKEY_INVALID;
 // Window Pointers ------------------------------------------------------------------------
 static GameWindow *staticTextGameSpeed = nullptr;
 static GameWindow *parentSkirmishGameOptions = nullptr;
+#if defined(GENONLINE)
+// GenOnline @bugfix arcticdolphin 15/12/2026 The layout the shell opened, so the screen finds its windows in it and not in another skirmish layout.
+static WindowLayout *s_skirmishLayout = nullptr;
+static Int s_skirmishRows = GENONLINE_RETAIL_SLOTS;
+#endif
 static GameWindow *buttonExit = nullptr;
 static GameWindow *buttonStart = nullptr;
 static GameWindow *buttonSelectMap = nullptr;
@@ -663,6 +669,14 @@ void positionStartSpotControls( GameWindow *win, GameWindow *mapWindow, Coord3D 
 	mapWindow->winGetSize(&winMapSize.x, &winMapSize.y);
 	mapWindow->winGetScreenPosition(&winMapPos.x, &winMapPos.y);
 	win->winGetSize(&gadgetSize.x, &gadgetSize.y);
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 15/12/2026 The marker takes its height as its width, as the 800x600 layout widens it on a wide screen.
+	if (gadgetSize.x != gadgetSize.y)
+	{
+		gadgetSize.x = gadgetSize.y;
+		win->winSetSize(gadgetSize.x, gadgetSize.y);
+	}
+#endif
 	ICoord2D ul, lr;
 	findDrawPositions(0,0, winMapSize.x, winMapSize.y,mmd->m_extent, &ul, &lr);
 	Int smallWidth = lr.x - ul.x;
@@ -901,6 +915,16 @@ void positionStartSpots( GameInfo *myGame, GameWindow *buttonMapStartPositions[]
 	positionStartSpots(localMapFname, buttonMapStartPositions, mapWindow);
 }
 
+#if defined(GENONLINE)
+// GenOnline @bugfix arcticdolphin 13/12/2026 The string table has no number past 9, so the players 10 to 12 of a 12 slot game show their digits.
+static UnicodeString slotNumberText( Int number )
+{
+	AsciiString label;
+	label.format("NUMBER:%d", number);
+	return TheGameText->FETCH_OR_SUBSTITUTE_FORMAT(label.str(), L"%d", number);
+}
+#endif
+
 void updateMapStartSpots( GameInfo *myGame, GameWindow *buttonMapStartPositions[], Bool onLoadScreen )
 {
 	AsciiString lowerMap = myGame->getMap();
@@ -943,7 +967,11 @@ void updateMapStartSpots( GameInfo *myGame, GameWindow *buttonMapStartPositions[
 			{
 				AsciiString displayNumber;
 				displayNumber.format("NUMBER:%d",i + 1);
+#if defined(GENONLINE)
+				GadgetButtonSetText(buttonMapStartPositions[gs->getApparentStartPos()], slotNumberText(i + 1));
+#else
 				GadgetButtonSetText(buttonMapStartPositions[gs->getApparentStartPos()], TheGameText->fetch(displayNumber));
+#endif
 #if defined(GENONLINE)
 				// GenOnline @feature arcticdolphin 21/11/2026 Colour the start position number by team.
 				// GenOnline @bugfix arcticdolphin 08/12/2026 The load screen has 8 start position buttons, so a 12 player map start past them has no button to colour.
@@ -965,7 +993,11 @@ void updateMapStartSpots( GameInfo *myGame, GameWindow *buttonMapStartPositions[
 					continue;
 #endif
 				displayNumber.format("NUMBER:%d",i + 1);
+#if defined(GENONLINE)
+				GadgetButtonSetText(buttonMapStartPositions[gs->getStartPos()], slotNumberText(i + 1));
+#else
 				GadgetButtonSetText(buttonMapStartPositions[gs->getStartPos()], TheGameText->fetch(displayNumber));
+#endif
 				//added start position tooltip
 				//Fixed again to show the right number , ie "i + 1"
 				UnicodeString temp;
@@ -1156,6 +1188,10 @@ void InitSkirmishGameGadgets()
 	windowMapID = TheNameKeyGenerator->nameToKey( "SkirmishGameOptionsMenu.wnd:MapWindow" );
 	staticTextGameSpeedID = TheNameKeyGenerator->nameToKey( "SkirmishGameOptionsMenu.wnd:StaticTextGameSpeed" );
 	// Initialize the pointers to our gadgets
+#if defined(GENONLINE)
+	parentSkirmishGameOptions = s_skirmishLayout ? TheWindowManager->winGetWindowFromId( s_skirmishLayout->getFirstWindow(), parentSkirmishGameOptionsID ) : nullptr;
+	if (parentSkirmishGameOptions == nullptr)
+#endif
 	parentSkirmishGameOptions = TheWindowManager->winGetWindowFromId( nullptr, parentSkirmishGameOptionsID );
 	DEBUG_ASSERTCRASH(parentSkirmishGameOptions, ("Could not find the parentSkirmishGameOptions" ));
 	buttonSelectMap = TheWindowManager->winGetWindowFromId( parentSkirmishGameOptions,buttonSelectMapID  );
@@ -1257,6 +1293,23 @@ void InitSkirmishGameGadgets()
 		buttonMapStartPosition[i] = TheWindowManager->winGetWindowFromId( parentSkirmishGameOptions, buttonMapStartPositionID[i] );
 		DEBUG_ASSERTCRASH(buttonMapStartPosition[i], ("Could not find the ButtonMapStartPosition[%d]",i ));
 	}
+
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 15/12/2026 The game keeps only the slots whose whole row the screen found, so a missing row cannot crash the screen.
+	s_skirmishRows = skirmishSlots();
+	for (i = 0; i < skirmishSlots(); ++i)
+	{
+		if ((i > 0 && comboBoxPlayer[i] == nullptr) || comboBoxColor[i] == nullptr || comboBoxPlayerTemplate[i] == nullptr
+			|| comboBoxTeam[i] == nullptr || buttonMapStartPosition[i] == nullptr)
+		{
+			NetworkLog(ELogVerbosity::LOG_RELEASE, "[Skirmish] Row %d of %d is missing from %s, so the game has %d slots",
+				i + 1, skirmishSlots(), s_skirmishLayout ? s_skirmishLayout->getFilename().str() : "an unknown layout", i);
+			s_skirmishRows = i;
+			TheSkirmishGameInfo->setSlotCount(i);
+			break;
+		}
+	}
+#endif
 
 	for (i = 0; i < skirmishSlots(); ++i)
 	{
@@ -1393,6 +1446,7 @@ void SkirmishGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	// GenOnline @feature arcticdolphin 11/12/2026 The game has the slots of the layout the shell opened.
 	const Int layoutSlots = GenOnlineLayoutSlotCount(layout->getFilename().str());
 	TheSkirmishGameInfo->setSlotCount(layoutSlots);
+	s_skirmishLayout = layout;
 #endif
   Int localIP = TheSkirmishGameInfo->getSlot(0)->getIP();
 	TheSkirmishGameInfo->setLocalIP(localIP);
@@ -1424,8 +1478,8 @@ void SkirmishGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	ParseAsciiStringToGameInfo(TheSkirmishGameInfo, prefs.getSlotList());
 #if defined(GENONLINE)
 	// GenOnline @feature arcticdolphin 11/12/2026 The saved slot list can come from a game with the other slot count.
-	if (TheSkirmishGameInfo->getSlotCount() != layoutSlots)
-		TheSkirmishGameInfo->setSlotCount(layoutSlots);
+	if (TheSkirmishGameInfo->getSlotCount() != std::min(layoutSlots, s_skirmishRows))
+		TheSkirmishGameInfo->setSlotCount(std::min(layoutSlots, s_skirmishRows));
 #endif
 	TheSkirmishGameInfo->setSeed(GetTickCount());
 
@@ -1480,7 +1534,7 @@ void SkirmishGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	GameWindow *sliderGameSpeed = TheWindowManager->winGetWindowFromId( parentSkirmishGameOptions, sliderGameSpeedID );
 #if defined(GENONLINE)
 	// Skirmish.ini holds the retail frame rate, so a missing value is the retail normal speed.
-	Int sliderPos = max(15,min(61,prefs.getInt("FPS", BaseFps)));
+	Int sliderPos = std::max(std::min(prefs.getInt("FPS", BaseFps), 61), 15);
 #else
 	Int sliderPos = std::max(std::min(prefs.getInt("FPS", TheGlobalData->m_framesPerSecondLimit), 61), 15);
 #endif
@@ -1490,12 +1544,8 @@ void SkirmishGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	if( sliderGameSpeed->winGetChild() != nullptr )
 		sliderGameSpeed->winGetChild()->winSetTooltipFunc( gameSpeedTooltip );
 	// GenOnline @tweak arcticdolphin 09/12/2026 The column headings take the look of the lobby section labels as on the online setup screen.
-	for (const char *heading : { "StaticTextPlayers", "StaticTextColor", "StaticTextFaction", "StaticTextTeam", "StaticTextMapPreview" })
-	{
-		AsciiString name;
-		name.format("SkirmishGameOptionsMenu.wnd:%s", heading);
-		GenOnlineMakeKitSectionLabel(TheWindowManager->winGetWindowFromId(parentSkirmishGameOptions, TheNameKeyGenerator->nameToKey(name)));
-	}
+	// GenOnline @bugfix arcticdolphin 15/12/2026 The starting cash label takes that look too, as on the online setup screen.
+	GenOnlineStyleSetupHeadings(parentSkirmishGameOptions, "SkirmishGameOptionsMenu.wnd");
 #endif
 	setFPSTextBox(sliderPos);
 	buttonStart->winSetText(TheGameText->fetch("GUI:Start"));

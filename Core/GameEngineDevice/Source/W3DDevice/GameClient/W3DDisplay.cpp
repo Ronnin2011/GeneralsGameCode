@@ -154,6 +154,10 @@ static RectClass makeAtlasSafeUVRect(const Image *image)
 	const Region2D *uv = image->getUV();
 	RectClass uvRect(uv->lo.x, uv->lo.y, uv->hi.x, uv->hi.y);
 
+#if defined(GENONLINE)
+	// GenOnline @bugfix bobtista 13/12/2026 drawImage insets stretched images itself and leaves SAMPLE_EDGES images whole, as retail draws them.
+	return uvRect;
+#else
 	if (!Renderer::Has_Shader_Pipeline())
 	{
 		return uvRect;
@@ -191,6 +195,7 @@ static RectClass makeAtlasSafeUVRect(const Image *image)
 		uvRect.Bottom -= halfV;
 	}
 	return uvRect;
+#endif
 }
 
 //*****************************************************************************************
@@ -505,6 +510,11 @@ W3DDisplay::W3DDisplay()
 	Int i;
 
 	m_initialized = false;
+	for (i = 0; i < MAX_TRACKING_LIGHTS; ++i)
+	{
+		m_trackingLights[i].emitterId = 0;
+		m_trackingLights[i].light = nullptr;
+	}
 	m_assetManager = nullptr;
 	m_3DScene = nullptr;
 	m_2DScene = nullptr;
@@ -719,6 +729,23 @@ static void SetGameFullscreenMode(int &xres, int &yres)
 	SDL_SyncWindow(TheSDL3Window);
 }
 
+#if defined(GENONLINE)
+// GenOnline @feature bobtista 13/12/2026 Borderless covers the monitor at the desktop resolution through SDL desktop fullscreen.
+static void SetGameBorderlessMode(int &xres, int &yres)
+{
+	int desktopW = 0;
+	int desktopH = 0;
+	if (GetGameDesktopSize(&desktopW, &desktopH))
+	{
+		xres = desktopW;
+		yres = desktopH;
+	}
+	SDL_SetWindowFullscreenMode(TheSDL3Window, nullptr);
+	SDL_SetWindowFullscreen(TheSDL3Window, true);
+	SDL_SyncWindow(TheSDL3Window);
+}
+#endif
+
 static int Build_Options_Resolution_List(OptionsResolution * out, int cap)
 {
 	int maxW = 1920;
@@ -778,6 +805,11 @@ Int W3DDisplay::getDisplayModeCount()
 		return Build_Options_Resolution_List(list, 32);
 	}
 #endif
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 15/12/2026 A machine without a Direct3D device has no modes to list.
+	if (WW3D::Get_Render_Device_Count() <= 0)
+		return 0;
+#endif
 	const RenderDeviceDescClass &devDesc=WW3D::Get_Render_Device_Desc(0);
 	const DynamicVectorClass <ResolutionDescClass> &resolutions=devDesc.Enumerate_Resolutions();
 
@@ -825,6 +857,10 @@ void W3DDisplay::getDisplayModeDescription(Int modeIndex, Int *xres, Int *yres, 
 	}
 #endif
 	Int numResolutions=0;
+#if defined(GENONLINE)
+	if (WW3D::Get_Render_Device_Count() <= 0)
+		return;
+#endif
 	const RenderDeviceDescClass &devDesc=WW3D::Get_Render_Device_Desc(0);
 	const DynamicVectorClass <ResolutionDescClass> &resolutions=devDesc.Enumerate_Resolutions();
 
@@ -848,7 +884,9 @@ void W3DDisplay::getDisplayModeDescription(Int modeIndex, Int *xres, Int *yres, 
 
 void W3DDisplay::setGamma(Real gamma, Real bright, Real contrast, Bool calibrate)
 {
-#if defined(GENONLINE) && !defined(GGC_RENDER_BACKEND_BGFX)
+#if defined(GENONLINE) && defined(GGC_RENDER_BACKEND_BGFX)
+	// GenOnline @bugfix bobtista 13/12/2026 The bgfx backend changes only the game picture, so a window takes the brightness too.
+#elif defined(GENONLINE)
 	// GenOnline @bugfix arcticdolphin 07/12/2026 The D3D9Ex backend changes only the game picture, so a window takes the brightness too.
 	if (m_windowed && !DX8Wrapper::Is_GenOnline_Shader_Gamma())
 		return;
@@ -881,6 +919,11 @@ Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt
 	// GenOnline @feature arcticdolphin 09/12/2026 A change of the antialiasing level reaches the running device through this reset.
 	DX8Wrapper::Set_GenOnline_MSAA(static_cast<D3DMULTISAMPLE_TYPE>(TheGlobalData->m_antiAliasLevel));
 	TheWritableGlobalData->m_antiAliasLevel = static_cast<UnsignedInt>(DX8Wrapper::Get_Anti_Aliasing_Level());	// Ronin @build 14/12/2026 DX9: our AA level
+#elif defined(GENONLINE)
+	// GenOnline @bugfix bobtista 13/12/2026 The vsync and antialiasing options reach the bgfx device through this mode change.
+	WW3D::Set_Ext_Swap_Interval(GenOnlineServicesManager::Settings.Graphics_VSync() ? 1 : 0);
+	WW3D::Set_MSAA_Mode(static_cast<WW3D::MultiSampleModeEnum>(TheGlobalData->m_antiAliasLevel));
+	TheWritableGlobalData->m_antiAliasLevel = static_cast<UnsignedInt>(WW3D::Get_MSAA_Mode());
 #endif
 
 #if defined(SAGE_USE_SDL3)
@@ -913,12 +956,23 @@ Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt
 			// fullscreen so non-native resolutions actually mode-switch and fill the screen.
 			int modeW = (int)xres;
 			int modeH = (int)yres;
-			SetGameFullscreenMode(modeW, modeH);
-#if defined(__linux__)
-			// the size of the mode SDL switches to is the size bgfx renders, so the game uses it
-			xres = (UnsignedInt)modeW;
-			yres = (UnsignedInt)modeH;
+#if defined(GENONLINE)
+			if (GenOnlineServicesManager::Settings.Render_UseBorderless())
+			{
+				SetGameBorderlessMode(modeW, modeH);
+				xres = (UnsignedInt)modeW;
+				yres = (UnsignedInt)modeH;
+			}
+			else
 #endif
+			{
+				SetGameFullscreenMode(modeW, modeH);
+#if defined(__linux__)
+				// the size of the mode SDL switches to is the size bgfx renders, so the game uses it
+				xres = (UnsignedInt)modeW;
+				yres = (UnsignedInt)modeH;
+#endif
+			}
 		}
 		LogGameWindow(windowed ? "mode change, windowed" : "mode change, fullscreen", (int)xres, (int)yres);
 	}
@@ -1229,6 +1283,10 @@ void W3DDisplay::init()
 			TheWritableGlobalData->m_xResolution = monitor.rcMonitor.right - monitor.rcMonitor.left;
 			TheWritableGlobalData->m_yResolution = monitor.rcMonitor.bottom - monitor.rcMonitor.top;
 		}
+#if defined(GENONLINE) && defined(GGC_RENDER_BACKEND_BGFX)
+		// GenOnline @bugfix bobtista 13/12/2026 The vsync setting is in place before the bgfx device starts, which takes it in its init flags.
+		WW3D::Set_Ext_Swap_Interval(GenOnlineServicesManager::Settings.Graphics_VSync() ? 1 : 0);
+#endif
 #if defined(SAGE_USE_SDL3)
 		// TheSuperHackers @bugfix bobtista 04/12/2026 The bgfx backend takes the SDL window. ApplicationHWnd is the native window on Windows and null when headless.
 		extern SDL_Window *TheSDL3Window;
@@ -1351,7 +1409,12 @@ void W3DDisplay::init()
 					int startW = 0, startH = 0;
 					GetGameWindowSize(&startW, &startH);
 					bool switched = false;
-					if (!TheGlobalData->m_windowed && getWidth() > 0 && getHeight() > 0
+					bool keepDesktop = false;
+#if defined(GENONLINE)
+					// GenOnline @bugfix bobtista 13/12/2026 Borderless stays at the desktop size it starts at.
+					keepDesktop = GenOnlineServicesManager::Settings.Render_UseBorderless();
+#endif
+					if (!TheGlobalData->m_windowed && !keepDesktop && getWidth() > 0 && getHeight() > 0
 						&& ((int)getWidth() != startW || (int)getHeight() != startH))
 					{
 						int modeW = (int)getWidth();
@@ -2868,7 +2931,12 @@ AGAIN:
 #if defined(GENONLINE)
 				// Sorted geometry is drawn here so that only the Present below is timed as a wait.
 				SortingRendererClass::Flush();
+#if defined(GGC_RENDER_BACKEND_BGFX)
+				// GenOnline @bugfix bobtista 13/12/2026 The bgfx swap interval is 0 without vsync, not the D3D immediate constant.
+				AdaptiveQuality::get().notePresentMode(WW3D::Is_Windowed(), WW3D::Get_Ext_Swap_Interval() != 0);
+#else
 				AdaptiveQuality::get().notePresentMode(WW3D::Is_Windowed(), WW3D::Get_Ext_Swap_Interval() != (long)D3DPRESENT_INTERVAL_IMMEDIATE);
+#endif
 				const long long presentStart = AdaptiveQuality::now();
 #endif
 				// render is all done!
@@ -2978,8 +3046,8 @@ Bool W3DDisplay::isLetterBoxed()
 void W3DDisplay::createLightPulse( const Coord3D *pos, const RGBColor *color,
 																	 Real innerRadius, Real attenuationWidth,
 																	 UnsignedInt increaseFrameTime,
-																	 UnsignedInt decayFrameTime//, Bool donut
-																	 )
+																	 UnsignedInt decayFrameTime,
+																	 Bool castsShadows, Real shadowBias, Real shadowStrength )
 {
 	if (m_3DScene == nullptr)
 		return;
@@ -3005,9 +3073,155 @@ void W3DDisplay::createLightPulse( const Coord3D *pos, const RGBColor *color,
 	theDynamicLight->setFrameFade(increaseFrameTime, decayFrameTime);
 	theDynamicLight->setDecayRange();
 	theDynamicLight->setDecayColor();
-	//theDynamicLight->setDonut(donut);
+	theDynamicLight->setCastsShadows(castsShadows);
+	theDynamicLight->setShadowBias(shadowBias);
+	theDynamicLight->setShadowStrength(shadowStrength);
+	// TheSuperHackers @bugfix bobtista 15/07/2026 A shadow-casting pulse lights receivers through
+	// the dedicated shadowed point-light path in the uber shader; it must not ALSO enter the
+	// per-object LightEnvironment, which double-lights receivers unshadowed and clips bright
+	// foliage texels into white speckles under MODULATE2X materials. Set unconditionally: pooled
+	// lights are reused and would otherwise carry a stale flag.
+	theDynamicLight->setExcludeFromLightEnv(castsShadows);
 	// (gth) CNC3 enable far attenuation.  C&C3 defaults to disabled.  Must enable to match Generals. MW 8-06-03
 	theDynamicLight->Set_Flag(LightClass::FAR_ATTENUATION,true);
+}
+
+// TheSuperHackers @feature bobtista 23/06/2026 Reposition a single persistent dynamic light each
+// frame for a moving emitter (particle-cannon beam), instead of spawning a fresh pulse per frame.
+// The light's colour and shadow strength ease toward the requested beam intensity, with a longer
+// decay window kept armed so the light tails off if the emitter stops refreshing it. This avoids both
+// per-frame flicker from overlapping pulses and building receiver snaps at beam start/end.
+W3DDynamicLight *W3DDisplay::getTrackingLight( const W3DDynamicLight *exclude ) const
+{
+	for (Int tl = 0; tl < MAX_TRACKING_LIGHTS; ++tl)
+	{
+		W3DDynamicLight *light = m_trackingLights[tl].light;
+		if (light != nullptr && light != exclude && light->isEnabled() && light->getCastsShadows())
+		{
+			return light;
+		}
+	}
+	return nullptr;
+}
+
+Bool W3DDisplay::isTrackingLight( const W3DDynamicLight *light ) const
+{
+	for (Int tl = 0; tl < MAX_TRACKING_LIGHTS; ++tl)
+	{
+		if (m_trackingLights[tl].light == light)
+		{
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+void W3DDisplay::updateTrackingLight( const Coord3D *pos, const RGBColor *color,
+																		 Real innerRadius, Real attenuationWidth,
+																		 Bool castsShadows, Real shadowBias, Real shadowStrength, Bool snapBlend,
+																		 UnsignedInt emitterId )
+{
+	if (m_3DScene == nullptr)
+		return;
+	// TheSuperHackers @bugfix bobtista 16/07/2026 One light PER EMITTER: two cannons firing at
+	// once fought over a single light, snapping every drama element between the beams per frame.
+	// Find this emitter's live slot, else claim a dead one.
+	Int slot = -1;
+	for (Int tl = 0; tl < MAX_TRACKING_LIGHTS; ++tl)
+	{
+		if (m_trackingLights[tl].light != nullptr
+			&& m_trackingLights[tl].emitterId == emitterId
+			&& m_trackingLights[tl].light->isEnabled())
+		{
+			slot = tl;
+			break;
+		}
+	}
+	if (slot == -1)
+	{
+		for (Int tl = 0; tl < MAX_TRACKING_LIGHTS; ++tl)
+		{
+			if (m_trackingLights[tl].light == nullptr || !m_trackingLights[tl].light->isEnabled())
+			{
+				slot = tl;
+				break;
+			}
+		}
+	}
+	if (slot == -1)
+	{
+		return; // every slot is busy with another live emitter
+	}
+	const Bool hadActiveTrackingLight = (m_trackingLights[slot].light != nullptr
+		&& m_trackingLights[slot].light->isEnabled()
+		&& m_trackingLights[slot].emitterId == emitterId);
+	if (m_trackingLights[slot].light == nullptr || !m_trackingLights[slot].light->isEnabled())
+	{
+		m_trackingLights[slot].light = m_3DScene->getADynamicLight();
+	}
+	m_trackingLights[slot].emitterId = emitterId;
+	W3DDynamicLight *light = m_trackingLights[slot].light;
+	Vector3 desiredColor( color->red, color->green, color->blue );
+	Real desiredShadowStrength = shadowStrength;
+	Vector3 currentColor( 0.0f, 0.0f, 0.0f );
+	Real currentShadowStrength = 0.0f;
+	if (hadActiveTrackingLight)
+	{
+		light->Get_Diffuse( &currentColor );
+		currentShadowStrength = light->getShadowStrength();
+	}
+	// TheSuperHackers @feature bobtista 14/07/2026 snapBlend keeps a touch of smoothing but lets
+	// per-frame flicker from the emitter come through mostly intact (dramatic beam lighting).
+	const Real upBlend = snapBlend ? 0.65f : 0.02f;
+	const Real downSmooth = snapBlend ? 0.70f : 0.96f;
+	const Real shadowUpBlend = snapBlend ? 0.65f : 0.08f;
+	const Real shadowDownSmooth = snapBlend ? 0.75f : 0.98f;
+	if (desiredColor.X >= currentColor.X) { desiredColor.X = currentColor.X + (desiredColor.X - currentColor.X) * upBlend; }
+	else if (desiredColor.X < currentColor.X * downSmooth) { desiredColor.X = currentColor.X * downSmooth; }
+	if (desiredColor.Y >= currentColor.Y) { desiredColor.Y = currentColor.Y + (desiredColor.Y - currentColor.Y) * upBlend; }
+	else if (desiredColor.Y < currentColor.Y * downSmooth) { desiredColor.Y = currentColor.Y * downSmooth; }
+	if (desiredColor.Z >= currentColor.Z) { desiredColor.Z = currentColor.Z + (desiredColor.Z - currentColor.Z) * upBlend; }
+	else if (desiredColor.Z < currentColor.Z * downSmooth) { desiredColor.Z = currentColor.Z * downSmooth; }
+	if (desiredShadowStrength >= currentShadowStrength)
+	{
+		desiredShadowStrength = currentShadowStrength + (desiredShadowStrength - currentShadowStrength) * shadowUpBlend;
+	}
+	else if (desiredShadowStrength < currentShadowStrength * shadowDownSmooth)
+	{
+		desiredShadowStrength = currentShadowStrength * shadowDownSmooth;
+	}
+	light->setEnabled(true);
+	light->Set_Ambient( desiredColor );
+	light->Set_Diffuse( desiredColor );
+	light->Set_Position( Vector3( pos->x, pos->y, pos->z ) );
+	// Same rule as createLightPulse: a shadow-casting tracking light illuminates through the
+	// dedicated shadowed point-light path only (see @bugfix 15/07/2026 there).
+	light->setExcludeFromLightEnv(castsShadows);
+	light->Set_Far_Attenuation_Range( innerRadius, innerRadius + attenuationWidth );
+	// Keep a decay window armed every refresh. If the emitter stops calling updateTrackingLight, the
+	// current eased colour/shadow strength tails off instead of disappearing on the next render frame.
+	light->setFrameFade(0, 45);
+	light->setCastsShadows(castsShadows);
+	light->setShadowBias(shadowBias);
+	light->setShadowStrength(desiredShadowStrength);
+	light->setDecayRange();
+	light->setDecayColor();
+	light->Set_Flag(LightClass::FAR_ATTENUATION, true);
+}
+
+void W3DDisplay::clearTrackingLight( void )
+{
+	for (Int tl = 0; tl < MAX_TRACKING_LIGHTS; ++tl)
+	{
+		if (m_trackingLights[tl].light != nullptr)
+		{
+			m_trackingLights[tl].light->setFrameFade(0, 45);
+			m_trackingLights[tl].light->setDecayRange();
+			m_trackingLights[tl].light->setDecayColor();
+			m_trackingLights[tl].light = nullptr;
+			m_trackingLights[tl].emitterId = 0;
+		}
+	}
 }
 
 void W3DDisplay::toggleLetterBox()

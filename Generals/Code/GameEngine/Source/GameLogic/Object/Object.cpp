@@ -1463,6 +1463,21 @@ void Object::preFireCurrentWeapon( const Object *victim )
 	}
 }
 
+#if defined(GENONLINE)
+//=============================================================================
+// GenOnline @bugfix arcticdolphin 16/12/2026 The fire state acts on fireFrame, one base frame after it would enter at the base rate, so the weapon is tested for that frame and its pre-attack delay counts from one base frame before it.
+void Object::preFireCurrentWeaponForFrame( const Object *victim, UnsignedInt fireFrame )
+{
+	Weapon* weapon = m_weaponSet.getCurWeapon();
+
+	if (weapon && fireFrame >= weapon->getPossibleNextShotFrame() )
+	{
+		weapon->preFireWeaponFromFrame( this, victim, fireFrame - LOGICFRAMES_PER_BASEFRAME );
+		friend_setUndetectedDefector( FALSE );// My secret is out
+	}
+}
+#endif
+
 // ============================================================================
 /** Using the firing tracker, return the frame a shot was last fired on */
 // ============================================================================
@@ -2341,7 +2356,12 @@ Bool Object::didEnterOrExit() const
 	// enter/exits detected in ObjectUpdate on frame N
 	// won't be noticed by the ScriptEngine till frame N+1.
 	UnsignedInt now = TheGameLogic->getFrame();
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 16/12/2026 The scripts run once per base frame, so they notice what happened since their last run one base frame ago.
+	return m_enteredOrExitedFrame <= now && m_enteredOrExitedFrame + LOGICFRAMES_PER_BASEFRAME >= now;
+#else
 	return m_enteredOrExitedFrame == now || m_enteredOrExitedFrame == now - 1;
+#endif
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -2448,8 +2468,14 @@ void Object::setTriggerAreaFlagsForChangeInPosition()
 	}
 
 	UnsignedInt now = TheGameLogic->getFrame();
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 16/12/2026 The enter and exit flags stay until the scripts have run after them, which is on the next base frame.
+	if (m_enteredOrExitedFrame != 0 && m_enteredOrExitedFrame < now - (now % LOGICFRAMES_PER_BASEFRAME))
+		updateTriggerAreaFlags();
+#else
 	if (m_enteredOrExitedFrame != 0 && m_enteredOrExitedFrame != now)
 		updateTriggerAreaFlags();
+#endif
 
 	// Check for exited.
 	Int i;
@@ -3204,7 +3230,7 @@ Bool Object::getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth)
 	if( isKindOf( KINDOF_STRUCTURE ) )
 	{
 		//enforce healthBoxHeightMinimum/Maximum
-		healthBoxHeight = min(defaultHealthBoxHeight, max(5.0f, maxHP/50));
+		healthBoxHeight = std::min(std::max(maxHP/50, 5.0f), defaultHealthBoxHeight);
 		//enforce healthBoxWidthMinimum/Maximum
 		healthBoxWidth = std::min(std::max(maxHP/10, 100.0f), 150.0f);
 		return true;
@@ -3212,7 +3238,7 @@ Bool Object::getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth)
 	else if ( isKindOf(KINDOF_MOB_NEXUS) )
 	{
 		//enforce healthBoxHeightMinimum/Maximum
-		healthBoxHeight = min(defaultHealthBoxHeight, max(5.0f, maxHP/50));
+		healthBoxHeight = std::min(std::max(maxHP/50, 5.0f), defaultHealthBoxHeight);
 		//enforce healthBoxWidthMinimum/Maximum
 		healthBoxWidth = std::min(std::max(maxHP/10, 66.0f), 100.0f);
 		return true;
@@ -3226,7 +3252,7 @@ Bool Object::getHealthBoxDimensions(Real &healthBoxHeight, Real &healthBoxWidth)
 	else
 	{
 		//enforce healthBoxHeightMinimum/Maximum
-		healthBoxHeight = min(defaultHealthBoxHeight, max(5.0f, maxHP/50));
+		healthBoxHeight = std::min(std::max(maxHP/50, 5.0f), defaultHealthBoxHeight);
 		//enforce healthBoxWidthMinimum/Maximum
 		healthBoxWidth = std::min(std::max(maxHP/10, 35.0f), 150.0f);
 		return true;

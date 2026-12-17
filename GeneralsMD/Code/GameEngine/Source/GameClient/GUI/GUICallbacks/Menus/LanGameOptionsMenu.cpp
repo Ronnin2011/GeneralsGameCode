@@ -414,6 +414,9 @@ static void applyMapButton()
 	buttonSelectMap->winSetText(TheLAN->AmIHost() ? s_hostMapText : TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineSuggestMap", L"Suggest map"));
 }
 
+// GenOnline @bugfix arcticdolphin 13/12/2026 Filling a drop-down selects its first entry, Open, which the host must not read as a choice that removes the player.
+static Bool s_fillingPlayerMenu = FALSE;
+
 static void populatePlayerMenu(Int i, Bool human)
 {
 	GadgetComboBoxReset(comboBoxPlayer[i]);
@@ -430,7 +433,9 @@ static void populatePlayerMenu(Int i, Bool human)
 		GadgetComboBoxSetItemData(comboBoxPlayer[i], GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOSetupRemoveKeepOut", L"Remove and keep out"), white), (void *)LAN_PLAYER_MENU_KEEP_OUT);
 		GadgetComboBoxSetItemData(comboBoxPlayer[i], GadgetComboBoxAddEntry(comboBoxPlayer[i], TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOSetupMakeHost", L"Make host"), white), (void *)LAN_PLAYER_MENU_MAKE_HOST);
 	}
+	s_fillingPlayerMenu = TRUE;
 	GadgetComboBoxSetSelectedPos(comboBoxPlayer[i], 0);
+	s_fillingPlayerMenu = FALSE;
 }
 
 // The drop-downs follow who sits in a slot. Outside the handler of a selection, which may be the one of the drop-down that changes.
@@ -562,6 +567,8 @@ void InitLanGameGadgets()
 	textEntryCameraHeight = TheWindowManager->winGetWindowFromId( parentLanGameOptions, TheNameKeyGenerator->nameToKey( "LanGameOptionsMenu.wnd:TextEntryMaxCameraHeight" ) );
 	s_cameraHeightFocused = FALSE;
 	GenOnlineCameraFieldSetup( cameraHeightLabel, textEntryCameraHeight );
+	// GenOnline @bugfix arcticdolphin 15/12/2026 The column headings and the starting cash label take the look of the lobby section labels as on the skirmish and online setups.
+	GenOnlineStyleSetupHeadings( parentLanGameOptions, "LanGameOptionsMenu.wnd" );
 	GenOnlineCameraFieldShow( textEntryCameraHeight, TheLAN->GetMyGame()->getMaxCameraHeight() );
 	checkBoxAllowObservers = TheWindowManager->winGetWindowFromId( parentLanGameOptions, TheNameKeyGenerator->nameToKey( "LanGameOptionsMenu.wnd:CheckBoxAllowObservers" ) );
 	if ( checkBoxAllowObservers != nullptr )
@@ -1127,6 +1134,10 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 					  }
 					  else if( controlID == comboBoxPlayerID[i] && myGame->amIHost() )
 					  {
+#if defined(GENONLINE)
+					    if (s_fillingPlayerMenu)
+					     break;
+#endif
 						  // We don't have anything that'll happen if we click on ourselves
 						  if(i == myGame->getLocalSlotNum())
 						   break;

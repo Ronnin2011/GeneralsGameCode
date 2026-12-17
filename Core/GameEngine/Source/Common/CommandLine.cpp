@@ -1288,6 +1288,11 @@ static CommandLineParam paramsForStartup[] =
 	// The last successful selection wins; otherwise use the executable directory.
 	{ "-setCwd", parseSetCwd },
 	{ "-useCwd", parseUseCwd },
+
+	// TheSuperHackers @feature CryoTheRenegade 17/10/2026
+	// Load .big files from this folder after the game folder. Repeat it for more folders. Earlier folders take priority.
+	// In Zero Hour, the Generals InstallPath registry folder loads after them. Relative paths are resolved from the working directory.
+	{ "-dataDir", parseDataDir },
 #if defined(GENONLINE)
 
 	// GenOnline @feature arcticdolphin 11/11/2026 Select the online service provider by name. The default is GenOnline in GenOnline builds and GameSpy otherwise.
@@ -1296,11 +1301,6 @@ static CommandLineParam paramsForStartup[] =
 	// GenOnline @feature arcticdolphin 21/11/2026 A settings overlay on settings.client.json, a file path or inline JSON, repeatable. A save leaves the overlay keys out of settings.client.json.
 	{ "-settings", parseSettings },
 #endif
-
-	// TheSuperHackers @feature CryoTheRenegade 17/10/2026
-	// Load .big files from this folder after the game folder. Repeat it for more folders. Earlier folders take priority.
-	// In Zero Hour, the Generals InstallPath registry folder loads after them. Relative paths are resolved from the working directory.
-	{ "-dataDir", parseDataDir },
 };
 
 // These Params are parsed during Engine Init before INI data is loaded

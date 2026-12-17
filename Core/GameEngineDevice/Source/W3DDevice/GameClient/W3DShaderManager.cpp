@@ -85,7 +85,7 @@ static Int takeFadeStep(Real& clock)
 	clock += TheFramePacer->getBaseOverUpdateFpsRatio();
 	if (clock < 1.0f)
 		return 0;
-	clock = min(clock - 1.0f, 1.0f);
+	clock = std::min(clock - 1.0f, 1.0f);
 	return 1;
 }
 #endif
@@ -1317,17 +1317,11 @@ Int ShroudTextureShader::set(Int stage)
 			yoffset = -(float)shroud->getDrawOriginY() + height;
 		}
 
-		offset.Init(	1.0f,	0.0f,	0.0f,	xoffset,
-							0.0f,	1.0f,	0.0f,	yoffset,
-							0.0f,	0.0f,	1.0f,	0.0f,
-							0.0f,	0.0f,	0.0f,	1.0f );
+		offset.Make_Translation(xoffset, yoffset, 0.0f);
 
 		width = 1.0f/(width*shroud->getTextureWidth());
 		height = 1.0f/(height*shroud->getTextureHeight());
-		scale.Init(	width,	0.0f,		0.0f,	0.0f,
-						0.0f,		height,	0.0f,	0.0f,
-						0.0f,		0.0f,		1.0f,	0.0f,
-						0.0f,		0.0f,		0.0f,	1.0f );
+		scale.Make_Scale(width, height, 1.0f);
 		curView = scale * (offset * inv);
 		Renderer::Set_Texture_Transform(stage, curView);
 	}
@@ -2940,7 +2934,12 @@ void W3DShaderManager::init()
 		Renderer::Initialize_View_Capture(RenderViewCapture_Tactical);
 	}
 
-	W3DShaderInterface** shaders;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// GenOnline @feature bobtista 14/12/2026 The bgfx water draws need the water pixel shader modes created up front.
+	Renderer::Create_Effect_Resources(getChipset() >= DC_GENERIC_PIXEL_SHADER_1_1);
+#endif
+
+	W3DShaderInterface **shaders;
 
 	for (i = 0; MasterShaderList[i] != nullptr; i++)
 	{
@@ -2975,6 +2974,10 @@ void W3DShaderManager::shutdown()
 	m_renderingToTexture = false;
 	m_currentShader = ST_INVALID;
 	m_currentFilter = FT_NULL_FILTER;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// GenOnline @feature bobtista 14/12/2026 Releases the water pixel shader modes created in init.
+	Renderer::Release_Effect_Resources();
+#endif
 	//release any assets associated with a shader (vertex/pixel shaders, textures, etc.)
 	Int i = 0;
 	for (; i < W3DShaderManager::ST_MAX; i++) {
@@ -3065,6 +3068,29 @@ static RenderWorldProjection getCloudProjection()
 	projection.bias_v = terrainShader2Stage.m_yOffset;
 	return projection;
 }
+
+#if defined(GGC_RENDER_BACKEND_BGFX)
+// GenOnline @feature bobtista 14/12/2026 Gives the bgfx water draw the terrain shroud texture and its world projection.
+RenderShroud W3DShaderManager::getShroud()
+{
+	RenderShroud shroud;
+	shroud.texture = nullptr;
+	shroud.projection.offset_x = 0;
+	shroud.projection.offset_y = 0;
+	shroud.projection.scale_x = 0;
+	shroud.projection.scale_y = 0;
+	shroud.projection.bias_u = 0;
+	shroud.projection.bias_v = 0;
+
+	W3DShroud *terrainShroud = TheTerrainRenderObject ? TheTerrainRenderObject->getShroud() : nullptr;
+	if (terrainShroud)
+	{
+		shroud.texture = terrainShroud->getShroudTexture();
+		shroud.projection = getShroudProjection(terrainShroud);
+	}
+	return shroud;
+}
+#endif
 
 RenderGroundMaps W3DShaderManager::getGroundMaps(TextureClass *cloudTexture, TextureClass *lightMapTexture)
 {

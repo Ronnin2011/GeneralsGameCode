@@ -2,7 +2,10 @@
 set(COREI_GOOGLETEST_SRC
     GoogleTestMain.cpp
     GameEngine/Common/AsciiStringTest.cpp
+    GameEngine/Common/ExceptionDetailsTest.cpp
+    GameEngine/Common/LocalFileSharingTest.cpp
     GameEngine/Common/FramePacerTest.cpp
+    GameEngine/Common/AdaptiveQualityModelTest.cpp
     GameEngine/Common/FileSystemTest.cpp
     GameEngine/Common/FileSystemTestFixture.h
     GameEngine/Common/INITest.cpp
@@ -19,23 +22,29 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/GameClient/GenOnlineMotdTest.cpp
     GameEngine/GameClient/GenOnlineRankProgressTest.cpp
     GameEngine/GameClient/GenOnlineScrollScaleTest.cpp
+    GameEngine/GameClient/GenOnlineStaleSelectionTest.cpp
     GameEngine/GameClient/GenOnlineTransitionMissingWindowTest.cpp
     GameEngine/GameClient/GenOnlineWhisperParseTest.cpp
     GameEngine/GameLogic/GenOnlineFireIntervalTest.cpp
     GameEngine/GameLogic/GenOnlineLogicRateTest.cpp
+    GameEngine/GameLogic/GenOnlineQuickPathRuleTest.cpp
     GameEngine/GameLogic/PathfindHierarchyTest.cpp
     GameEngine/GameLogic/PathfindTieBreakingTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineSlotValidationTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineLocalApiPipeTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineFailureTextTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineLogFileTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlinePermissionTicketTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineConnectionTimelineTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlinePluginRolesTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineProbeRequestTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineProxyFallbackTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineMatchDataProxyTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineFeedbackTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineSignInDiscoveryTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineRealtimeTimeoutTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineRealtimeRecordSizeTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineReleaseTagTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineSnapshotPartsTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineClientFileGameFolderTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineGameFolderRuleTest.cpp
@@ -53,9 +62,14 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/GameNetwork/GenOnline/GenOnlineChannelChatAuthorTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineOlderHistoryTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineLinkHealthTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineLeaveOrderTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineMapArchiveTransferTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineRunAheadCeilingTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineRunAheadSpikeControllerTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineObserverChatTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMatchPrivateMessageTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineGlobalStatsTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineRejectedTokenTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineStatsRequestsTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMapSuggestionLimitTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMatchReportTest.cpp
@@ -88,6 +102,9 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/GameNetwork/GenOnline/GenOnlineLobbyGameTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineCreateLobbySettingsTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineSlotsTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineMemoryLogTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineLobbyMemberUpdateTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineMatchEventsTest.cpp
     GameEngine/GameNetwork/NetCommandWrapperListTest.cpp
     GameEngineDevice/StdDevice/Common/StdLocalFileSystemTest.cpp
     Libraries/Compression/CompressionManagerTest.cpp
@@ -103,6 +120,28 @@ set(COREI_GOOGLETEST_SRC
     Libraries/WWVegas/WWMath/WWMathTestCase.h
 )
 
+# GenOnline @bugfix bobtista 15/12/2026 The sound render object needs WWAudio, which only legacy media builds.
+if(NOT RTS_NEEDS_LEGACY_MEDIA)
+    list(REMOVE_ITEM COREI_GOOGLETEST_SRC Libraries/WWVegas/WW3D2/soundrobj_test.cpp)
+endif()
+
+# GenOnline @feature bobtista 15/12/2026 The rendering tests are adapted from TheSuperHackers PR 3597 by stephanmeesters.
+if(GGC_BUILD_RENDERING_TESTS)
+    list(APPEND COREI_GOOGLETEST_SRC
+        Rendering/EXAMPLE_TEMPORARY_ClearTest.cpp
+        Rendering/EXAMPLE_TEMPORARY_LaserTest.cpp
+        Rendering/EXAMPLE_TEMPORARY_ParticlesTest.cpp
+        Rendering/EXAMPLE_TEMPORARY_Render2DBlendingTest.cpp
+        Rendering/EXAMPLE_TEMPORARY_Render2DShapesTest.cpp
+        Rendering/EXAMPLE_TEMPORARY_Render2DTextureTest.cpp
+        Rendering/EXAMPLE_TEMPORARY_TextTest.cpp
+        Rendering/EXAMPLE_TEMPORARY_TracerTest.cpp
+        Rendering/EXAMPLE_TEMPORARY_TriangleTest.cpp
+        Rendering/RenderingTestFixture.cpp
+        Rendering/RenderingTestFixture.h
+    )
+endif()
+
 add_library(corei_googletest INTERFACE)
 
 target_sources(corei_googletest INTERFACE ${COREI_GOOGLETEST_SRC})
@@ -112,6 +151,7 @@ target_link_libraries(corei_googletest INTERFACE
     depsi_googletest
     GTest::gtest
     imm32
+    stb
     vfw32
     winmm
 )

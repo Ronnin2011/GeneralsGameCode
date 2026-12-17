@@ -121,6 +121,10 @@ public:
 	static DWORD *readShaderFile(const char *path, DWORD *outSize = nullptr);
 	static void pushCloudShadowToBackend(Bool enabled, TextureClass *cloudTexture);
 	static RenderGroundMaps getGroundMaps(TextureClass *cloudTexture, TextureClass *lightMapTexture);
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	// GenOnline @feature bobtista 14/12/2026 Shroud texture and projection for the bgfx water draw.
+	static RenderShroud getShroud();
+#endif
 
 	static Bool testMinimumRequirements(ChipsetType *videoChipType, CpuType *cpuType, Int *cpuFreq, MemValueType *numRAM, Real *intBenchIndex, Real *floatBenchIndex, Real *memBenchIndex);
 	static StaticGameLODLevel getGPUPerformanceIndex();
