@@ -1277,7 +1277,7 @@ Int ShroudTextureShader::set(Int stage)
 	// the background and drew a black box around every light and flag. EQUAL touches only what the mesh actually wrote.
 	// The programmable meshes this was loosened for no longer need it: they sample the shroud in their own pixel shader
 	// (RigidInstance_ps / ReflectiveRigid_ps) and skip this pass entirely — see MeshClass::Render_Material_Pass.
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC,D3DCMP_EQUAL);
+	Renderer::Set_Depth_Compare(RenderCompare_Equal);
 
 	// Ronin @bugfix 19/09/2026 DX9: bias back to zero. It only ever existed to stop the LESSEQUAL shroud z-fighting the
 	// programmable single-rigid base, whose depth came from a CPU-side View*Proj ~1 LSB off the FFP shroud's. Those
@@ -1338,7 +1338,7 @@ Int ShroudTextureShader::set(Int stage)
 void ShroudTextureShader::reset()
 {
 	Renderer::Set_Texture(m_stageOfSet,nullptr);
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC,D3DCMP_LESSEQUAL);
+	Renderer::Set_Depth_Compare(RenderCompare_LessEqual);
 
 
 	// Ronin @bugfix DX9: clear the shroud's coplanar depth bias so it can't leak into later passes.
@@ -1346,8 +1346,8 @@ void ShroudTextureShader::reset()
 	DX8Wrapper::Set_DX8_Render_State(D3DRS_SLOPESCALEDEPTHBIAS, *(DWORD *)(&shroudZeroBias));
 	DX8Wrapper::Set_DX8_Render_State(D3DRS_DEPTHBIAS, *(DWORD *)(&shroudZeroBias));
 
-	DX8Wrapper::Set_DX8_Texture_Stage_State(m_stageOfSet,  D3DTSS_TEXCOORDINDEX, m_stageOfSet);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(m_stageOfSet,  D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+	Renderer::Set_Texture_Coord_Source(m_stageOfSet, RenderTexcoordSource_MeshUV, m_stageOfSet);
+	Renderer::Set_Texture_Transform_Count(m_stageOfSet, 0);
 
 	// Ronin @bugfix 27/12/2025: DX9 requires explicit texture transform reset
 	D3DXMATRIX identity;
@@ -2496,8 +2496,7 @@ Int CloudTextureShader::set(Int stage)
 	DX8Wrapper::Set_DX8_Texture_Stage_State(stage,  D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION);
 	DX8Wrapper::Set_DX8_Texture_Stage_State(stage,  D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT3); 
 	DX8Wrapper::_Set_DX8_Transform((D3DTRANSFORMSTATETYPE )(D3DTS_TEXTURE0+stage), curView);
-	DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+	Renderer::Set_Texture_Min_Mag_Filter(stage, RenderTextureFilter_Linear, RenderTextureFilter_Linear);
 	DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
 	DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
 

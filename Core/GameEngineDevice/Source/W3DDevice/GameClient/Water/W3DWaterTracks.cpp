@@ -1000,7 +1000,7 @@ void WaterTracksRenderSystem::flush(RenderInfoClass& rinfo)
 
 		//Shroud shader uses z-compare of EQUAL which wouldn't work on water because it doesn't
 		//write to the zbuffer. Change to LESSEQUAL only for the wave draw.
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+		Renderer::Set_Depth_Compare(RenderCompare_LessEqual);
 	}
 
 	Int LastTextureType = -1;

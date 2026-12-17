@@ -2691,6 +2691,7 @@ void DX8TextureCategoryClass::Render()
 		//DX8Wrapper::Set_Material(material);
 		//REF_PTR_RELEASE(material);
 		Renderer::Apply_Render_State_Changes();
+		// TheSuperHackers @info bobtista 11/12/2026 Destination factor SrcColor matches the DSTBLEND_SRC_COLOR set on theShader above.
 		Renderer::Set_Blend_Factors(RenderBlend_DestColor, RenderBlend_SrcColor);
 	}
 
@@ -3001,7 +3002,7 @@ void DX8TextureCategoryClass::Render()
 						vmaterial->Set_Opacity(mesh->Get_Alpha_Override());
 						DX8Wrapper::Set_Shader(theAlphaShader);
 						DX8Wrapper::Apply_Render_State_Changes();
-						DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHAREF,(int)((float)0x60*mesh->Get_Alpha_Override()));
+						Renderer::Set_Alpha_Test_Reference((int)((float)0x60*mesh->Get_Alpha_Override()));
 
 						// Ronin @feature 12/11/2026 DX9: collected on our shaders, the draw keeps its fade and the alpha blend itself - nothing is read
 						// later from the material changed above, so it may be deferred.
@@ -3044,7 +3045,7 @@ void DX8TextureCategoryClass::Render()
 								(Classify_Programmable_Rigid_Texture_Mapping(vmaterial) == PROGRAMMABLE_RIGID_MAPPING_ENV_CAMERA_REFLECT) ? 1u : 0u;
 						}
 
-						DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHAREF, 0x60);
+						Renderer::Set_Alpha_Test_Reference(0x60);
 						vmaterial->Set_Opacity(oldOpacity);	//restore previous value
 						vmaterial->Set_Diffuse(oldDiffuse.X, oldDiffuse.Y, oldDiffuse.Z);
 						DX8Wrapper::Set_Shader(theShader);	//restore previous value

@@ -38,6 +38,7 @@
 #include "w3d_file.h"
 #include "WWDebug/wwdebug.h"
 #include "dx8wrapper.h"
+#include "Renderer.h"
 #include "dx8caps.h"
 #include "Renderer.h"
 #include <Utility/bit_adapter.h>
@@ -956,7 +957,7 @@ void ShaderClass::Apply()
 	if(!diff)
 		return;
 
-	Renderer::Set_Specular_Enable(Get_Secondary_Gradient());
+	Renderer::Set_Specular_Enable(Get_Secondary_Gradient() == SECONDARY_GRADIENT_ENABLE);
 
 	// DEPTH COMPARE FUNCTION
 	Renderer::Set_Depth_Compare(static_cast<RenderCompare>(Get_Depth_Compare()));

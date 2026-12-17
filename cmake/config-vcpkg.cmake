@@ -11,7 +11,7 @@ if(RTS_BUILD_OPTION_TESTS)
 endif()
 include(${CMAKE_SOURCE_DIR}/GenOnline/cmake/config-vcpkg.cmake)
 
-# Windows games load the OS icu.dll at runtime. Only the unit tests link ICU from vcpkg.
-if(RTS_BUILD_OPTION_TESTS)
-    list(APPEND VCPKG_MANIFEST_FEATURES "tests")
+option(RTS_BUILD_OPTION_PROFILE_TRACY "Build code with Tracy profiling enabled." OFF)
+if(RTS_BUILD_OPTION_PROFILE_TRACY)
+    list(APPEND VCPKG_MANIFEST_FEATURES "tracy")
 endif()
