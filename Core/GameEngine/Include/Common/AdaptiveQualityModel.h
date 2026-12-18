@@ -19,7 +19,8 @@ namespace AdaptiveQualityTuning
 		int stepDownP50Seconds = 2;			// ... for this many counted seconds in a row
 		double cooldownSeconds = 3.0;		// wait after any step
 		double stepUpOverFraction = 0.02;	// step up needs fewer than this share of frames over ...
-		double stepUpP95Ms = 12.5;			// ... and p95 plus the saving of the level below this ...
+		// Ronin @bugfix 18/12/2026 DX9: 15 x deadline/15 = calm's limit is the frame deadline; at 12.5 a 60 fps player with a p95 of 13 ms could not climb back.
+		double stepUpP95Ms = 15.0;			// ... and p95 plus the saving of the level below this ...
 		double stepUpSeconds = 15.0;			// ... for this many counted seconds
 		double stepUpMaxSeconds = 120.0;		// the bounce guard doubles the wait up to this
 		double bounceSeconds = 60.0;			// a step down this soon after a step up is a bounce
@@ -181,7 +182,9 @@ public:
 		m_calmSeconds = (calm && !wantDown && m_level > 0) ? m_calmSeconds + 1 : 0;
 		// quiet is weaker than calm: frames on time and no step down pending, whatever the learned saving says
 		const bool quiet = over < values().stepUpOverFraction && m_overStreak == 0 && m_p50Streak == 0;
-		m_quietSeconds = (quiet && !wantDown && m_level > 0) ? m_quietSeconds + 1 : 0;
+		// Ronin @bugfix 18/12/2026 DX9: a second with 2-10% late frames holds the count, only a step-down streak restarts it;
+		// one second with 2 late frames of 60 restarted the 120 s retry, and lowered players stayed lowered all match.
+		m_quietSeconds = (m_level == 0 || wantDown || m_overStreak > 0 || m_p50Streak > 0) ? 0 : (quiet ? m_quietSeconds + 1 : m_quietSeconds);
 
 		if (now < m_cooldownUntil)
 		{
