@@ -14,8 +14,8 @@ namespace AdaptiveQualityTuning
 		double overFrameMs = 15.0;			// a frame missed its deadline when it took longer than this, or than the period of a lower fps cap
 		double stepDownOverFraction = 0.10;	// step down when this share of frames is over ...
 		int stepDownOverSeconds = 3;			// ... for this many counted seconds in a row
-		// Ronin @bugfix 29/11/2026 DX9: the median rule waits for the whole budget; at 13.3 ms effects dropped at 15 ms with no frame late.
-		double stepDownP50Ms = 1000.0 / 60.0;	// or when the median frame cost is above this ...
+		// Ronin @bugfix 17/12/2026 DX9: the floor of the median limit (stepDownP50LimitMs); at 13.3 ms effects dropped at 15 ms with no frame late.
+		double stepDownP50Ms = 1000.0 / 60.0;	// or when the median frame cost is above the frame deadline, and above this ...
 		int stepDownP50Seconds = 2;			// ... for this many counted seconds in a row
 		double cooldownSeconds = 3.0;		// wait after any step
 		double stepUpOverFraction = 0.02;	// step up needs fewer than this share of frames over ...
@@ -68,11 +68,11 @@ namespace AdaptiveQualityTuning
 		return period > values().overFrameMs ? DEADLINE_CAP : DEADLINE_FLOOR;
 	}
 
-	// the median limit grows with a deadline that a fps cap or a synced display set above the floor, so a frame that keeps up never counts
+	// Ronin @bugfix 17/12/2026 DX9: the median limit is the frame deadline (a typical frame that keeps up never counts),
+	// never below stepDownP50Ms; GO's deadline/floor scale on top of our 16.7 gave 18.5 ms at a 60 fps cap.
 	inline double stepDownP50LimitMs(double deadlineMs)
 	{
-		const double floor = values().overFrameMs;
-		return values().stepDownP50Ms * (deadlineMs > floor ? deadlineMs / floor : 1.0);
+		return (std::max)(deadlineMs, values().stepDownP50Ms);
 	}
 
 	// the median above which a step need not wait for the saving of the last one, scaled like the limit

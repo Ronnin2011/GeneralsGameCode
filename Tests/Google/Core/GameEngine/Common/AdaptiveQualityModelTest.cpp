@@ -36,24 +36,27 @@ TEST(AdaptiveQualityModel, AMedianUnderTheSyncedDeadlineKeepsTheLevel)
 
 TEST(AdaptiveQualityModel, AMedianOverTheFloorStillStepsDownWithoutACapOrSync)
 {
-	EXPECT_GT(StepsDown(Second(14.5f, 19.5f, 0, 15.0f), 60), 0);
+	// Ronin @bugfix 18/12/2026 DX9: the median limit never goes below one 60 fps frame (16.7 ms); 14.5 ms was on time
+	EXPECT_GT(StepsDown(Second(17.0f, 19.5f, 0, 15.0f), 60), 0);
 }
 
 TEST(AdaptiveQualityModel, AnUnknownDeadlineUsesTheFloor)
 {
-	EXPECT_GT(StepsDown(Second(14.5f, 19.5f, 0, 0.0f), 60), 0);
+	EXPECT_GT(StepsDown(Second(17.0f, 19.5f, 0, 0.0f), 60), 0);
 }
 
 TEST(AdaptiveQualityModel, AMedianFarOverTheSyncedDeadlineStillStepsDown)
 {
-	EXPECT_GT(StepsDown(Second(23.0f, 30.0f, 0, 25.0f), 60), 0);
+	// Ronin @bugfix 18/12/2026 DX9: over the synced deadline itself; 23 ms was under it
+	EXPECT_GT(StepsDown(Second(26.0f, 30.0f, 0, 25.0f), 60), 0);
 }
 
 TEST(AdaptiveQualityModel, TheMedianLimitScalesWithTheDeadline)
 {
 	EXPECT_DOUBLE_EQ(AdaptiveQualityTuning::values().stepDownP50Ms, AdaptiveQualityTuning::stepDownP50LimitMs(0.0));
 	EXPECT_DOUBLE_EQ(AdaptiveQualityTuning::values().stepDownP50Ms, AdaptiveQualityTuning::stepDownP50LimitMs(15.0));
-	EXPECT_NEAR(22.17, AdaptiveQualityTuning::stepDownP50LimitMs(25.0), 0.01);
+	// Ronin @bugfix 17/12/2026 DX9: the deadline itself above the floor (was 13.3 x 25/15 = 22.17)
+	EXPECT_DOUBLE_EQ(25.0, AdaptiveQualityTuning::stepDownP50LimitMs(25.0));
 }
 
 // Runs a spike until the model steps down, then the given second until it steps up, and returns the seconds that took or -1.
