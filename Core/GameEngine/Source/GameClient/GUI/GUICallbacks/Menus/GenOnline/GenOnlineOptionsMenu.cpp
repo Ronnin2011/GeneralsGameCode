@@ -614,6 +614,8 @@ static const OptionText optionTexts[] =
 	{ "ComboBoxFontPlayerListLabel", L"Player list", "ComboBoxFontPlayerList", L"The size of the player list in game. Off hides it." },
 	{ "ComboBoxFontObserverStatsLabel", L"Observer statistics", "ComboBoxFontObserverStats", L"The size of the player statistics while observing. Off hides them." },
 	{ "ComboBoxFontObserverNotesLabel", L"Observer notifications", "ComboBoxFontObserverNotes", L"The size of the notifications while observing. Off hides them." },
+	// Ronin @feature 20/12/2026 DX9: the RmlUi shell's switch, a row made in code (optionModernRowInit)
+	{ "CheckModernUILabel", L"Modern interface", "CheckModernUI", L"Shows the new menus and control bar in place of these menus and the 2003 control bar." },
 	{ "ComboBoxChatFadeLabel", L"Chat fade time", "ComboBoxChatFade", L"How long a chat line stays on the screen in game before it fades out." },
 	{ "CheckObserverPowerUsedLabel", L"Special power used", "CheckObserverPowerUsed", L"Notifies when a player uses a special power." },
 	{ "CheckObserverPowerBoughtLabel", L"Special power bought", "CheckObserverPowerBought", L"Notifies when a player buys a special power." },
@@ -636,6 +638,7 @@ struct OptionLater
 static const OptionLater optionsLater[] =
 {
 	{ "CheckPlayerObserverLabel", false },
+	{ "CheckModernUILabel", true },	// Ronin @feature 20/12/2026 DX9
 };
 
 // The graphics settings a match reads when it loads, so their description says when they apply.
@@ -1920,9 +1923,71 @@ static void optionInfoInit()
 	optionInfoDefault();
 }
 
+// Ronin @feature 20/12/2026 DX9: a window like source under parent, under its own name (GUIEdit's duplicateWindow): the look of
+// the layout, its own strings.
+static GameWindow *optionCopyWindow(GameWindow *source, GameWindow *parent, const char *name, Int x, Int y, Int width, Int height)
+{
+	WinInstanceData data;
+	data = *source->winGetInstanceData();
+	data.m_text = nullptr;
+	data.m_tooltip = nullptr;
+	data.m_videoBuffer = nullptr;
+	data.m_owner = nullptr;
+	data.m_textLabelString.clear();
+	data.m_tooltipString.clear();
+	data.m_decoratedNameString = name;
+	data.m_id = TheNameKeyGenerator->nameToKey(name);
+	GameWindow *window = nullptr;
+	if (BitIsSet(data.getStyle(), GWS_CHECK_BOX))
+		window = TheWindowManager->gogoGadgetCheckbox(parent, source->winGetStatus(), x, y, width, height, &data, source->winGetFont(), FALSE);
+	else if (TextData *text = static_cast<TextData *>(source->winGetUserData()))
+	{
+		TextData textCopy = *text;
+		window = TheWindowManager->gogoGadgetStaticText(parent, source->winGetStatus(), x, y, width, height, &data, &textCopy,
+			source->winGetFont(), FALSE);
+	}
+	if (window != nullptr)
+		window->winSetDrawFunc(source->winGetDrawFunc());
+	return window;
+}
+
+// Ronin @feature 20/12/2026 DX9: the RmlUi shell's switch (Options.ini ModernUI), the way back to it once it is off: a row one
+// pitch under the Interface page's last, made from the Player Observer row.
+static void optionModernRowInit(OptionPreferences &pref)
+{
+	GameWindow *label = optionControl("CheckPlayerObserverLabel");
+	GameWindow *check = optionControl("CheckPlayerObserver");
+	GameWindow *lastLabel = optionControl("ComboBoxFontObserverNotesLabel");
+	GameWindow *aboveLabel = optionControl("ComboBoxFontObserverStatsLabel");
+	GameWindow *lastControl = optionControl("ComboBoxFontObserverNotes");
+	if (label == nullptr || check == nullptr || lastLabel == nullptr || aboveLabel == nullptr || lastControl == nullptr
+		|| lastLabel->winGetParent() == nullptr || optionControl("CheckModernUI") != nullptr)
+	{
+		return;
+	}
+	GameWindow *page = lastLabel->winGetParent();
+	Int labelX, labelY, labelWidth, labelHeight, aboveX, aboveY, controlX, controlY, checkWidth, checkHeight, pageWidth, pageHeight;
+	lastLabel->winGetPosition(&labelX, &labelY);
+	lastLabel->winGetSize(&labelWidth, &labelHeight);
+	aboveLabel->winGetPosition(&aboveX, &aboveY);
+	lastControl->winGetPosition(&controlX, &controlY);
+	check->winGetSize(&checkWidth, &checkHeight);
+	page->winGetSize(&pageWidth, &pageHeight);
+	const Int rowY = labelY + (labelY - aboveY);
+	if (rowY + labelHeight > pageHeight)
+	{
+		return;
+	}
+	optionCopyWindow(label, page, "OptionsMenu.wnd:CheckModernUILabel", labelX, rowY, labelWidth, labelHeight);
+	optionCopyWindow(check, page, "OptionsMenu.wnd:CheckModernUI", controlX, rowY + (labelHeight - checkHeight) / 2, checkWidth, checkHeight);
+	OptionPreferences::const_iterator modern = pref.find("ModernUI");
+	optionCheck("CheckModernUI", modern != pref.end() && (stricmp(modern->second.str(), "yes") == 0 || atoi(modern->second.str()) != 0));
+}
+
 void GenOnlineOptionsMenuInit( Bool locked, OptionPreferences &pref )
 {
 	OptionUpdateScope scope;
+	optionModernRowInit(pref);	// Ronin @feature 20/12/2026 DX9: before the texts, so the row takes its text and info
 	optionTextsInit();
 	optionLaterInit();
 	if (GameWindow *root = optionControl("ButtonTabGameplay"))
@@ -2033,6 +2098,8 @@ Bool GenOnlineOptionsMenuAccept( OptionPreferences &pref )
 		}
 	}
 	optionPrefsAccept(pref);
+	if (GameWindow *modern = optionControl("CheckModernUI"))	// Ronin @feature 20/12/2026 DX9: the RmlUi shell, read at the next start
+		optionSetKey(pref, "ModernUI", GadgetCheckBoxIsChecked(modern) ? "yes" : "no");
 	// The readouts rebuild from the global sizes when the options are saved, which the game otherwise only reads at startup.
 	TheWritableGlobalData->m_renderFpsFontSize = pref.getRenderFpsFontSize();
 	TheWritableGlobalData->m_networkLatencyFontSize = pref.getNetworkLatencyFontSize();
