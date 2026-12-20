@@ -577,6 +577,11 @@ static void saveOptions()
 
 	TheWritableGlobalData->m_doubleClickAttackMove = GadgetCheckBoxIsChecked( checkDoubleClickAttackMove );
 	(*pref)["UseDoubleClickAttackMove"] = TheWritableGlobalData->m_doubleClickAttackMove ? "yes" : "no";
+#if !defined(GENONLINE)
+	// Ronin @feature 20/12/2026 DX9: the RmlUi shell's switch, read at the next start
+	if( GameWindow *modern = TheWindowManager->winGetWindowFromId( nullptr, TheNameKeyGenerator->nameToKey( "OptionsMenu.wnd:CheckModernUI" ) ) )
+		(*pref)["ModernUI"] = GadgetCheckBoxIsChecked( modern ) ? "yes" : "no";
+#endif
 
 	// TheSuperHackers @todo Add combo box ?
 	{
@@ -962,6 +967,44 @@ static void initLabelVersion()
 	}
 }
 
+#if !defined(GENONLINE)
+// Ronin @feature 20/12/2026 DX9: the RmlUi shell's switch (Options.ini ModernUI), the way back to it once it is off: a check box
+// one row under Double Click Attack Move, beside Retaliation, copied from it as GUIEdit's duplicateWindow does.
+static void optionsModernRowInit()
+{
+	const NameKeyType id = TheNameKeyGenerator->nameToKey( "OptionsMenu.wnd:CheckModernUI" );
+	if( checkDoubleClickAttackMove == nullptr || checkAlternateMouse == nullptr || checkRetaliation == nullptr
+		|| TheWindowManager->winGetWindowFromId( nullptr, id ) != nullptr )
+		return;
+	Int x, y, width, height, aboveX, aboveY, belowX, belowY;
+	checkDoubleClickAttackMove->winGetPosition( &x, &y );
+	checkDoubleClickAttackMove->winGetSize( &width, &height );
+	checkAlternateMouse->winGetPosition( &aboveX, &aboveY );
+	checkRetaliation->winGetPosition( &belowX, &belowY );
+	WinInstanceData data;
+	data = *checkDoubleClickAttackMove->winGetInstanceData();
+	data.m_text = nullptr;
+	data.m_tooltip = nullptr;
+	data.m_videoBuffer = nullptr;
+	data.m_owner = nullptr;
+	data.m_textLabelString.clear();
+	data.m_tooltipString.clear();
+	data.m_decoratedNameString = "OptionsMenu.wnd:CheckModernUI";
+	data.m_id = id;
+	GameWindow *check = TheWindowManager->gogoGadgetCheckbox( checkDoubleClickAttackMove->winGetParent(),
+		checkDoubleClickAttackMove->winGetStatus(), x, y + ( belowY - aboveY ), width, height, &data,
+		checkDoubleClickAttackMove->winGetFont(), FALSE );
+	if( check == nullptr )
+		return;
+	check->winSetDrawFunc( checkDoubleClickAttackMove->winGetDrawFunc() );
+	GadgetCheckBoxSetText( check, TheGameText->FETCH_OR_SUBSTITUTE( "GUI:ModernInterface", L"Modern Interface (after restart)" ) );
+	check->winSetTooltip( TheGameText->FETCH_OR_SUBSTITUTE( "TOOLTIP:ModernInterface",
+		L"Shows the new menus and control bar in place of these menus and the 2003 control bar." ) );
+	OptionPreferences::const_iterator modern = pref->find( "ModernUI" );
+	GadgetCheckBoxSetChecked( check, modern != pref->end() && ( stricmp( modern->second.str(), "yes" ) == 0 || atoi( modern->second.str() ) != 0 ) );
+}
+#endif
+
 //-------------------------------------------------------------------------------------------------
 /** Initialize the options menu */
 //-------------------------------------------------------------------------------------------------
@@ -988,6 +1031,9 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 	checkRetaliation	     = TheWindowManager->winGetWindowFromId( nullptr, checkRetaliationID);
 	checkDoubleClickAttackMoveID = TheNameKeyGenerator->nameToKey( "OptionsMenu.wnd:CheckDoubleClickAttackMove" );
 	checkDoubleClickAttackMove   = TheWindowManager->winGetWindowFromId( nullptr, checkDoubleClickAttackMoveID );
+#if !defined(GENONLINE)
+	optionsModernRowInit();	// Ronin @feature 20/12/2026 DX9: the RmlUi shell's switch, a row made in code
+#endif
 	sliderScrollSpeedID	   = TheNameKeyGenerator->nameToKey( "OptionsMenu.wnd:SliderScrollSpeed" );
 	sliderScrollSpeed		   = TheWindowManager->winGetWindowFromId( nullptr,  sliderScrollSpeedID);
 	comboBoxAntiAliasingID = TheNameKeyGenerator->nameToKey( "OptionsMenu.wnd:ComboBoxAntiAliasing" );
