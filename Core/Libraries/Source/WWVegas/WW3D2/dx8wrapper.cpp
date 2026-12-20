@@ -112,6 +112,245 @@ const char* DXGetErrorString9A(HRESULT hr)
 
 #include "shdlib.h"
 
+// Ronin @feature 20/12/2026 DX9: GO's brightness pass (go-merge's, from d3d8to9_gamma.cpp). Windows drops the gamma ramp
+// for a window and under the compositor, so Set_Gamma keeps the ramp and the frame is drawn through it before Present.
+#include <cstdlib>
+#include "GammaPassShaders.h"
+
+static D3DGAMMARAMP GammaRamp;
+static bool GammaRampIsIdentity = true;
+static bool GammaRampChanged = true;
+static bool GammaPassUnsupported = false;
+static unsigned int GammaPassFailures = 0;
+static IDirect3DVertexShader9 *GammaVS = nullptr;
+static IDirect3DPixelShader9 *GammaPS = nullptr;
+static IDirect3DTexture9 *GammaRampTexture = nullptr;
+static IDirect3DTexture9 *GammaSceneTexture = nullptr;
+
+template <typename T>
+static void Gamma_Release(T *&object)
+{
+	if (object != nullptr)
+	{
+		object->Release();
+		object = nullptr;
+	}
+}
+
+static void Gamma_Log_Failure(const char *what, HRESULT hr)
+{
+	// the first 32 failures, then every 256th (GO's GenOnlineD3D8To9ShouldLogFailure)
+	++GammaPassFailures;
+	if (GammaPassFailures <= 32 || GammaPassFailures % 256 == 0)
+	{
+		WWDEBUG_SAY(("[RENDER] brightness %s failed hr=0x%08lX", what, static_cast<unsigned long>(hr)));
+	}
+	(void)what;
+	(void)hr;
+}
+
+// A ramp within one 8 bit step of linear leaves the picture unchanged, so the pass is skipped.
+static void Gamma_Store_Ramp(const D3DGAMMARAMP &ramp)
+{
+	GammaRamp = ramp;
+	GammaRampIsIdentity = true;
+	for (int i = 0; i < 256 && GammaRampIsIdentity; ++i)
+	{
+		const int linear = i * 257;
+		GammaRampIsIdentity = abs(ramp.red[i] - linear) <= 256 && abs(ramp.green[i] - linear) <= 256 && abs(ramp.blue[i] - linear) <= 256;
+	}
+	GammaRampChanged = true;
+}
+
+// The default pool textures go before a device reset; the shaders survive it.
+static void Release_Gamma_Targets()
+{
+	Gamma_Release(GammaRampTexture);
+	Gamma_Release(GammaSceneTexture);
+	GammaRampChanged = true;
+}
+
+static bool Prepare_Gamma_Pass(IDirect3DDevice9 *dev, const D3DSURFACE_DESC &desc)
+{
+	HRESULT hr;
+	if (GammaPS == nullptr)
+	{
+		hr = dev->CreateVertexShader(reinterpret_cast<const DWORD *>(GammaQuadVS), &GammaVS);
+		if (SUCCEEDED(hr))
+			hr = dev->CreatePixelShader(reinterpret_cast<const DWORD *>(GammaRampPS), &GammaPS);
+		if (FAILED(hr))
+		{
+			GammaPassUnsupported = true;
+			Gamma_Release(GammaVS);
+			WWDEBUG_SAY(("[RENDER] brightness shaders failed hr=0x%08lX", static_cast<unsigned long>(hr)));
+			return false;
+		}
+	}
+	if (GammaRampTexture == nullptr)
+	{
+		hr = dev->CreateTexture(256, 1, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &GammaRampTexture, nullptr);
+		if (FAILED(hr))
+		{
+			Gamma_Log_Failure("ramp texture", hr);
+			return false;
+		}
+		GammaRampChanged = true;
+	}
+	if (GammaSceneTexture != nullptr)
+	{
+		D3DSURFACE_DESC scene = {};
+		GammaSceneTexture->GetLevelDesc(0, &scene);
+		if (scene.Width != desc.Width || scene.Height != desc.Height || scene.Format != desc.Format)
+			Gamma_Release(GammaSceneTexture);
+	}
+	if (GammaSceneTexture == nullptr)
+	{
+		hr = dev->CreateTexture(desc.Width, desc.Height, 1, D3DUSAGE_RENDERTARGET, desc.Format, D3DPOOL_DEFAULT, &GammaSceneTexture, nullptr);
+		if (FAILED(hr))
+		{
+			Gamma_Log_Failure("scene texture", hr);
+			return false;
+		}
+	}
+	if (GammaRampChanged)
+	{
+		D3DLOCKED_RECT locked = {};
+		hr = GammaRampTexture->LockRect(0, &locked, nullptr, D3DLOCK_DISCARD);
+		if (FAILED(hr))
+		{
+			Gamma_Log_Failure("ramp lock", hr);
+			return false;
+		}
+		DWORD *const texels = static_cast<DWORD *>(locked.pBits);
+		for (int i = 0; i < 256; ++i)
+			texels[i] = D3DCOLOR_ARGB(255, GammaRamp.red[i] >> 8, GammaRamp.green[i] >> 8, GammaRamp.blue[i] >> 8);
+		GammaRampTexture->UnlockRect(0);
+		GammaRampChanged = false;
+	}
+	return true;
+}
+
+// The last draw before Present: the back buffer is copied and drawn back through the ramp. The states it sets are read
+// from the device first and put back after (a state block would fail the device reset).
+static void Apply_Gamma_Pass(IDirect3DDevice9 *dev)
+{
+	if (GammaRampIsIdentity || GammaPassUnsupported || dev == nullptr)
+		return;
+	IDirect3DSurface9 *back = nullptr;
+	if (FAILED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)))
+		return;
+	D3DSURFACE_DESC desc = {};
+	IDirect3DSurface9 *scene = nullptr;
+	if (FAILED(back->GetDesc(&desc)) || !Prepare_Gamma_Pass(dev, desc) || FAILED(GammaSceneTexture->GetSurfaceLevel(0, &scene)))
+	{
+		back->Release();
+		return;
+	}
+	HRESULT hr = dev->StretchRect(back, nullptr, scene, nullptr, D3DTEXF_NONE);
+	scene->Release();
+	if (FAILED(hr))
+	{
+		Gamma_Log_Failure("copy", hr);
+		back->Release();
+		return;
+	}
+
+	static const D3DRENDERSTATETYPE states[] = { D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_STENCILENABLE, D3DRS_ALPHABLENDENABLE,
+		D3DRS_ALPHATESTENABLE, D3DRS_CULLMODE, D3DRS_FILLMODE, D3DRS_SCISSORTESTENABLE, D3DRS_CLIPPLANEENABLE,
+		D3DRS_SRGBWRITEENABLE, D3DRS_COLORWRITEENABLE };
+	static const DWORD stateValues[] = { D3DZB_FALSE, FALSE, FALSE, FALSE, FALSE, D3DCULL_NONE, D3DFILL_SOLID, FALSE, 0, FALSE,
+		D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA };
+	static const D3DSAMPLERSTATETYPE samplers[] = { D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_MAGFILTER, D3DSAMP_MINFILTER,
+		D3DSAMP_MIPFILTER, D3DSAMP_SRGBTEXTURE };
+	static const DWORD samplerValues[] = { D3DTADDRESS_CLAMP, D3DTADDRESS_CLAMP, D3DTEXF_POINT, D3DTEXF_POINT, D3DTEXF_NONE, FALSE };
+	const int stateCount = sizeof(states) / sizeof(states[0]);
+	const int samplerCount = sizeof(samplers) / sizeof(samplers[0]);
+
+	IDirect3DSurface9 *oldTarget = nullptr;
+	IDirect3DSurface9 *oldDepth = nullptr;
+	IDirect3DVertexShader9 *oldVS = nullptr;
+	IDirect3DPixelShader9 *oldPS = nullptr;
+	IDirect3DVertexBuffer9 *oldStream = nullptr;
+	UINT oldOffset = 0;
+	UINT oldStride = 0;
+	IDirect3DBaseTexture9 *oldTextures[2] = { nullptr, nullptr };
+	DWORD oldStates[stateCount];
+	DWORD oldSamplers[2][samplerCount];
+	D3DVIEWPORT9 oldViewport;
+	dev->GetRenderTarget(0, &oldTarget);
+	dev->GetDepthStencilSurface(&oldDepth);
+	dev->GetViewport(&oldViewport);
+	dev->GetVertexShader(&oldVS);
+	dev->GetPixelShader(&oldPS);
+	dev->GetStreamSource(0, &oldStream, &oldOffset, &oldStride);	// DrawPrimitiveUP clears stream 0
+	for (int i = 0; i < stateCount; ++i)
+		dev->GetRenderState(states[i], &oldStates[i]);
+	for (DWORD stage = 0; stage < 2; ++stage)
+	{
+		dev->GetTexture(stage, &oldTextures[stage]);
+		for (int i = 0; i < samplerCount; ++i)
+			dev->GetSamplerState(stage, samplers[i], &oldSamplers[stage][i]);
+	}
+
+	if (SUCCEEDED(dev->BeginScene()))
+	{
+		dev->SetRenderTarget(0, back);
+		dev->SetDepthStencilSurface(nullptr);
+		const D3DVIEWPORT9 viewport = { 0, 0, desc.Width, desc.Height, 0.0f, 1.0f };
+		dev->SetViewport(&viewport);
+		for (int i = 0; i < stateCount; ++i)
+			dev->SetRenderState(states[i], stateValues[i]);
+		IDirect3DBaseTexture9 *const textures[2] = { GammaSceneTexture, GammaRampTexture };
+		for (DWORD stage = 0; stage < 2; ++stage)
+		{
+			dev->SetTexture(stage, textures[stage]);
+			for (int i = 0; i < samplerCount; ++i)
+				dev->SetSamplerState(stage, samplers[i], samplerValues[i]);
+		}
+		DX8Wrapper::BindLayoutFVF(D3DFVF_XYZ | D3DFVF_TEX1, "DX8Wrapper::Apply_Gamma_Pass");
+		dev->SetVertexShader(GammaVS);	// after the layout bind - BindLayoutFVF clears the VS
+		dev->SetPixelShader(GammaPS);
+
+		// ScreenQuad_vs takes clip space: the corners half a pixel up and left, so each texel lands on its own pixel
+		const float hx = 1.0f / static_cast<float>(desc.Width);
+		const float hy = 1.0f / static_cast<float>(desc.Height);
+		struct GammaQuadVertex { float x, y, z, u, v; };
+		const GammaQuadVertex quad[4] =
+		{
+			{ -1.0f - hx,  1.0f + hy, 0.0f, 0.0f, 0.0f },
+			{  1.0f - hx,  1.0f + hy, 0.0f, 1.0f, 0.0f },
+			{ -1.0f - hx, -1.0f + hy, 0.0f, 0.0f, 1.0f },
+			{  1.0f - hx, -1.0f + hy, 0.0f, 1.0f, 1.0f },
+		};
+		hr = dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(GammaQuadVertex));
+		if (FAILED(hr))
+			Gamma_Log_Failure("draw", hr);
+		dev->EndScene();
+	}
+
+	dev->SetRenderTarget(0, oldTarget);
+	dev->SetDepthStencilSurface(oldDepth);
+	dev->SetViewport(&oldViewport);	// after the target: SetRenderTarget resets it
+	dev->SetVertexShader(oldVS);
+	dev->SetPixelShader(oldPS);
+	dev->SetStreamSource(0, oldStream, oldOffset, oldStride);
+	for (int i = 0; i < stateCount; ++i)
+		dev->SetRenderState(states[i], oldStates[i]);
+	for (DWORD stage = 0; stage < 2; ++stage)
+	{
+		dev->SetTexture(stage, oldTextures[stage]);
+		for (int i = 0; i < samplerCount; ++i)
+			dev->SetSamplerState(stage, samplers[i], oldSamplers[stage][i]);
+		Gamma_Release(oldTextures[stage]);
+	}
+	Gamma_Release(oldTarget);
+	Gamma_Release(oldDepth);
+	Gamma_Release(oldVS);
+	Gamma_Release(oldPS);
+	Gamma_Release(oldStream);
+	back->Release();
+}
+
 const int DEFAULT_RESOLUTION_WIDTH = 640;
 const int DEFAULT_RESOLUTION_HEIGHT = 480;
 const int DEFAULT_BIT_DEPTH = 32;
@@ -1244,6 +1483,7 @@ void DX8Wrapper::Do_Onetime_Device_Dependent_Shutdowns()
 
 	// Ronin @feature 18/02/2026 DX9: Shutdown hardware instancing before releasing device resources.
 	TheDX8InstanceManager.Shutdown();
+	Release_Gamma_Targets();	// Ronin @feature 20/12/2026 DX9: the brightness pass
 
 		TextureLoader::Deinit();
 	SortingRendererClass::Deinit();
@@ -1461,6 +1701,7 @@ bool DX8Wrapper::Reset_Device(bool reload_assets)
 		TheDX8InstanceManager.Release_Resources();
 		// Ronin @feature 13/09/2026 DX9: SSAO step 1. The INTZ scene depth is D3DPOOL_DEFAULT too; Begin rebuilds it.
 		Release_Scene_Depth();
+		Release_Gamma_Targets();	// Ronin @feature 20/12/2026 DX9: the brightness pass's default pool textures
 
 		DynamicVBAccessClass::_Deinit();
 		DynamicIBAccessClass::_Deinit();
@@ -2683,6 +2924,7 @@ void DX8Wrapper::End_Scene(bool flip_frames)
 
 		{
 			WWPROFILE("DX8Device::Present()");
+			Apply_Gamma_Pass(_Get_D3D_Device8());	// Ronin @feature 20/12/2026 DX9: GO's brightness, the last draw before Present
 			hr = _Get_D3D_Device8()->Present(nullptr, nullptr, nullptr, nullptr);
 		}
 
@@ -5234,17 +5476,10 @@ void DX8Wrapper::Set_Gamma(float gamma,float bright,float contrast,bool calibrat
 		ramp.blue[i]=(WORD) (out*65535);
 	}
 
-	if (Get_Current_Caps()->Support_Gamma())	{
-		DX8Wrapper::_Get_D3D_Device8()->SetGammaRamp(0, flag,&ramp); // Swapchain 0
-	} else {
-		HWND hwnd = GetDesktopWindow();
-		HDC hdc = GetDC(hwnd);
-		if (hdc)
-		{
-			SetDeviceGammaRamp (hdc, &ramp);
-			ReleaseDC (hwnd, hdc);
-		}
-	}
+	// Ronin @feature 20/12/2026 DX9: GO's brightness pass draws the ramp at Present (Apply_Gamma_Pass), in every display
+	// mode; the hardware ramp is left alone, so it never applies twice and the desktop keeps its own.
+	(void)flag;
+	Gamma_Store_Ramp(ramp);
 }
 
 namespace wrapper

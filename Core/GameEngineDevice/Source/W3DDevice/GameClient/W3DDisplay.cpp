@@ -568,9 +568,8 @@ void W3DDisplay::getDisplayModeDescription(Int modeIndex, Int *xres, Int *yres, 
 
 void W3DDisplay::setGamma(Real gamma, Real bright, Real contrast, Bool calibrate)
 {
-	if (m_windowed)
-		return;	//we don't allow gamma to change in window because it would affect desktop.
-
+	// Ronin @feature 20/12/2026 DX9: the brightness pass draws the ramp over the frame (DX8Wrapper::Set_Gamma), so a window
+	// takes it too and the desktop is never touched.
 	Renderer::Set_Gamma(gamma,bright,contrast,calibrate, false);
 }
 
