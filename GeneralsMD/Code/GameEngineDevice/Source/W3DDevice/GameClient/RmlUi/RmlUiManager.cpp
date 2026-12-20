@@ -45,6 +45,7 @@
 #include "W3DDevice/GameClient/RmlUi/RmlDownloadScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlEndGameOverlayScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlInGameChat.h"	// Ronin @feature 20/12/2026 DX9: the in-game chat line
+#include "W3DDevice/GameClient/RmlUi/RmlDiplomacy.h"	// Ronin @feature 20/12/2026 DX9: the Diplomacy popup
 #include "W3DDevice/GameClient/RmlUi/RmlInGamePopupScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlLanGameSetupScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlLanLobbyScreen.h"
@@ -577,6 +578,14 @@ void RmlUiManager::registerScreens()
 	inGameChat.isVisible = [] { return RmlInGameChat::instance().isVisible(); };
 	inGameChat.capturesInput = false;
 	RmlUiScreenRegistry::registerScreen(INGAMECHAT_RMLUI_KEY, inGameChat);
+
+	// Ronin @feature 20/12/2026 DX9: the Diplomacy popup, shown by RmlDiplomacy::tick() while Diplomacy.wnd is up; that window
+	// stays off the screen and keeps the logic, the card takes the mouse only over itself.
+	RmlUiScreenHooks diplomacy;
+	diplomacy.close = [] { RmlDiplomacy::instance().close(); };
+	diplomacy.isVisible = [] { return RmlDiplomacy::instance().isVisible(); };
+	diplomacy.capturesInput = false;
+	RmlUiScreenRegistry::registerScreen(DIPLOMACY_RMLUI_KEY, diplomacy);
 }
 
 Rml::ElementDocument *RmlUiManager::loadScreen(const char *path)
@@ -668,6 +677,7 @@ void RmlUiManager::shutdown()
 	RmlLanGameSetupScreen::instance().releaseRml();
 	RmlLanMapSelectScreen::instance().releaseRml();
 	RmlInGameChat::instance().releaseRml();		// Ronin @feature 20/12/2026 DX9
+	RmlDiplomacy::instance().releaseRml();		// Ronin @feature 20/12/2026 DX9
 	for (int i = 0; i < RmlLoadScreen::KIND_COUNT; ++i)
 		RmlLoadScreen::instance((RmlLoadScreen::Kind)i).releaseRml();
 	RmlDropChatClears();
@@ -724,6 +734,7 @@ void RmlUiManager::update()
 	RmlDisconnectScreen::tick();
 	RmlDownloadScreen::tick();
 	RmlInGameChat::tick();			// Ronin @feature 20/12/2026 DX9: the in-game chat line (Enter)
+	RmlDiplomacy::tick();			// Ronin @feature 20/12/2026 DX9: the Diplomacy popup
 	RmlUiMessageBoxHook::raise();	// a box stays above screens shown after it
 	if (!hasVisibleDocument() && !m_debuggerVisible)
 		return;

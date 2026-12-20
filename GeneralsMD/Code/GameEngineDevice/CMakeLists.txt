@@ -110,6 +110,7 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/RmlUi/RmlLanMapSelectScreen.h
     Include/W3DDevice/GameClient/RmlUi/RmlNetworkDirectConnectScreen.h
     Include/W3DDevice/GameClient/RmlUi/RmlInGameChat.h	# Ronin @feature 20/12/2026 DX9: the in-game chat line
+    Include/W3DDevice/GameClient/RmlUi/RmlDiplomacy.h	# Ronin @feature 20/12/2026 DX9: the Diplomacy popup
 #    Include/W3DDevice/GameClient/W3DSmudge.h
 #    Include/W3DDevice/GameClient/W3DSnow.h
     Include/W3DDevice/GameClient/W3DStatusCircle.h
@@ -251,6 +252,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/RmlUi/RmlLanMapSelectScreen.cpp
     Source/W3DDevice/GameClient/RmlUi/RmlNetworkDirectConnectScreen.cpp
     Source/W3DDevice/GameClient/RmlUi/RmlInGameChat.cpp	# Ronin @feature 20/12/2026 DX9: the in-game chat line
+    Source/W3DDevice/GameClient/RmlUi/RmlDiplomacy.cpp	# Ronin @feature 20/12/2026 DX9: the Diplomacy popup
 #    Source/W3DDevice/GameClient/W3DSmudge.cpp
 #    Source/W3DDevice/GameClient/W3DSnow.cpp
     Source/W3DDevice/GameClient/W3DStatusCircle.cpp

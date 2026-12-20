@@ -1,0 +1,73 @@
+<rml>
+<!-- Ronin @feature 20/12/2026 DX9: the in-game Diplomacy popup as an Ice card (RmlDiplomacy). Diplomacy.cpp keeps its window off
+     the screen and fills its rows (GO: 12 rows, Report, Block); C++ reads them and centres this card under the bar's strip. -->
+<head>
+	<title>Diplomacy</title>
+	<link type="text/rcss" href="common.rcss"/>
+	<link type="text/rcss" href="ShellCommon.rcss"/>
+	<style>
+		body.dip { position: absolute; left: 0; top: 0; width: 900px; box-sizing: border-box; padding-bottom: 6dp;
+			background-color: #070A1AF2; border: 1dp #4F86FF73; font-family: "Noto Sans"; font-size: 15dp; color: #FFFFFF; }
+
+		/* The title bar: the popup's name and its close. */
+		.dip-bar { display: flex; flex-direction: row; align-items: center; height: 30dp; background-color: #040A1CF0;
+			border-bottom: 1dp #4F86FF48; }
+		.dip-title { display: block; flex: 1 1 auto; min-width: 0; height: 30dp; line-height: 30dp; margin-left: 8dp; padding-left: 8dp;
+			border-left: 2dp #D8EAFF; font-family: "Exo 2"; font-size: 14dp; letter-spacing: 2dp; text-transform: uppercase; color: #EEF3FF;
+			white-space: nowrap; }
+		.dip-close { display: block; flex: 0 0 auto; width: 32dp; height: 30dp; line-height: 28dp; text-align: center; font-size: 22dp;
+			color: #8FA9D6; cursor: pointer; }
+		.dip-close:hover { color: #D8EAFF; background-color: #0B1D45CC; font-effect: glow(2dp 8dp 0dp 0dp #4F86FFB0); }
+
+		/* The players: GO's colours on each row, the status in its own colour, the row's actions at the end. */
+		.dip-head, .dip-row { display: flex; flex-direction: row; align-items: center; padding: 0 12dp; }
+		.dip-head { height: 26dp; font-family: "Share Tech Mono"; font-size: 12dp; letter-spacing: 1dp; text-transform: uppercase;
+			color: #8FA9D6; border-bottom: 1dp #4F86FF30; }
+		.dip-row { height: 34dp; border-bottom: 1dp #4F86FF1A; }
+		.dip-row:hover { background-color: #0B1D4566; }
+		.col-name { display: block; flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; }
+		.col-army { display: block; flex: 0 0 190dp; white-space: nowrap; overflow: hidden; }
+		.col-team { display: block; flex: 0 0 80dp; white-space: nowrap; }
+		.col-status { display: block; flex: 0 0 120dp; white-space: nowrap; }
+		.col-act { display: flex; flex: 0 0 240dp; flex-direction: row; justify-content: flex-end; }
+		.dip-swatch { display: inline-block; width: 10dp; height: 10dp; margin-right: 8dp; }
+		.dip-link { display: block; flex: 0 0 auto; margin-left: 4dp; padding: 3dp 8dp; font-family: "Share Tech Mono"; font-size: 13dp;
+			letter-spacing: 1dp; text-transform: uppercase; color: #8FA9D6; cursor: pointer; }
+		.dip-link:hover { color: #D8EAFF; background-color: #0B1D45CC; font-effect: glow(2dp 8dp 0dp 0dp #4F86FFB0); }
+		.dip-link.danger { color: #FF8A6A; }
+		.dip-link.danger:hover { color: #FFC2B0; }
+
+		/* A campaign's briefing: the lines Diplomacy.cpp keeps, newest last. */
+		.dip-brief { display: block; max-height: 420dp; padding: 12dp 16dp 6dp 16dp; overflow-y: auto; }
+		.dip-line { display: block; margin-bottom: 8dp; line-height: 1.35; white-space: pre-line; }	/* an objective per line, as written */
+		.dip-empty { display: block; color: #8FA9D6; }
+	</style>
+</head>
+<body class="dip" data-model="diplomacy" data-tooltips="on">
+	<div class="dip-bar">
+		<div class="dip-title">{{solo ? 'Briefing' : 'Diplomacy'}}</div>
+		<div class="dip-close" data-event-click="close">&#215;</div>
+	</div>
+
+	<div data-if="!solo">
+		<div class="dip-head"><div class="col-name">Player</div><div class="col-army">Army</div><div class="col-team">Team</div><div class="col-status">Status</div><div class="col-act"></div></div>
+		<div class="dip-row" data-for="r : rows">
+			<div class="col-name"><span class="dip-swatch" data-style-background-color="r.color"></span><span data-style-color="r.color">{{r.name}}</span></div>
+			<div class="col-army" data-style-color="r.color">{{r.army}}</div>
+			<div class="col-team" data-style-color="r.color">{{r.team}}</div>
+			<div class="col-status" data-style-color="r.status_color">{{r.status}}</div>
+			<div class="col-act">
+				<div class="dip-link" data-if="r.mute" data-event-click="mute(r.row)">{{mute_label}}</div>
+				<div class="dip-link" data-if="r.unmute" data-event-click="unmute(r.row)">{{unmute_label}}</div>
+				<div class="dip-link" data-if="r.block" data-event-click="block(r.row)">{{r.block_label}}</div>
+				<div class="dip-link danger" data-if="r.report" data-event-click="report(r.row)">{{r.report_label}}</div>
+			</div>
+		</div>
+	</div>
+
+	<div class="dip-brief" data-if="solo">
+		<div class="dip-line" data-for="line : briefing">{{line}}</div>
+		<div class="dip-empty" data-if="briefing.size == 0">No briefing yet.</div>
+	</div>
+</body>
+</rml>
