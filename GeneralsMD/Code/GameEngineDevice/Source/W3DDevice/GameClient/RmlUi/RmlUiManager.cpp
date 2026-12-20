@@ -44,6 +44,7 @@
 #include "W3DDevice/GameClient/RmlUi/RmlDisconnectScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlDownloadScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlEndGameOverlayScreen.h"
+#include "W3DDevice/GameClient/RmlUi/RmlInGameChat.h"	// Ronin @feature 20/12/2026 DX9: the in-game chat line
 #include "W3DDevice/GameClient/RmlUi/RmlInGamePopupScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlLanGameSetupScreen.h"
 #include "W3DDevice/GameClient/RmlUi/RmlLanLobbyScreen.h"
@@ -568,6 +569,14 @@ void RmlUiManager::registerScreens()
 	lanMapSelect.isVisible = [] { return RmlLanMapSelectScreen::instance().isVisible(); };
 	lanMapSelect.back = [] { RmlLanMapSelectScreen::instance().back(); };
 	RmlUiScreenRegistry::registerScreen("Menus/LanMapSelectMenu.wnd", lanMapSelect);
+
+	// Ronin @feature 20/12/2026 DX9: the in-game chat line, shown by RmlInGameChat::tick() while InGameChat.wnd is open; that
+	// window stays off the screen and keeps the keys, the strip takes the mouse only over itself.
+	RmlUiScreenHooks inGameChat;
+	inGameChat.close = [] { RmlInGameChat::instance().close(); };
+	inGameChat.isVisible = [] { return RmlInGameChat::instance().isVisible(); };
+	inGameChat.capturesInput = false;
+	RmlUiScreenRegistry::registerScreen(INGAMECHAT_RMLUI_KEY, inGameChat);
 }
 
 Rml::ElementDocument *RmlUiManager::loadScreen(const char *path)
@@ -658,6 +667,7 @@ void RmlUiManager::shutdown()
 	RmlNetworkDirectConnectScreen::instance().releaseRml();
 	RmlLanGameSetupScreen::instance().releaseRml();
 	RmlLanMapSelectScreen::instance().releaseRml();
+	RmlInGameChat::instance().releaseRml();		// Ronin @feature 20/12/2026 DX9
 	for (int i = 0; i < RmlLoadScreen::KIND_COUNT; ++i)
 		RmlLoadScreen::instance((RmlLoadScreen::Kind)i).releaseRml();
 	RmlDropChatClears();
@@ -713,6 +723,7 @@ void RmlUiManager::update()
 	RmlPopupReplayScreen::tick();
 	RmlDisconnectScreen::tick();
 	RmlDownloadScreen::tick();
+	RmlInGameChat::tick();			// Ronin @feature 20/12/2026 DX9: the in-game chat line (Enter)
 	RmlUiMessageBoxHook::raise();	// a box stays above screens shown after it
 	if (!hasVisibleDocument() && !m_debuggerVisible)
 		return;
