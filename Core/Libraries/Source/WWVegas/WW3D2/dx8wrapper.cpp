@@ -1027,7 +1027,9 @@ bool DX8Wrapper::Is_GenOnline_Borderless()
 
 bool DX8Wrapper::Is_GenOnline_Shader_Gamma()
 {
-	return GenOnlineD3D8To9IsEnabled();
+	// Ronin @bugfix 20/12/2026 DX9: our device draws GO's brightness pass itself (Apply_Gamma_Pass), in every display
+	// mode; the d3d8to9 stub said no, so a window or borderless never took the slider.
+	return true;
 }
 
 void DX8Wrapper::Apply_GenOnline_VSync()
