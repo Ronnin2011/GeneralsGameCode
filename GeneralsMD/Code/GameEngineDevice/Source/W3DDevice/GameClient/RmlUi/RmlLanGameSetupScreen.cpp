@@ -40,14 +40,21 @@
 #include "GameNetwork/LANGameInfo.h"
 #include "GameNetwork/LANPlayer.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
+#if defined(GENONLINE)
+#include "GameClient/GenOnlineStartingCash.h"	// Ronin @feature 19/12/2026 DX9: GO's typed cash and camera height rules
+#include "GameNetwork/GenOnline/GenOnlineDefines.h"
+#include "GameNetwork/GenOnline/GenOnlineSlotValidation.h"
+#endif
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/ElementDocument.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstdio>
 #include <map>
+#include <string>
 #include <windows.h>
 
 #include <Utility/algorithm_adapter.h>
@@ -157,6 +164,7 @@ void RmlLanGameSetupScreen::load(Rml::Context *context)
 			rowHandle.RegisterMember("show_accept", &SlotRowModel::showAccept);
 			rowHandle.RegisterMember("is_host_slot", &SlotRowModel::isHostSlot);
 			rowHandle.RegisterMember("is_local", &SlotRowModel::isLocal);
+			rowHandle.RegisterMember("can_manage", &SlotRowModel::canManage);	// Ronin @feature 19/12/2026 DX9
 			rowHandle.RegisterMember("player_tooltip", &SlotRowModel::playerTooltip);
 		}
 
@@ -194,9 +202,18 @@ void RmlLanGameSetupScreen::load(Rml::Context *context)
 		constructor.Bind("map_found", &m_model.mapFound);
 		constructor.Bind("starting_cash", &m_model.startingCash);
 		constructor.Bind("superweapons_restricted", &m_model.superweaponsRestricted);
+		constructor.Bind("cash_text", &m_model.cashText);	// Ronin @feature 19/12/2026 DX9: GO's LAN rules
+		constructor.Bind("camera_text", &m_model.cameraText);
+		constructor.Bind("camera_label", &m_model.cameraLabel);
+		constructor.Bind("limit_armies", &m_model.limitArmies);
+		constructor.Bind("limit_armies_label", &m_model.limitArmiesLabel);
+		constructor.Bind("allow_observers", &m_model.allowObservers);
+		constructor.Bind("observers_label", &m_model.observersLabel);
+		constructor.Bind("go_rules", &m_model.goRules);
 		constructor.Bind("is_host", &m_model.isHost);
 		constructor.Bind("map_num_players", &m_model.mapNumPlayers);
 		constructor.Bind("team_mode", &m_model.teamMode);
+		constructor.Bind("team_count", &m_model.teamCount);	// Ronin @feature 19/12/2026 DX9: GO's teams (GameSetupOptionsData::m_teamCount)
 		constructor.Bind("unused_count", &m_model.unusedCount);
 		constructor.Bind("show_unused", &m_model.showUnused);
 		constructor.Bind("color_popover_slot", &m_model.colorPopoverSlot);
@@ -226,6 +243,14 @@ void RmlLanGameSetupScreen::load(Rml::Context *context)
 		constructor.BindEventCallback("back", &RmlLanGameSetupScreen::onBackPressed, this);
 		constructor.BindEventCallback("chat_entry_committed", &RmlLanGameSetupScreen::onChatEntryCommitted, this);
 		constructor.BindEventCallback("send_emote", &RmlLanGameSetupScreen::onSendEmote, this);
+		constructor.BindEventCallback("slot_remove", &RmlLanGameSetupScreen::onSlotRemove, this);	// Ronin @feature 19/12/2026 DX9
+		constructor.BindEventCallback("slot_keep_out", &RmlLanGameSetupScreen::onSlotKeepOut, this);
+		constructor.BindEventCallback("slot_make_host", &RmlLanGameSetupScreen::onSlotMakeHost, this);
+		constructor.BindEventCallback("chat_line_dblclick", &RmlLanGameSetupScreen::onChatLineDoubleClick, this);
+		constructor.BindEventCallback("cash_typed", &RmlLanGameSetupScreen::onCashTyped, this);
+		constructor.BindEventCallback("camera_committed", &RmlLanGameSetupScreen::onCameraCommitted, this);
+		constructor.BindEventCallback("limit_armies_changed", &RmlLanGameSetupScreen::onLimitArmiesChanged, this);
+		constructor.BindEventCallback("observers_changed", &RmlLanGameSetupScreen::onObserversChanged, this);
 
 		m_modelHandle = constructor.GetModelHandle();
 	}
@@ -282,6 +307,9 @@ void RmlLanGameSetupScreen::refreshFromGameState()
 		row.isLocal = base.m_isLocalSlot == TRUE;
 		if (row.isLocal)
 			m_model.localAccepted = row.accepted;
+#if defined(GENONLINE)
+		row.canManage = m_model.isHost && row.isHumanOccupant && !row.isLocal;	// Ronin @feature 19/12/2026 DX9: GO's LAN host actions
+#endif
 		row.factionTooltip = factionTooltipFor(base.m_playerTemplate);
 
 		for (const GameSetupFactionOption &faction : data.m_options.m_factionOptions)
@@ -333,6 +361,7 @@ void RmlLanGameSetupScreen::refreshFromGameState()
 		m_model.slots.push_back(row);
 	}
 	m_model.teamMode = teamMode == TRUE;
+	m_model.teamCount = data.m_options.m_teamCount;
 	m_model.unusedCount = unusedCount;
 	m_model.mapNumPlayers = data.m_options.m_mapFound ? data.m_options.m_mapNumPlayers : 0;
 
@@ -374,6 +403,26 @@ void RmlLanGameSetupScreen::refreshFromGameState()
 	m_model.mapFound = data.m_options.m_mapFound == TRUE;
 	m_model.startingCash = (int)data.m_options.m_startingCash.countMoney();
 	m_model.superweaponsRestricted = data.m_options.m_superweaponsRestricted == TRUE;
+#if defined(GENONLINE)
+	// Ronin @feature 19/12/2026 DX9: GO's LAN rules; a field takes the game's value only when it changed, so typing survives a refresh
+	m_model.goRules = true;
+	if (game != nullptr)
+	{
+		if (m_model.startingCash != m_cashShown)
+		{
+			m_cashShown = m_model.startingCash;
+			m_model.cashText = std::to_string(m_model.startingCash);
+		}
+		const int camera = game->getMaxCameraHeight() > 0 ? game->getMaxCameraHeight() : GENONLINE_DEFAULT_LOBBY_CAMERA_ZOOM;
+		if (camera != m_cameraShown)
+		{
+			m_cameraShown = camera;
+			m_model.cameraText = std::to_string(camera);
+		}
+		m_model.limitArmies = game->oldFactionsOnly() == TRUE;
+		m_model.allowObservers = game->getAllowObservers() == TRUE;
+	}
+#endif
 
 	// Per-variable Dirty*() instead of DirtyAllVariables() -- see RmlSkirmishSetupScreen::
 	// refreshFromGameState()'s comment for why (start_markers is fixed-size but slots'/markers'
@@ -389,11 +438,14 @@ void RmlLanGameSetupScreen::refreshFromGameState()
 		m_modelHandle.DirtyVariable("map_found");
 		m_modelHandle.DirtyVariable("starting_cash");
 		m_modelHandle.DirtyVariable("superweapons_restricted");
+		for (const char *variable : { "cash_text", "camera_text", "limit_armies", "allow_observers", "go_rules" })	// Ronin @feature 19/12/2026 DX9
+			m_modelHandle.DirtyVariable(variable);
 		m_modelHandle.DirtyVariable("is_host");
 		m_modelHandle.DirtyVariable("game_name");
 		m_modelHandle.DirtyVariable("local_accepted");
 		m_modelHandle.DirtyVariable("map_num_players");
 		m_modelHandle.DirtyVariable("team_mode");
+		m_modelHandle.DirtyVariable("team_count");
 		m_modelHandle.DirtyVariable("unused_count");
 		m_modelHandle.DirtyVariable("start_blockers");
 	}
@@ -425,10 +477,19 @@ void RmlLanGameSetupScreen::show()
 	m_model.startEnabled = true;
 	m_model.showUnused = false;
 	m_model.colorPopoverSlot = -1;
+#if defined(GENONLINE)
+	// Ronin @feature 19/12/2026 DX9: GO's rule labels; the fields show the game's values again
+	m_model.cameraLabel = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineCameraHeight", L"Camera height"));
+	m_model.limitArmiesLabel = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:LimitArmies", L"Limit Armies"));
+	m_model.observersLabel = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:AllowObservers", L"Allow Observers"));
+	m_cashShown = m_cameraShown = -1;
+#endif
 	if (m_modelHandle)
 	{
 		m_modelHandle.DirtyVariable("show_unused");
 		m_modelHandle.DirtyVariable("color_popover_slot");
+		for (const char *variable : { "camera_label", "limit_armies_label", "observers_label" })
+			m_modelHandle.DirtyVariable(variable);
 	}
 
 	TheMapCache->updateCache();
@@ -687,10 +748,8 @@ void RmlLanGameSetupScreen::onStart(Rml::DataModelHandle, Rml::Event &, const Rm
 	}
 	else
 	{
+		// Ronin @feature 19/12/2026 DX9: GO's Accept stays live and takes the accept back (RequestAccept() toggles)
 		LanGameSetupActions::requestAccept(game);
-		m_model.startEnabled = false;
-		if (m_modelHandle)
-			m_modelHandle.DirtyVariable("start_enabled");
 	}
 	refreshFromGameState();
 }
@@ -733,6 +792,183 @@ void RmlLanGameSetupScreen::onSendEmote(Rml::DataModelHandle, Rml::Event &ev, co
 	RmlClearChatInput(ev);
 	if (m_modelHandle)
 		m_modelHandle.DirtyVariable("chat_entry_text");
+}
+
+//-------------------------------------------------------------------------------------------------
+// Ronin @feature 19/12/2026 DX9: GO's host actions (LanGameOptionsMenu.cpp, the player's drop-down): Remove opens the slot,
+// Keep out refuses the address first, Make host trades slot 0 with the player.
+void RmlLanGameSetupScreen::onSlotRemove(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	LANGameInfo *game = TheLAN ? TheLAN->GetMyGame() : nullptr;
+	if (args.empty() || game == nullptr || !TheLAN->AmIHost())
+		return;
+	const Int slot = args[0].Get<int>();
+	if (slot <= 0 || slot >= MAX_SLOTS || !game->getLANSlot(slot)->isHuman())
+		return;
+	Bool isAIChanged = FALSE;
+	LanGameSetupActions::selectPlayerState(game, slot, SLOT_OPEN, &isAIChanged);
+	refreshFromGameState();
+}
+
+void RmlLanGameSetupScreen::onSlotKeepOut(Rml::DataModelHandle handle, Rml::Event &ev, const Rml::VariantList &args)
+{
+#if defined(GENONLINE)
+	LANGameInfo *game = TheLAN ? TheLAN->GetMyGame() : nullptr;
+	if (args.empty() || game == nullptr || !TheLAN->AmIHost())
+		return;
+	const Int slot = args[0].Get<int>();
+	if (slot <= 0 || slot >= MAX_SLOTS || !game->getLANSlot(slot)->isHuman())
+		return;
+	TheLAN->KeepOut(game->getIP(slot));
+	onSlotRemove(handle, ev, args);
+#endif
+}
+
+void RmlLanGameSetupScreen::onSlotMakeHost(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+#if defined(GENONLINE)
+	LANGameInfo *game = TheLAN ? TheLAN->GetMyGame() : nullptr;
+	if (args.empty() || game == nullptr || !TheLAN->AmIHost())
+		return;
+	TheLAN->MakeHost(args[0].Get<int>());
+	refreshFromGameState();
+#endif
+}
+
+// GO's host takes a player's suggestion ("<name> suggests <map>") with a double click on its chat line.
+void RmlLanGameSetupScreen::onChatLineDoubleClick(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	LANGameInfo *game = TheLAN ? TheLAN->GetMyGame() : nullptr;
+	const int index = args.empty() ? -1 : args[0].Get<int>();
+	if (game == nullptr || !TheLAN->AmIHost() || index < 0 || index >= (int)m_model.chatLines.size() || TheMapCache == nullptr)
+		return;
+	const std::wstring line = utf8ToUnicode(m_model.chatLines[index].text).str();
+	const std::wstring marker = L" suggests ";
+	const size_t at = line.find(marker);
+	if (at == std::wstring::npos)
+		return;
+	std::wstring name = line.substr(at + marker.size());
+	name.erase(std::remove(name.begin(), name.end(), L'\n'), name.end());
+	for (std::map<AsciiString, MapMetaData>::const_iterator it = TheMapCache->begin(); it != TheMapCache->end(); ++it)
+	{
+		if (name == it->second.m_displayName.str())
+		{
+			LanGameSetupActions::applySelectedMap(game, it->first);
+			refreshFromGameState();
+			return;
+		}
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
+// Ronin @feature 19/12/2026 DX9: GO's LAN rules (LanGameOptionsMenu.cpp), the host's. A typed field applies on Enter or when it
+// loses the focus, and then shows what the game took.
+namespace
+{
+	// The digits typed, or empty: GO's fields take digits only, ours drop the rest.
+	std::wstring typedDigits(const Rml::String &text)
+	{
+		std::wstring digits;
+		for (const WideChar c : std::wstring(utf8ToUnicode(text).str()))
+			if (c >= L'0' && c <= L'9')
+				digits += c;
+		return digits;
+	}
+}
+
+void RmlLanGameSetupScreen::sendRulesChange()
+{
+	LANGameInfo *game = TheLAN ? TheLAN->GetMyGame() : nullptr;
+	if (game == nullptr)
+		return;
+	game->resetAccepted();
+	if (game->amIHost())
+	{
+		TheLAN->RequestGameOptions(GenerateGameOptionsString(), true);
+		lanUpdateSlotList();
+	}
+	refreshFromGameState();
+}
+
+void RmlLanGameSetupScreen::onCashTyped(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+#if defined(GENONLINE)
+	LANGameInfo *game = TheLAN ? TheLAN->GetMyGame() : nullptr;
+	if ((ev.GetType() == "change" && !ev.GetParameter<bool>("linebreak", false)) || game == nullptr || !TheLAN->AmIHost())
+		return;
+	// GO's GenOnlineStartingCashParse(): the nearest 5,000; no digits keep the amount
+	const UnsignedInt current = game->getStartingCash().countMoney();
+	UnsignedInt value = GenOnlineStartingCashParse(UnicodeString(typedDigits(m_model.cashText).c_str()));
+	if (value == 0)
+		value = current;
+	m_cashShown = -1;
+	if (value != current)
+	{
+		Money money;
+		money.deposit(value, FALSE, FALSE);
+		LanGameSetupActions::setStartingCash(game, money, FALSE);
+	}
+	refreshFromGameState();
+#endif
+}
+
+void RmlLanGameSetupScreen::onCameraCommitted(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+#if defined(GENONLINE)
+	LANGameInfo *game = TheLAN ? TheLAN->GetMyGame() : nullptr;
+	if ((ev.GetType() == "change" && !ev.GetParameter<bool>("linebreak", false)) || game == nullptr || !TheLAN->AmIHost())
+		return;
+	// GO's GenOnlineCameraFieldRead(): 100 to 1000 in tens; an empty field keeps the height
+	const Int current = game->getMaxCameraHeight() > 0 ? game->getMaxCameraHeight() : GENONLINE_DEFAULT_LOBBY_CAMERA_ZOOM;
+	const std::wstring digits = typedDigits(m_model.cameraText);
+	const Int height = digits.empty() ? current : GenOnlineLobbyCameraHeightInRange(_wtoi(digits.c_str()));
+	m_cameraShown = -1;
+	if (height != current)
+	{
+		game->setMaxCameraHeight(height);
+		sendRulesChange();
+		return;
+	}
+	refreshFromGameState();
+#endif
+}
+
+// GO's Limit Armies: a slot on an army the limit leaves out goes to Random. A binding sync also fires change: only a
+// different state counts.
+void RmlLanGameSetupScreen::onLimitArmiesChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+#if defined(GENONLINE)
+	LANGameInfo *game = TheLAN ? TheLAN->GetMyGame() : nullptr;
+	if (game == nullptr || !TheLAN->AmIHost() || (game->oldFactionsOnly() != FALSE) == m_model.limitArmies)
+		return;
+	game->setOldFactionsOnly(m_model.limitArmies ? TRUE : FALSE);
+	for (Int i = 0; i < MAX_SLOTS && game->oldFactionsOnly(); ++i)
+	{
+		GameSlot *slot = game->getSlot(i);
+		const PlayerTemplate *army = (slot != nullptr && slot->getPlayerTemplate() >= 0) ? ThePlayerTemplateStore->getNthPlayerTemplate(slot->getPlayerTemplate()) : nullptr;
+		if (army != nullptr && !army->isOldFaction())
+			slot->setPlayerTemplate(PLAYERTEMPLATE_RANDOM);
+	}
+	sendRulesChange();
+#endif
+}
+
+// GO's Allow Observers: a slot on Observer goes to Random once the host stops allowing them.
+void RmlLanGameSetupScreen::onObserversChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+#if defined(GENONLINE)
+	LANGameInfo *game = TheLAN ? TheLAN->GetMyGame() : nullptr;
+	if (game == nullptr || !TheLAN->AmIHost() || (game->getAllowObservers() != FALSE) == m_model.allowObservers)
+		return;
+	game->setAllowObservers(m_model.allowObservers ? TRUE : FALSE);
+	for (Int i = 0; i < MAX_SLOTS && !game->getAllowObservers(); ++i)
+	{
+		GameSlot *slot = game->getSlot(i);
+		if (slot != nullptr && slot->getPlayerTemplate() == PLAYERTEMPLATE_OBSERVER)
+			slot->setPlayerTemplate(PLAYERTEMPLATE_RANDOM);
+	}
+	sendRulesChange();
+#endif
 }
 
 //-------------------------------------------------------------------------------------------------

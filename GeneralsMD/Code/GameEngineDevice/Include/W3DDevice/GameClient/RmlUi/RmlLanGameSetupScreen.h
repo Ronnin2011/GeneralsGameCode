@@ -98,6 +98,19 @@ private:
 	void onBackPressed(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onChatEntryCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &); // Enter, mirrors GEM_EDIT_DONE (LANCHAT_NORMAL)
 	void onSendEmote(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &); // ButtonEmote, mirrors its real LANCHAT_EMOTE behavior
+	// Ronin @feature 19/12/2026 DX9: GO's host actions on a player's row (slot), and a suggested map's chat line (index).
+	void onSlotRemove(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onSlotKeepOut(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onSlotMakeHost(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onChatLineDoubleClick(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	// Ronin @feature 19/12/2026 DX9: GO's LAN rules (the host's): a typed cash, the camera height, Limit Armies, Allow Observers.
+	void onCashTyped(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onCameraCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLimitArmiesChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onObserversChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void sendRulesChange();	// as GO's sendLanSetupChange(): accepts reset, the host sends the options
+	int m_cashShown = -1;	// the amounts the fields last showed: a refresh leaves a field being typed in alone
+	int m_cameraShown = -1;
 
 public:
 	// Called by RmlLanMapSelectScreen (once converted) when it closes: re-shows this screen and
@@ -148,6 +161,7 @@ private:
 		bool showAccept = false; // true only for slot 0, mirrors the .wnd hiding buttonAccept[1..7]
 		bool isHostSlot = false; // slot 0, where the LAN host always sits
 		bool isLocal = false;    // GameSetupSlotRow::m_isLocalSlot
+		bool canManage = false;  // Ronin @feature 19/12/2026 DX9: the host's Remove / Keep out / Make host on another player
 		Rml::String playerTooltip; // LAN identity tooltip (login/host), mirrors playerTooltip(), empty if none
 
 		// Where the row sits in the list: see RmlSkirmishSetupScreen::SlotRowModel.
@@ -192,6 +206,15 @@ private:
 
 		int startingCash = 0;
 		bool superweaponsRestricted = false;
+		// Ronin @feature 19/12/2026 DX9: GO's LAN rules - typed cash, camera height, Limit Armies, Allow Observers.
+		Rml::String cashText;
+		Rml::String cameraText;
+		Rml::String cameraLabel;
+		bool limitArmies = false;
+		Rml::String limitArmiesLabel;
+		bool allowObservers = true;
+		Rml::String observersLabel;
+		bool goRules = false;		// GO's build: the extra rules show
 
 		bool isHost = false; // gates host-only controls; also picks the Start/Accept caption
 		bool startEnabled = true; // mirrors LANEnableStartButton()/LanGameSetupSignals::startButton
@@ -204,6 +227,7 @@ private:
 		// Presentation: see RmlSkirmishSetupScreen's Model.
 		int mapNumPlayers = 0;
 		bool teamMode = false;
+		int teamCount = 4;			// Ronin @feature 19/12/2026 DX9: GO's teams (GameSetupOptionsData::m_teamCount)
 		int unusedCount = 0;
 		bool showUnused = false;
 		int colorPopoverSlot = -1;

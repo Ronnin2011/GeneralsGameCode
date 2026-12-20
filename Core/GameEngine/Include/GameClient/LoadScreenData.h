@@ -142,5 +142,16 @@ struct LoadScreenData
 	Bool m_showVersusBackdrop = TRUE;
 	Bool m_showVersus = FALSE;
 
+	// Ronin @feature 18/12/2026 DX9: GO's opening Dozer/Worker queue (LoadScreen::showOpeningUnitQueue()), and where the RmlUi
+	// load screen drew its button, for GO's mouse test in LoadScreen::update() (0 wide: none drawn, GO tests its own window).
+	Bool m_openingUnitShown = FALSE;
+	AsciiString m_openingUnitCameo;		///< the build command's cameo
+	UnicodeString m_openingUnitKey;		///< the hotkey letter, upper case, empty without one
+	UnicodeString m_openingUnitName;	///< "Queue Dozer (5 at most)"
+	UnicodeString m_openingUnitHow;		///< "Click or press D"
+	UnsignedInt m_openingUnitPending = 0;
+	UnsignedInt m_openingUnitCapacity = 0;
+	Int m_openingUnitRect[4] = {};		///< x, y, width, height in screen pixels
+
 	UnsignedInt m_version = 0;
 };

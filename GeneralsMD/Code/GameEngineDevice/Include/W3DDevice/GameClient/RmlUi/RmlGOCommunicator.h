@@ -55,15 +55,19 @@ private:
 	void load();
 	void read();
 	void readHeader();
+	void readBar();			// Ronin @feature 19/12/2026 DX9: GO's 12.5 bar, clan header and selected conversation
+	void readClan();
+	void followSelection();
 	void readRows();
 	void readPeer();
 	void readConversation();
 	void setPeer(int64_t user);
 	void run(const GenOnlineCommunicatorButton &button, int64_t user);
-	void joinLobby(int64_t lobbyID);
+	void runBar(int action);				// Ronin @feature 19/12/2026 DX9: GO's top row and invite card
+	bool joinLobby(int64_t lobbyID);		// false: GO's reason is under the conversation
 	void setNote(const std::wstring &text);
 	void sendLine(Rml::Event &ev);
-	void openMenu(int kind, int64_t user, Rml::Event &ev);
+	void openMenu(int kind, int64_t user, int64_t group, Rml::Event &ev);
 	void closeMenu();
 	// Ronin @feature 04/12/2026 DX9: GO's Profile shows the player in place of the conversation; GO's popup closes unseen.
 	void takeProfile();
@@ -87,9 +91,20 @@ private:
 	void onChatCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onSend(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onSearchChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onAddTyped(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	// Ronin @feature 19/12/2026 DX9: GO's 12.5 Communicator - bar, picker, Messages search and sort, group and clan chats.
+	void onTagChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onFilterChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onBarButton(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onNewChat(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onSort(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onPeerButton(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onCardJoin(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onCardDismiss(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onClanChat(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onClanManage(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void syncEntries();		// GO empties its entries after an action: these follow
 
-	enum MenuKind { MENU_NONE, MENU_PLAYER, MENU_PRESENCE };
+	enum MenuKind { MENU_NONE, MENU_PLAYER, MENU_PRESENCE, MENU_MANAGE };
 
 	Rml::ElementDocument *m_document = nullptr;
 	Rml::DataModelHandle m_modelHandle;
@@ -104,7 +119,12 @@ private:
 	std::vector<GenOnlineCommunicatorButton> m_menuEntries;
 	int m_menuKind = MENU_NONE;
 	int64_t m_menuUser = -1;
-	int64_t m_peer = -1;					// the conversation shown on the left
+	int64_t m_peer = -1;					// the conversation shown on the left: a player, or a chat's group key
+	// Ronin @feature 19/12/2026 DX9: GO's bar, clan and selected conversation as last read; GO's own selection as last seen.
+	GenOnlineCommunicatorBar m_bar;
+	GenOnlineCommunicatorClan m_clan;
+	GenOnlineCommunicatorConversation m_conversation;
+	int64_t m_goSelected = -1;
 	std::wstring m_note;					// a send or join that failed, under the peer's lines until the next send
 	// Ronin @feature 29/11/2026 DX9: an invite's Join over the hub opens Custom Match, then hands the lobby to GO's lobby menu.
 	int64_t m_pendingInvite = 0;
@@ -127,9 +147,17 @@ private:
 		int unread = 0;
 		Rml::String button0;		// GO's row buttons, empty for none
 		Rml::String button1;
+		Rml::String button2;
 		bool red0 = false;
 		bool red1 = false;
+		bool red2 = false;
 		bool selected = false;		// the conversation shown
+		// Ronin @feature 19/12/2026 DX9: a chat's icon (group, clan, staff; empty for a player), a chat the match refuses,
+		// a friend ticked in GO's picker.
+		Rml::String kind;
+		Rml::String kindLabel;
+		bool dim = false;
+		bool picked = false;
 		int index = 0;
 		bool used = true;
 	};
@@ -168,8 +196,25 @@ private:
 		Rml::String presenceColor;
 		Rml::String searchText;
 		Rml::String searchHint;
-		Rml::String addLabel;
 		Rml::String emptyText;		// the tab's text while its list is empty
+		// Ronin @feature 19/12/2026 DX9: GO's bar above the list: its entries and buttons, the Messages list's own row.
+		bool barEntry = false;
+		bool barTag = false;
+		Rml::String tagText;
+		Rml::String tagHint;
+		Rml::String barButton0;
+		Rml::String barButton1;
+		bool barMessages = false;
+		Rml::String newChatLabel;
+		Rml::String sortLabel;
+		Rml::String filterText;
+		Rml::String filterHint;
+		bool clanShown = false;		// GO's clan header on the Clan tab
+		Rml::String clanTag;
+		Rml::String clanTitle;
+		Rml::String clanSub;
+		Rml::String clanChat;
+		Rml::String clanManage;		// empty when the rank has nothing to manage
 		bool empty = false;
 		Rml::String footLeft;
 		Rml::String footRight;
@@ -183,6 +228,22 @@ private:
 		Rml::String peerTag;
 		Rml::String peerStatus;
 		Rml::String peerDot;
+		// Ronin @feature 19/12/2026 DX9: a chat's icon and its header buttons (Add friends, Leave); a refused chat's red line;
+		// GO's lobby invite card over the lines.
+		Rml::String peerKind;
+		Rml::String peerKindLabel;
+		bool peerDim = false;
+		Rml::String peerButton0;
+		Rml::String peerButton1;
+		bool peerRed0 = false;
+		bool peerRed1 = false;
+		bool cardShown = false;
+		bool cardPending = false;
+		Rml::String cardTitle;
+		Rml::String cardName;
+		Rml::String cardDetails;
+		Rml::String cardJoin;
+		Rml::String cardDismiss;
 		Rml::String profileLabel;
 		Rml::Vector<LineModel> lines;
 		Rml::String chatText;

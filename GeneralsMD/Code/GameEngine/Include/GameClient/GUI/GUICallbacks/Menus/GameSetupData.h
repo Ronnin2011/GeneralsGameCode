@@ -130,6 +130,7 @@ struct GameSetupOptionsData
 
 	Money m_startingCash;
 	Bool m_superweaponsRestricted = FALSE;
+	Int m_teamCount = 4;	// Ronin @feature 19/12/2026 DX9: GO's PopulateTeamComboBox: 6 in a twelve-slot game
 
 	// Start-position markers, always MAX_SLOTS entries (see positionStartSpots()): a bound RmlUi
 	// array must never shrink in place (it logs "Data array index out of bounds" and can hit a

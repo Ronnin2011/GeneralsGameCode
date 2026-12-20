@@ -122,6 +122,9 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.h	# Ronin @feature 04/12/2026 DX9: GO's hover card
     Include/W3DDevice/GameClient/RmlUi/RmlGOPersona.h	# Ronin @feature 04/12/2026 DX9: a player's persona, hub and Communicator
     Include/W3DDevice/GameClient/RmlUi/RmlGOSanctionBox.h	# Ronin @feature 04/12/2026 DX9: GO's staff sanction dialog
+    Include/W3DDevice/GameClient/RmlUi/RmlGOFeedbackBox.h	# Ronin @feature 18/12/2026 DX9: GO's feedback screen
+    Include/W3DDevice/GameClient/RmlUi/RmlGOInGamePanel.h	# Ronin @feature 18/12/2026 DX9: GO's in-game panel
+    Include/W3DDevice/GameClient/RmlUi/RmlInGameChat.h	# Ronin @feature 20/12/2026 DX9: the in-game chat line
 #    Include/W3DDevice/GameClient/W3DSmudge.h
 #    Include/W3DDevice/GameClient/W3DSnow.h
     Include/W3DDevice/GameClient/W3DStatusCircle.h
@@ -276,6 +279,9 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.cpp	# Ronin @feature 04/12/2026 DX9: GO's hover card
     Source/W3DDevice/GameClient/RmlUi/RmlGOPersona.cpp	# Ronin @feature 04/12/2026 DX9: a player's persona, hub and Communicator
     Source/W3DDevice/GameClient/RmlUi/RmlGOSanctionBox.cpp	# Ronin @feature 04/12/2026 DX9: GO's staff sanction dialog
+    Source/W3DDevice/GameClient/RmlUi/RmlGOFeedbackBox.cpp	# Ronin @feature 18/12/2026 DX9: GO's feedback screen
+    Source/W3DDevice/GameClient/RmlUi/RmlGOInGamePanel.cpp	# Ronin @feature 18/12/2026 DX9: GO's in-game panel
+    Source/W3DDevice/GameClient/RmlUi/RmlInGameChat.cpp	# Ronin @feature 20/12/2026 DX9: the in-game chat line
 #    Source/W3DDevice/GameClient/W3DSmudge.cpp
 #    Source/W3DDevice/GameClient/W3DSnow.cpp
     Source/W3DDevice/GameClient/W3DStatusCircle.cpp

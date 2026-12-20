@@ -32,6 +32,9 @@
 #include "GameClient/Image.h"
 #include "GameClient/MapUtil.h"
 #include "GameNetwork/GUIUtil.h"
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineSlots.h"	// Ronin @feature 19/12/2026 DX9: GenOnlineIsWideSlotCount
+#endif
 
 #include <algorithm>
 #include <set>
@@ -56,8 +59,21 @@ GameSetupData GameSetupData::build( GameInfo *game, Bool allowObservers )
 	Int localSlotNum = game->getLocalSlotNum();
 	Bool amIHost = game->amIHost();
 
-	data.m_slots.resize( MAX_SLOTS );
-	for( Int i = 0; i < MAX_SLOTS; ++i )
+	// Ronin @feature 18/12/2026 DX9: the rows the game offers - 8, or 12 in a twelve-slot game - as GO's setup screens hide the rest.
+#if defined(GENONLINE)
+	const Int rowCount = std::min( GenOnlineOfferedSlotCount( game ), (Int)MAX_SLOTS );
+	// Ronin @feature 19/12/2026 DX9: GO's PopulateColorComboBox/PopulateTeamComboBox: colours 9-12 and teams 5-6 belong to a
+	// twelve-slot game; an 8-slot game keeps the retail 8 (and a colour 9-12 someone already holds).
+	const Int numColors = TheMultiplayerSettings == nullptr ? 0 : ( GenOnlineIsWideSlotCount( GenOnlineOfferedSlotCount( game ) )
+		? TheMultiplayerSettings->getNumColors() : std::min( GenOnlineColorCount( game ), TheMultiplayerSettings->getNumColors() ) );
+	data.m_options.m_teamCount = GenOnlineOfferedSlotCount( game ) / 2;
+#else
+	const Int rowCount = MAX_SLOTS;
+	const Int numColors = TheMultiplayerSettings ? TheMultiplayerSettings->getNumColors() : 0;
+	data.m_options.m_teamCount = game->getSlotCount() / 2;
+#endif
+	data.m_slots.resize( rowCount );
+	for( Int i = 0; i < rowCount; ++i )
 	{
 		const GameSlot *slot = game->getConstSlot( i );
 		if( !slot )
@@ -79,7 +95,7 @@ GameSetupData GameSetupData::build( GameInfo *game, Bool allowObservers )
 		row.m_colorChoices.push_back( -1 );
 		if( TheMultiplayerSettings && row.m_playerTemplate != PLAYERTEMPLATE_OBSERVER )
 		{
-			for( Int c = 0; c < TheMultiplayerSettings->getNumColors(); ++c )
+			for( Int c = 0; c < numColors; ++c )
 			{
 				Bool taken = FALSE;
 				for( Int j = 0; j < MAX_SLOTS && !taken; ++j )
@@ -193,7 +209,7 @@ GameSetupData GameSetupData::build( GameInfo *game, Bool allowObservers )
 		random.m_name = TheGameText->fetch( "GUI:Random" );
 		options.m_colorOptions.push_back( random );
 
-		for( Int i = 0; i < TheMultiplayerSettings->getNumColors(); ++i )
+		for( Int i = 0; i < numColors; ++i )	// Ronin @feature 19/12/2026 DX9: the palette GO offers this game
 		{
 			MultiplayerColorDefinition *colorDef = TheMultiplayerSettings->getColor( i );
 			if( !colorDef )
@@ -203,11 +219,14 @@ GameSetupData GameSetupData::build( GameInfo *game, Bool allowObservers )
 			option.m_color = i;
 			option.m_rgb = colorDef->getColor() & 0x00FFFFFF;
 
-			// Same name lookup as PopulateColorComboBox().
+			// Same name lookup as PopulateColorComboBox(): a name missing from the game text shows its key after the colon.
 			Bool found = FALSE;
 			option.m_name = TheGameText->fetch( colorDef->getTooltipName().str(), &found );
 			if( !found )
-				option.m_name.format( L"%hs", colorDef->getTooltipName().str() );
+			{
+				const char *rawName = strchr( colorDef->getTooltipName().str(), ':' );
+				option.m_name.format( L"%hs", rawName != nullptr ? rawName + 1 : colorDef->getTooltipName().str() );
+			}
 			options.m_colorOptions.push_back( option );
 		}
 	}

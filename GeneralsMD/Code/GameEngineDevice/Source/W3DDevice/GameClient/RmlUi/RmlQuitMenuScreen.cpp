@@ -31,6 +31,9 @@
 #include "W3DDevice/GameClient/RmlUi/RmlTransitionSounds.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiText.h"
+#if defined(GENONLINE)
+#include "GameClient/GenOnlineFeedbackDialog.h"
+#endif
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/DataModelHandle.h>
@@ -68,7 +71,9 @@ void RmlQuitMenuScreen::load()
 		c.Bind("restart_disabled", &m_restartDisabled);
 		c.Bind("saveload_disabled", &m_cinematic);
 		c.Bind("options_disabled", &m_cinematic);
-		const char *const events[] = { "return_to_game", "options", "save_load", "restart", "exit" };
+		c.Bind("show_feedback", &m_showFeedback);
+		c.Bind("feedback_label", &m_feedbackLabel);
+		const char *const events[] = { "return_to_game", "options", "feedback", "save_load", "restart", "exit" };
 		for (const char *name : events)
 		{
 			const Rml::String what = name;
@@ -102,6 +107,11 @@ void RmlQuitMenuScreen::refresh()
 		restartKey = "GUI:RestartGame";
 	m_restartLabel = unicodeToUtf8(TheGameText->fetch(restartKey));
 	m_exitLabel = unicodeToUtf8(TheGameText->fetch((multiplayer || skirmish || replay) ? "GUI:Exit" : "GUI:ExitMission"));
+#if defined(GENONLINE)
+	// Ronin @feature 17/12/2026 DX9: QuitMenu.cpp's GenOnlineShowEscMenuFeedbackButton(): signed in + the service takes feedback
+	m_showFeedback = GenOnlineFeedbackAvailable() == TRUE;
+	m_feedbackLabel = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOFeedbackEscMenu", L"Send feedback"));
+#endif
 	if (m_model)
 		m_model.DirtyAllVariables();
 }
@@ -160,6 +170,13 @@ void RmlQuitMenuScreen::act(const Rml::String &what)
 		back();
 	else if (what == "options" && !m_cinematic)
 		RmlUiScreenRegistry::open(AsciiString("Menus/OptionsMenu.wnd"));
+#if defined(GENONLINE)
+	else if (what == "feedback" && m_showFeedback)
+	{
+		back();		// Ronin @feature 17/12/2026 DX9: closes the menu first, as QuitMenuSystem()'s feedback button
+		GenOnlineOpenFeedbackDialog();
+	}
+#endif
 	else if (what == "save_load" && m_showSaveLoad && !m_cinematic)
 		QuitMenuOpenSaveLoad();
 	else if (what == "restart" && !m_restartDisabled)

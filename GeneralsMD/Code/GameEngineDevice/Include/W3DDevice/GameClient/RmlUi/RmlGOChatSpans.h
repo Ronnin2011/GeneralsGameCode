@@ -22,6 +22,7 @@
 
 #include "Common/UnicodeString.h"
 #include "Common/UnicodeUtf8.h"
+#include "GameClient/GenOnlineChatWrap.h"
 
 #include <RmlUi/Core/Types.h>
 
@@ -41,9 +42,10 @@ enum
 };
 
 // The emoji presentation selectors (U+FE0E, U+FE0F, as in GO's badge stars) shape nothing in RmlUi and draw as a gap.
+// Ronin @bugfix 18/12/2026 DX9: and GO's span markers in text shown plain: Segoe UI Symbol (a fallback face) draws them as icons.
 inline bool RmlGOHiddenChar(wchar_t c)
 {
-	return c == 0xFE0E || c == 0xFE0F;
+	return c == 0xFE0E || c == 0xFE0F || (c >= RMLGO_SPAN_COLOR && c <= RMLGO_SPAN_CHANNEL + 0xFF);
 }
 
 // Text for a page: the selectors dropped.
@@ -163,4 +165,14 @@ inline Rml::String RmlGOChatRml(const UnicodeString &line)
 	}
 	flush();
 	return out;
+}
+
+// Ronin @feature 18/12/2026 DX9: a lobby or room chat line staff read in English starts with GO's indent
+// (GenOnlineTranslatedLineIndent()); GO's translate icon takes its place, as GenOnlineDrawChatListTranslatedIcons() draws it.
+inline Rml::String RmlGOChatLineRml(const UnicodeString &line)
+{
+	if (!GenOnlineHasTranslatedLineIndent(line))
+		return RmlGOChatRml(line);
+	const UnicodeString rest(line.str() + GenOnlineTranslatedLineIndent().getLength());
+	return Rml::String("<mappedimage class=\"go-translated\" name=\"GOChatTranslated\"/>") + RmlGOChatRml(rest);
 }

@@ -96,12 +96,14 @@
 										<option data-for="opt : faction_options" data-attr-value="opt.value"><mappedimage class="army-icon" data-if="opt.icon != ''" data-attr-name="opt.icon"/><span class="army-icon army-random" data-if="opt.icon == ''">?</span><span class="army-name">{{opt.label}}</span></option>
 									</select>
 								</div>
-								<div class="seg team-seg" data-if="row.is_occupied">
+								<div class="seg team-seg" data-class-six="team_count &gt; 4" data-if="row.is_occupied">
 									<button class="seg-item" data-class-on="row.team_number == -1" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, -1)"><gametext key="Team:0"/></button>
 									<button class="seg-item" data-class-on="row.team_number == 0" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, 0)"><gametext key="Team:1"/></button>
 									<button class="seg-item" data-class-on="row.team_number == 1" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, 1)"><gametext key="Team:2"/></button>
 									<button class="seg-item" data-class-on="row.team_number == 2" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, 2)"><gametext key="Team:3"/></button>
 									<button class="seg-item" data-class-on="row.team_number == 3" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, 3)"><gametext key="Team:4"/></button>
+									<button class="seg-item" data-if="team_count > 4" data-class-on="row.team_number == 4" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, 4)"><span>5</span></button>
+									<button class="seg-item" data-if="team_count > 5" data-class-on="row.team_number == 5" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, 5)"><span>6</span></button>
 								</div>
 								<div class="prow-spot" data-if="row.is_occupied" data-class-random="row.start_position &lt; 0" data-style-border-color="row.start_position &lt; 0 ? '#4F86FF46' : (row.color &lt; 0 ? '#A9B1CF' : row.color_hex)" data-tooltip="TOOLTIP:StartPosition">{{row.start_position &lt; 0 ? '?' : row.start_position + 1}}</div>
 								<div class="prow-add" data-if="!row.is_occupied &amp;&amp; row.can_edit_occupant">
@@ -140,6 +142,12 @@
 						data-event-change="starting_cash_selected" data-tooltip="TOOLTIP:StartingMoney">
 						<option data-for="opt : starting_cash_options" data-attr-value="opt.value">{{opt.label}}</option>
 					</select>
+					<!-- Ronin @feature 19/12/2026 DX9: GO's skirmish rules - any amount typed (the nearest 5,000); Limit Armies and the camera
+					     height under the superweapons. -->
+					<div class="cash-typed" data-if="go_rules" data-tooltip-text="Any amount, rounded to the nearest 5,000">
+						<span class="cash-dollar">$</span>
+						<input type="text" class="text-input rule-input" maxlength="7" data-value="cash_text" data-event-change="cash_typed" data-event-blur="cash_typed"/>
+					</div>
 					<div class="su-speed">
 						<!-- Ronin @feature 10/11/2026 DX9: the game speed, 0.5x to 2x (15-60 logic frames a second, steps of 0.1x); matches draw uncapped -->
 						<div class="su-speed-head">
@@ -152,6 +160,14 @@
 						<input class="checkbox" type="checkbox" data-checked="superweapons_restricted" data-event-change="superweapons_changed"/>
 						<gametext key="GUI:LimitSuperweapons"/>
 					</label>
+					<label class="check" data-if="go_rules" data-tooltip="TOOLTIP:LimitArmies">
+						<input class="checkbox" type="checkbox" data-checked="limit_armies" data-event-change="limit_armies_changed"/>
+						<span>{{limit_armies_label}}</span>
+					</label>
+					<div class="rule-gap" data-if="go_rules" data-tooltip-text="The highest camera view, from 100 to 1000">
+						<div class="opt-label">{{camera_label}}</div>
+						<input type="text" class="text-input rule-input" maxlength="4" data-value="camera_text" data-event-change="camera_committed" data-event-blur="camera_committed"/>
+					</div>
 				</div>
 
 				<!-- Battle honors: the career record. -->

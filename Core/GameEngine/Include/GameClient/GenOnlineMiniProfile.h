@@ -94,5 +94,7 @@ Bool GenOnlinePlayerCardRead(GenOnlinePlayerCardContent &content);
 
 class GameWindow;
 Bool GenOnlineLobbyPlayerCardInfo(GameWindow *listbox, Int row, GenOnlinePlayerCardInfo &info);
+// Ronin @feature 18/12/2026 DX9: a roster row's group heading, empty for a player row (GenOnlineLobbyMenu.cpp)
+UnicodeString GenOnlineLobbyRosterHeading(Int row);
 Bool GenOnlineCommunicatorPlayerCardInfo(int64_t user, GenOnlinePlayerCardInfo &info);
 Bool GenOnlineGameSetupPlayerCardInfo(Int slotIndex, GenOnlinePlayerCardInfo &info);

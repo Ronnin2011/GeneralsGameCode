@@ -529,6 +529,18 @@ void LoadScreen::showOpeningUnitQueue(GameInfo *game)
 		if (howLine)
 			howLine->winSetFont(labelFont);
 	}
+	// Ronin @feature 18/12/2026 DX9: what the RmlUi load screen draws in place of these windows
+	LoadScreenData &data = LoadScreenData::instance();
+	data.m_openingUnitShown = TRUE;
+	data.m_openingUnitCameo = cameo ? cameo->getName() : AsciiString::TheEmptyString;
+	data.m_openingUnitKey.clear();
+	if (m_openingUnitHotKey != 0)
+		data.m_openingUnitKey.concat(m_openingUnitHotKey >= L'a' && m_openingUnitHotKey <= L'z' ? WideChar(m_openingUnitHotKey - L'a' + L'A') : m_openingUnitHotKey);
+	data.m_openingUnitName = name;
+	data.m_openingUnitHow = how;
+	data.m_openingUnitCapacity = m_openingUnitCapacity;
+	data.m_openingUnitPending = m_openingUnitQueue.pending();
+	data.touch();
 	TheMouse->setVisibility(TRUE);
 }
 
@@ -544,6 +556,10 @@ void LoadScreen::queueOpeningUnit()
 
 void LoadScreen::showOpeningUnitCount()
 {
+	// Ronin @feature 18/12/2026 DX9: the RmlUi load screen shows the count from LoadScreenData
+	LoadScreenData &data = LoadScreenData::instance();
+	data.m_openingUnitPending = m_openingUnitQueue.pending();
+	data.touch();
 	if (!m_openingUnitCount)
 		return;
 	UnicodeString count;
@@ -636,7 +652,11 @@ void LoadScreen::update( Int percent )
 		TheMouse->update();
 		for (Int i = 0; const MouseIO *mouse = TheMouse->processLoadScreenEvent(i); ++i)
 		{
-			const Bool inside = m_openingUnitButton->winPointInWindow(mouse->pos.x, mouse->pos.y);
+			// Ronin @feature 18/12/2026 DX9: the RmlUi load screen draws the button where it says; this window stays hidden
+			const Int *drawn = LoadScreenData::instance().m_openingUnitRect;
+			const Bool inside = drawn[2] > 0
+				? (mouse->pos.x >= drawn[0] && mouse->pos.x < drawn[0] + drawn[2] && mouse->pos.y >= drawn[1] && mouse->pos.y < drawn[1] + drawn[3])
+				: m_openingUnitButton->winPointInWindow(mouse->pos.x, mouse->pos.y);
 			if (mouse->leftEvent == GWM_LEFT_DOWN)
 				m_openingUnitPressed = inside;
 			if (mouse->leftEvent == GWM_LEFT_UP)

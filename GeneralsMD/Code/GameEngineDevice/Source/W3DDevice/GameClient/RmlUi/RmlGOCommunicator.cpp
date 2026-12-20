@@ -27,6 +27,8 @@
 #include "GameNetwork/GenOnline/GenOnlineLobbyInterface.h"
 #include "GameNetwork/GenOnline/GenOnlineSocialInterface.h"
 #include "GameNetwork/GenOnline/GenOnlineRealtimeBridge.h"			// Ronin @feature 04/12/2026 DX9: the profile's GenID rule
+#include "GameNetwork/GenOnline/Realtime/RealtimeConversationList.h"	// Ronin @feature 19/12/2026 DX9: chat kinds and keys
+#include "GameNetwork/GenOnline/Realtime/RealtimeDirectMessages.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeStaffActions.h"
 
 #include "Common/NameKeyGenerator.h"
@@ -174,9 +176,28 @@ namespace
 		return status.empty() ? Rml::String() : hex(GenOnlinePresenceColor(status.c_str()));
 	}
 
+	// Ronin @feature 19/12/2026 DX9: GO's menu rules a line above its first staff or clan action (drawPlayerMenu()).
 	bool staffAction(int action)
 	{
-		return action == GENONLINE_ACTION_KICK || action == GENONLINE_ACTION_MUTE || action == GENONLINE_ACTION_BAN;
+		return action == GENONLINE_ACTION_KICK || action == GENONLINE_ACTION_MUTE || action == GENONLINE_ACTION_BAN
+			|| action == GENONLINE_ACTION_CLAN_KICK || action == GENONLINE_ACTION_PROMOTE || action == GENONLINE_ACTION_DEMOTE
+			|| action == GENONLINE_ACTION_TRANSFER;
+	}
+
+	// Ronin @feature 19/12/2026 DX9: GO's drawKindIcon(): a chat's box - GRP, the clan's tag (CLAN without one), STF.
+	Rml::String kindClass(int kind)
+	{
+		using GenOnlineRealtime::ConversationKind;
+		return kind == (int)ConversationKind::Group ? "group" : kind == (int)ConversationKind::Clan ? "clan"
+			: kind == (int)ConversationKind::Staff ? "staff" : "";
+	}
+
+	Rml::String kindLabel(int kind, const std::wstring &tag)
+	{
+		using GenOnlineRealtime::ConversationKind;
+		if (kind == (int)ConversationKind::Clan)
+			return unicodeToUtf8(UnicodeString(tag.empty() ? L"CLAN" : tag.substr(0, 4).c_str()));
+		return kind == (int)ConversationKind::Staff ? "STF" : kind == (int)ConversationKind::Group ? "GRP" : "";
 	}
 
 	// A press on a row's own button is the button's, not the row's.
@@ -280,8 +301,14 @@ void RmlGOCommunicator::load()
 			rowHandle.RegisterMember("unread", &RowModel::unread);
 			rowHandle.RegisterMember("button0", &RowModel::button0);
 			rowHandle.RegisterMember("button1", &RowModel::button1);
+			rowHandle.RegisterMember("button2", &RowModel::button2);	// Ronin @feature 19/12/2026 DX9
 			rowHandle.RegisterMember("red0", &RowModel::red0);
 			rowHandle.RegisterMember("red1", &RowModel::red1);
+			rowHandle.RegisterMember("red2", &RowModel::red2);
+			rowHandle.RegisterMember("kind", &RowModel::kind);
+			rowHandle.RegisterMember("kind_label", &RowModel::kindLabel);
+			rowHandle.RegisterMember("dim", &RowModel::dim);
+			rowHandle.RegisterMember("picked", &RowModel::picked);
 			rowHandle.RegisterMember("selected", &RowModel::selected);
 			rowHandle.RegisterMember("index", &RowModel::index);
 			rowHandle.RegisterMember("used", &RowModel::used);
@@ -357,7 +384,23 @@ void RmlGOCommunicator::load()
 		constructor.Bind("presence_color", &m_model.presenceColor);
 		constructor.Bind("search_text", &m_model.searchText);
 		constructor.Bind("search_hint", &m_model.searchHint);
-		constructor.Bind("add_label", &m_model.addLabel);
+		constructor.Bind("bar_entry", &m_model.barEntry);	// Ronin @feature 19/12/2026 DX9: GO's 12.5 bar and clan header
+		constructor.Bind("bar_tag", &m_model.barTag);
+		constructor.Bind("tag_text", &m_model.tagText);
+		constructor.Bind("tag_hint", &m_model.tagHint);
+		constructor.Bind("bar_button0", &m_model.barButton0);
+		constructor.Bind("bar_button1", &m_model.barButton1);
+		constructor.Bind("bar_messages", &m_model.barMessages);
+		constructor.Bind("new_chat_label", &m_model.newChatLabel);
+		constructor.Bind("sort_label", &m_model.sortLabel);
+		constructor.Bind("filter_text", &m_model.filterText);
+		constructor.Bind("filter_hint", &m_model.filterHint);
+		constructor.Bind("clan_shown", &m_model.clanShown);
+		constructor.Bind("clan_tag", &m_model.clanTag);
+		constructor.Bind("clan_title", &m_model.clanTitle);
+		constructor.Bind("clan_sub", &m_model.clanSub);
+		constructor.Bind("clan_chat", &m_model.clanChat);
+		constructor.Bind("clan_manage", &m_model.clanManage);
 		constructor.Bind("empty_text", &m_model.emptyText);
 		constructor.Bind("empty", &m_model.empty);
 		constructor.Bind("foot_left", &m_model.footLeft);
@@ -371,6 +414,20 @@ void RmlGOCommunicator::load()
 		constructor.Bind("peer_tag", &m_model.peerTag);
 		constructor.Bind("peer_status", &m_model.peerStatus);
 		constructor.Bind("peer_dot", &m_model.peerDot);
+		constructor.Bind("peer_kind", &m_model.peerKind);	// Ronin @feature 19/12/2026 DX9: a chat's header, GO's invite card
+		constructor.Bind("peer_kind_label", &m_model.peerKindLabel);
+		constructor.Bind("peer_dim", &m_model.peerDim);
+		constructor.Bind("peer_button0", &m_model.peerButton0);
+		constructor.Bind("peer_button1", &m_model.peerButton1);
+		constructor.Bind("peer_red0", &m_model.peerRed0);
+		constructor.Bind("peer_red1", &m_model.peerRed1);
+		constructor.Bind("card_shown", &m_model.cardShown);
+		constructor.Bind("card_pending", &m_model.cardPending);
+		constructor.Bind("card_title", &m_model.cardTitle);
+		constructor.Bind("card_name", &m_model.cardName);
+		constructor.Bind("card_details", &m_model.cardDetails);
+		constructor.Bind("card_join", &m_model.cardJoin);
+		constructor.Bind("card_dismiss", &m_model.cardDismiss);
 		constructor.Bind("profile_label", &m_model.profileLabel);
 		constructor.Bind("lines", &m_model.lines);
 		constructor.Bind("chat_text", &m_model.chatText);
@@ -413,8 +470,17 @@ void RmlGOCommunicator::load()
 		constructor.BindEventCallback("chat_committed", &RmlGOCommunicator::onChatCommitted, this);
 		constructor.BindEventCallback("send", &RmlGOCommunicator::onSend, this);
 		constructor.BindEventCallback("search_changed", &RmlGOCommunicator::onSearchChanged, this);
-		constructor.BindEventCallback("add_typed", &RmlGOCommunicator::onAddTyped, this);
 		constructor.BindEventCallback("profile_back", &RmlGOCommunicator::onProfileBack, this);	// Ronin @feature 04/12/2026 DX9
+		constructor.BindEventCallback("tag_changed", &RmlGOCommunicator::onTagChanged, this);	// Ronin @feature 19/12/2026 DX9
+		constructor.BindEventCallback("filter_changed", &RmlGOCommunicator::onFilterChanged, this);
+		constructor.BindEventCallback("bar_button", &RmlGOCommunicator::onBarButton, this);
+		constructor.BindEventCallback("new_chat", &RmlGOCommunicator::onNewChat, this);
+		constructor.BindEventCallback("sort", &RmlGOCommunicator::onSort, this);
+		constructor.BindEventCallback("peer_button", &RmlGOCommunicator::onPeerButton, this);
+		constructor.BindEventCallback("card_join", &RmlGOCommunicator::onCardJoin, this);
+		constructor.BindEventCallback("card_dismiss", &RmlGOCommunicator::onCardDismiss, this);
+		constructor.BindEventCallback("clan_chat", &RmlGOCommunicator::onClanChat, this);
+		constructor.BindEventCallback("clan_manage", &RmlGOCommunicator::onClanManage, this);
 		m_modelHandle = constructor.GetModelHandle();
 	}
 	m_document = TheRmlUiManager->loadScreen("Data/UI/Communicator.rml");
@@ -432,13 +498,14 @@ void RmlGOCommunicator::open()
 	m_menuKind = MENU_NONE;
 	m_model.menuShown = false;
 	m_model.searchText.clear();
+	m_model.tagText.clear();	// Ronin @feature 19/12/2026 DX9: GO's new entries are empty; its selection (an opened chat) leads
+	m_model.filterText.clear();
+	m_goSelected = -1;
 	// Ronin @bugfix 02/12/2026 DX9: in capitals here - a flex row sizes text before text-transform, and the Requests badge
 	// landed on the wider capitals.
 	m_model.tabMessages = fetchUpper("GUI:GOMessagesTab", L"Messages");	// Ronin @bugfix 14/12/2026 GO: GO's three tabs
 	m_model.tabPlayers = fetchUpper("GUI:GOPlayersTab", L"Players");
 	m_model.tabClan = fetchUpper("GUI:GOClanTab", L"Clan");
-	m_model.searchHint = fetch("GUI:GOFindOrAddPlayer", L"Find or add a player");
-	m_model.addLabel = fetch("GUI:GOAddFriend", L"Add friend");
 	m_model.profileLabel = fetch("GUI:GOProfile", L"Profile");
 	if (m_modelHandle)
 		m_modelHandle.DirtyAllVariables();
@@ -486,9 +553,63 @@ void RmlGOCommunicator::read()
 		return;
 	m_lastRead = now;
 	readHeader();
+	readBar();
+	readClan();
+	followSelection();
 	readRows();
 	readPeer();
 	readConversation();
+}
+
+// Ronin @feature 19/12/2026 DX9: GO's topRow() over the list (its entries and buttons), the Messages list's New chat, Sort and
+// search, and GO's text for an empty list.
+void RmlGOCommunicator::readBar()
+{
+	GenOnlineCommunicatorBarOf(m_bar);
+	set(m_modelHandle, "bar_entry", m_model.barEntry, m_bar.entry);
+	set(m_modelHandle, "search_hint", m_model.searchHint, utf8(m_bar.hint));
+	set(m_modelHandle, "bar_tag", m_model.barTag, m_bar.tag);
+	set(m_modelHandle, "tag_hint", m_model.tagHint, utf8(m_bar.tagHint));
+	set(m_modelHandle, "bar_button0", m_model.barButton0, m_bar.buttons.size() > 0 ? utf8(m_bar.buttons[0].label) : Rml::String());
+	set(m_modelHandle, "bar_button1", m_model.barButton1, m_bar.buttons.size() > 1 ? utf8(m_bar.buttons[1].label) : Rml::String());
+	set(m_modelHandle, "bar_messages", m_model.barMessages, m_bar.messages);
+	set(m_modelHandle, "new_chat_label", m_model.newChatLabel, utf8(m_bar.newChat.label));
+	set(m_modelHandle, "sort_label", m_model.sortLabel, utf8(m_bar.sort.label));
+	set(m_modelHandle, "filter_hint", m_model.filterHint, utf8(m_bar.filterHint));
+	set(m_modelHandle, "empty_text", m_model.emptyText, utf8(m_bar.emptyText));
+	syncEntries();
+}
+
+// GO empties its name and tag entries after an action (a chat made, a clan created, a friend added): the page's follow.
+void RmlGOCommunicator::syncEntries()
+{
+	std::wstring name, tag;
+	GenOnlineCommunicatorEntries(name, tag);
+	set(m_modelHandle, "search_text", m_model.searchText, unicodeToUtf8(UnicodeString(name.c_str())));
+	set(m_modelHandle, "tag_text", m_model.tagText, unicodeToUtf8(UnicodeString(tag.c_str())));
+}
+
+// GO's drawClanHeader() on the Clan tab: the tag, name and size, Chat and Manage (empty when the rank manages nothing).
+void RmlGOCommunicator::readClan()
+{
+	GenOnlineCommunicatorClanOf(m_clan);
+	set(m_modelHandle, "clan_shown", m_model.clanShown, m_clan.present && m_model.tab == GENONLINE_COMMUNICATOR_CLAN);
+	set(m_modelHandle, "clan_tag", m_model.clanTag, kindLabel((int)GenOnlineRealtime::ConversationKind::Clan, m_clan.tag));
+	set(m_modelHandle, "clan_title", m_model.clanTitle, utf8(m_clan.title));
+	set(m_modelHandle, "clan_sub", m_model.clanSub, utf8(m_clan.sub));
+	set(m_modelHandle, "clan_chat", m_model.clanChat, utf8(m_clan.chat.label));
+	set(m_modelHandle, "clan_manage", m_model.clanManage, m_clan.manageEntries.empty() ? Rml::String() : utf8(m_clan.manage));
+}
+
+// GO selects a conversation itself (a new chat, a clan's Chat, a Message press, an opened chat): the pane follows it.
+void RmlGOCommunicator::followSelection()
+{
+	const int64_t selected = GenOnlineCommunicatorSelected();
+	if (selected == m_goSelected)
+		return;
+	m_goSelected = selected;
+	if (selected > 0 && selected != m_peer)
+		setPeer(selected);
 }
 
 // GO's header and footer: the tab it has open, the requests badge, the player's own name and presence, the tab's hints.
@@ -511,15 +632,6 @@ void RmlGOCommunicator::readHeader()
 			presence = &spec;
 	set(m_modelHandle, "presence_label", m_model.presenceLabel, fetch(presence->key, presence->text));
 	set(m_modelHandle, "presence_color", m_model.presenceColor, presenceColor(presence->value));
-
-	static const wchar_t *const kEmpty[GENONLINE_COMMUNICATOR_TABS] =	// Ronin @bugfix 14/12/2026 GO: GO's empty lists
-	{
-		L"No conversations yet. Start a new chat.",
-		L"No requests, recent players or blocked players yet.",
-		L"You are not in a clan. Create one above or wait for an invite.",
-	};
-	const int tab = std::clamp(m_model.tab, 0, (int)GENONLINE_COMMUNICATOR_TABS - 1);
-	set(m_modelHandle, "empty_text", m_model.emptyText, utf8(kEmpty[tab]));
 	set(m_modelHandle, "foot_left", m_model.footLeft, utf8(counts.footLeft));
 	set(m_modelHandle, "foot_right", m_model.footRight, utf8(counts.footRight));
 }
@@ -541,6 +653,8 @@ void RmlGOCommunicator::readRows()
 		signature += row.label + L'\x1F' + std::to_wstring(row.count) + L'\x1F' + std::to_wstring(row.user) + L'\x1F';
 		signature += row.name + L'\x1F' + row.activity + L'\x1F' + std::wstring(row.dot.begin(), row.dot.end()) + L'\x1F';
 		signature += std::to_wstring(row.unread) + L'\x1F' + row.buttons[0].label + L'\x1F' + row.buttons[1].label;
+		signature += L'\x1F' + row.buttons[2].label + L'\x1F' + std::to_wstring(row.key) + L'\x1F' + std::to_wstring(row.kind)	// Ronin @feature 19/12/2026 DX9
+			+ L'\x1F' + std::to_wstring(row.groupID) + (row.dim ? L"d" : L"-") + (row.picked ? L"p" : L"-");
 	}
 	const size_t hash = std::hash<std::wstring>()(signature);
 	if (hash == m_rowsSignature)
@@ -562,19 +676,27 @@ void RmlGOCommunicator::readRows()
 			view.folded = row.folded;
 			continue;
 		}
-		view.role = roleText(row.user);
-		view.roleColor = roleTagColor(row.user);
+		// Ronin @feature 19/12/2026 DX9: a chat, a clan or an invite row has no player: its box (GO's drawKindIcon()) and plain name.
+		const bool player = row.user > 0;
+		view.kind = row.conversation ? kindClass(row.kind) : Rml::String();
+		view.kindLabel = kindLabel(row.kind, row.label);
+		view.dim = row.dim;
+		view.picked = row.picked;
+		view.role = player ? roleText(row.user) : Rml::String();
+		view.roleColor = player ? roleTagColor(row.user) : Rml::String();
 		view.name = utf8(row.name);
-		view.nameColor = row.dot == "offline" ? Rml::String(kMuted) : roleColor(row.user);
-		view.tag = unicodeToUtf8(GenOnlineTagText(row.user));
+		view.nameColor = row.dim || row.dot == "offline" ? Rml::String(kMuted) : player ? roleColor(row.user) : Rml::String();
+		view.tag = player ? unicodeToUtf8(GenOnlineTagText(row.user)) : Rml::String();
 		view.activity = utf8(row.activity);
-		view.dotColor = presenceColor(row.dot);
+		view.dotColor = view.kind.empty() ? presenceColor(row.dot) : Rml::String();
 		view.unread = row.unread;
 		view.button0 = utf8(row.buttons[0].label);
 		view.button1 = utf8(row.buttons[1].label);
+		view.button2 = utf8(row.buttons[2].label);
 		view.red0 = row.buttons[0].red;
 		view.red1 = row.buttons[1].red;
-		view.selected = row.user == m_peer;
+		view.red2 = row.buttons[2].red;
+		view.selected = m_peer > 0 && (row.conversation ? row.key == m_peer : row.user == m_peer);
 	}
 	m_rowViews.endUpdate();
 	if (m_modelHandle)
@@ -585,28 +707,62 @@ void RmlGOCommunicator::readRows()
 // The conversation's header, as GO's dock tab shows the peer: name, presence and status line.
 void RmlGOCommunicator::readPeer()
 {
+	// Ronin @feature 19/12/2026 DX9: a chat's header is GO's (drawConversation()): its name, members, Add friends and Leave. A
+	// chat that is gone (left, disbanded) empties the pane, as GO drops its selection.
+	m_conversation = GenOnlineCommunicatorConversation();
+	if (m_peer > 0)
+		GenOnlineCommunicatorConversationOf(m_peer, m_conversation);
+	if (m_peer > 0 && GenOnlineRealtime::IsGroupConversationKey(m_peer) && !m_conversation.valid)
+	{
+		m_peer = -1;
+		m_linesSignature = 0;
+	}
+	const bool group = m_conversation.valid && m_conversation.group;
+	const bool player = m_peer > 0 && !group;
+
 	UnicodeString name, status;
 	std::string dot;
-	if (m_peer > 0)
+	if (player)
 		GenOnlineGetConversationPeer(m_peer, name, dot, status);
-	if (m_peer > 0 && name.isEmpty())
+	if (player && name.isEmpty())
 		name = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOUnknownPlayer", L"Player");
+	if (group)
+		name = UnicodeString(m_conversation.name.c_str());
+	const std::wstring sub = m_conversation.valid ? m_conversation.sub : std::wstring(status.str());
 
-	std::wstring signature = std::to_wstring(m_peer) + L'\x1F' + name.str() + L'\x1F' + status.str() + L'\x1F';
-	signature += std::wstring(dot.begin(), dot.end());
+	std::wstring signature = std::to_wstring(m_peer) + L'\x1F' + name.str() + L'\x1F' + sub + L'\x1F';
+	signature += std::wstring(dot.begin(), dot.end()) + (m_conversation.dim ? L"d" : L"-") + m_conversation.kindLabel + L'\x1F';
+	signature += m_conversation.buttons[0].label + L'\x1F' + m_conversation.buttons[1].label + L'\x1F';
+	if (m_conversation.card)
+		signature += m_conversation.cardName + L'\x1F' + m_conversation.cardDetails + (m_conversation.cardPending ? L"p" : L"-");
 	const size_t hash = std::hash<std::wstring>()(signature);
 	if (hash == m_peerSignature)
 		return;
 	m_peerSignature = hash;
 
 	set(m_modelHandle, "peer_shown", m_model.peerShown, m_peer > 0);
-	set(m_modelHandle, "peer_role", m_model.peerRole, m_peer > 0 ? roleText(m_peer) : Rml::String());
-	set(m_modelHandle, "peer_role_color", m_model.peerRoleColor, m_peer > 0 ? roleTagColor(m_peer) : Rml::String());
+	set(m_modelHandle, "peer_role", m_model.peerRole, player ? roleText(m_peer) : Rml::String());
+	set(m_modelHandle, "peer_role_color", m_model.peerRoleColor, player ? roleTagColor(m_peer) : Rml::String());
 	set(m_modelHandle, "peer_name", m_model.peerName, m_peer > 0 ? RmlGOVisibleUtf8(name) : Rml::String());
-	set(m_modelHandle, "peer_color", m_model.peerColor, m_peer > 0 ? roleColor(m_peer) : Rml::String());
-	set(m_modelHandle, "peer_tag", m_model.peerTag, m_peer > 0 ? unicodeToUtf8(GenOnlineTagText(m_peer)) : Rml::String());
-	set(m_modelHandle, "peer_status", m_model.peerStatus, unicodeToUtf8(status));
-	set(m_modelHandle, "peer_dot", m_model.peerDot, presenceColor(dot));
+	set(m_modelHandle, "peer_color", m_model.peerColor, player ? roleColor(m_peer) : Rml::String());
+	set(m_modelHandle, "peer_tag", m_model.peerTag, player ? unicodeToUtf8(GenOnlineTagText(m_peer)) : Rml::String());
+	set(m_modelHandle, "peer_status", m_model.peerStatus, utf8(sub));
+	set(m_modelHandle, "peer_dot", m_model.peerDot, player ? presenceColor(dot) : Rml::String());
+	set(m_modelHandle, "peer_kind", m_model.peerKind, group ? kindClass(m_conversation.kind) : Rml::String());
+	set(m_modelHandle, "peer_kind_label", m_model.peerKindLabel, group ? kindLabel(m_conversation.kind, m_conversation.kindLabel) : Rml::String());
+	set(m_modelHandle, "peer_dim", m_model.peerDim, m_conversation.dim);
+	// a player's header keeps the page's Profile and ... (GO's has Profile alone)
+	set(m_modelHandle, "peer_button0", m_model.peerButton0, group ? utf8(m_conversation.buttons[0].label) : Rml::String());
+	set(m_modelHandle, "peer_button1", m_model.peerButton1, group ? utf8(m_conversation.buttons[1].label) : Rml::String());
+	set(m_modelHandle, "peer_red0", m_model.peerRed0, m_conversation.buttons[0].red);
+	set(m_modelHandle, "peer_red1", m_model.peerRed1, m_conversation.buttons[1].red);
+	set(m_modelHandle, "card_shown", m_model.cardShown, m_conversation.card);
+	set(m_modelHandle, "card_pending", m_model.cardPending, m_conversation.cardPending);
+	set(m_modelHandle, "card_title", m_model.cardTitle, utf8(m_conversation.cardTitle));
+	set(m_modelHandle, "card_name", m_model.cardName, utf8(m_conversation.cardName));
+	set(m_modelHandle, "card_details", m_model.cardDetails, utf8(m_conversation.cardDetails));
+	set(m_modelHandle, "card_join", m_model.cardJoin, utf8(m_conversation.cardJoin.label));
+	set(m_modelHandle, "card_dismiss", m_model.cardDismiss, utf8(m_conversation.cardDismiss.label));
 }
 
 // GO's cache of the conversation (what its dock shows): the lines of the service and GO's notes, an invite's note with Join.
@@ -678,47 +834,49 @@ void RmlGOCommunicator::setPeer(int64_t user)
 	}
 	if (GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>())
 		social->ViewConversation(user);
+	GenOnlineCommunicatorSelect(user);	// Ronin @feature 19/12/2026 DX9: GO's selection, for its invite card and Dismiss
+	m_goSelected = user;
 	m_lastRead = 0;
 }
 
-// A row button or menu entry. Message shows the conversation here and Join takes the hub's way to GO's lobby menu; GO runs
-// the rest (its Profile opens its player overlay, Kick / Mute / Ban its sanction dialog).
+// A row button, menu entry or header button. Join takes the hub's way to GO's lobby menu; GO runs the rest as its own window
+// does (Message selects the chat, Profile opens its player overlay, the group and clan actions, Kick / Mute / Ban).
 void RmlGOCommunicator::run(const GenOnlineCommunicatorButton &button, int64_t user)
 {
-	if (button.action == GENONLINE_ACTION_MESSAGE)
-		setPeer(user);
-	else if (button.action == GENONLINE_ACTION_JOIN)
+	if (button.action == GENONLINE_ACTION_JOIN)
 		joinLobby(button.lobby);
 	else if (button.action != GENONLINE_ACTION_NONE)
 	{
-		GenOnlineCommunicatorPress(button.action, user);
+		GenOnlineCommunicatorPress(button.action, user, button.group);	// Ronin @feature 19/12/2026 DX9: with its group
 		m_rowsSignature = 0;
 		m_lastRead = 0;
+		syncEntries();
 	}
 }
 
 // GenOnlineJoinInvitedLobby() as GO has it, but over the hub: GO's own path needs its welcome menu, so the hub opens Custom
 // Match and the invite waits for GO's lobby menu (tick()).
-void RmlGOCommunicator::joinLobby(int64_t lobbyID)
+bool RmlGOCommunicator::joinLobby(int64_t lobbyID)
 {
 	GenOnlineLobbyInterface *lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
 	if (lobby == nullptr || lobbyID <= 0)
-		return;
+		return false;
 	if (lobby->IsInLobby())
 	{
 		setNote(L"Leave your current game to join this one.");
-		return;
+		return false;
 	}
 	if (GenOnlineLobbyMenuIsActive())
 	{
 		GenOnlineLobbyMenuJoinInvite(lobbyID);
 		GameSpyCloseOverlay(GSOVERLAY_BUDDY);
-		return;
+		return true;
 	}
 	m_pendingInvite = lobbyID;
 	m_pendingInviteSince = ::GetTickCount();
 	GameSpyCloseOverlay(GSOVERLAY_BUDDY);
 	RmlOnlineWelcomeScreen::instance().openCustomMatch();
+	return true;
 }
 
 // A line of the page's own under the conversation, as GO's dock adds its failures to the conversation it shows.
@@ -749,16 +907,27 @@ void RmlGOCommunicator::sendLine(Rml::Event &ev)
 		m_modelHandle.DirtyVariable("chat_text");
 }
 
-// GO's player menu (at the pointer) or its presence menu (under the pill). A press anywhere else closes it.
-void RmlGOCommunicator::openMenu(int kind, int64_t user, Rml::Event &ev)
+// GO's player menu (at the pointer), its presence menu (under the pill) or its clan's Manage menu (under its button). A press
+// anywhere else closes it.
+void RmlGOCommunicator::openMenu(int kind, int64_t user, int64_t group, Rml::Event &ev)
 {
+	// Ronin @feature 19/12/2026 DX9: the local player has no actions on their own row (GO's openMenu())
+	GenOnlineAuthInterface *auth = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
+	if (kind == MENU_PLAYER && auth != nullptr && auth->GetUserID() == user)
+	{
+		closeMenu();
+		return;
+	}
 	GenOnlineCloseRightClickMenus();
 	m_menuEntries.clear();
 	m_menuViews.beginUpdate();
 	Rml::String title;
-	if (kind == MENU_PLAYER)
+	if (kind == MENU_PLAYER || kind == MENU_MANAGE)
 	{
-		GenOnlineCommunicatorMenu(user, m_menuEntries);
+		if (kind == MENU_PLAYER)
+			GenOnlineCommunicatorMenu(user, group, m_menuEntries);	// Ronin @feature 19/12/2026 DX9: a clan row's clan actions too
+		else
+			m_menuEntries = m_clan.manageEntries;
 		for (size_t i = 0; i < m_menuEntries.size(); ++i)
 		{
 			MenuModel &view = m_menuViews.next();
@@ -769,7 +938,8 @@ void RmlGOCommunicator::openMenu(int kind, int64_t user, Rml::Event &ev)
 		}
 		UnicodeString name, status;
 		std::string dot;
-		GenOnlineGetConversationPeer(user, name, dot, status);
+		if (kind == MENU_PLAYER)
+			GenOnlineGetConversationPeer(user, name, dot, status);
 		title = RmlGOVisibleUtf8(name);
 	}
 	else
@@ -783,7 +953,7 @@ void RmlGOCommunicator::openMenu(int kind, int64_t user, Rml::Event &ev)
 		}
 	}
 	m_menuViews.endUpdate();
-	const int rows = kind == MENU_PLAYER ? (int)m_menuEntries.size() : (int)(sizeof(kPresence) / sizeof(kPresence[0]));
+	const int rows = kind != MENU_PRESENCE ? (int)m_menuEntries.size() : (int)(sizeof(kPresence) / sizeof(kPresence[0]));
 	if (rows == 0)
 	{
 		closeMenu();
@@ -798,7 +968,7 @@ void RmlGOCommunicator::openMenu(int kind, int64_t user, Rml::Event &ev)
 	const Rml::Vector2i size = context != nullptr ? context->GetDimensions() : Rml::Vector2i(1920, 1080);
 	float x = (float)ev.GetParameter<int>("mouse_x", 0);
 	float y = (float)ev.GetParameter<int>("mouse_y", 0);
-	if (kind == MENU_PRESENCE)
+	if (kind == MENU_PRESENCE || kind == MENU_MANAGE)
 	{
 		if (Rml::Element *pill = ev.GetCurrentElement())
 		{
@@ -936,24 +1106,57 @@ void RmlGOCommunicator::onTab(Rml::DataModelHandle, Rml::Event &, const Rml::Var
 	m_lastRead = 0;
 }
 
-// A left press shows the player's conversation (GO's Message); a right press opens GO's menu for the player. A blocked
-// player has no conversation, so a left press there opens the menu too.
+// GO's clickAt() for a row: the picker ticks the friend, a Messages row shows its conversation, a player row on the other tabs
+// opens GO's menu (a clan member's with the clan actions), a clan row its chat. A right press opens a player's menu anywhere.
 void RmlGOCommunicator::onRowPress(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
 {
 	GenOnlineHidePlayerCard();	// Ronin @feature 04/12/2026 DX9: a menu may open where the card was
 	if (args.empty() || onButton(ev))
 		return;
 	const int index = args[0].Get<int>();
-	if (index < 0 || index >= (int)m_rows.size() || m_rows[index].heading || m_rows[index].user <= 0)
+	if (index < 0 || index >= (int)m_rows.size() || m_rows[index].heading)
 		return;
-	const int64_t user = m_rows[index].user;
+	const GenOnlineCommunicatorRow row = m_rows[index];
 	const int button = ev.GetParameter<int>("button", 0);
-	if (button == 1 || (button == 0 && m_model.tab == GENONLINE_COMMUNICATOR_FRIENDS))	// Ronin @bugfix 14/12/2026 GO: a Players row opens its actions
-		openMenu(MENU_PLAYER, user, ev);
-	else if (button == 0)
+	// Ronin @feature 19/12/2026 DX9: GO's 12.5 rows - picker, conversations, clan rows
+	if (m_bar.picking && row.user > 0)
+	{
+		if (button == 0)
+		{
+			closeMenu();
+			GenOnlineCommunicatorPress(GENONLINE_ACTION_PICK, row.user, 0);
+			m_rowsSignature = 0;
+			m_lastRead = 0;
+		}
+		return;
+	}
+	if (row.conversation)
+	{
+		if (button == 1 && row.user > 0)
+			openMenu(MENU_PLAYER, row.user, 0, ev);
+		else if (button == 0)
+		{
+			closeMenu();
+			setPeer(row.key);
+		}
+		return;
+	}
+	if (row.user > 0)
+	{
+		if (button == 1 || (button == 0 && m_model.tab != GENONLINE_COMMUNICATOR_MESSAGES))	// Ronin @bugfix 14/12/2026 GO
+			openMenu(MENU_PLAYER, row.user, row.groupID, ev);
+		else if (button == 0)
+		{
+			closeMenu();
+			setPeer(row.user);
+		}
+		return;
+	}
+	if (row.groupID > 0 && button == 0)
 	{
 		closeMenu();
-		setPeer(user);
+		GenOnlineCommunicatorPress(GENONLINE_ACTION_OPEN_CHAT, 0, row.groupID);
+		m_lastRead = 0;
 	}
 }
 
@@ -977,7 +1180,7 @@ void RmlGOCommunicator::onRowButton(Rml::DataModelHandle, Rml::Event &, const Rm
 		return;
 	const int index = args[0].Get<int>();
 	const int slot = args[1].Get<int>();
-	if (index < 0 || index >= (int)m_rows.size() || slot < 0 || slot > 1)
+	if (index < 0 || index >= (int)m_rows.size() || slot < 0 || slot > 2)	// Ronin @feature 19/12/2026 DX9: GO's three
 		return;
 	closeMenu();
 	const GenOnlineCommunicatorRow row = m_rows[index];
@@ -1036,7 +1239,7 @@ void RmlGOCommunicator::onMenuPick(Rml::DataModelHandle, Rml::Event &, const Rml
 			social->SetLocalPresenceStatus(kPresence[index].value);
 		m_lastRead = 0;
 	}
-	else if (kind == MENU_PLAYER && index >= 0 && index < (int)entries.size())
+	else if ((kind == MENU_PLAYER || kind == MENU_MANAGE) && index >= 0 && index < (int)entries.size())
 		run(entries[index], user);
 }
 
@@ -1050,7 +1253,7 @@ void RmlGOCommunicator::onPresence(Rml::DataModelHandle, Rml::Event &ev, const R
 	if (m_menuKind == MENU_PRESENCE)
 		closeMenu();
 	else
-		openMenu(MENU_PRESENCE, -1, ev);
+		openMenu(MENU_PRESENCE, -1, 0, ev);
 }
 
 void RmlGOCommunicator::onPeerProfile(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
@@ -1064,7 +1267,7 @@ void RmlGOCommunicator::onPeerProfile(Rml::DataModelHandle, Rml::Event &, const 
 void RmlGOCommunicator::onPeerMore(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
 {
 	if (m_peer > 0)
-		openMenu(MENU_PLAYER, m_peer, ev);
+		openMenu(MENU_PLAYER, m_peer, 0, ev);
 }
 
 void RmlGOCommunicator::onClose(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
@@ -1087,19 +1290,122 @@ void RmlGOCommunicator::onSend(Rml::DataModelHandle, Rml::Event &ev, const Rml::
 	sendLine(ev);
 }
 
-// GO's find field: each change filters the friends, Enter looks the player up.
+// GO's name entry: each change filters the friends; Enter does what the button beside it does (GO's submitEntry(): find the
+// player, make the chat, create the clan).
 void RmlGOCommunicator::onSearchChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
 {
 	m_model.searchText = ev.GetParameter<Rml::String>("value", m_model.searchText);
-	const bool enter = ev.GetParameter<bool>("linebreak", false);
-	GenOnlineCommunicatorSearch(std::wstring(utf8ToUnicode(m_model.searchText).str()), enter);
+	GenOnlineCommunicatorSearch(std::wstring(utf8ToUnicode(m_model.searchText).str()), false);
+	if (ev.GetParameter<bool>("linebreak", false))	// Ronin @feature 19/12/2026 DX9: GO's Enter for every tab
+	{
+		GenOnlineCommunicatorSubmit();
+		syncEntries();
+	}
 	m_lastRead = 0;
 }
 
-// GO's Add friend: a player it added empties GO's field, and this one with it.
-void RmlGOCommunicator::onAddTyped(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+//-------------------------------------------------------------------------------------------------
+// Ronin @feature 19/12/2026 DX9: GO's 12.5 Communicator.
+// The clan tag beside the name entry; Enter creates the clan as the button does.
+void RmlGOCommunicator::onTagChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
 {
-	if (GenOnlineCommunicatorAddTyped())
-		set(m_modelHandle, "search_text", m_model.searchText, Rml::String());
+	m_model.tagText = ev.GetParameter<Rml::String>("value", m_model.tagText);
+	GenOnlineCommunicatorSetTag(std::wstring(utf8ToUnicode(m_model.tagText).str()));
+	if (ev.GetParameter<bool>("linebreak", false))
+	{
+		GenOnlineCommunicatorSubmit();
+		syncEntries();
+	}
 	m_lastRead = 0;
+}
+
+// The Messages list's search: GO filters its conversations by name as it is typed.
+void RmlGOCommunicator::onFilterChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	m_model.filterText = ev.GetParameter<Rml::String>("value", m_model.filterText);
+	GenOnlineCommunicatorFilter(std::wstring(utf8ToUnicode(m_model.filterText).str()));
+	m_rowsSignature = 0;
+	m_lastRead = 0;
+}
+
+// A button right of the entries: GO's top row (Add friend, Start chat, Add, Cancel, Create clan, Invite a friend, Invite).
+void RmlGOCommunicator::onBarButton(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	const int index = args.empty() ? -1 : args[0].Get<int>();
+	if (index < 0 || index >= (int)m_bar.buttons.size())
+		return;
+	closeMenu();
+	runBar(m_bar.buttons[index].action);
+}
+
+void RmlGOCommunicator::onNewChat(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	closeMenu();
+	runBar(m_bar.newChat.action);
+}
+
+void RmlGOCommunicator::onSort(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	closeMenu();
+	runBar(m_bar.sort.action);
+}
+
+// GO's top row and invite card buttons (its HIT_ACTION): the lists, the entries and the selection change under them.
+void RmlGOCommunicator::runBar(int action)
+{
+	if (action == GENONLINE_ACTION_NONE)
+		return;
+	GenOnlineCommunicatorPressBar(action);
+	m_rowsSignature = 0;
+	m_lastRead = 0;
+	syncEntries();
+}
+
+// A chat's header button: Add friends opens GO's picker for it, Leave leaves (a clan asks first).
+void RmlGOCommunicator::onPeerButton(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	const int index = args.empty() ? -1 : args[0].Get<int>();
+	if (index < 0 || index > 1 || !m_conversation.valid)
+		return;
+	closeMenu();
+	run(m_conversation.buttons[index], m_conversation.user);
+}
+
+// GO's invite card: Join takes the hub's way to the lobby (joinLobby()) and marks the invite answered, as GO's
+// GenOnlineJoinInvite(); Dismiss is GO's own.
+void RmlGOCommunicator::onCardJoin(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	if (!m_conversation.card || !m_conversation.cardPending)
+		return;
+	const int64_t peer = m_peer;
+	const int64_t lobby = m_conversation.cardLobby;
+	if (!joinLobby(lobby))
+		return;
+	if (GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>())
+		social->MarkLobbyInviteActed(peer, lobby);
+	m_peerSignature = 0;
+}
+
+void RmlGOCommunicator::onCardDismiss(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	if (m_conversation.card)
+	{
+		runBar(m_conversation.cardDismiss.action);
+		m_peerSignature = 0;
+	}
+}
+
+// The clan header: Chat opens the clan's chat; Manage lists Leave and Disband as the rank allows.
+void RmlGOCommunicator::onClanChat(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	closeMenu();
+	run(m_clan.chat, 0);
+}
+
+void RmlGOCommunicator::onClanManage(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	if (m_menuKind == MENU_MANAGE)
+		closeMenu();
+	else if (!m_clan.manageEntries.empty())
+		openMenu(MENU_MANAGE, 0, m_clan.group, ev);	// no player: GO's HIT_MANAGE_ITEM runs with user 0
 }

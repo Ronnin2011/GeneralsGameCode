@@ -91,10 +91,17 @@ private:
 	void onLobbySort(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLobbySearchChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLobbyFilterChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void lobbyShowFilter();	// Ronin @feature 19/12/2026 DX9: GO's Filters menu: the saved filter, and a pick saved
+	void lobbySaveFilter(int mode, int toggle, bool clear);
+	void onLobbyFilterMenu(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyFilterMode(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyFilterToggle(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyFilterClear(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLobbyRoomChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLobbyChatCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLobbySend(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLobbyChatPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyChatHover(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);	// Ronin @feature 18/12/2026 DX9
 	void onLobbyPlayerPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLobbyPlayerHover(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);	// Ronin @feature 04/12/2026 DX9: GO's card
 
@@ -123,6 +130,7 @@ private:
 	enum QmState { QM_IDLE, QM_STARTING, QM_SEARCHING, QM_MATCH_FOUND };
 	void qmReset();					// the log's opening lines, the playlists and maps (on show, when no search runs)
 	void qmFillMaps();
+	void qmPollQueue();		// Ronin @feature 18/12/2026 DX9: GO's pollQueue() and drawQueue()'s text
 	void qmFillOptions();			// army, colour, max disconnects: GO's populateQMSideComboBox() and friends
 	void qmUpdateArmy();			// the playlist decides whether the army is the player's to pick
 	void qmMapsChanged();
@@ -150,6 +158,7 @@ private:
 	void onMyInfo(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onCustomMatch(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onBuddies(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onFeedback(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);	// Ronin @feature 17/12/2026 DX9: GO's feedback screen
 	void onLogOut(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onQmStart(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onQmStop(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
@@ -157,6 +166,7 @@ private:
 	void onQmPlaylistChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onQmSideChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onQmMapToggle(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onQmMapHover(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onQmAllMaps(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onQmNoMaps(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 
@@ -187,6 +197,8 @@ private:
 	int m_qmTimeoutMs = 0;
 	int m_qmCountdownMs = 0;
 	int m_qmCountdownLastSecond = 0;
+	int m_qmQueue = -1;					// Ronin @feature 18/12/2026 DX9: GO's quickmatchQueue, -1 until a reply
+	unsigned m_qmQueueNextPoll = 0;
 
 	// One message-of-the-day line, coloured as the .wnd's listbox colours it. Ronin @feature 22/11/2026 DX9: isSection is a
 	// server "===== Title =====" line, shown as a heading.
@@ -291,6 +303,8 @@ private:
 	struct LobbyPlayerModel
 	{
 		Rml::String name;
+		Rml::String rml;			// Ronin @bugfix 18/12/2026 DX9: GO's styled name (role box, clan, bold name, #tag) as RML
+		Rml::String heading;		// Ronin @feature 18/12/2026 DX9: GO's group heading row (FRIENDS · 2), empty for a player
 		Rml::String color;
 		Rml::String dot;			// Ronin @feature 02/12/2026 DX9: GO's presence dot colour, empty without one
 		Rml::String rank;			// GO's rank icon in the row
@@ -305,12 +319,16 @@ private:
 	{
 		Rml::String tab = "home";			// home, qm, persona (My Persona's panel), or custom (GO's lobby menu, hidden)
 		int buddiesCount = 0;
+		bool showFeedback = false;			// Ronin @feature 17/12/2026 DX9: GO's Send feedback, while its service takes feedback
+		Rml::String feedbackLabel;
 		Rml::Vector<HonorModel> honors;
 		Rml::String honorsText;
 		Rml::Vector<MotdLineModel> motdIntro;	// before the first section
 		Rml::Vector<MotdLineModel> motdLeft;	// the sections, in two columns
 		Rml::Vector<MotdLineModel> motdRight;
 		Rml::Vector<FactionStatModel> factionStats;	// a row per side: the side, then its three generals
+		// Ronin @feature 20/12/2026 DX9: GO's counts row (GlobalStats): online, lobbies, in a match, matches today; "-" unknown
+		Rml::String countOnline = "-", countLobbies = "-", countInMatch = "-", countMatchesToday = "-";
 
 		// The player card: the .wnd's RankBorder cluster plus the career record PopupPlayerInfo.wnd shows.
 		bool rankAtMax = false;
@@ -349,6 +367,8 @@ private:
 		int qmMaxDisconnects = 0;
 		Rml::Vector<QmMapModel> qmMaps;
 		Rml::String qmMapsText;
+		Rml::String qmQueueLabel;		// Ronin @feature 18/12/2026 DX9: GO's queue count, "In queue" and "3 players"
+		Rml::String qmQueueText;
 		Rml::Vector<QmLogLineModel> qmLog;
 		bool qmSearching = false;		// Cancel in Start's place
 		bool qmStartEnabled = false;
@@ -366,6 +386,12 @@ private:
 		Rml::Vector<QmOptionModel> lobbyFilters;
 		int lobbyFilter = 0;
 		bool lobbyFilterShown = false;	// Ronin @bugfix 02/12/2026 DX9: GO's 01/12 list hides its game-mode filter
+		// Ronin @feature 19/12/2026 DX9: GO's Filters menu (GenOnlineLobbyFilterMenu.cpp) over the saved lobby.filters
+		bool lobbyFilterOpen = false;
+		int lobbyFilterMode = 0;			// GenOnlineLobbyMode, 0 every kind
+		bool lobbyFilterToggles[5] = {};	// open slots, no password, Easy Anti-Cheat, record stats, Zero Hour only
+		int lobbyFilterCount = 0;			// ActiveCount()
+		Rml::String lobbyFilterLabel = "Filters";
 		Rml::Vector<QmOptionModel> lobbyRooms;
 		int lobbyRoom = 0;
 		Rml::String lobbySort;			// map, players, ping, or empty for GO's newest first
@@ -388,6 +414,8 @@ private:
 		Rml::String lobbyDetailObservers;
 		Rml::String lobbyDetailStats;
 		Rml::String lobbyDetailAnticheat;
+		Rml::String lobbyDetailCamera;		// Ronin @feature 19/12/2026 DX9: GO's game card's camera height and armies
+		Rml::String lobbyDetailArmies;
 		Rml::Vector<LobbyMemberModel> lobbyMembers;
 		Rml::Vector<LobbyLineModel> lobbyChat;
 		Rml::String lobbyChatText;

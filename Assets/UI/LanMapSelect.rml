@@ -36,7 +36,7 @@
 			</div>
 			<div class="ms-filter-plate">
 				<div class="overline filter-label"><gametext key="GUI:Players"/></div>
-				<div class="seg">
+				<div class="seg" data-class-twelve="max_players > 8">
 					<button class="seg-item" data-class-on="player_filter == 0" data-event-click="player_filter_changed(0)"><gametext key="GUI:Any"/></button>
 					<button class="seg-item" data-class-on="player_filter == 2" data-event-click="player_filter_changed(2)">2</button>
 					<button class="seg-item" data-class-on="player_filter == 3" data-event-click="player_filter_changed(3)">3</button>
@@ -45,6 +45,11 @@
 					<button class="seg-item" data-class-on="player_filter == 6" data-event-click="player_filter_changed(6)">6</button>
 					<button class="seg-item" data-class-on="player_filter == 7" data-event-click="player_filter_changed(7)">7</button>
 					<button class="seg-item" data-class-on="player_filter == 8" data-event-click="player_filter_changed(8)">8</button>
+					<!-- Ronin @feature 20/12/2026 DX9: twelve-slot games list 9-12 player maps; a button shows when the game has its slots. -->
+					<button class="seg-item" data-if="max_players > 8" data-class-on="player_filter == 9" data-event-click="player_filter_changed(9)">9</button>
+					<button class="seg-item" data-if="max_players > 9" data-class-on="player_filter == 10" data-event-click="player_filter_changed(10)">10</button>
+					<button class="seg-item" data-if="max_players > 10" data-class-on="player_filter == 11" data-event-click="player_filter_changed(11)">11</button>
+					<button class="seg-item" data-if="max_players > 11" data-class-on="player_filter == 12" data-event-click="player_filter_changed(12)">12</button>
 				</div>
 			</div>
 			<div class="seg source-seg">
@@ -98,7 +103,7 @@
 		<div class="action-bar">
 			<button class="btn-back" data-event-click="back"><span class="chevron">&#8249;</span><gametext key="GUI:Back"/></button>
 			<div class="spacer"></div>
-			<button class="btn-cta" data-attrif-disabled="!has_selection" data-event-click="ok">Select</button>
+			<button class="btn-cta" data-attrif-disabled="!has_selection" data-event-click="ok">{{suggesting ? 'Suggest' : 'Select'}}</button>
 		</div>
 	</div>
 </body>

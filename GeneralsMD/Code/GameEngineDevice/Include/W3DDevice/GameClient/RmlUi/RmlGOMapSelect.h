@@ -88,12 +88,14 @@ private:
 		Rml::Vector<MapEntryModel> maps;
 		bool useSystemMaps = true;
 		bool officialOnly = false;		// a stats game: GO's selector lists official maps only
+		Rml::String okLabel;			// Ronin @feature 18/12/2026 DX9: GO's "SUGGEST" for a player, "Select" for the host
 		Rml::String selectedMapName;
 		Rml::String selectedDisplayName;
 		bool hasSelection = false;
 		int selectedNumPlayers = 0;
 		Rml::Vector<StartMarkerModel> startMarkers;
 		int playerFilter = 0;
+		int maxPlayers = 8;				// Ronin @feature 20/12/2026 DX9: the game's slots; the filter's 9-12 show up to it
 		int visibleCount = 0;
 		Rml::String searchText;
 		bool sortByPlayers = false;

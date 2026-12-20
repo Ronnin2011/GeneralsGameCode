@@ -24,7 +24,9 @@
 #include <winsock2.h>
 #include "GameNetwork/GenOnline/GenOnlineInterfaces.h"
 #include "GameNetwork/GenOnline/GenOnlineAnticheatKind.h"
+#include "GameNetwork/GenOnline/GenOnlineDefines.h"	// Ronin @feature 19/12/2026 DX9: GO's default camera height
 #include "GameNetwork/GenOnline/GenOnlineLobbyInterface.h"
+#include "GameNetwork/GenOnline/GenOnlineModeration.h"
 #include "GameNetwork/GenOnline/GenOnlineSocialInterface.h"
 
 #include "Common/GlobalData.h"
@@ -215,7 +217,13 @@ namespace
 			indent += "\xC2\xA0\xC2\xA0\xC2\xA0\xC2\xA0";	// no-break spaces: an option's text keeps them
 		return indent + unicodeToUtf8(UnicodeString(text));
 	}
+
+	// Ronin @feature 19/12/2026 DX9: the Filters menu's toggles, in GenOnlineLobbyFilterMenu.cpp's order
+	const char *const kFilterToggleNames[5] = { "lobby_filter_open_slots", "lobby_filter_no_password", "lobby_filter_anticheat",
+		"lobby_filter_ranked", "lobby_filter_same_game" };
 }
+
+extern void GenOnlineRefreshGameList(Bool forceRefresh);	// GenOnlineLobbyMenu.cpp: fills GO's game list again
 
 //-------------------------------------------------------------------------------------------------
 void RmlOnlineWelcomeScreen::lobbyBind(Rml::DataModelConstructor &constructor)
@@ -266,6 +274,8 @@ void RmlOnlineWelcomeScreen::lobbyBind(Rml::DataModelConstructor &constructor)
 	if (playerHandle)
 	{
 		playerHandle.RegisterMember("name", &LobbyPlayerModel::name);
+		playerHandle.RegisterMember("rml", &LobbyPlayerModel::rml);
+		playerHandle.RegisterMember("heading", &LobbyPlayerModel::heading);
 		playerHandle.RegisterMember("color", &LobbyPlayerModel::color);
 		playerHandle.RegisterMember("dot", &LobbyPlayerModel::dot);
 		playerHandle.RegisterMember("rank", &LobbyPlayerModel::rank);
@@ -282,6 +292,12 @@ void RmlOnlineWelcomeScreen::lobbyBind(Rml::DataModelConstructor &constructor)
 	constructor.Bind("lobby_filters", &m_model.lobbyFilters);
 	constructor.Bind("lobby_filter", &m_model.lobbyFilter);
 	constructor.Bind("lobby_filter_shown", &m_model.lobbyFilterShown);
+	constructor.Bind("lobby_filter_open", &m_model.lobbyFilterOpen);	// Ronin @feature 19/12/2026 DX9: GO's Filters menu
+	constructor.Bind("lobby_filter_mode", &m_model.lobbyFilterMode);
+	for (int i = 0; i < 5; ++i)
+		constructor.Bind(kFilterToggleNames[i], &m_model.lobbyFilterToggles[i]);
+	constructor.Bind("lobby_filter_count", &m_model.lobbyFilterCount);
+	constructor.Bind("lobby_filter_label", &m_model.lobbyFilterLabel);
 	constructor.Bind("lobby_rooms", &m_model.lobbyRooms);
 	constructor.Bind("lobby_room", &m_model.lobbyRoom);
 	constructor.Bind("lobby_sort", &m_model.lobbySort);
@@ -304,6 +320,8 @@ void RmlOnlineWelcomeScreen::lobbyBind(Rml::DataModelConstructor &constructor)
 	constructor.Bind("lobby_detail_observers", &m_model.lobbyDetailObservers);
 	constructor.Bind("lobby_detail_stats", &m_model.lobbyDetailStats);
 	constructor.Bind("lobby_detail_anticheat", &m_model.lobbyDetailAnticheat);
+	constructor.Bind("lobby_detail_camera", &m_model.lobbyDetailCamera);	// Ronin @feature 19/12/2026 DX9
+	constructor.Bind("lobby_detail_armies", &m_model.lobbyDetailArmies);
 	constructor.Bind("lobby_members", &m_model.lobbyMembers);
 	constructor.Bind("lobby_chat", &m_model.lobbyChat);
 	constructor.Bind("lobby_chat_text", &m_model.lobbyChatText);
@@ -318,10 +336,15 @@ void RmlOnlineWelcomeScreen::lobbyBind(Rml::DataModelConstructor &constructor)
 	constructor.BindEventCallback("lobby_sort_by", &RmlOnlineWelcomeScreen::onLobbySort, this);
 	constructor.BindEventCallback("lobby_search_changed", &RmlOnlineWelcomeScreen::onLobbySearchChanged, this);
 	constructor.BindEventCallback("lobby_filter_changed", &RmlOnlineWelcomeScreen::onLobbyFilterChanged, this);
+	constructor.BindEventCallback("lobby_filter_menu", &RmlOnlineWelcomeScreen::onLobbyFilterMenu, this);	// Ronin @feature 19/12/2026 DX9
+	constructor.BindEventCallback("lobby_filter_mode_pick", &RmlOnlineWelcomeScreen::onLobbyFilterMode, this);
+	constructor.BindEventCallback("lobby_filter_toggle", &RmlOnlineWelcomeScreen::onLobbyFilterToggle, this);
+	constructor.BindEventCallback("lobby_filter_clear", &RmlOnlineWelcomeScreen::onLobbyFilterClear, this);
 	constructor.BindEventCallback("lobby_room_changed", &RmlOnlineWelcomeScreen::onLobbyRoomChanged, this);
 	constructor.BindEventCallback("lobby_chat_committed", &RmlOnlineWelcomeScreen::onLobbyChatCommitted, this);
 	constructor.BindEventCallback("lobby_send", &RmlOnlineWelcomeScreen::onLobbySend, this);
 	constructor.BindEventCallback("lobby_chat_press", &RmlOnlineWelcomeScreen::onLobbyChatPress, this);
+	constructor.BindEventCallback("lobby_chat_hover", &RmlOnlineWelcomeScreen::onLobbyChatHover, this);	// Ronin @feature 18/12/2026 DX9
 	constructor.BindEventCallback("lobby_player_press", &RmlOnlineWelcomeScreen::onLobbyPlayerPress, this);
 	constructor.BindEventCallback("lobby_player_hover", &RmlOnlineWelcomeScreen::onLobbyPlayerHover, this);	// Ronin @feature 04/12/2026 DX9
 }
@@ -391,6 +414,8 @@ void RmlOnlineWelcomeScreen::enterLobby()
 	m_model.lobbyChatText.clear();
 	m_model.lobbyBusy = false;
 	m_model.lobbyDetails = false;
+	m_model.lobbyFilterOpen = false;
+	lobbyShowFilter();	// Ronin @feature 19/12/2026 DX9
 	m_model.lobbyIconLock = lobbySymbol("GOLobbyIconPassword", "Password");
 	m_model.lobbyIconObserver = lobbySymbol("GOLobbyIconObserver", "Observer");
 	m_model.lobbyIconStats = lobbySymbol("GOLobbyIconStats", "GoodStatsIcon");
@@ -408,6 +433,7 @@ void RmlOnlineWelcomeScreen::leaveLobby()
 	m_lobbyMode = false;
 	++m_opening;
 	m_model.lobbyDetails = false;
+	m_model.lobbyFilterOpen = false;	// Ronin @feature 19/12/2026 DX9
 	if (m_document != nullptr && m_document->IsVisible())
 		m_document->Hide();
 }
@@ -542,6 +568,9 @@ void RmlOnlineWelcomeScreen::lobbyFillDetails(int64_t lobbyID, const Rml::String
 		m_model.lobbyDetailStats = lobby->track_stats ? "Recorded" : "Not recorded";
 		const EAnticheatKind kind = ParseAnticheatKind(lobby->anticheat);
 		m_model.lobbyDetailAnticheat = kind == EAnticheatKind::Eac ? unicodeToUtf8(AnticheatKindText(kind)) + " required" : Rml::String("Not required");
+		// Ronin @feature 19/12/2026 DX9: GO's game card (LobbyUtils.cpp): camera height, 0 = GO's default; armies
+		m_model.lobbyDetailCamera = formatText("%d", lobby->max_cam_height == 0 ? GENONLINE_DEFAULT_LOBBY_CAMERA_ZOOM : (int)lobby->max_cam_height);
+		m_model.lobbyDetailArmies = lobby->vanilla_teams ? "Limited" : "Unlimited";
 
 		for (const LobbyMemberEntry &member : lobby->members)
 		{
@@ -560,7 +589,8 @@ void RmlOnlineWelcomeScreen::lobbyFillDetails(int64_t lobbyID, const Rml::String
 	{
 		for (const char *variable : { "lobby_details", "lobby_detail_name", "lobby_detail_host", "lobby_detail_ping",
 			"lobby_detail_ping_class", "lobby_detail_map", "lobby_detail_map_file", "lobby_detail_players", "lobby_detail_cash",
-			"lobby_detail_superweapons", "lobby_detail_observers", "lobby_detail_stats", "lobby_detail_anticheat", "lobby_members" })
+			"lobby_detail_superweapons", "lobby_detail_observers", "lobby_detail_stats", "lobby_detail_anticheat", "lobby_detail_camera",
+			"lobby_detail_armies", "lobby_members" })
 			m_modelHandle.DirtyVariable(variable);
 	}
 }
@@ -625,11 +655,11 @@ void RmlOnlineWelcomeScreen::lobbyReadChat(GameWindow *listbox)
 	const Int count = GadgetListBoxGetNumEntries(listbox);
 	std::wstring signature;
 	signature += (wchar_t)(count & 0xFFFF);
-	if (count > 0)
+	// Ronin @bugfix 18/12/2026 DX9: every line - GO replaces one in place (a translation, a deleted message).
+	for (Int row = 0; row < count; ++row)
 	{
 		Color color = 0;
-		addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, 0, 0), color);
-		addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, count - 1, 0), color);
+		addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, row, 0), color);
 	}
 	const size_t hash = std::hash<std::wstring>()(signature);
 	if (hash == m_lobbyChatSignature)
@@ -643,7 +673,7 @@ void RmlOnlineWelcomeScreen::lobbyReadChat(GameWindow *listbox)
 		const UnicodeString text = GadgetListBoxGetTextAndColor(listbox, &color, row, 0);
 		LobbyLineModel &line = m_lobbyChatRows.next();
 		line.text = unicodeToUtf8(text);
-		line.rml = RmlGOChatRml(text);
+		line.rml = RmlGOChatLineRml(text);
 		line.color = RmlChatColorHex(color);
 		line.index = row;
 	}
@@ -672,6 +702,7 @@ void RmlOnlineWelcomeScreen::lobbyReadPlayers(GameWindow *listbox)
 			addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, row, 1), color);
 		const Rml::String rank = cellImageName(listbox, row, 0);
 		signature += std::wstring(rank.begin(), rank.end());
+		signature += GenOnlineLobbyRosterHeading(row).str();
 	}
 	signature += (wchar_t)(selected + 1);
 	const size_t hash = std::hash<std::wstring>()(signature);
@@ -680,12 +711,17 @@ void RmlOnlineWelcomeScreen::lobbyReadPlayers(GameWindow *listbox)
 	m_lobbyPlayersSignature = hash;
 
 	m_lobbyPlayerRows.beginUpdate();
+	Int players = 0;
 	for (Int row = 0; row < count; ++row)
 	{
 		Color color = 0;
 		const UnicodeString name = GadgetListBoxGetTextAndColor(listbox, &color, row, nameColumn);
 		LobbyPlayerModel &player = m_lobbyPlayerRows.next();
+		// Ronin @feature 18/12/2026 DX9: GO's 06/12 roster groups: a heading row is blank in the list, its text drawn over it
+		player.heading = unicodeToUtf8(GenOnlineLobbyRosterHeading(row));
+		players += player.heading.empty() ? 1 : 0;
 		player.name = RmlGOVisibleUtf8(name);	// Ronin @bugfix 02/12/2026 DX9: a badge's emoji selectors dropped
+		player.rml = RmlGOChatRml(name);		// Ronin @bugfix 18/12/2026 DX9: GO's 06/12 rows are GenOnlineChatName() spans
 		player.color = RmlChatColorHex(color);
 		if (dotColumn)
 		{
@@ -702,7 +738,7 @@ void RmlOnlineWelcomeScreen::lobbyReadPlayers(GameWindow *listbox)
 		player.index = row;
 	}
 	m_lobbyPlayerRows.endUpdate();
-	m_model.lobbyPlayerCount = count;
+	m_model.lobbyPlayerCount = players;	// the players, not the heading rows
 	if (m_modelHandle)
 	{
 		m_modelHandle.DirtyVariable("lobby_players");
@@ -872,6 +908,73 @@ void RmlOnlineWelcomeScreen::onLobbyFilterChanged(Rml::DataModelHandle, Rml::Eve
 		GadgetComboBoxSetSelectedPos(combo, position);
 }
 
+// Ronin @feature 19/12/2026 DX9: GO's Filters menu (GenOnlineLobbyFilterMenu.cpp). GO's list code hides the games that fail the
+// saved filter (LobbyUtils.cpp lobbyPassesFilter), so a pick saves it and fills that list again; the menu stays open for more.
+void RmlOnlineWelcomeScreen::lobbyShowFilter()
+{
+	const GenOnlineLobbyFilter &filter = GenOnlineServicesManager::Settings.Lobby_Filter();
+	m_model.lobbyFilterMode = filter.mode;
+	m_model.lobbyFilterToggles[0] = filter.openSlots;
+	m_model.lobbyFilterToggles[1] = filter.hidePassworded;
+	m_model.lobbyFilterToggles[2] = filter.anticheatOnly;
+	m_model.lobbyFilterToggles[3] = filter.rankedOnly;
+	m_model.lobbyFilterToggles[4] = filter.sameGame;
+	m_model.lobbyFilterCount = filter.ActiveCount();
+	m_model.lobbyFilterLabel = m_model.lobbyFilterCount > 0 ? "Filters (" + std::to_string(m_model.lobbyFilterCount) + ")" : "Filters";
+	if (!m_modelHandle)
+		return;
+	m_modelHandle.DirtyVariable("lobby_filter_mode");
+	for (const char *name : kFilterToggleNames)
+		m_modelHandle.DirtyVariable(name);
+	m_modelHandle.DirtyVariable("lobby_filter_count");
+	m_modelHandle.DirtyVariable("lobby_filter_label");
+}
+
+// mode >= 0 picks a kind of game, toggle >= 0 flips that toggle, clear puts every filter back (GO's choose()).
+void RmlOnlineWelcomeScreen::lobbySaveFilter(int mode, int toggle, bool clear)
+{
+	if (m_model.lobbyBusy)
+		return;
+	GenOnlineLobbyFilter filter = GenOnlineServicesManager::Settings.Lobby_Filter();
+	if (clear)
+		filter = GenOnlineLobbyFilter();
+	else if (mode >= 0 && mode < GENONLINE_LOBBY_MODE_COUNT)
+		filter.mode = mode;
+	else if (toggle >= 0 && toggle < 5)
+	{
+		bool *const toggles[5] = { &filter.openSlots, &filter.hidePassworded, &filter.anticheatOnly, &filter.rankedOnly, &filter.sameGame };
+		*toggles[toggle] = !*toggles[toggle];
+	}
+	GenOnlineServicesManager::Settings.Lobby_SetFilter(filter);	// saves only a change
+	GenOnlineRefreshGameList(TRUE);
+	lobbyShowFilter();
+}
+
+void RmlOnlineWelcomeScreen::onLobbyFilterMenu(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	m_model.lobbyFilterOpen = !m_model.lobbyFilterOpen && !m_model.lobbyBusy;
+	if (m_modelHandle)
+		m_modelHandle.DirtyVariable("lobby_filter_open");
+}
+
+void RmlOnlineWelcomeScreen::onLobbyFilterMode(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	if (!args.empty())
+		lobbySaveFilter(args[0].Get<int>(), -1, false);
+}
+
+void RmlOnlineWelcomeScreen::onLobbyFilterToggle(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	if (!args.empty())
+		lobbySaveFilter(-1, args[0].Get<int>(), false);
+}
+
+void RmlOnlineWelcomeScreen::onLobbyFilterClear(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	if (m_model.lobbyFilterCount > 0)
+		lobbySaveFilter(-1, -1, true);
+}
+
 void RmlOnlineWelcomeScreen::onLobbyRoomChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
 {
 	GameWindow *root = lobbyRoot();
@@ -905,6 +1008,23 @@ void RmlOnlineWelcomeScreen::onLobbyChatPress(Rml::DataModelHandle, Rml::Event &
 {
 	if (!args.empty())
 		lobbyListPress(kListboxChat, args[0].Get<int>(), ev);
+}
+
+// Ronin @feature 18/12/2026 DX9: GO's chatTooltip(): staff see a line's English text, or the text as written when it shows in English.
+void RmlOnlineWelcomeScreen::onLobbyChatHover(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
+{
+	GameWindow *root = lobbyRoot();
+	GameWindow *listbox = root != nullptr ? lobbyChild(root, kListboxChat) : nullptr;
+	GenOnlineRoomsInterface *rooms = GenOnlineServicesManager::GetInterface<GenOnlineRoomsInterface>();
+	const int row = args.empty() ? -1 : args[0].Get<int>();
+	if (listbox == nullptr || rooms == nullptr || row < 0 || row >= GadgetListBoxGetNumEntries(listbox) || ev.GetCurrentElement() == nullptr)
+		return;
+	std::string messageID;
+	int64_t authorID = 0;
+	UnicodeString tip;
+	if (rooms->FindChatMessage((uint32_t)reinterpret_cast<uintptr_t>(GadgetListBoxGetItemData(listbox, row, 0)), messageID, authorID))
+		tip = ChatTranslationTooltipOfMessage(messageID);
+	ev.GetCurrentElement()->SetAttribute("data-tooltip-text", unicodeToUtf8(tip));
 }
 
 // A player's right press: GO's player menus (buddy, non-buddy, own).

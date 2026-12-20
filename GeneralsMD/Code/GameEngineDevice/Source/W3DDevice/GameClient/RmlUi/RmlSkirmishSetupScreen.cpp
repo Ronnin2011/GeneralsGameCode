@@ -35,6 +35,12 @@
 #include "W3DDevice/GameClient/RmlUi/RmlTransitionSounds.h"
 #include "GameNetwork/GameInfo.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
+#include "Common/PlayerTemplate.h"
+#if defined(GENONLINE)
+#include "GameClient/GenOnlineStartingCash.h"	// Ronin @feature 19/12/2026 DX9: GO's typed cash and camera height rules
+#include "GameNetwork/GenOnline/GenOnlineDefines.h"
+#include "GameNetwork/GenOnline/GenOnlineSlotValidation.h"
+#endif
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/DataModelHandle.h>
@@ -141,6 +147,12 @@ void RmlSkirmishSetupScreen::load(Rml::Context *context)
 		constructor.Bind("map_found", &m_model.mapFound);
 		constructor.Bind("starting_cash", &m_model.startingCash);
 		constructor.Bind("superweapons_restricted", &m_model.superweaponsRestricted);
+		constructor.Bind("cash_text", &m_model.cashText);	// Ronin @feature 19/12/2026 DX9: GO's skirmish rules
+		constructor.Bind("camera_text", &m_model.cameraText);
+		constructor.Bind("camera_label", &m_model.cameraLabel);
+		constructor.Bind("limit_armies", &m_model.limitArmies);
+		constructor.Bind("limit_armies_label", &m_model.limitArmiesLabel);
+		constructor.Bind("go_rules", &m_model.goRules);
 		constructor.Bind("game_speed_slider_pos", &m_model.gameSpeedSliderPos);
 		constructor.Bind("honor_wins", &m_model.honorWins);
 		constructor.Bind("honor_losses", &m_model.honorLosses);
@@ -149,6 +161,7 @@ void RmlSkirmishSetupScreen::load(Rml::Context *context)
 		constructor.RegisterArray<Rml::Vector<Rml::String>>();
 		constructor.Bind("map_num_players", &m_model.mapNumPlayers);
 		constructor.Bind("team_mode", &m_model.teamMode);
+		constructor.Bind("team_count", &m_model.teamCount);	// Ronin @feature 19/12/2026 DX9: GO's teams (GameSetupOptionsData::m_teamCount)
 		constructor.Bind("unused_count", &m_model.unusedCount);
 		constructor.Bind("show_unused", &m_model.showUnused);
 		constructor.Bind("color_popover_slot", &m_model.colorPopoverSlot);
@@ -173,6 +186,9 @@ void RmlSkirmishSetupScreen::load(Rml::Context *context)
 		constructor.BindEventCallback("reset_honors", &RmlSkirmishSetupScreen::onResetHonors, this);
 		constructor.BindEventCallback("select_map", &RmlSkirmishSetupScreen::onSelectMap, this);
 		constructor.BindEventCallback("fill_ai", &RmlSkirmishSetupScreen::onFillAI, this);
+		constructor.BindEventCallback("cash_typed", &RmlSkirmishSetupScreen::onCashTyped, this);	// Ronin @feature 19/12/2026 DX9
+		constructor.BindEventCallback("camera_committed", &RmlSkirmishSetupScreen::onCameraCommitted, this);
+		constructor.BindEventCallback("limit_armies_changed", &RmlSkirmishSetupScreen::onLimitArmiesChanged, this);
 
 		m_modelHandle = constructor.GetModelHandle();
 	}
@@ -250,6 +266,7 @@ void RmlSkirmishSetupScreen::refreshFromGameState()
 		m_model.slots.push_back(row);
 	}
 	m_model.teamMode = teamMode == TRUE;
+	m_model.teamCount = data.m_options.m_teamCount;
 	m_model.unusedCount = unusedCount;
 	m_model.mapNumPlayers = data.m_options.m_mapFound ? data.m_options.m_mapNumPlayers : 0;
 
@@ -304,6 +321,25 @@ void RmlSkirmishSetupScreen::refreshFromGameState()
 	m_model.mapFound = data.m_options.m_mapFound == TRUE;
 	m_model.startingCash = (int)data.m_options.m_startingCash.countMoney();
 	m_model.superweaponsRestricted = data.m_options.m_superweaponsRestricted == TRUE;
+#if defined(GENONLINE)
+	// Ronin @feature 19/12/2026 DX9: GO's skirmish rules; a field takes the game's value only when it changed
+	m_model.goRules = true;
+	if (TheSkirmishGameInfo != nullptr)
+	{
+		if (m_model.startingCash != m_cashShown)
+		{
+			m_cashShown = m_model.startingCash;
+			m_model.cashText = std::to_string(m_model.startingCash);
+		}
+		const int camera = TheSkirmishGameInfo->getMaxCameraHeight() > 0 ? TheSkirmishGameInfo->getMaxCameraHeight() : GENONLINE_DEFAULT_LOBBY_CAMERA_ZOOM;
+		if (camera != m_cameraShown)
+		{
+			m_cameraShown = camera;
+			m_model.cameraText = std::to_string(camera);
+		}
+		m_model.limitArmies = TheSkirmishGameInfo->oldFactionsOnly() == TRUE;
+	}
+#endif
 
 	SkirmishBattleHonors honors;
 	m_model.honorWins = honors.getWins();
@@ -329,12 +365,15 @@ void RmlSkirmishSetupScreen::refreshFromGameState()
 		m_modelHandle.DirtyVariable("map_found");
 		m_modelHandle.DirtyVariable("starting_cash");
 		m_modelHandle.DirtyVariable("superweapons_restricted");
+		for (const char *variable : { "cash_text", "camera_text", "limit_armies", "go_rules" })	// Ronin @feature 19/12/2026 DX9
+			m_modelHandle.DirtyVariable(variable);
 		m_modelHandle.DirtyVariable("honor_wins");
 		m_modelHandle.DirtyVariable("honor_losses");
 		m_modelHandle.DirtyVariable("honor_win_streak");
 		m_modelHandle.DirtyVariable("honor_best_win_streak");
 		m_modelHandle.DirtyVariable("map_num_players");
 		m_modelHandle.DirtyVariable("team_mode");
+		m_modelHandle.DirtyVariable("team_count");
 		m_modelHandle.DirtyVariable("unused_count");
 		m_modelHandle.DirtyVariable("start_blockers");
 	}
@@ -361,10 +400,18 @@ void RmlSkirmishSetupScreen::show()
 
 	m_model.showUnused = false;
 	m_model.colorPopoverSlot = -1;
+#if defined(GENONLINE)
+	// Ronin @feature 19/12/2026 DX9: GO's rule labels; the fields show the game's values again
+	m_model.cameraLabel = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineCameraHeight", L"Camera height"));
+	m_model.limitArmiesLabel = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:LimitArmies", L"Limit Armies"));
+	m_cashShown = m_cameraShown = -1;
+#endif
 	if (m_modelHandle)
 	{
 		m_modelHandle.DirtyVariable("show_unused");
 		m_modelHandle.DirtyVariable("color_popover_slot");
+		m_modelHandle.DirtyVariable("camera_label");
+		m_modelHandle.DirtyVariable("limit_armies_label");
 	}
 
 	refreshFromGameState();
@@ -519,6 +566,76 @@ void RmlSkirmishSetupScreen::onStartingCashChanged(Rml::DataModelHandle, Rml::Ev
 void RmlSkirmishSetupScreen::onSuperweaponsChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
 {
 	SkirmishSetupActions::setSuperweaponRestriction(TheSkirmishGameInfo, m_model.superweaponsRestricted ? TRUE : FALSE);
+}
+
+// Ronin @feature 19/12/2026 DX9: GO's skirmish rules (SkirmishGameOptionsMenu.cpp). A typed field applies on Enter or when it
+// loses the focus, and then shows what the game took.
+namespace
+{
+	// The digits typed, or empty: GO's fields take digits only, ours drop the rest.
+	std::wstring typedDigits(const Rml::String &text)
+	{
+		std::wstring digits;
+		for (const WideChar c : std::wstring(utf8ToUnicode(text).str()))
+			if (c >= L'0' && c <= L'9')
+				digits += c;
+		return digits;
+	}
+}
+
+void RmlSkirmishSetupScreen::onCashTyped(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+#if defined(GENONLINE)
+	if ((ev.GetType() == "change" && !ev.GetParameter<bool>("linebreak", false)) || TheSkirmishGameInfo == nullptr)
+		return;
+	// GO's GenOnlineStartingCashParse(): the nearest 5,000; no digits keep the amount
+	const UnsignedInt current = TheSkirmishGameInfo->getStartingCash().countMoney();
+	UnsignedInt value = GenOnlineStartingCashParse(UnicodeString(typedDigits(m_model.cashText).c_str()));
+	if (value == 0)
+		value = current;
+	m_cashShown = -1;
+	if (value != current)
+	{
+		Money money;
+		money.deposit(value, FALSE, FALSE);
+		SkirmishSetupActions::setStartingCash(TheSkirmishGameInfo, money);
+	}
+	refreshFromGameState();
+#endif
+}
+
+void RmlSkirmishSetupScreen::onCameraCommitted(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+#if defined(GENONLINE)
+	if ((ev.GetType() == "change" && !ev.GetParameter<bool>("linebreak", false)) || TheSkirmishGameInfo == nullptr)
+		return;
+	// GO's GenOnlineCameraFieldRead(): 100 to 1000 in tens; an empty field keeps the height
+	const Int current = TheSkirmishGameInfo->getMaxCameraHeight() > 0 ? TheSkirmishGameInfo->getMaxCameraHeight() : GENONLINE_DEFAULT_LOBBY_CAMERA_ZOOM;
+	const std::wstring digits = typedDigits(m_model.cameraText);
+	TheSkirmishGameInfo->setMaxCameraHeight(digits.empty() ? current : GenOnlineLobbyCameraHeightInRange(_wtoi(digits.c_str())));
+	m_cameraShown = -1;
+	refreshFromGameState();
+#endif
+}
+
+// GO's Limit Armies: a slot on an army the limit leaves out goes to Random. A binding sync also fires change: only a
+// different state counts.
+void RmlSkirmishSetupScreen::onLimitArmiesChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+#if defined(GENONLINE)
+	GameInfo *game = TheSkirmishGameInfo;
+	if (game == nullptr || (game->oldFactionsOnly() != FALSE) == m_model.limitArmies)
+		return;
+	game->setOldFactionsOnly(m_model.limitArmies ? TRUE : FALSE);
+	for (Int i = 0; i < MAX_SLOTS && game->oldFactionsOnly(); ++i)
+	{
+		GameSlot *slot = game->getSlot(i);
+		const PlayerTemplate *army = (slot != nullptr && slot->getPlayerTemplate() >= 0) ? ThePlayerTemplateStore->getNthPlayerTemplate(slot->getPlayerTemplate()) : nullptr;
+		if (army != nullptr && !army->isOldFaction())
+			slot->setPlayerTemplate(PLAYERTEMPLATE_RANDOM);
+	}
+	refreshFromGameState();
+#endif
 }
 
 void RmlSkirmishSetupScreen::onGameSpeedChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)

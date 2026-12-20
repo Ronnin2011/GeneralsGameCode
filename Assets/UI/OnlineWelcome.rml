@@ -10,7 +10,8 @@
 <body class="screen hq wc-hub" data-model="onlinewelcome">
 	<div class="screen-ruler"><div class="rs rs-top"><div></div><div></div><div></div><div></div></div><div class="rs rs-bottom"><div></div><div></div><div></div><div></div></div><div class="rs rs-left"><div></div><div></div></div><div class="rs rs-right"><div></div><div></div></div><div class="rc rc-tl"><div></div></div><div class="rc rc-tr"><div></div></div><div class="rc rc-bl"><div></div></div><div class="rc rc-br"><div></div></div></div>
 
-	<!-- The strip: the way back (it signs out) beside the trail; the pill keeps the count, the card has the name. -->
+	<!-- The strip: the way back (it signs out) beside the trail; GO's counts, the pill's presence dot, the clock. The card has
+	     the name. -->
 	<div class="hq-band hq-header"><div class="hq-band-in">
 		<mappedimage name="GeneralsLogo" class="hq-logo"/>
 		<div class="hq-heading">
@@ -21,7 +22,15 @@
 			</div>
 		</div>
 		<div class="hq-status">
-			<div class="hq-pill hq-live" data-if="logged_in" data-event-click="presence_menu" data-tooltip-text="Your status"><span class="hq-dot" data-class-idle="presence == 'idle'" data-class-dnd="presence == 'do_not_disturb'" data-class-invisible="presence == 'invisible'"></span><span class="hq-count" data-if="online_count_text != ''">{{online_count_text}}</span></div>
+			<!-- Ronin @feature 20/12/2026 DX9: GO's counts row (d3323b809) in the strip, where every page has the online count:
+			     asked with the army rates as the hub opens, "-" until the service answers. The pill keeps only the dot. -->
+			<div class="wc-counts">
+				<div class="wc-count"><div class="wc-count-value">{{count_online}}</div><div class="wc-count-label">Online</div></div>
+				<div class="wc-count"><div class="wc-count-value">{{count_lobbies}}</div><div class="wc-count-label">Lobbies</div></div>
+				<div class="wc-count"><div class="wc-count-value">{{count_in_match}}</div><div class="wc-count-label">In match</div></div>
+				<div class="wc-count"><div class="wc-count-value">{{count_matches_today}}</div><div class="wc-count-label">Matches today</div></div>
+			</div>
+			<div class="hq-pill hq-live wc-dot-pill" data-if="logged_in" data-event-click="presence_menu" data-tooltip-text="Your status"><span class="hq-dot" data-class-idle="presence == 'idle'" data-class-dnd="presence == 'do_not_disturb'" data-class-invisible="presence == 'invisible'"></span></div>
 			<div class="hq-pill hq-off" data-if="!logged_in"><span class="hq-dot"></span>Offline</div>
 			<div class="hq-clock" data-if="clock_text != ''">{{clock_text}}</div>
 		</div>
@@ -85,13 +94,17 @@
 							<button class="wc-link" data-event-click="qm_no_maps" data-attrif-disabled="!qm_setup_enabled">None</button>
 						</div>
 						<div class="scroll-container wc-qm-maps">
-							<div data-for="map : qm_maps"><div class="wc-qm-map" data-if="map.used" data-class-on="map.selected" data-event-click="qm_map_toggle(map.index)">
+							<div data-for="map : qm_maps"><div class="wc-qm-map" data-if="map.used" data-class-on="map.selected" data-event-click="qm_map_toggle(map.index)" data-event-mouseover="qm_map_hover(map.index)">
 								<span class="wc-qm-tick"></span><div class="wc-qm-thumb"><mappreview class="wc-qm-art" data-attr-map="map.file"/></div><span class="wc-qm-name">{{map.name}}</span><span class="wc-qm-players">{{map.players}}</span>
 							</div></div>
 						</div>
 					</div>
 					<div class="wc-qm-progress">
-						<div class="overline"><gametext key="GUI:MatchingProgress"/></div>
+						<!-- Ronin @feature 18/12/2026 DX9: GO's queue count (polled every 10 s while this tab is open) beside the heading. -->
+						<div class="wc-qm-progress-head">
+							<div class="overline"><gametext key="GUI:MatchingProgress"/></div>
+							<div class="wc-qm-queue"><span class="wc-qm-queue-l">{{qm_queue_label}}</span><span class="wc-qm-queue-v">{{qm_queue_text}}</span></div>
+						</div>
 						<div class="scroll-container wc-qm-log" id="qm_log">
 							<div data-for="line : qm_log"><div class="wc-qm-line" data-if="line.used" data-style-color="line.color_hex">{{line.text}}</div></div>
 						</div>
@@ -128,6 +141,26 @@
 					<div class="surface games">
 						<div class="toolbar">
 							<input type="text" class="text-input lb-search" placeholder="Search games" data-value="lobby_search" data-event-change="lobby_search_changed" data-attrif-disabled="lobby_busy"/>
+							<!-- Ronin @feature 19/12/2026 DX9: GO's Filters menu (GenOnlineLobbyFilterMenu.cpp): one kind of game, five toggles,
+							     Clear; each pick saves and filters at once, the menu stays open until a click elsewhere or Escape. -->
+							<div class="lb-filters">
+								<button class="lb-filter-button" data-class-active="lobby_filter_count > 0" data-class-open="lobby_filter_open" data-event-click="lobby_filter_menu" data-attrif-disabled="lobby_busy" data-tooltip-text="Show only the games that match the filters"><span>{{lobby_filter_label}}</span><span class="lb-filter-chev">&#8250;</span></button>
+								<div class="lb-filter-menu" data-if="lobby_filter_open">
+									<div class="lb-filter-row radio" data-class-on="lobby_filter_mode == 0" data-event-click="lobby_filter_mode_pick(0)"><span class="lb-filter-box"></span><span>All types</span></div>
+									<div class="lb-filter-row radio" data-class-on="lobby_filter_mode == 1" data-event-click="lobby_filter_mode_pick(1)"><span class="lb-filter-box"></span><span>1v1</span></div>
+									<div class="lb-filter-row radio" data-class-on="lobby_filter_mode == 2" data-event-click="lobby_filter_mode_pick(2)"><span class="lb-filter-box"></span><span>Team</span></div>
+									<div class="lb-filter-row radio" data-class-on="lobby_filter_mode == 3" data-event-click="lobby_filter_mode_pick(3)"><span class="lb-filter-box"></span><span>FFA</span></div>
+									<div class="lb-filter-row radio" data-class-on="lobby_filter_mode == 4" data-event-click="lobby_filter_mode_pick(4)"><span class="lb-filter-box"></span><span>AOD</span></div>
+									<div class="lb-filter-line"></div>
+									<div class="lb-filter-row" data-class-on="lobby_filter_open_slots" data-event-click="lobby_filter_toggle(0)"><span class="lb-filter-box"></span><span>Open slots</span></div>
+									<div class="lb-filter-row" data-class-on="lobby_filter_no_password" data-event-click="lobby_filter_toggle(1)"><span class="lb-filter-box"></span><span>No password</span></div>
+									<div class="lb-filter-row" data-class-on="lobby_filter_anticheat" data-event-click="lobby_filter_toggle(2)"><span class="lb-filter-box"></span><span>Easy Anti-Cheat</span></div>
+									<div class="lb-filter-row" data-class-on="lobby_filter_ranked" data-event-click="lobby_filter_toggle(3)"><span class="lb-filter-box"></span><span>Record stats</span></div>
+									<div class="lb-filter-row" data-class-on="lobby_filter_same_game" data-event-click="lobby_filter_toggle(4)"><span class="lb-filter-box"></span><span>Zero Hour only</span></div>
+									<div class="lb-filter-line"></div>
+									<div class="lb-filter-row clear" data-class-off="lobby_filter_count == 0" data-event-click="lobby_filter_clear"><span>Clear filters</span></div>
+								</div>
+							</div>
 							<select class="lb-select lb-filter" data-if="lobby_filter_shown" data-attr-value="lobby_filter" data-event-change="lobby_filter_changed" data-attrif-disabled="lobby_busy">
 								<option data-for="f : lobby_filters" data-attr-value="f.value">{{f.label}}</option>
 							</select>
@@ -176,7 +209,7 @@
 								</select>
 							</div>
 							<scrolllog class="chat-lines">
-								<div data-for="line : lobby_chat"><div class="chat-row" data-if="line.used" data-style-color="line.color == '' ? '#D7DCF0' : line.color" data-event-mousedown="lobby_chat_press(line.index)" data-rml="line.rml"></div></div>
+								<div data-for="line : lobby_chat"><div class="chat-row" data-if="line.used" data-style-color="line.color == '' ? '#D7DCF0' : line.color" data-event-mousedown="lobby_chat_press(line.index)" data-event-mouseover="lobby_chat_hover(line.index)" data-rml="line.rml"></div></div>
 							</scrolllog>
 							<div class="chat-entry send-row">
 								<input type="text" class="chat-input" data-value="lobby_chat_text" data-event-change="lobby_chat_committed" data-attrif-disabled="lobby_busy"/>
@@ -189,10 +222,10 @@
 								<div class="roster-count">{{lobby_player_count}}</div>
 							</div>
 							<div class="scroll-container roster-list">
-								<div data-for="p : lobby_players"><div class="roster-row" data-if="p.used" data-class-selected="p.selected" data-event-mousedown="lobby_player_press(p.index)" data-event-mouseover="lobby_player_hover(p.index)">
+								<div data-for="p : lobby_players"><div class="roster-heading" data-if="p.used &amp;&amp; p.heading != ''">{{p.heading}}</div><div class="roster-row" data-if="p.used &amp;&amp; p.heading == ''" data-class-selected="p.selected" data-event-mousedown="lobby_player_press(p.index)" data-event-mouseover="lobby_player_hover(p.index)">
 									<mappedimage class="roster-rank" data-if="p.rank != ''" data-attr-name="p.rank"/>
 									<span class="roster-dot" data-class-none="p.dot == ''" data-style-background-color="p.dot == '' ? 'transparent' : p.dot"></span>
-									<span class="roster-name" data-style-color="p.color == '' ? '#D7DCF0' : p.color">{{p.name}}</span>
+									<span class="roster-name" data-style-color="p.color == '' ? '#D7DCF0' : p.color" data-rml="p.rml"></span>
 								</div></div>
 							</div>
 						</div>
@@ -238,6 +271,12 @@
 						<div class="fact"><div class="stat-label">Observers</div><div class="fact-value">{{lobby_detail_observers}}</div></div>
 						<div class="fact"><div class="stat-label">Stats</div><div class="fact-value">{{lobby_detail_stats}}</div></div>
 						<div class="fact"><div class="stat-label">Anti-cheat</div><div class="fact-value">{{lobby_detail_anticheat}}</div></div>
+					</div>
+					<!-- Ronin @feature 19/12/2026 DX9: the rest of GO's game card (LobbyUtils.cpp): camera height and armies. -->
+					<div class="facts-row facts-more">
+						<div class="fact"><div class="stat-label">Camera height</div><div class="fact-value">{{lobby_detail_camera}}</div></div>
+						<div class="fact"><div class="stat-label">Armies</div><div class="fact-value">{{lobby_detail_armies}}</div></div>
+						<div class="fact"></div>
 					</div>
 					<div class="scroll-container members">
 						<div data-for="m : lobby_members"><div class="member" data-if="m.used" data-class-host="m.host" data-class-ai="!m.human">{{m.name}}</div></div>
@@ -310,7 +349,10 @@
 		     online page, kept while a game's card replaces the player card. -->
 		<div class="action-bar">
 			<button class="social-btn" data-event-click="buddies" data-tooltip-text="Friends, messages and invites"><span class="social-icon"></span><span>Social</span><span class="social-count" data-if="buddies_count &gt; 0">{{buddies_count}}</span></button>
+			<button data-if="show_feedback" data-event-click="feedback">{{feedback_label}}</button>
 		</div>
 	</div>
+	<!-- Ronin @feature 19/12/2026 DX9: under the open Filters menu, over the rest: a click elsewhere closes only the menu (GO's catcher) -->
+	<div class="lb-filter-catcher" data-if="lobby_filter_open" data-event-click="lobby_filter_menu"></div>
 </body>
 </rml>

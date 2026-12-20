@@ -77,6 +77,9 @@ private:
 
 	void refreshSelectedGameDetails(); // rebuilds m_model.gameDetailSlots from the selected game
 	void clearSelection();
+	void showGames();	// Ronin @feature 19/12/2026 DX9: GO's LAN list - the cached games, searched and sorted
+	void onSearchChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onSortBy(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 
 	void onHostGame(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onJoinSelected(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
@@ -134,6 +137,20 @@ private:
 		Rml::String colorHex; // the slot's colour, empty when it has none
 	};
 
+	// Ronin @feature 19/12/2026 DX9: a game of the last list, kept to search and sort it again without a new list.
+	struct GameEntry
+	{
+		int offset = 0;			// its offset in TheLAN's list
+		UnicodeString name;
+		UnicodeString map;
+		UnicodeString players;
+		Rml::String nameUtf8;
+		Rml::String mapUtf8;
+		Rml::String playersUtf8;
+		bool inProgress = false;
+	};
+	std::vector<GameEntry> m_games;
+
 	// Ronin @bugfix 31/10/2026 DX9: a chat line and the colour the game gave it (RmlChatColorHex(); empty = the pane's own)
 	struct ChatLineModel
 	{
@@ -148,6 +165,11 @@ private:
 		int playerCount = 0;
 		int gameCount = 0;
 		int selectedGameIndex = -1;
+		// Ronin @feature 19/12/2026 DX9: GO's search and header sort ("name", "map", "players"; empty = the list's order)
+		Rml::String search;
+		Rml::String sort;
+		bool sortDesc = false;
+		int shownCount = 0;
 
 		bool detailsValid = false;
 		Rml::String detailsGameName;
@@ -155,6 +177,8 @@ private:
 		Rml::String detailsMapPath;
 		Rml::String detailsPlayersText;
 		bool detailsInProgress = false;
+		Rml::String detailsCash;			// Ronin @feature 19/12/2026 DX9: GO's game card's settings
+		Rml::String detailsSuperweapons;
 		Rml::Vector<GameDetailSlotModel> detailSlots;
 
 		Rml::String playerName;

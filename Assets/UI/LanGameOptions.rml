@@ -44,6 +44,8 @@
 						<div class="su-map-name">{{map_display_name}}</div>
 						<div class="su-cap" data-if="map_num_players &gt; 0"><span>{{map_num_players}}</span><gametext key="GUI:Players"/></div>
 						<button class="btn-small su-map-btn" data-if="is_host" data-event-click="select_map" data-tooltip="Tooltip:SelectMap"><gametext key="GUI:SelectMap"/></button>
+						<!-- Ronin @feature 19/12/2026 DX9: GO's Suggest map - a player's pick goes to the chat, the host double-clicks it. -->
+						<button class="btn-small su-map-btn" data-if="!is_host" data-event-click="select_map" data-tooltip-text="Suggest a map to the host">Suggest map</button>
 					</div>
 				</div>
 			</div>
@@ -81,8 +83,8 @@
 									<div data-for="opt : faction_options"><mappedimage data-if="opt.value == row.player_template &amp;&amp; opt.icon != ''" data-attr-name="opt.icon"/><span data-if="opt.value == row.player_template &amp;&amp; opt.icon == ''">?</span></div>
 								</div>
 								<div class="prow-who">
-								<!-- Only on AI, open and closed slots (LAN has no kick); the SLOT_PLAYER option still
-								     keeps the value matched while a player takes the slot. -->
+								<!-- Only on AI, open and closed slots (a player's has the host's links under the name); the
+								     SLOT_PLAYER option still keeps the value matched while a player takes the slot. -->
 								<select data-if="!row.is_human_occupant &amp;&amp; row.can_edit_occupant" data-value="row.occupant_state"
 									data-event-change="slot_occupant_changed(row.slot_index)">
 									<option value="0"><gametext key="GUI:Open"/></option>
@@ -99,6 +101,10 @@
 										<div class="chip-label warn" data-if="!row.has_map">No map</div>
 										<div class="chip-label accent" data-if="row.is_host_slot">Host</div>
 										<div class="chip-label good" data-if="!row.is_host_slot &amp;&amp; row.accepted" data-tooltip="TOOLTIP:GameAcceptance">Ready</div>
+										<!-- Ronin @feature 19/12/2026 DX9: GO's host actions on a player (its drop-down there), the online page's links here. -->
+										<button class="row-link" data-if="row.can_manage" data-event-click="slot_remove(row.slot_index)">Remove</button>
+										<button class="row-link danger" data-if="row.can_manage" data-event-click="slot_keep_out(row.slot_index)" data-tooltip-text="Remove, and refuse this machine while you host this game">Keep out</button>
+										<button class="row-link" data-if="row.can_manage" data-event-click="slot_make_host(row.slot_index)" data-tooltip-text="Hand the game over: this player hosts from now on">Make host</button>
 									</div>
 								</div>
 								<div class="prow-army" data-if="row.is_occupied">
@@ -108,12 +114,14 @@
 									</select>
 									<div class="army-ro" data-if="!row.can_edit" data-attr-data-tooltip-text="row.faction_tooltip"><div data-for="opt : faction_options"><mappedimage class="army-icon" data-if="opt.value == row.player_template &amp;&amp; opt.icon != ''" data-attr-name="opt.icon"/><span class="army-icon army-random" data-if="opt.value == row.player_template &amp;&amp; opt.icon == ''">?</span></div><span class="army-ro-label">{{row.faction_label}}</span></div>
 								</div>
-								<div class="seg team-seg" data-if="row.is_occupied">
+								<div class="seg team-seg" data-class-six="team_count &gt; 4" data-if="row.is_occupied">
 									<button class="seg-item" data-class-on="row.team_number == -1" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, -1)"><gametext key="Team:0"/></button>
 									<button class="seg-item" data-class-on="row.team_number == 0" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, 0)"><gametext key="Team:1"/></button>
 									<button class="seg-item" data-class-on="row.team_number == 1" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, 1)"><gametext key="Team:2"/></button>
 									<button class="seg-item" data-class-on="row.team_number == 2" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, 2)"><gametext key="Team:3"/></button>
 									<button class="seg-item" data-class-on="row.team_number == 3" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, 3)"><gametext key="Team:4"/></button>
+									<button class="seg-item" data-if="team_count > 4" data-class-on="row.team_number == 4" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, 4)"><span>5</span></button>
+									<button class="seg-item" data-if="team_count > 5" data-class-on="row.team_number == 5" data-attrif-disabled="!row.can_edit" data-event-click="slot_team_picked(row.slot_index, 5)"><span>6</span></button>
 								</div>
 								<div class="prow-spot" data-if="row.is_occupied" data-class-random="row.start_position &lt; 0" data-style-border-color="row.start_position &lt; 0 ? '#4F86FF46' : (row.color &lt; 0 ? '#A9B1CF' : row.color_hex)" data-tooltip="TOOLTIP:StartPosition">{{row.start_position &lt; 0 ? '?' : row.start_position + 1}}</div>
 								<div class="prow-add" data-if="!row.is_occupied &amp;&amp; row.can_edit_occupant">
@@ -152,16 +160,38 @@
 						data-event-change="starting_cash_selected" data-tooltip="TOOLTIP:StartingMoney">
 						<option data-for="opt : starting_cash_options" data-attr-value="opt.value">{{opt.label}}</option>
 					</select>
+					<!-- Ronin @feature 19/12/2026 DX9: GO's LAN rules - any amount typed (the nearest 5,000), Allow Observers, Limit Armies, the camera height. -->
+					<div class="cash-typed" data-if="go_rules" data-tooltip-text="Any amount, rounded to the nearest 5,000">
+						<span class="cash-dollar">$</span>
+						<input type="text" class="text-input rule-input" maxlength="7" data-value="cash_text" data-attrif-disabled="!is_host"
+							data-event-change="cash_typed" data-event-blur="cash_typed"/>
+					</div>
 					<label class="check" data-tooltip="TOOLTIP:LimitSuperweapons">
 						<input class="checkbox" type="checkbox" data-checked="superweapons_restricted" data-attrif-disabled="!is_host"
 							data-event-change="superweapons_changed"/>
 						<gametext key="GUI:LimitSuperweapons"/>
 					</label>
+					<label class="check" data-if="go_rules">
+						<input class="checkbox" type="checkbox" data-checked="allow_observers" data-attrif-disabled="!is_host"
+							data-event-change="observers_changed"/>
+						<span>{{observers_label}}</span>
+					</label>
+					<label class="check" data-if="go_rules" data-tooltip="TOOLTIP:LimitArmies">
+						<input class="checkbox" type="checkbox" data-checked="limit_armies" data-attrif-disabled="!is_host"
+							data-event-change="limit_armies_changed"/>
+						<span>{{limit_armies_label}}</span>
+					</label>
+					<div class="rule-gap" data-if="go_rules" data-tooltip-text="The highest camera view, from 100 to 1000">
+						<div class="opt-label">{{camera_label}}</div>
+						<input type="text" class="text-input rule-input" maxlength="4" data-value="camera_text" data-attrif-disabled="!is_host"
+							data-event-change="camera_committed" data-event-blur="camera_committed"/>
+					</div>
 				</div>
 
 				<div class="surface chat-card">
 					<scrolllog class="chat-log">
-						<div class="chat-line" data-for="line : chat_lines" data-style-color="line.color == '' ? '#D7DCF0' : line.color">{{line.text}}</div>
+						<!-- Ronin @feature 19/12/2026 DX9: the host takes a "suggests <map>" line with a double click (GO). -->
+						<div class="chat-line" data-for="line, li : chat_lines" data-style-color="line.color == '' ? '#D7DCF0' : line.color" data-event-dblclick="chat_line_dblclick(li)">{{line.text}}</div>
 					</scrolllog>
 					<div class="chat-entry send-row">
 						<!-- Ronin @bugfix 31/10/2026 DX9: Enter and the button both send player chat ("/me " = an emote), as upstream's .wnd. -->
@@ -185,7 +215,8 @@
 			<div class="su-ready blocked" data-if="is_host &amp;&amp; start_blockers.size &gt; 0">
 				<div class="su-blockers"><div data-for="reason : start_blockers"><div class="su-blocker"><span class="su-blocker-mark">!</span><span>{{reason}}</span></div></div></div>
 			</div>
-			<button class="btn-cta" data-attrif-disabled="!start_enabled" data-event-click="start"><gametext key="GUI:Start" data-if="is_host"/><gametext key="GUI:Accept" data-if="!is_host"/></button>
+			<!-- Ronin @feature 19/12/2026 DX9: a player who accepted takes it back with the same button (GO's Unaccept). -->
+			<button class="btn-cta" data-attrif-disabled="!start_enabled" data-event-click="start"><gametext key="GUI:Start" data-if="is_host"/><gametext key="GUI:Accept" data-if="!is_host &amp;&amp; !local_accepted"/><span data-if="!is_host &amp;&amp; local_accepted">Unaccept</span></button>
 		</div>
 	</div>
 </body>

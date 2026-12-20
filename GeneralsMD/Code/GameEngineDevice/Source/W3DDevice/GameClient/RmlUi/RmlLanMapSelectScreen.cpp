@@ -89,10 +89,12 @@ void RmlLanMapSelectScreen::load(Rml::Context *context)
 		constructor.Bind("selected_num_players", &m_model.selectedNumPlayers);
 		constructor.Bind("start_markers", &m_model.startMarkers);
 		constructor.Bind("player_filter", &m_model.playerFilter);
+		constructor.Bind("max_players", &m_model.maxPlayers);
 		constructor.Bind("visible_count", &m_model.visibleCount);
 		constructor.Bind("search_text", &m_model.searchText);
 		constructor.Bind("sort_by_players", &m_model.sortByPlayers);
 		constructor.Bind("map_count_text", &m_model.mapCountText);
+		constructor.Bind("suggesting", &m_model.suggesting);	// Ronin @feature 19/12/2026 DX9
 		constructor.BindEventCallback("search_changed", &RmlLanMapSelectScreen::onSearchChanged, this);
 		constructor.BindEventCallback("sort_changed", &RmlLanMapSelectScreen::onSortChanged, this);
 		m_hq.bind(constructor);
@@ -125,11 +127,28 @@ void RmlLanMapSelectScreen::refreshMapList()
 
 	AsciiString mapToSelect(m_model.selectedMapName.c_str());
 	SkirmishBattleHonors honors;
+	// Ronin @feature 18/12/2026 DX9: GO's lists keep out a map with more starts than the game's slots (MapSelectList::passesScreen()).
+#if defined(GENONLINE)
+	const Int maxPlayers = TheLAN && TheLAN->GetMyGame() ? GenOnlineOfferedSlotCount(TheLAN->GetMyGame()) : MAX_SLOTS;
+#else
+	const Int maxPlayers = MAX_SLOTS;
+#endif
+	// Ronin @feature 20/12/2026 DX9: the filter's 9-12 buttons follow the slots; a count past them goes back to Any
+	m_model.maxPlayers = maxPlayers;
+	if (m_model.playerFilter > maxPlayers)
+		m_model.playerFilter = 0;
+	if (m_modelHandle)
+	{
+		m_modelHandle.DirtyVariable("max_players");
+		m_modelHandle.DirtyVariable("player_filter");
+	}
 
 	auto appendEntries = [&](const MapEntryList &entries, Bool isMultiplayer)
 	{
 		for (const MapListEntry &src : entries)
 		{
+			if (src.numPlayers > maxPlayers)
+				continue;
 			MapEntryModel &entry = m_mapRows.next();
 			entry.mapName = src.mapName.str();
 			entry.displayName = unicodeToUtf8(src.displayName);
@@ -246,10 +265,14 @@ void RmlLanMapSelectScreen::open()
 		m_modelHandle.DirtyVariable("use_system_maps");
 
 	m_model.searchText.clear();
+	m_model.suggesting = !TheLAN->AmIHost();	// Ronin @feature 19/12/2026 DX9: GO's Suggest map
 	refreshVisibleCount();
 	m_hq.refresh(m_modelHandle, true);
 	if (m_modelHandle)
+	{
 		m_modelHandle.DirtyVariable("search_text");
+		m_modelHandle.DirtyVariable("suggesting");
+	}
 
 	m_document->Show();
 }
@@ -395,7 +418,21 @@ void RmlLanMapSelectScreen::onBack(Rml::DataModelHandle, Rml::Event &, const Rml
 //-------------------------------------------------------------------------------------------------
 void RmlLanMapSelectScreen::selectMap(const Rml::String &mapName)
 {
-	if (TheLAN)
+	// Ronin @feature 19/12/2026 DX9: a player suggests the map in the chat, the host takes it with a double click (GO's
+	// LanMapSelectMenu.cpp applySelectedMap()).
+	if (TheLAN && !TheLAN->AmIHost())
+	{
+		AsciiString lowerMap(mapName.c_str());
+		lowerMap.toLower();
+		const MapMetaData *md = TheMapCache ? TheMapCache->findMap(lowerMap) : nullptr;
+		if (md != nullptr)
+		{
+			UnicodeString text;
+			text.format(L"suggests %ls", md->m_displayName.str());
+			TheLAN->RequestChat(text, LANAPIInterface::LANCHAT_EMOTE);
+		}
+	}
+	else if (TheLAN)
 	{
 		AsciiString asciiMap(mapName.c_str());
 		LanGameSetupActions::applySelectedMap(TheLAN->GetMyGame(), asciiMap);

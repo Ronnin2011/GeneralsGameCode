@@ -38,7 +38,9 @@
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/ElementDocument.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <cwctype>
 #include <windows.h>
 
 extern Bool LANbuttonPushed; // LanLobbyMenu.cpp; see RmlLanLobbyScreen::update()
@@ -62,6 +64,48 @@ namespace
 		else
 			_snprintf_s(text, sizeof(text), _TRUNCATE, "%d", numPlayers);
 		return Rml::String(text);
+	}
+
+	// Ronin @feature 19/12/2026 DX9: GO's list order (GenOnlineListView.cpp): text regardless of case, digit runs as numbers.
+	int naturalCompare(const UnicodeString &a, const UnicodeString &b)
+	{
+		const WideChar *p = a.str();
+		const WideChar *q = b.str();
+		while (*p && *q)
+		{
+			if (iswdigit(*p) && iswdigit(*q))
+			{
+				unsigned long long x = 0, y = 0;
+				while (iswdigit(*p))
+					x = x * 10 + (*p++ - L'0');
+				while (iswdigit(*q))
+					y = y * 10 + (*q++ - L'0');
+				if (x != y)
+					return x < y ? -1 : 1;
+				continue;
+			}
+			const wint_t c = towlower(*p++);
+			const wint_t d = towlower(*q++);
+			if (c != d)
+				return c < d ? -1 : 1;
+		}
+		return *p ? 1 : (*q ? -1 : 0);
+	}
+
+	// GO's search: the typed text anywhere in the cell, regardless of case.
+	bool containsText(const UnicodeString &text, const UnicodeString &needle)
+	{
+		const Int n = needle.getLength();
+		const Int length = text.getLength();
+		for (Int start = 0; start + n <= length; ++start)
+		{
+			Int i = 0;
+			while (i < n && towlower(text.str()[start + i]) == towlower(needle.str()[i]))
+				++i;
+			if (i == n)
+				return true;
+		}
+		return false;
 	}
 }
 
@@ -140,6 +184,12 @@ void RmlLanLobbyScreen::load(Rml::Context *context)
 		constructor.Bind("details_map_path", &m_model.detailsMapPath);
 		constructor.Bind("details_players_text", &m_model.detailsPlayersText);
 		constructor.Bind("details_in_progress", &m_model.detailsInProgress);
+		constructor.Bind("details_cash", &m_model.detailsCash);	// Ronin @feature 19/12/2026 DX9: GO's game card, search, sort
+		constructor.Bind("details_superweapons", &m_model.detailsSuperweapons);
+		constructor.Bind("game_search", &m_model.search);
+		constructor.Bind("game_sort", &m_model.sort);
+		constructor.Bind("game_sort_desc", &m_model.sortDesc);
+		constructor.Bind("shown_count", &m_model.shownCount);
 		constructor.Bind("detail_slots", &m_model.detailSlots);
 		constructor.Bind("lan_name", &m_model.playerName);
 		constructor.Bind("chat_entry_text", &m_model.chatEntryText);
@@ -155,6 +205,8 @@ void RmlLanLobbyScreen::load(Rml::Context *context)
 		constructor.BindEventCallback("clear_name", &RmlLanLobbyScreen::onClearName, this);
 		constructor.BindEventCallback("chat_entry_committed", &RmlLanLobbyScreen::onChatEntryCommitted, this);
 		constructor.BindEventCallback("send_chat", &RmlLanLobbyScreen::onSendChat, this);
+		constructor.BindEventCallback("game_search_changed", &RmlLanLobbyScreen::onSearchChanged, this);	// Ronin @feature 19/12/2026 DX9
+		constructor.BindEventCallback("game_sort_by", &RmlLanLobbyScreen::onSortBy, this);
 
 		m_modelHandle = constructor.GetModelHandle();
 	}
@@ -177,6 +229,11 @@ void RmlLanLobbyScreen::show()
 	m_model.playerCount = 0;
 	m_model.gameCount = 0;
 	m_model.selectedGameIndex = -1;
+	m_games.clear();			// Ronin @feature 19/12/2026 DX9: GO's list opens unsearched, in the list's order
+	m_model.search.clear();
+	m_model.sort.clear();
+	m_model.sortDesc = false;
+	m_model.shownCount = 0;
 	clearSelection();
 	m_model.chatLines.clear();
 	m_model.chatEntryText.clear();
@@ -261,6 +318,8 @@ void RmlLanLobbyScreen::clearSelection()
 	m_model.detailsMapPath.clear();
 	m_model.detailsPlayersText.clear();
 	m_model.detailsInProgress = false;
+	m_model.detailsCash.clear();
+	m_model.detailsSuperweapons.clear();
 	m_model.detailSlots.clear();
 	for (Int i = 0; i < MAX_SLOTS; ++i)
 		m_model.detailSlots.push_back(GameDetailSlotModel());
@@ -292,6 +351,16 @@ void RmlLanLobbyScreen::refreshSelectedGameDetails()
 	m_model.detailsMapPath = details.m_mapName.str();
 	m_model.detailsPlayersText = playersText(details.m_numPlayers, details.m_maxPlayers);
 	m_model.detailsInProgress = details.m_inProgress == TRUE;
+	// Ronin @feature 19/12/2026 DX9: GO's game card's settings (GenOnlineLanLobby.cpp)
+	m_model.detailsCash.clear();
+	m_model.detailsSuperweapons.clear();
+	if (game != nullptr)
+	{
+		char cash[24];
+		_snprintf_s(cash, sizeof(cash), _TRUNCATE, "$%u", (unsigned)game->getStartingCash().countMoney());
+		m_model.detailsCash = cash;
+		m_model.detailsSuperweapons = game->getSuperweaponRestriction() ? "Limited" : "Unlimited";
+	}
 
 	m_model.detailSlots.clear();
 	for (Int i = 0; i < MAX_SLOTS; ++i)
@@ -318,6 +387,8 @@ void RmlLanLobbyScreen::refreshSelectedGameDetails()
 		m_modelHandle.DirtyVariable("details_map_path");
 		m_modelHandle.DirtyVariable("details_players_text");
 		m_modelHandle.DirtyVariable("details_in_progress");
+		m_modelHandle.DirtyVariable("details_cash");
+		m_modelHandle.DirtyVariable("details_superweapons");
 		m_modelHandle.DirtyVariable("detail_slots");
 	}
 }
@@ -355,21 +426,24 @@ void RmlLanLobbyScreen::onGameListChanged(LANGameInfo *gameList)
 {
 	std::vector<LanLobbyGameRow> rows = LanLobbyData::buildGameRows(gameList);
 
-	m_gameRows.beginUpdate();
-	Int i = 0;
-	for (const LanLobbyGameRow &row : rows)
+	// Ronin @feature 19/12/2026 DX9: the games kept as text, for GO's search and sort (showGames())
+	m_games.clear();
+	for (size_t i = 0; i < rows.size(); ++i)
 	{
-		GameRowModel &game = m_gameRows.next();
-		game.index = i;
-		game.displayName = unicodeToUtf8(row.m_displayName);
-		game.mapName = unicodeToUtf8(row.m_mapDisplayName);
-		game.playersText = playersText(row.m_numPlayers, row.m_maxPlayers);
-		game.inProgress = row.m_inProgress == TRUE;
-		game.isSelected = (i == m_model.selectedGameIndex);
-		++i;
+		const LanLobbyGameRow &row = rows[i];
+		GameEntry entry;
+		entry.offset = (int)i;
+		entry.name = row.m_displayName;
+		entry.map = row.m_mapDisplayName;
+		entry.playersUtf8 = playersText(row.m_numPlayers, row.m_maxPlayers);
+		entry.players = utf8ToUnicode(entry.playersUtf8);
+		entry.nameUtf8 = unicodeToUtf8(row.m_displayName);
+		entry.mapUtf8 = unicodeToUtf8(row.m_mapDisplayName);
+		entry.inProgress = row.m_inProgress == TRUE;
+		m_games.push_back(entry);
 	}
-	m_gameRows.endUpdate();
 	m_model.gameCount = (int)rows.size();
+	showGames();
 
 	if (m_model.selectedGameIndex >= (Int)rows.size())
 	{
@@ -383,9 +457,73 @@ void RmlLanLobbyScreen::onGameListChanged(LANGameInfo *gameList)
 
 	if (m_modelHandle)
 	{
-		m_modelHandle.DirtyVariable("games");
 		m_modelHandle.DirtyVariable("game_count");
 		m_modelHandle.DirtyVariable("selected_game_index");
+	}
+}
+
+// Ronin @feature 19/12/2026 DX9: GO's LAN list (GenOnlineListView): the games any of whose cells hold the search, in the header's
+// order (the list's order while unsorted). Each row keeps its game's list offset, which selection and Join use.
+void RmlLanLobbyScreen::showGames()
+{
+	const UnicodeString needle = utf8ToUnicode(m_model.search);
+	std::vector<const GameEntry *> shown;
+	for (const GameEntry &entry : m_games)
+	{
+		if (needle.isEmpty() || containsText(entry.name, needle) || containsText(entry.map, needle) || containsText(entry.players, needle))
+			shown.push_back(&entry);
+	}
+	if (!m_model.sort.empty())
+	{
+		const Rml::String sort = m_model.sort;
+		const bool descending = m_model.sortDesc;
+		std::stable_sort(shown.begin(), shown.end(), [&sort, descending](const GameEntry *a, const GameEntry *b)
+		{
+			const int order = sort == "map" ? naturalCompare(a->map, b->map)
+				: sort == "players" ? naturalCompare(a->players, b->players) : naturalCompare(a->name, b->name);
+			return descending ? order > 0 : order < 0;
+		});
+	}
+
+	m_gameRows.beginUpdate();
+	for (const GameEntry *entry : shown)
+	{
+		GameRowModel &game = m_gameRows.next();
+		game.index = entry->offset;
+		game.displayName = entry->nameUtf8;
+		game.mapName = entry->mapUtf8;
+		game.playersText = entry->playersUtf8;
+		game.inProgress = entry->inProgress;
+		game.isSelected = entry->offset == m_model.selectedGameIndex;
+	}
+	m_gameRows.endUpdate();
+	m_model.shownCount = (int)shown.size();
+	if (m_modelHandle)
+	{
+		m_modelHandle.DirtyVariable("games");
+		m_modelHandle.DirtyVariable("shown_count");
+	}
+}
+
+void RmlLanLobbyScreen::onSearchChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	m_model.search = ev.GetParameter<Rml::String>("value", m_model.search);
+	showGames();
+}
+
+// A header cell: GO's press sorts by its column, a second press on the same column turns the order round.
+void RmlLanLobbyScreen::onSortBy(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	if (args.empty())
+		return;
+	const Rml::String column = args[0].Get<Rml::String>();
+	m_model.sortDesc = m_model.sort == column ? !m_model.sortDesc : false;
+	m_model.sort = column;
+	showGames();
+	if (m_modelHandle)
+	{
+		m_modelHandle.DirtyVariable("game_sort");
+		m_modelHandle.DirtyVariable("game_sort_desc");
 	}
 }
 
@@ -433,7 +571,7 @@ void RmlLanLobbyScreen::onGameRowClicked(Rml::DataModelHandle, Rml::Event &, con
 	for (GameRowModel &game : m_model.games)
 		game.isSelected = game.used && (game.index == index);
 
-	m_model.selectedGameIndex = (index >= 0 && index < m_gameRows.liveCount()) ? index : -1;
+	m_model.selectedGameIndex = (index >= 0 && index < m_model.gameCount) ? index : -1;	// Ronin @bugfix 19/12/2026 DX9: a list offset; a searched list shows fewer
 	refreshSelectedGameDetails();
 
 	if (m_modelHandle)

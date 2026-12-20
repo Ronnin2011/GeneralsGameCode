@@ -30,13 +30,19 @@ LanGameSetupData LanGameSetupData::build( LANGameInfo *game, Bool startButtonEna
 	if( !game )
 		return data;
 
+#if defined(GENONLINE)
+	GameSetupData setup = GameSetupData::build( game, game->getAllowObservers() );	// Ronin @feature 19/12/2026 DX9: GO's Allow Observers
+#else
 	GameSetupData setup = GameSetupData::build( game, TRUE );
+#endif
 	data.m_options = setup.m_options;
 	data.m_isHost = game->amIHost();
 	data.m_startButtonEnabled = startButtonEnabled;
 
-	data.m_slots.resize( MAX_SLOTS );
-	for( Int i = 0; i < MAX_SLOTS; ++i )
+	// Ronin @feature 18/12/2026 DX9: the rows GameSetupData offers (8, or 12 in a twelve-slot game).
+	const Int rowCount = (Int)setup.m_slots.size();
+	data.m_slots.resize( rowCount );
+	for( Int i = 0; i < rowCount; ++i )
 	{
 		LanGameSetupSlotRow &row = data.m_slots[i];
 		row.m_base = setup.m_slots[i];

@@ -263,6 +263,8 @@
 	.filter-label { display: none; }
 	.ms-filter-plate { padding-left: 8dp; margin-right: 10dp; }
 	.screen .ms-toolbar .seg button.seg-item { padding: 0 9dp; font-size: 16dp; }
+	/* Ronin @feature 20/12/2026 DX9: 9-12 cost 152dp; narrower number buttons fit 1280x1024 (108px short, rmlfit). */
+	.screen .ms-toolbar .seg.twelve button.seg-item { min-width: 24dp; padding: 0 4dp; }
 	.ms-filter-plate.ms-search { flex-basis: 240dp; min-width: 150dp; }
 	.detail-col { width: 360dp; }
 	.detail .map-frame { width: 320dp; height: 320dp; }

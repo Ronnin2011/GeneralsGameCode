@@ -36,8 +36,27 @@
 	</div>
 </div>
 
+<!-- slot: go_aspect_rows -->
+<!-- Ronin @feature 19/12/2026 DX9: GO's aspect ratio: filters the resolutions, not saved; Borderless shows the desktop's, locked. -->
+<div class="opt-row" data-class-disabled="restricted || display_mode == 1">
+	<div class="opt-text"><div class="opt-label">Aspect Ratio</div><div class="opt-desc">Shows the resolutions of this shape. In fullscreen the graphics driver decides between black bars and stretching.</div></div>
+	<div class="opt-control">
+		<select id="select_aspect_ratio" data-if="display_mode != 1 || restricted" data-value="aspect_ratio" data-attrif-disabled="restricted">
+			<option value="0">4:3</option>
+			<option value="1">16:9</option>
+			<option value="2">16:10</option>
+		</select>
+		<select id="select_desktop_aspect" data-if="display_mode == 1 && !restricted" disabled="disabled"></select>
+	</div>
+</div>
+
 <!-- slot: go_display_rows -->
 <!-- Ronin @feature 04/12/2026 DX9: GO's settings (settings.client.json) on the pages rc.5 puts them; the lists filled in C++. -->
+<!-- Ronin @feature 19/12/2026 DX9: GO's VSync; our D3D9 device waits for the refresh in every mode, with any antialiasing. -->
+<label class="check opt-row opt-check-row">
+	<div class="opt-text"><div class="opt-label">VSync</div><div class="opt-desc">Waits for the monitor refresh before each frame, which stops screen tearing but can add input delay.</div></div>
+	<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="vsync"/></div>
+</label>
 <div class="opt-row">
 	<div class="opt-text"><div class="opt-label">Frame Rate Limit</div><div class="opt-desc">The most frames the game draws per second.</div></div>
 	<div class="opt-control"><select id="select_fps_limit" data-value="fps_limit"></select></div>

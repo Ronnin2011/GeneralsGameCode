@@ -85,6 +85,7 @@ private:
 	void onSendChat(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onChatEntryCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onSendEmote(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onFeedback(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);	// Ronin @feature 17/12/2026 DX9: GO's feedback screen
 
 	Rml::Context *m_context = nullptr;
 	Rml::ElementDocument *m_document = nullptr;
@@ -176,6 +177,9 @@ private:
 		// Ronin @feature 01/12/2026 DX9: GO's match id (empty: no page) and Social's unread count.
 		Rml::String matchId;
 		int socialCount = 0;
+		// Ronin @feature 17/12/2026 DX9: GO's Send feedback before OK, while its service takes feedback
+		bool showFeedback = false;
+		Rml::String feedbackLabel;
 
 		// Single player campaign finish (see finishSinglePlayerIfNeeded()). showChallengeSplash
 		// mirrors ScoreScreen.cpp's displayChallengeWinLoss(): when true, the table/academy/chat

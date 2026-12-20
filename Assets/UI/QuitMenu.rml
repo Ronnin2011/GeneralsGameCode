@@ -33,6 +33,7 @@
 		<div class="quit-list">
 			<button class="btn-cta" data-event-click="return_to_game"><gametext key="GUI:ReturnToGame"/></button>
 			<button data-event-click="options" data-attrif-disabled="options_disabled"><gametext key="GUI:Options"/></button>
+			<button data-if="show_feedback" data-event-click="feedback">{{feedback_label}}</button>
 			<button data-if="show_saveload" data-event-click="save_load" data-attrif-disabled="saveload_disabled"><gametext key="GUI:SaveAndLoad"/></button>
 			<button data-event-click="restart" data-attrif-disabled="restart_disabled">{{restart_label}}</button>
 			<div class="quit-sep"></div>

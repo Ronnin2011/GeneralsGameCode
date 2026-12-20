@@ -29,6 +29,7 @@
 #include "GameNetwork/GenOnline/GenOnlineInterfaces.h"
 #include "GameNetwork/GenOnline/GenOnlineGame.h"
 #include "GameNetwork/GenOnline/GenOnlineLobbyInterface.h"
+#include "GameNetwork/GenOnline/GenOnlineModeration.h"
 #include "GameNetwork/GenOnline/GenOnlineSocialInterface.h"
 #include "GameNetwork/GenOnline/NetworkMesh.h"
 
@@ -52,6 +53,7 @@
 #include "GameClient/GameText.h"
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
+#include "GameClient/GenOnlineFeedbackDialog.h"
 #include "GameClient/GenOnlineMenus.h"
 #include "GameClient/GUI/GUICallbacks/Menus/GameSetupData.h"
 #include "GameClient/IMEManager.h"
@@ -84,6 +86,7 @@ namespace
 	// The registry's key: not a .wnd path, so the shell still builds GO's setup .wnd.
 	const char *const kSetupKey = "RmlUi/GOGameSetup";
 	const char *const kSetupLayout = "Menus/GenOnlineGameOptionsMenu.wnd";
+	const char *const kSetupLayout12 = "Menus/GenOnlineGameOptionsMenu12.wnd";
 	const char *const kSetupRoot = "GameSpyGameOptionsMenu.wnd:GameSpyGameOptionsMenuParent";
 	const char *const kChatList = "GameSpyGameOptionsMenu.wnd:ListboxChatWindowGameSpyGameSetup";
 	const char *const kNoColorHex = "transparent";
@@ -223,7 +226,9 @@ void RmlGOGameSetup::tick()
 	GameWindow *root = nullptr;
 	WindowLayout *top = TheShell != nullptr ? TheShell->top() : nullptr;
 	// Ronin @bugfix 01/12/2026 DX9: the match start's hideShell() keeps GO's setup on top of the stack; an inactive shell is gone.
-	if (TheWindowManager != nullptr && top != nullptr && TheShell->isShellActive() && top->getFilename().compareNoCase(kSetupLayout) == 0
+	// Ronin @bugfix 18/12/2026 DX9: GO's lobby opens the 12-row variant for every online game (12 slots); same window names.
+	if (TheWindowManager != nullptr && top != nullptr && TheShell->isShellActive()
+		&& (top->getFilename().compareNoCase(kSetupLayout) == 0 || top->getFilename().compareNoCase(kSetupLayout12) == 0)
 		&& RmlUiScreenRegistry::isRegistered(AsciiString("Menus/MainMenu.wnd")))
 		root = child(nullptr, kSetupRoot);
 	if (root == nullptr)
@@ -297,6 +302,7 @@ void RmlGOGameSetup::load()
 			rowHandle.RegisterMember("can_team", &SlotRowModel::canTeam);
 			rowHandle.RegisterMember("can_edit", &SlotRowModel::canEdit);
 			rowHandle.RegisterMember("player_name", &SlotRowModel::playerName);
+			rowHandle.RegisterMember("player_rml", &SlotRowModel::playerRml);
 			rowHandle.RegisterMember("name_color", &SlotRowModel::nameColor);
 			rowHandle.RegisterMember("player_template", &SlotRowModel::playerTemplate);
 			rowHandle.RegisterMember("faction_label", &SlotRowModel::factionLabel);
@@ -365,6 +371,7 @@ void RmlGOGameSetup::load()
 		constructor.Bind("map_found", &m_model.mapFound);
 		constructor.Bind("map_num_players", &m_model.mapNumPlayers);
 		constructor.Bind("team_mode", &m_model.teamMode);
+		constructor.Bind("team_count", &m_model.teamCount);	// Ronin @feature 19/12/2026 DX9: GO's teams (GameSetupOptionsData::m_teamCount)
 		constructor.Bind("unused_count", &m_model.unusedCount);
 		constructor.Bind("show_unused", &m_model.showUnused);
 		constructor.Bind("color_popover_slot", &m_model.colorPopoverSlot);
@@ -374,6 +381,7 @@ void RmlGOGameSetup::load()
 		constructor.Bind("cash_options", &m_model.cashOptions);
 		constructor.Bind("starting_cash", &m_model.startingCash);
 		constructor.Bind("cash_enabled", &m_model.cashEnabled);
+		constructor.Bind("cash_text", &m_model.cashText);	// Ronin @feature 19/12/2026 DX9
 		constructor.Bind("camera_text", &m_model.cameraText);
 		constructor.Bind("camera_shown", &m_model.cameraShown);
 		constructor.Bind("camera_enabled", &m_model.cameraEnabled);
@@ -415,17 +423,25 @@ void RmlGOGameSetup::load()
 		constructor.BindEventCallback("cash_picked", &RmlGOGameSetup::onCashPicked, this);
 		constructor.BindEventCallback("cash_selected", &RmlGOGameSetup::onCashSelected, this);
 		constructor.BindEventCallback("camera_committed", &RmlGOGameSetup::onCameraCommitted, this);
+		constructor.BindEventCallback("cash_typed", &RmlGOGameSetup::onCashTyped, this);	// Ronin @feature 19/12/2026 DX9
 		constructor.BindEventCallback("superweapons_changed", &RmlGOGameSetup::onSuperweaponsChanged, this);
 		constructor.BindEventCallback("observers_changed", &RmlGOGameSetup::onObserversChanged, this);
 		constructor.BindEventCallback("limit_armies_changed", &RmlGOGameSetup::onLimitArmiesChanged, this);
 		constructor.BindEventCallback("select_map", &RmlGOGameSetup::onSelectMap, this);
 		constructor.BindEventCallback("edit_lobby", &RmlGOGameSetup::onEditLobby, this);
 		constructor.BindEventCallback("social", &RmlGOGameSetup::onSocial, this);
+		constructor.Bind("show_feedback", &m_model.showFeedback);	// Ronin @feature 17/12/2026 DX9: GO's feedback screen
+		constructor.Bind("feedback_label", &m_model.feedbackLabel);
+		constructor.BindEventCallback("feedback", &RmlGOGameSetup::onFeedback, this);
 		constructor.BindEventCallback("start", &RmlGOGameSetup::onStart, this);
 		constructor.BindEventCallback("back", &RmlGOGameSetup::onBackPressed, this);
 		constructor.BindEventCallback("chat_committed", &RmlGOGameSetup::onChatCommitted, this);
 		constructor.BindEventCallback("send", &RmlGOGameSetup::onSend, this);
 		constructor.BindEventCallback("chat_press", &RmlGOGameSetup::onChatPress, this);
+		constructor.BindEventCallback("chat_activate", &RmlGOGameSetup::onChatActivate, this);	// Ronin @feature 18/12/2026 DX9
+		constructor.BindEventCallback("chat_hover", &RmlGOGameSetup::onChatHover, this);
+		constructor.Bind("suggest_map", &m_model.suggestMap);
+		constructor.Bind("select_map_label", &m_model.selectMapLabel);
 		m_modelHandle = constructor.GetModelHandle();
 	}
 	m_document = TheRmlUiManager->loadScreen("Data/UI/OnlineGameSetup.rml");
@@ -482,6 +498,7 @@ void RmlGOGameSetup::read(GameWindow *root)
 			continue;
 		addSignature(signature, (int)slot->getState());
 		addSignature(signature, slot->getName());
+		addSignature(signature, screen.comboPlayer[i] != nullptr ? GadgetComboBoxGetText(screen.comboPlayer[i]) : UnicodeString::TheEmptyString);
 		addSignature(signature, slot->getPlayerTemplate());
 		addSignature(signature, slot->getColor());
 		addSignature(signature, slot->getTeamNumber());
@@ -545,6 +562,9 @@ void RmlGOGameSetup::rebuild(const StatsLobbyScreen &screen, GameWindow *root)
 		row.isHumanOccupant = base.m_state == SLOT_PLAYER;
 		row.occupantLabel = unicodeToUtf8(base.m_name);
 		row.playerName = unicodeToUtf8(base.m_name);
+		// Ronin @feature 18/12/2026 DX9: the name as GO's slot combo shows it - role box, clan tag, #tag for a shared name.
+		const UnicodeString styled = row.isHumanOccupant && screen.comboPlayer[i] != nullptr ? GadgetComboBoxGetText(screen.comboPlayer[i]) : UnicodeString::TheEmptyString;
+		row.playerRml = RmlGOChatRml(styled.isEmpty() ? base.m_name : styled);
 		row.canEditOccupant = screen.isHost && (Int)i != screen.localSlot && !row.isHumanOccupant && usable(screen.comboPlayer[i]);
 		row.canFaction = usable(screen.comboTemplate[i]);
 		row.canColor = usable(screen.comboColor[i]);
@@ -659,6 +679,7 @@ void RmlGOGameSetup::rebuild(const StatsLobbyScreen &screen, GameWindow *root)
 		m_model.slots.push_back(row);
 	}
 	m_model.teamMode = teamMode == TRUE;
+	m_model.teamCount = data.m_options.m_teamCount;
 	m_model.unusedCount = unusedCount;
 	m_model.mapNumPlayers = data.m_options.m_mapFound ? data.m_options.m_mapNumPlayers : 0;
 
@@ -701,6 +722,25 @@ void RmlGOGameSetup::rebuild(const StatsLobbyScreen &screen, GameWindow *root)
 	}
 	m_model.startingCash = (int)screen.game->getStartingCash().countMoney();
 	m_model.cashEnabled = usable(screen.comboStartingCash);
+	// Ronin @feature 19/12/2026 DX9: a typed amount GO's list lacks joins it (an unmatched select value fires a phantom change,
+	// which would pick another amount); the typed field takes the amount only when it changed, so typing survives a rebuild.
+	bool listed = false;
+	for (const OptionModel &option : m_model.cashOptions)
+		listed = listed || option.value == m_model.startingCash;
+	if (!listed && m_model.startingCash > 0)
+	{
+		UnicodeString label;
+		label.format(TheGameText->fetch("GUI:StartingMoneyFormat"), (UnsignedInt)m_model.startingCash);
+		OptionModel option;
+		option.value = m_model.startingCash;
+		option.label = unicodeToUtf8(label);
+		m_model.cashOptions.push_back(option);
+	}
+	if (m_model.startingCash != m_cashShown)
+	{
+		m_cashShown = m_model.startingCash;
+		m_model.cashText = std::to_string(m_model.startingCash);
+	}
 
 	// Ronin @bugfix 02/12/2026 DX9: GO's 01/12 setup - the camera height is a number field GO keeps on the lobby's value, and the
 	// host's Allow Observers and Limit Armies are its boxes.
@@ -727,7 +767,7 @@ void RmlGOGameSetup::rebuild(const StatsLobbyScreen &screen, GameWindow *root)
 	if (m_modelHandle)
 	{
 		for (const char *variable : { "slots", "start_markers", "game_name", "map_name", "map_display_name", "map_found", "map_num_players",
-			"team_mode", "unused_count", "is_host", "local_accepted", "start_blockers", "cash_options", "starting_cash", "cash_enabled",
+			"team_mode", "team_count", "unused_count", "is_host", "local_accepted", "start_blockers", "cash_options", "starting_cash", "cash_enabled", "cash_text",
 			"camera_text", "camera_shown", "camera_enabled", "camera_label", "superweapons", "superweapons_enabled",
 			"observers", "observers_shown", "observers_enabled", "observers_label", "limit_armies", "limit_armies_shown",
 			"limit_armies_enabled", "limit_armies_label" })
@@ -745,12 +785,21 @@ void RmlGOGameSetup::readControls(const StatsLobbyScreen &screen, GameWindow *ro
 	set(m_modelHandle, "start_enabled", m_model.startEnabled, usable(screen.buttonStart) && !locked);
 	set(m_modelHandle, "back_enabled", m_model.backEnabled, usable(back) && !locked);
 	set(m_modelHandle, "select_map_enabled", m_model.selectMapEnabled, usable(screen.buttonSelectMap) && !locked);
+	// Ronin @feature 18/12/2026 DX9: GO's map suggestions - a player's button, "Suggest map (12s)" while the limit runs.
+	GenOnlineLobbyInterface *lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+	set(m_modelHandle, "suggest_map", m_model.suggestMap, lobby != nullptr && lobby->CanSuggestMap());
+	set(m_modelHandle, "select_map_label", m_model.selectMapLabel,
+		screen.buttonSelectMap != nullptr ? unicodeToUtf8(screen.buttonSelectMap->winGetText()) : Rml::String());
 	set(m_modelHandle, "edit_lobby_shown", m_model.editLobbyShown, shown(editLobby));
 	set(m_modelHandle, "edit_lobby_enabled", m_model.editLobbyEnabled, usable(editLobby) && !locked);
 	// Ronin @feature 01/12/2026 DX9: Social as GO's Communicator button (GO hides it for its dock, so its enable state only).
 	GameWindow *communicator = child(root, "GameSpyGameOptionsMenu.wnd:ButtonCommunicator");
 	set(m_modelHandle, "social_enabled", m_model.socialEnabled, (communicator == nullptr || communicator->winGetEnabled()) && !locked);
 	set(m_modelHandle, "social_count", m_model.socialCount, RmlGOCommunicator::notificationCount());
+	// Ronin @feature 17/12/2026 DX9: GenOnlineUpdateMenuFeedbackButton()'s show/hide, checked each update as GO's
+	if (m_model.feedbackLabel.empty())
+		set(m_modelHandle, "feedback_label", m_model.feedbackLabel, unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOFeedbackEscMenu", L"Send feedback")));
+	set(m_modelHandle, "show_feedback", m_model.showFeedback, GenOnlineFeedbackAvailable() == TRUE);
 
 	int countdown = -1;
 	if (TheGenOnlineGame != nullptr && TheGenOnlineGame->GetStartPhase() == EStartPhase::Countdown)
@@ -783,12 +832,11 @@ void RmlGOGameSetup::readChat(GameWindow *listbox)
 	const Int count = GadgetListBoxGetNumEntries(listbox);
 	std::wstring signature;
 	signature += (wchar_t)(count & 0xFFFF);
-	if (count > 0)
+	// Ronin @bugfix 18/12/2026 DX9: every line - GO replaces one in place (a translation, a deleted message).
+	for (Int row = 0; row < count; ++row)
 	{
 		Color color = 0;
-		addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, 0, 0));
-		addSignature(signature, (int)color);
-		addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, count - 1, 0));
+		addSignature(signature, GadgetListBoxGetTextAndColor(listbox, &color, row, 0));
 		addSignature(signature, (int)color);
 	}
 	const size_t hash = std::hash<std::wstring>()(signature);
@@ -803,7 +851,7 @@ void RmlGOGameSetup::readChat(GameWindow *listbox)
 		const UnicodeString text = GadgetListBoxGetTextAndColor(listbox, &color, row, 0);
 		LineModel &line = m_chatRows.next();
 		line.text = unicodeToUtf8(text);
-		line.rml = RmlGOChatRml(text);
+		line.rml = RmlGOChatLineRml(text);
 		line.color = RmlChatColorHex(color);
 		line.index = row;
 	}
@@ -1053,6 +1101,26 @@ void RmlGOGameSetup::onCashSelected(Rml::DataModelHandle, Rml::Event &ev, const 
 		selectComboData(screen.comboStartingCash, amount);
 }
 
+// Ronin @feature 19/12/2026 DX9: GO's typed starting cash on Enter or blur: the digits into GO's field, then its GCM_SELECTED -
+// GO's handleStartingCashSelection() rounds them to 5,000 and tells the lobby; the amount comes back here.
+void RmlGOGameSetup::onCashTyped(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	StatsLobbyScreen screen;
+	if ((ev.GetType() == "change" && !ev.GetParameter<bool>("linebreak", false)) || !usableScreen(screen) || !screen.isHost
+		|| !usable(screen.comboStartingCash))
+		return;
+	std::wstring digits;
+	for (const WideChar c : std::wstring(utf8ToUnicode(m_model.cashText).str()))
+		if (c >= L'0' && c <= L'9')
+			digits += c;
+	m_cashShown = -1;
+	m_slotsSignature = 0;
+	if (digits.empty())
+		return;
+	GadgetComboBoxSetText(screen.comboStartingCash, UnicodeString(digits.c_str()));
+	TheWindowManager->winSendSystemMsg(screen.comboStartingCash->winGetOwner(), GCM_SELECTED, (WindowMsgData)screen.comboStartingCash, 0);
+}
+
 // Ronin @bugfix 02/12/2026 DX9: Enter, or the field losing the focus: the number into GO's field, then its GEM_EDIT_DONE - GO's
 // commitCameraHeight() clamps it to 100..1000, sets the lobby's height and shows the result, which comes back here.
 void RmlGOGameSetup::onCameraCommitted(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
@@ -1128,6 +1196,13 @@ void RmlGOGameSetup::onSocial(Rml::DataModelHandle, Rml::Event &, const Rml::Var
 		GameSpyToggleOverlay(GSOVERLAY_BUDDY);
 }
 
+// Ronin @feature 17/12/2026 DX9: GenOnlineGameSetupMenu.cpp's feedback button
+void RmlGOGameSetup::onFeedback(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	if (m_model.showFeedback)
+		GenOnlineOpenFeedbackDialog();	// RmlGOFeedbackBox draws it, modal, its description focused
+}
+
 void RmlGOGameSetup::onStart(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
 {
 	StatsLobbyScreen screen;
@@ -1169,4 +1244,32 @@ void RmlGOGameSetup::onChatPress(Rml::DataModelHandle, Rml::Event &ev, const Rml
 	rc.mouseY = ev.GetParameter<int>("mouse_y", 0);
 	rc.pos = row;
 	TheWindowManager->winSendSystemMsg(listbox->winGetOwner(), GLM_RIGHT_CLICKED, (WindowMsgData)listbox, (WindowMsgData)&rc);
+}
+
+// Ronin @feature 18/12/2026 DX9: a chat line's double click: GO's GLM_DOUBLE_CLICKED, where the host takes a suggested map.
+void RmlGOGameSetup::onChatActivate(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	GameWindow *listbox = m_root != nullptr ? child(m_root, kChatList) : nullptr;
+	if (args.empty() || listbox == nullptr)
+		return;
+	const int row = args[0].Get<int>();
+	if (row < 0 || row >= GadgetListBoxGetNumEntries(listbox))
+		return;
+	TheWindowManager->winSendSystemMsg(listbox->winGetOwner(), GLM_DOUBLE_CLICKED, (WindowMsgData)listbox, (WindowMsgData)row);
+}
+
+// Ronin @feature 18/12/2026 DX9: GO's chat tooltip: staff see a line's English text, or the text as written when it shows in English.
+void RmlGOGameSetup::onChatHover(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
+{
+	GameWindow *listbox = m_root != nullptr ? child(m_root, kChatList) : nullptr;
+	GenOnlineLobbyInterface *lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+	const int row = args.empty() ? -1 : args[0].Get<int>();
+	if (listbox == nullptr || lobby == nullptr || row < 0 || row >= GadgetListBoxGetNumEntries(listbox) || ev.GetCurrentElement() == nullptr)
+		return;
+	std::string messageID;
+	int64_t authorID = 0;
+	UnicodeString tip;
+	if (lobby->FindChatMessage((uint32_t)reinterpret_cast<uintptr_t>(GadgetListBoxGetItemData(listbox, row, 0)), messageID, authorID))
+		tip = ChatTranslationTooltipOfMessage(messageID);
+	ev.GetCurrentElement()->SetAttribute("data-tooltip-text", unicodeToUtf8(tip));
 }

@@ -113,6 +113,7 @@ private:
 		Rml::Vector<StartMarkerModel> startMarkers;
 
 		int playerFilter = 0; // show only maps for this many players; 0 = any
+		int maxPlayers = 8; // Ronin @feature 20/12/2026 DX9: the game's slots; the filter's 9-12 show up to it
 		int visibleCount = 0; // live maps that pass playerFilter and the search, for the empty state
 		Rml::String searchText; // the search box: a case-insensitive part of the name
 		bool sortByPlayers = false; // order by player count instead of name

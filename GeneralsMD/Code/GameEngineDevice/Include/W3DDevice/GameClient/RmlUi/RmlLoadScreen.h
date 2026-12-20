@@ -147,6 +147,17 @@ private:
 	bool m_showInnerCircle = false;
 	bool m_showVersusBackdrop = false;
 	bool m_showVersus = false;
+
+	// Ronin @feature 18/12/2026 DX9: GO's opening Dozer/Worker queue, a build button of the command bar (#ld-queue-btn)
+	bool m_openingShown = false;
+	Rml::String m_openingCameo;
+	Rml::String m_openingKey;
+	Rml::String m_openingName;
+	Rml::String m_openingHow;
+	Rml::String m_openingCount;		///< empty while none is queued
+	bool m_openingFull = false;
+	void placeOpeningButton() const;	///< tells GO's mouse test where the button is drawn
+	int m_rowCount = 0;				///< Ronin @feature 18/12/2026 DX9: the player cards; past 8 they wrap to two rows
 };
 
 // Registry entry points (see RmlUiManager::init()).

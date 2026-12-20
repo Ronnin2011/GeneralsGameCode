@@ -1,0 +1,187 @@
+<rml>
+<!-- Ronin @feature 18/12/2026 DX9: GO's in-game panel (Insert; Chat / Players / Options) as an Ice card (RmlGOInGamePanel). GO's file
+     keeps the rows, the keys and the actions; C++ places the card where GO's window would sit and sizes its page. -->
+<head>
+	<title>InGamePanel</title>
+	<link type="text/rcss" href="common.rcss"/>
+	<link type="text/rcss" href="ShellCommon.rcss"/>
+	<style>
+		body.igp { position: absolute; left: 0; top: 0; width: 500px; box-sizing: border-box; padding-bottom: 4dp;
+			background-color: #070A1AF2; border: 1dp #4F86FF73; font-family: "Noto Sans"; font-size: 15dp; color: #FFFFFF; }
+
+		/* The title bar (GO's heading, close) and the tab strip; the title drags the card. */
+		.igp-bar { display: flex; flex-direction: row; align-items: center; height: 28dp; background-color: #040A1CF0;
+			border-bottom: 1dp #4F86FF48; }
+		.igp-title { display: block; flex: 1 1 auto; min-width: 0; height: 28dp; line-height: 28dp; margin-left: 8dp; padding-left: 8dp;
+			border-left: 2dp #D8EAFF; font-family: "Exo 2"; font-size: 14dp; letter-spacing: 2dp; text-transform: uppercase; color: #EEF3FF;
+			white-space: nowrap; overflow: hidden; cursor: move; }
+		.igp-close { display: block; flex: 0 0 auto; width: 30dp; height: 28dp; line-height: 26dp; text-align: center; font-size: 22dp;
+			color: #8FA9D6; cursor: pointer; }
+		.igp-close:hover { color: #D8EAFF; background-color: #0B1D45CC; font-effect: glow(2dp 8dp 0dp 0dp #4F86FFB0); }
+
+		.igp-tabs { display: flex; flex-direction: row; height: 34dp; border-bottom: 1dp #4F86FF48; }
+		.igp-tab { display: flex; flex: 1 1 0; flex-direction: row; align-items: center; justify-content: center; position: relative;
+			box-sizing: border-box; min-width: 0; border: 1dp transparent; border-bottom: 2dp transparent; color: #8FA9D6; cursor: pointer;
+			overflow: hidden; }
+		.igp-tab:hover { color: #D8EAFF; background-color: #0B1D4599; font-effect: glow(2dp 8dp 0dp 0dp #4F86FF90); }
+		.igp-tab.open { color: #EEF3FF; background-color: #0B1D45CC; border-bottom-color: #D8EAFF; }
+		.igp-tab.focused { border-color: #D8EAFF; }
+		.igp-tab mappedimage { display: inline-block; flex: 0 0 auto; width: 20dp; height: 20dp; margin-right: 5dp; }
+		.igp-tab .hi, .igp-tab:hover .en, .igp-tab.open .en { display: none; }
+		.igp-tab:hover .hi, .igp-tab.open .hi { display: inline-block; }
+		.igp-tab-label { white-space: nowrap; font-size: 14dp; }
+		.igp-badge { position: absolute; right: 3dp; top: 3dp; min-width: 14dp; height: 14dp; line-height: 14dp; padding: 0 2dp;
+			text-align: center; font-size: 10dp; font-weight: bold; color: #FFFFFF; background-color: #FF4A4A; }
+
+		/* The page: GO's rows; C++ sets its height, GO's first row is wherever the wheel leaves it. */
+		#igp-rows { display: block; margin: 4dp 3dp 0 3dp; overflow-x: hidden; overflow-y: auto; }
+		#igp-rows scrollbarvertical, #igp-rows scrollbarvertical slidertrack, #igp-rows scrollbarvertical sliderbar { width: 5dp; }
+		#igp-list { display: block; }
+		.igp-row { display: block; box-sizing: border-box; border: 1dp transparent; }
+		.igp-row.hot:hover { background-color: #4F86FF24; border-left-color: #D8EAFF; }
+		.igp-row.focused { background-color: #4F86FF38; border-color: #4F86FF; }
+		.igp-row.click { cursor: pointer; }
+
+		.igp-section { display: block; height: 23dp; box-sizing: border-box; padding: 7dp 6dp 0 6dp; border-bottom: 1dp #4F86FF48;
+			font-size: 13dp; line-height: 15dp; letter-spacing: 1dp; white-space: nowrap; overflow: hidden; }
+		.igp-cell { display: flex; flex-direction: row; align-items: center; height: 23dp; padding: 0 6dp; }
+		.igp-text { display: block; flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; }
+		.igp-side { display: block; flex: 0 0 auto; margin-left: 8dp; font-size: 12dp; white-space: nowrap; }
+		.igp-cell.small .igp-text { font-family: "Share Tech Mono"; font-size: 14dp; }
+		.igp-line { display: block; min-height: 20dp; padding: 1dp 6dp; font-size: 14dp; line-height: 19dp; }
+
+		/* A player: colour, army icon, name and the connection or the actions; the second line under the name. */
+		.igp-player { display: block; height: 46dp; padding: 0 6dp; }
+		.igp-p1 { display: flex; flex-direction: row; align-items: center; height: 25dp; }
+		.igp-swatch { display: block; flex: 0 0 auto; width: 10dp; height: 10dp; margin-right: 6dp; border: 1dp #000000; }
+		.igp-sideicon { display: block; flex: 0 0 auto; width: 20dp; height: 20dp; margin-right: 4dp; }
+		.igp-sideicon mappedimage { display: block; width: 20dp; height: 20dp; }
+		.igp-pname { display: block; flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; }
+		.igp-conn { display: flex; flex: 0 0 auto; flex-direction: row; align-items: center; margin-left: 6dp; }
+		.igp-bars { display: flex; flex-direction: row; align-items: flex-end; width: 20dp; height: 16dp; margin-right: 5dp; }
+		.igp-bars span { display: block; width: 3dp; margin-right: 1dp; }
+		.igp-bars .b1 { height: 4dp; } .igp-bars .b2 { height: 7dp; } .igp-bars .b3 { height: 10dp; }
+		.igp-bars .b4 { height: 13dp; } .igp-bars .b5 { height: 16dp; }
+		.igp-spin { display: block; width: 10dp; height: 10dp; margin: 0 8dp 0 3dp; border: 2dp #4F86FF40; border-top-color: #D8EAFF;
+			border-radius: 7dp; animation: 0.9s linear infinite igp-spin; }
+		@keyframes igp-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+		.igp-ping { display: block; font-family: "Share Tech Mono"; font-size: 13dp; white-space: nowrap; }
+		.igp-p2 { display: block; height: 19dp; line-height: 17dp; padding-left: 18dp; font-size: 13dp; white-space: nowrap; overflow: hidden; }
+		.igp-player.iconned .igp-p2 { padding-left: 42dp; }
+
+		.igp-act { display: none; flex: 0 0 auto; box-sizing: border-box; width: 22dp; height: 22dp; margin-left: 3dp; border: 1dp transparent;
+			cursor: pointer; }
+		.igp-act.on { display: block; }
+		.igp-row:hover .igp-player.acts .igp-act, .igp-row.focused .igp-player.acts .igp-act { display: block; }
+		.igp-row:hover .igp-player.acts .igp-conn, .igp-row.focused .igp-player.acts .igp-conn { display: none; }
+		.igp-act mappedimage { display: block; width: 20dp; height: 20dp; }
+		.igp-act .hi, .igp-act:hover .en { display: none; }
+		.igp-act:hover .hi { display: block; }
+		.igp-act.on:hover .hi { display: none; }
+		.igp-act.on:hover .en { display: block; }
+		.igp-act.on img { image-color: #FF5A50; }
+		.igp-act.on:hover img { image-color: #FF968C; }
+		.igp-act.focused { border-color: #D8EAFF; }
+
+		/* Kit controls: a line-blue edge, ice and a glow under the mouse. */
+		.igp-steps { display: flex; flex: 0 0 auto; flex-direction: row; align-items: center; }
+		.igp-step, .igp-switch, .igp-btn { display: block; box-sizing: border-box; height: 19dp; line-height: 17dp; text-align: center;
+			border: 1dp #4F86FF73; background-color: #0A1430E6; color: #EEF3FF; cursor: pointer; }
+		.igp-step { width: 22dp; font-family: "Share Tech Mono"; font-size: 15dp; }
+		.igp-value { display: block; width: 64dp; text-align: center; font-family: "Share Tech Mono"; font-size: 14dp; white-space: nowrap; }
+		.igp-switch { flex: 0 0 auto; width: 108dp; font-size: 13dp; }
+		.igp-step:hover, .igp-switch:hover, .igp-btn:hover, .igp-row.hot:hover .igp-switch { border-color: #D8EAFF; color: #D8EAFF;
+			background-color: #0B1D45F0; font-effect: glow(2dp 8dp 0dp 0dp #4F86FFB0); }
+		.igp-buttons { display: flex; flex-direction: row; align-items: center; height: 34dp; padding: 4dp 6dp 0 6dp; }
+		.igp-btn { flex: 1 1 0; height: 26dp; line-height: 24dp; margin-right: 6dp; font-size: 13dp; letter-spacing: 1dp;
+			text-transform: uppercase; white-space: nowrap; overflow: hidden; }
+		.igp-btn.focused { border-color: #D8EAFF; color: #D8EAFF; }
+
+		/* The open conversation's field: GO's own entry holds the text and the keys; this shows it, a click gives it the keyboard. */
+		#igp-entry { display: flex; flex-direction: row; align-items: center; height: 26dp; margin: 4dp 3dp 0 3dp; padding: 0 6dp;
+			box-sizing: border-box; border: 1dp #4F86FF73; background-color: #040A1CF0; overflow: hidden; cursor: text;
+			justify-content: flex-end; }	/* with the fill after the text: short text sits left, long text shows its end */
+		#igp-entry.focus { border-color: #D8EAFF; }
+		.igp-entry-text { display: block; flex: 0 0 auto; white-space: pre; font-size: 14dp; }
+		.igp-entry-fill { display: block; flex: 1 1 0; min-width: 0; }
+		.igp-entry-hint { display: block; flex: 1 1 auto; white-space: nowrap; overflow: hidden; font-size: 14dp; color: #7C8599; }
+		.igp-caret { display: block; flex: 0 0 auto; width: 1dp; height: 16dp; margin-left: 1dp; background-color: #D8EAFF;
+			animation: 0.5s cubic-in-out infinite alternate igp-blink; }
+		@keyframes igp-blink { from { opacity: 1; } to { opacity: 0; } }
+	</style>
+</head>
+<body class="igp" data-model="ingamepanel" data-tooltips="on">
+	<div id="igp-head">
+		<div class="igp-bar">
+			<div class="igp-title" data-event-mousedown="title_down">{{heading}}</div>
+			<div class="igp-close" data-event-click="close" data-attr-data-tooltip-text="close_tip">&#215;</div>
+		</div>
+		<div class="igp-tabs">
+			<div class="igp-tab" data-for="t : tabs" data-class-open="t.open" data-class-focused="t.focused" data-event-click="tab(t.tab)"
+				data-attr-data-tooltip-text="t.tip">
+				<mappedimage class="en" data-attr-name="t.icon + 'Enabled'"/><mappedimage class="hi" data-attr-name="t.icon + 'Hilite'"/>
+				<span class="igp-tab-label">{{t.label}}</span>
+				<span class="igp-badge" data-if="t.badge != ''">{{t.badge}}</span>
+			</div>
+		</div>
+	</div>
+
+	<div id="igp-rows" data-event-scroll="scroll"><div id="igp-list">
+		<div class="igp-row" data-for="r : rows" data-class-hot="r.hot" data-class-focused="r.focused" data-class-click="r.click != 0"
+			data-event-click="act(r.index, r.click)">
+			<div class="igp-section" data-if="r.kind == 'section'" data-style-color="r.text_color">{{r.text}}</div>
+			<div class="igp-cell" data-if="r.kind == 'note' || r.kind == 'chat' || r.kind == 'back'" data-attr-data-tooltip-text="r.tooltip">
+				<span class="igp-text" data-style-color="r.text_color">{{r.text}}</span>
+			</div>
+			<div class="igp-cell" data-if="r.kind == 'delay' || r.kind == 'conversation'" data-class-small="r.kind == 'delay'">
+				<span class="igp-text" data-style-color="r.text_color">{{r.text}}</span>
+				<span class="igp-side" data-if="r.side != ''" data-style-color="r.side_color">{{r.side}}</span>
+			</div>
+			<div class="igp-line" data-if="r.kind == 'line'" data-style-color="r.text_color">{{r.text}}</div>
+
+			<div class="igp-player" data-if="r.kind == 'player'" data-class-acts="r.actions.size &gt; 0" data-class-iconned="r.side_icon != ''">
+				<div class="igp-p1">
+					<span class="igp-swatch" data-style-background-color="r.player_color"></span>
+					<span class="igp-sideicon" data-if="r.side_icon != ''" data-attr-data-tooltip-text="r.side_name"><mappedimage data-attr-name="r.side_icon"/></span>
+					<span class="igp-pname" data-style-color="r.player_color">{{r.text}}</span>
+					<span class="igp-conn" data-if="r.bars &gt;= 0" data-attr-data-tooltip-text="r.details">
+						<span class="igp-bars" data-if="r.bars &gt; 0">
+							<span class="b1" data-style-background-color="r.bars &gt; 0 ? r.bars_color : '#5A5A5AC8'"></span>
+							<span class="b2" data-style-background-color="r.bars &gt; 1 ? r.bars_color : '#5A5A5AC8'"></span>
+							<span class="b3" data-style-background-color="r.bars &gt; 2 ? r.bars_color : '#5A5A5AC8'"></span>
+							<span class="b4" data-style-background-color="r.bars &gt; 3 ? r.bars_color : '#5A5A5AC8'"></span>
+							<span class="b5" data-style-background-color="r.bars &gt; 4 ? r.bars_color : '#5A5A5AC8'"></span>
+						</span>
+						<span class="igp-spin" data-if="r.bars == 0"></span>
+						<span class="igp-ping" data-style-color="r.side_color">{{r.side}}</span>
+					</span>
+					<div class="igp-act" data-for="a : r.actions" data-class-on="a.on" data-class-focused="a.focused"
+						data-event-click="act(r.index, a.action)" data-attr-data-tooltip-text="a.label">
+						<mappedimage class="en" data-attr-name="a.icon + 'Enabled'"/><mappedimage class="hi" data-attr-name="a.icon + 'Hilite'"/>
+					</div>
+				</div>
+				<div class="igp-p2"><span data-for="p : r.parts" data-style-color="p.color">{{p.text}} </span></div>
+			</div>
+
+			<div class="igp-cell" data-if="r.kind == 'setting'">
+				<span class="igp-text" data-style-color="r.text_color">{{r.text}}</span>
+				<span class="igp-steps" data-if="r.steps">
+					<div class="igp-step" data-event-mousedown="step_down(r.index, 7)" data-event-mouseout="step_out" data-event-click="act(r.index, 7)">-</div>
+					<span class="igp-value" data-style-color="r.focused ? '#FFFFFF' : r.side_color">{{r.side}}</span>
+					<div class="igp-step" data-event-mousedown="step_down(r.index, 8)" data-event-mouseout="step_out" data-event-click="act(r.index, 8)">+</div>
+				</span>
+				<div class="igp-switch" data-if="r.toggle" data-style-color="r.side_color">{{r.side}}</div>
+			</div>
+
+			<div class="igp-buttons" data-if="r.kind == 'buttons'" data-attr-data-tooltip-text="r.tooltip">
+				<div class="igp-btn" data-for="a : r.actions" data-class-focused="a.focused" data-event-click="act(r.index, a.action)">{{a.label}}</div>
+			</div>
+		</div>
+	</div></div>
+
+	<div id="igp-entry" data-if="entry_shown" data-class-focus="entry_focus" data-event-click="entry">
+		<span class="igp-entry-text">{{entry_text}}</span><span class="igp-caret" data-if="entry_focus"></span>
+		<span class="igp-entry-hint" data-if="entry_text == '' &amp;&amp; !entry_focus">{{entry_hint}}</span><span class="igp-entry-fill"></span>
+	</div>
+</body>
+</rml>

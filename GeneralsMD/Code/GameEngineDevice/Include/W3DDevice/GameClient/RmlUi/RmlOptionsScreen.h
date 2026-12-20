@@ -55,6 +55,7 @@ private:
 	void load();
 	void readCurrent();
 	void fillChoices();						// the resolution and IP lists
+	void fillResolutions();					// Ronin @feature 19/12/2026 DX9: the modes of the chosen shape, and the chosen one
 	void accept();
 	void finish();							// as the .wnd's Accept and Back leave: the overlay or the shell's layout goes
 	void showDetail(const OptionsValues::DetailPresetValues &values);
@@ -139,6 +140,8 @@ private:
 		// Ronin @feature 04/12/2026 DX9: Generals Online's settings (settings.client.json) on the pages rc.5 puts them
 		int fpsLimit = 60;						// RenderFpsPreset's values; UncappedFpsValue for none
 		bool adaptiveQuality = true;
+		bool vsync = true;						// Ronin @feature 19/12/2026 DX9: Graphics_VSync
+		int aspectRatio = 0;					// 4:3, 16:9, 16:10: filters the resolutions, not saved
 		int cameraRotate = 50, cameraPitch = 50, cameraZoom = 50;	// GenOnlineClientOptions' 0..100 factors
 		int chatFilter = 2, chatFade = 30;		// GenOnlineChatFilterList::Level; seconds
 		int observerStatsSize = 7, observerNotesSize = 10;			// 0 hides them
@@ -150,4 +153,5 @@ private:
 	OptionsValues::InterfaceValues m_interfaceLoaded;	// Options.ini's interface values on opening
 	int m_transitionShown = 10;		// Ronin @feature 04/12/2026 DX9: the slider's first place: a saved speed past 5.0 stays unless moved
 	int m_displayModeShown = 0;		// Ronin @feature 05/12/2026 DX9: the mode running on opening
+	int m_aspectShown = 0;			// Ronin @feature 19/12/2026 DX9: the shape the resolution list holds
 };

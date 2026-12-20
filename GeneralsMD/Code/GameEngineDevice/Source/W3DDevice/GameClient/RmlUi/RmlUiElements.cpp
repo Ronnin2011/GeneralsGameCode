@@ -24,6 +24,11 @@
 #include "GameClient/GameText.h"
 #include "GameClient/Image.h"
 #include "GameClient/MapUtil.h"
+#if defined(GENONLINE)
+#include "Common/ThingFactory.h"
+#include "Common/ThingTemplate.h"
+#include "GameClient/MapPreviewIcons.h"
+#endif
 #include "W3DDevice/GameClient/RmlUi/RmlUiRenderInterface.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiText.h"
 #include "WW3D2/dx8wrapper.h"
@@ -379,17 +384,73 @@ void RmlMapPreviewElement::refreshSites(const MapMetaData *md)
 	char sizeValue[32];
 	_snprintf_s(sizeValue, sizeof(sizeValue), _TRUNCATE, "%.1fdp", size);
 
+	// One icon at x, y (fractions of the art), moved by shiftX, shiftY of its own size; the tooltip a game text key or a text.
+	auto addSite = [&](const Image *image, bool isTech, float x, float y, float shiftX, float shiftY, const char *key, const Rml::String &text)
+	{
+		Rml::String src, rect;
+		mappedImageSource(image, src, rect);
+		char left[32], top[32], marginLeft[32], marginTop[32];
+		_snprintf_s(left, sizeof(left), _TRUNCATE, "%.3f%%", x * 100.0f);
+		_snprintf_s(top, sizeof(top), _TRUNCATE, "%.3f%%", y * 100.0f);
+		_snprintf_s(marginLeft, sizeof(marginLeft), _TRUNCATE, "%.1fdp", -shiftX * size);
+		_snprintf_s(marginTop, sizeof(marginTop), _TRUNCATE, "%.1fdp", -shiftY * size);
+
+		Rml::ElementPtr site = GetOwnerDocument()->CreateElement("img");
+		site->SetClass("mp-site", true);
+		site->SetClass(isTech ? "mp-tech" : "mp-supply", true);
+		site->SetAttribute("src", src);
+		site->SetAttribute("rect", rect);
+		if (key != nullptr)
+			site->SetAttribute("data-tooltip", Rml::String(key));
+		else
+			site->SetAttribute("data-tooltip-text", text);
+		site->SetProperty("position", "absolute");
+		site->SetProperty("left", left);
+		site->SetProperty("top", top);
+		site->SetProperty("width", sizeValue);
+		site->SetProperty("height", sizeValue);
+		site->SetProperty("margin-left", marginLeft);
+		site->SetProperty("margin-top", marginTop);
+		if (before)
+			InsertBefore(std::move(site), before);
+		else
+			AppendChild(std::move(site));
+	};
+
+#if defined(GENONLINE)
+	// Ronin @feature 18/12/2026 DX9: GO's typed icons (MapPreviewIcons.ini), centred on their spot as collectMapPreviewMarkers()
+	// places them; it falls back to the retail lists itself. Tooltip: the category's label, or the object's name without one.
+	const Int span = 100000;
+	ICoord2D origin;
+	origin.x = 0;
+	origin.y = 0;
+	MapPreviewMarkerList markers;
+	collectMapPreviewMarkers(md, origin, span, span, 0, markers);
+	for (const MapPreviewMarker &marker : markers)
+	{
+		const Image *image = getMapPreviewCategoryImage(marker.m_category, marker.m_isTech);
+		if (!image)
+			continue;
+		UnicodeString tip = getMapPreviewCategoryLabel(marker.m_category, marker.m_isTech);
+		const ThingTemplate *thing = marker.m_category.isEmpty() && TheThingFactory ? TheThingFactory->findTemplate(marker.m_templateName, FALSE) : nullptr;
+		if (thing && !thing->getDisplayName().isEmpty() && !thing->getDisplayName().startsWith(L"MISSING"))
+			tip = thing->getDisplayName();
+		const float x = std::clamp((float)marker.m_pos.x / (float)span, 0.0f, 1.0f);
+		const float y = std::clamp((float)marker.m_pos.y / (float)span, 0.0f, 1.0f);
+		addSite(image, marker.m_isTech == TRUE, x, y, 0.5f, 0.5f, nullptr, unicodeToUtf8(tip));
+	}
+#else
 	struct SiteKind
 	{
 		const Coord3DList *positions;
 		const char *image;
-		const char *className;
+		bool isTech;
 		const char *tooltip; // MapSelectorTooltip()'s
 	};
 	const SiteKind kinds[] =
 	{
-		{ &md->m_techPositions, "TecBuilding", "mp-tech", "TOOLTIP:TechBuilding" },
-		{ &md->m_supplyPositions, "Cash", "mp-supply", "TOOLTIP:SupplyDock" },
+		{ &md->m_techPositions, "TecBuilding", true, "TOOLTIP:TechBuilding" },
+		{ &md->m_supplyPositions, "Cash", false, "TOOLTIP:SupplyDock" },
 	};
 
 	for (const SiteKind &kind : kinds)
@@ -398,37 +459,14 @@ void RmlMapPreviewElement::refreshSites(const MapMetaData *md)
 		if (!image)
 			continue;
 
-		Rml::String src, rect;
-		mappedImageSource(image, src, rect);
 		for (Coord3DList::const_iterator it = kind.positions->begin(); it != kind.positions->end(); ++it)
 		{
 			const float x = std::clamp((it->x - md->m_extent.lo.x) / extentW, 0.0f, 1.0f);
 			const float y = std::clamp(1.0f - (it->y - md->m_extent.lo.y) / extentH, 0.0f, 1.0f);
-			char left[32], top[32], marginLeft[32], marginTop[32];
-			_snprintf_s(left, sizeof(left), _TRUNCATE, "%.3f%%", x * 100.0f);
-			_snprintf_s(top, sizeof(top), _TRUNCATE, "%.3f%%", y * 100.0f);
-			_snprintf_s(marginLeft, sizeof(marginLeft), _TRUNCATE, "%.1fdp", -x * size);
-			_snprintf_s(marginTop, sizeof(marginTop), _TRUNCATE, "%.1fdp", -y * size);
-
-			Rml::ElementPtr site = GetOwnerDocument()->CreateElement("img");
-			site->SetClass("mp-site", true);
-			site->SetClass(kind.className, true);
-			site->SetAttribute("src", src);
-			site->SetAttribute("rect", rect);
-			site->SetAttribute("data-tooltip", Rml::String(kind.tooltip));
-			site->SetProperty("position", "absolute");
-			site->SetProperty("left", left);
-			site->SetProperty("top", top);
-			site->SetProperty("width", sizeValue);
-			site->SetProperty("height", sizeValue);
-			site->SetProperty("margin-left", marginLeft);
-			site->SetProperty("margin-top", marginTop);
-			if (before)
-				InsertBefore(std::move(site), before);
-			else
-				AppendChild(std::move(site));
+			addSite(image, kind.isTech, x, y, x, y, kind.tooltip, Rml::String());
 		}
 	}
+#endif
 }
 
 // A map's own preview can have any shape and is never stretched. By default it is letterboxed,

@@ -29,6 +29,8 @@
 #include "GameClient/Shell.h"
 #include "GameClient/WindowLayout.h"
 
+#include <cstring>
+#include <string>
 #include <vector>
 
 namespace
@@ -48,12 +50,27 @@ namespace
 		return s_entries;
 	}
 
+	// Ronin @feature 18/12/2026 DX9: path without GO's 12-row suffix ("Menus/ScoreScreen12.wnd" -> "Menus/ScoreScreen.wnd"),
+	// empty when it has none; our pages hold up to MAX_SLOTS rows, so a 12-slot game routes to the screen of the 8-row name.
+	std::string withoutRowSuffix(const char *path)
+	{
+		const char *ext = strrchr(path, '.');
+		if (ext == nullptr || ext - path < 3 || ext[-2] != '1' || ext[-1] != '2')
+			return std::string();
+		return std::string(path, ext - 2) + ext;
+	}
+
 	Entry *find(const AsciiString &wndPath)
 	{
 		std::vector<Entry> &e = entries();
 		for (size_t i = 0; i < e.size(); ++i)
 			if (wndPath.compareNoCase(e[i].wndPath) == 0)
 				return &e[i];
+		const std::string base = withoutRowSuffix(wndPath.str());
+		if (!base.empty())
+			for (size_t i = 0; i < e.size(); ++i)
+				if (_stricmp(base.c_str(), e[i].wndPath) == 0)
+					return &e[i];
 		return nullptr;
 	}
 

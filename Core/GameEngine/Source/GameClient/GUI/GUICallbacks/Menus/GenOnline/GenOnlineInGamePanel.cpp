@@ -1,6 +1,8 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "GameClient/GenOnlineInGamePanel.h"
+#include "GameClient/GenOnlineInGamePanelView.h"	// Ronin @feature 18/12/2026 DX9: the RmlUi panel
+#include "GameClient/RmlUiScreenRegistry.h"
 
 #include "GameClient/GenOnlineChatWrap.h"
 #include "GameClient/GenOnlineMenus.h"
@@ -1068,6 +1070,11 @@ namespace
 
 		const Int pageHeight = fixedPage ? maxPage : (std::min)(total, maxPage);
 		parent->winSetPosition(left, top);
+		// Ronin @feature 18/12/2026 DX9: the RmlUi panel draws this one; the window keeps the keys and the focus, off the screen.
+		if (RmlUiScreenRegistry::isRegistered(AsciiString(GENONLINE_PANEL_RMLUI_KEY)))
+		{
+			parent->winSetPosition(-10000, top);
+		}
 		parent->winSetSize(width, pageTop + pageHeight + footer + padY - top);
 		strip->winSetPosition(0, 0);
 		strip->winSetSize(width, stripHeight);
@@ -2728,4 +2735,341 @@ void GenOnlineInGamePanelToggleInterface()
 Bool GenOnlineInGamePanelIsInterfaceHidden()
 {
 	return s_interfaceHidden;
+}
+
+// Ronin @feature 18/12/2026 DX9: the RmlUi panel (GenOnlineInGamePanelView.h) reads what the window would draw and clicks
+// through these, so the rows, the keys and the actions stay this file's.
+Bool GenOnlineInGamePanelRead(GenOnlineInGamePanelView& view)
+{
+	if (!isInMatch() || s_interfaceHidden || !isPanelShown())
+	{
+		return FALSE;
+	}
+	view = GenOnlineInGamePanelView();
+	GenOnlineInGamePanelTab tabs[3];
+	view.tabCount = shownTabs(tabs);
+	for (Int i = 0; i < view.tabCount; ++i)
+	{
+		view.tabs[i] = tabs[i];
+		view.tabLabels[i] = tabLabel(tabs[i]);
+		view.tabTips[i] = tabTooltip(tabs[i]);
+		view.tabIcons[i] = tabIcon(tabs[i]);
+	}
+	view.tab = s_tab;
+	GenOnlineSocialInterface* social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
+	view.unread = social != nullptr ? social->GetNumUnreadConversations() : 0;
+	if (s_tab == GENONLINE_PANEL_COMMUNICATOR)
+	{
+		view.heading.format(L"%ls \x00B7 %d %ls", tabLabel(s_tab).str(), s_friendsOnline,
+			TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlinePanelOnline", L"online").str());
+	}
+	else
+	{
+		view.heading = tabLabel(s_tab);
+	}
+	view.closeTip = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlinePanelCloseTip", L"Close (Esc)");
+	view.focusRow = s_focusRow;
+	view.focusColumn = s_focusColumn;
+	view.keyboard = hasKeyboard();
+	view.entryShown = entryShown();
+	view.entryKeyboard = entryHasKeyboard();
+	if (view.entryShown)
+	{
+		view.entryText = GadgetTextEntryGetText(s_entry);
+		UnicodeString name;
+		GenOnlineWhisperPeerName(s_openConversation, name);
+		view.entryHint.format(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlinePanelMessageHint", L"Message %ls").str(), name.str());
+	}
+	view.fixedPage = s_tab == GENONLINE_PANEL_COMMUNICATOR && s_openConversation >= 0;
+	view.fixedHeight = scaleY(CommunicatorPageHeight);
+	view.left = s_moved ? s_panelX : 0;
+	view.top = s_moved ? s_panelY : scaleY(PanelTop);
+	view.width = scaleX(PanelWidth);
+	view.bottomLimit = bottomLimit();
+	view.screenBottom = (Int)TheDisplay->getHeight() - scaleY(BottomMargin);
+	view.minimumPage = scaleY(MinimumPageHeight);
+
+	for (const Row& row : s_rows)
+	{
+		GenOnlineInGamePanelViewRow out;
+		out.kind = row.kind;
+		out.text = row.text;
+		out.textColor = dimColor();
+		Action actions[3];
+		out.actionCount = rowActions(row, actions);
+		for (Int i = 0; i < out.actionCount; ++i)
+		{
+			out.actions[i] = actions[i];
+		}
+		switch (row.kind)
+		{
+		case ROW_DELAY:
+			out.text.format(L"%ls %d ms", TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlinePanelDelay", L"Delay").str(), s_connection.delayMs);
+			out.textColor = s_connection.stalled ? badColor() : GenOnlineKitTextColor(FALSE);
+			out.side = UnicodeString(s_connection.trend > 0 ? L"rising" : (s_connection.trend < 0 ? L"lowering" : L"steady"));
+			out.sideColor = s_connection.trend > 0 ? warnColor() : (s_connection.trend < 0 ? okColor() : dimColor());
+			break;
+		case ROW_MATCH_CHAT:
+			if (row.item == GENONLINE_MATCH_CHAT_ALL)
+			{
+				out.text = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineChatAll", L"All");
+				out.textColor = GOUIColor(GOUICOLOR_NOTICE, GameMakeColor(255, 194, 15, 255));
+			}
+			else if (row.item == GENONLINE_MATCH_CHAT_ALLIES)
+			{
+				out.text = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineChatAllies", L"Allies");
+				out.textColor = okColor();
+			}
+			else
+			{
+				out.text = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineChatObservers", L"Observers");
+				out.textColor = GOUIColor(GOUICOLOR_MUTED, GameMakeColor(192, 192, 192, 255));
+			}
+			break;
+		case ROW_CONVERSATION:
+			if (row.item < (Int)s_conversations.size())
+			{
+				const GenOnlineRealtime::ConversationEntry& entry = s_conversations[row.item];
+				out.sideColor = dimColor();
+				if (entry.unread > 0 && !entry.blockedInMatch)
+				{
+					out.side.format(L"%d %ls", entry.unread, TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlinePanelNew", L"new").str());
+					out.sideColor = okColor();
+				}
+				else if (!entry.status.empty() && (entry.blockedInMatch || entry.kind == GenOnlineRealtime::ConversationKind::Dm))
+				{
+					out.side = UnicodeString(from_utf8(entry.status).c_str());
+				}
+				else
+				{
+					out.side = UnicodeString(kindText(entry.kind));
+				}
+				out.text = UnicodeString(from_utf8(entry.name).c_str());
+				out.textColor = entry.blockedInMatch || (entry.kind == GenOnlineRealtime::ConversationKind::Dm && !entry.online) ? dimColor()
+					: GenOnlineKitTextColor(FALSE);
+			}
+			break;
+		case ROW_BACK:
+		{
+			UnicodeString name;
+			std::string dot;
+			UnicodeString status;
+			GenOnlineGetConversationPeer(s_openConversation, name, dot, status);
+			out.text.format(L"\x2039 %ls", name.str());
+			out.textColor = GenOnlineKitTextColor(FALSE);
+			out.tooltip = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlinePanelBackTip", L"Back (Esc)");
+			break;
+		}
+		case ROW_LINE:
+			if (row.item < (Int)s_conversationLines.size())
+			{
+				const ConversationLine& line = s_conversationLines[row.item];
+				out.text = line.text;
+				out.textColor = line.notice ? warnColor() : GameMakeColor(255, 255, 255, 255);
+			}
+			break;
+		case ROW_PLAYER:
+		{
+			if (row.item >= (Int)s_diplomacyRows.size())
+			{
+				break;
+			}
+			const DiplomacyRow& player = s_diplomacyRows[row.item];
+			out.text = player.name;
+			out.textColor = player.color;
+			out.playerColor = player.color;
+			out.sideIcon = player.sideIcon != nullptr ? player.sideIcon->getName().str() : "";
+			out.sideName = player.side;
+			const Bool linked = s_connectionValid && s_connection.slots[player.slot].used;
+			if (linked)
+			{
+				const GenOnlineSlotConnection& connection = s_connection.slots[player.slot];
+				out.side.format(L"%d", connection.pingMs);
+				out.sideColor = severityColor(worstSeverity(connection));
+				out.bars = connection.bars;
+			}
+			if (s_connectionValid)
+			{
+				out.details = connectionDetails(player);
+			}
+			for (Int i = 0; i < out.actionCount; ++i)
+			{
+				const Action action = actions[i];
+				out.actionOn[i] = (action == ACTION_MUTE && player.muted) || (action == ACTION_BLOCK && player.blocked);
+				out.actionIcons[i] = action == ACTION_MUTE ? "GODockChatMute" : (action == ACTION_BLOCK ? "GODockBlock" : "GODockReport");
+				if (action == ACTION_MUTE)
+				{
+					out.actionLabels[i] = player.muted ? TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlinePanelUnmuteChat", L"Unmute chat")
+						: TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlinePanelMuteChat", L"Mute chat");
+				}
+				else if (action == ACTION_BLOCK)
+				{
+					out.actionLabels[i] = player.blocked ? TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOUnblock", L"Unblock")
+						: TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOBlock", L"Block");
+				}
+				else
+				{
+					out.actionLabels[i] = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOReportPlayer", L"Report");
+				}
+			}
+			// Ronin @feature 18/12/2026 DX9: drawPlayer()'s second line, what stands out.
+			GenOnlineInGamePanelViewPart part;
+			if (!player.side.isEmpty())
+			{
+				part.text = player.side;
+				part.color = GameMakeColor(255, 255, 255, 255);
+				out.parts.push_back(part);
+			}
+			if (player.state != GENONLINE_PLAYER_ALIVE)
+			{
+				part.text = stateText(player.state);
+				part.color = stateColor(player.state);
+				out.parts.push_back(part);
+			}
+			if (linked)
+			{
+				const GenOnlineSlotConnection& connection = s_connection.slots[player.slot];
+				if (connection.slowPc)
+				{
+					part.text = UnicodeString(L"slow PC");
+					part.color = warnColor();
+					out.parts.push_back(part);
+				}
+				if (connection.lossPercent >= 0.5f)
+				{
+					part.text.format(L"loss %.0f%%", connection.lossPercent);
+					part.color = severityColor(connection.lossSeverity);
+					out.parts.push_back(part);
+				}
+				if (connection.latePercent >= 0.5f)
+				{
+					part.text.format(L"late %.0f%%", connection.latePercent);
+					part.color = severityColor(connection.lateSeverity);
+					out.parts.push_back(part);
+				}
+				if (connection.stalls > 0)
+				{
+					part.text.format(L"stalls %d", connection.stalls);
+					part.color = severityColor(connection.stallSeverity);
+					out.parts.push_back(part);
+				}
+			}
+			else if (player.local && s_connectionValid && s_connection.qualityValid && s_connection.qualityLevel > 0)
+			{
+				part.text.format(L"quality %d", s_connection.qualityLevel);
+				part.color = warnColor();
+				out.parts.push_back(part);
+			}
+			break;
+		}
+		case ROW_SETTING:
+			out.text = settingLabel(row.item);
+			out.textColor = GenOnlineKitTextColor(FALSE);
+			out.side = settingValue(row.item);
+			out.toggle = row.item == SETTING_RETALIATION;
+			out.steps = !out.toggle;
+			out.sideColor = out.toggle && !TheGlobalData->m_clientRetaliationModeEnabled ? dimColor() : okColor();
+			if (out.steps)
+			{
+				out.actionCount = 2;
+				out.actions[0] = ACTION_DOWN;
+				out.actions[1] = ACTION_UP;
+			}
+			break;
+		case ROW_BUTTONS:
+			for (Int i = 0; i < out.actionCount; ++i)
+			{
+				out.actionLabels[i] = actionText(actions[i]);
+			}
+			out.tooltip = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlinePanelSaveTip", L"Save the current view as the default for new matches");
+			break;
+		default:
+			break;
+		}
+		view.rows.push_back(out);
+	}
+	return TRUE;
+}
+
+void GenOnlineInGamePanelPerform(Int row, Int action, Int x, Int y, Bool repeat)
+{
+	if (!isInMatch() || !isPanelShown() || row < 0 || row >= (Int)s_rows.size())
+	{
+		return;
+	}
+	if (!repeat)
+	{
+		// Ronin @feature 18/12/2026 DX9: pageInput()'s click: kit sound, keyboard to the panel, focus on the control.
+		if (action != ACTION_DETAILS && action != ACTION_SIDE)
+		{
+			GenOnlinePlayKitClick();
+		}
+		TheWindowManager->winSetFocus(panelParent());
+		Action actions[3];
+		const Int count = rowActions(s_rows[row], actions);
+		s_focusRow = row;
+		s_focusColumn = 0;
+		for (Int i = 0; i < count; ++i)
+		{
+			if (actions[i] == action)
+			{
+				s_focusColumn = i;
+			}
+		}
+	}
+	// Ronin @feature 18/12/2026 DX9: the report menu opens under the RmlUi icon.
+	if (action == ACTION_REPORT && s_rows[row].kind == ROW_PLAYER && s_rows[row].item < (Int)s_diplomacyRows.size())
+	{
+		const DiplomacyRow& player = s_diplomacyRows[s_rows[row].item];
+		GenOnlineOpenMatchReportMenu(player.slot, player.name, x, y);
+		s_dirty = TRUE;
+		return;
+	}
+	perform(row, (Action)action);
+}
+
+void GenOnlineInGamePanelSelect(GenOnlineInGamePanelTab tab)
+{
+	if (!isInMatch() || !isPanelShown())
+	{
+		return;
+	}
+	GenOnlinePlayKitClick();
+	TheWindowManager->winSetFocus(panelParent());
+	selectTab(tab);
+	s_focusRow = -1;
+}
+
+void GenOnlineInGamePanelClose()
+{
+	if (isPanelShown())
+	{
+		GenOnlinePlayKitClick();
+		closePanel();
+	}
+}
+
+void GenOnlineInGamePanelFocusEntry()
+{
+	if (isPanelShown() && entryShown())
+	{
+		TheWindowManager->winSetFocus(s_entry);
+	}
+}
+
+void GenOnlineInGamePanelMoveTo(Int left, Int top)
+{
+	s_moved = TRUE;
+	s_panelX = left;
+	s_panelY = top;
+}
+
+void GenOnlineInGamePanelShowOlder()
+{
+	if (s_openConversation >= 0)
+	{
+		s_conversationScrolled = TRUE;
+		s_firstRow = 0;
+		s_dirty = TRUE;
+	}
 }

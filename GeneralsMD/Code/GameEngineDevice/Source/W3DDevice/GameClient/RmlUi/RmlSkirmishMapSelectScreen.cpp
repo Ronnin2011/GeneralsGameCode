@@ -86,6 +86,7 @@ void RmlSkirmishMapSelectScreen::load(Rml::Context *context)
 		constructor.Bind("selected_num_players", &m_model.selectedNumPlayers);
 		constructor.Bind("start_markers", &m_model.startMarkers);
 		constructor.Bind("player_filter", &m_model.playerFilter);
+		constructor.Bind("max_players", &m_model.maxPlayers);
 		constructor.Bind("visible_count", &m_model.visibleCount);
 		constructor.Bind("search_text", &m_model.searchText);
 		constructor.Bind("sort_by_players", &m_model.sortByPlayers);
@@ -121,11 +122,28 @@ void RmlSkirmishMapSelectScreen::refreshMapList()
 
 	AsciiString mapToSelect(m_model.selectedMapName.c_str());
 	SkirmishBattleHonors honors;
+	// Ronin @feature 18/12/2026 DX9: GO's lists keep out a map with more starts than the game's slots (MapSelectList::passesScreen()).
+#if defined(GENONLINE)
+	const Int maxPlayers = TheSkirmishGameInfo ? GenOnlineOfferedSlotCount(TheSkirmishGameInfo) : MAX_SLOTS;
+#else
+	const Int maxPlayers = MAX_SLOTS;
+#endif
+	// Ronin @feature 20/12/2026 DX9: the filter's 9-12 buttons follow the slots; a count past them goes back to Any
+	m_model.maxPlayers = maxPlayers;
+	if (m_model.playerFilter > maxPlayers)
+		m_model.playerFilter = 0;
+	if (m_modelHandle)
+	{
+		m_modelHandle.DirtyVariable("max_players");
+		m_modelHandle.DirtyVariable("player_filter");
+	}
 
 	auto appendEntries = [&](const MapEntryList &entries, Bool isMultiplayer)
 	{
 		for (const MapListEntry &src : entries)
 		{
+			if (src.numPlayers > maxPlayers)
+				continue;
 			MapEntryModel &entry = m_mapRows.next();
 			entry.mapName = src.mapName.str();
 			entry.displayName = unicodeToUtf8(src.displayName);

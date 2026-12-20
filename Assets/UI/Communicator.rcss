@@ -6,6 +6,7 @@
 	  profile GO's Profile in the chat's place (04/12): rank, record, battle honors; Back returns to the chat
 	  side    the right: GO's tabs, its find field on Friends, its lists, its footer
 	  menu    GO's player menu (right-click a player, or ...) and presence menu, over a shade that closes them
+   Ronin @feature 19/12/2026 DX9: GO's 12.5 - group, clan and staff chats (their box), the invite card, the clan header, the bar.
 */
 
 /* A window, not a screen: it floats over the hub where it was last left. */
@@ -318,6 +319,118 @@ body.screen.cm-window
 .cm-entry
 {
 	margin-top: 12dp;
+}
+
+/* Ronin @feature 19/12/2026 DX9: a chat GO refuses (a member blocked in the match): its line in GO's red. */
+.cm-chat-status.dim
+{
+	color: #FF4A4A;
+}
+
+/* GO's chat box (drawKindIcon()): a group line-blue, a clan GO's green, staff gold (GO's purple is off the Ice palette). */
+.cm-kind
+{
+	display: block;
+	flex: 0 0 auto;
+	box-sizing: border-box;
+	width: 40dp;
+	height: 30dp;
+	line-height: 28dp;
+	margin-right: 12dp;
+	font-family: "Share Tech Mono";
+	font-size: 12dp;
+	letter-spacing: 0;
+	text-align: center;
+	white-space: nowrap;
+	overflow: hidden;
+	color: #EEF3FF;
+	background-color: #0B1D45;
+	border: 1dp #4F86FF;
+}
+
+.cm-kind.clan
+{
+	background-color: #10462C;
+	border-color: #3CC878;
+}
+
+.cm-kind.staff
+{
+	background-color: #3A2C06;
+	border-color: #FFC20F;
+}
+
+.cm-kind.dim
+{
+	color: #56627F;
+}
+
+.cm-kind.cm-head-kind, .cm-kind.cm-clan-kind
+{
+	width: 52dp;
+	height: 38dp;
+	line-height: 36dp;
+	margin-right: 14dp;
+	font-size: 14dp;
+}
+
+/* GO's lobby invite card under the header: lit while it can be joined, muted once answered or expired. */
+.cm-card
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex: 0 0 auto;
+	margin-top: 10dp;
+	padding: 10dp 12dp 10dp 16dp;
+	background-color: #0C102A;
+	border: 1dp #4F86FF40;
+}
+
+.cm-card.pending
+{
+	border-color: #4F86FF;
+}
+
+.cm-card-text
+{
+	display: block;
+	flex: 1 1 0%;
+	min-width: 0;
+}
+
+.cm-card-title, .cm-card-details
+{
+	display: block;
+	font-family: "Share Tech Mono";
+	font-size: 12dp;
+	line-height: 16dp;
+	letter-spacing: 1dp;
+	white-space: nowrap;
+	overflow: hidden;
+	color: #8FA9D6;
+}
+
+.cm-card-title
+{
+	letter-spacing: 2dp;
+	text-transform: uppercase;
+}
+
+.cm-card-name
+{
+	display: block;
+	font-family: "Noto Sans";
+	font-size: 18dp;
+	line-height: 24dp;
+	white-space: nowrap;
+	overflow: hidden;
+	color: #8FA9D6;
+}
+
+.cm-card.pending .cm-card-name
+{
+	color: #EEF3FF;
 }
 
 /* ---- Profile: GO's Profile in place of the conversation, the hub persona's look at the pane's size ---------------------- */
@@ -633,6 +746,67 @@ body.screen.cm-window
 	height: 34dp;
 }
 
+/* Ronin @feature 19/12/2026 DX9: GO's bar - the clan tag beside the name; without an entry its buttons sit right. */
+.cm-search.cm-tag-entry
+{
+	flex: 0 0 84dp;
+	margin-left: 8dp;
+}
+
+.cm-find-fill
+{
+	flex: 1 1 0%;
+}
+
+/* The Messages list's row: New chat across, Sort at its right (GO's). */
+.screen button.cm-small.cm-new-chat
+{
+	flex: 1 1 0%;
+	margin-left: 0;
+}
+
+/* GO's clan header on the Clan tab: its box, name and size, Chat and Manage. */
+.cm-clan
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex: 0 0 auto;
+	margin-top: 8dp;
+	padding: 8dp 4dp 10dp 6dp;
+	border-bottom: 1dp #4F86FF30;
+}
+
+.cm-clan-text
+{
+	display: block;
+	flex: 1 1 0%;
+	min-width: 0;
+}
+
+.cm-clan-name
+{
+	display: block;
+	font-family: "Noto Sans";
+	font-size: 17dp;
+	line-height: 23dp;
+	white-space: nowrap;
+	overflow: hidden;
+	color: #EEF3FF;
+}
+
+.cm-clan-sub
+{
+	display: block;
+	font-family: "Share Tech Mono";
+	font-size: 12dp;
+	line-height: 16dp;
+	letter-spacing: 1dp;
+	white-space: nowrap;
+	overflow: hidden;
+	color: #8FA9D6;
+}
+
 .cm-list
 {
 	flex: 1 1 0%;
@@ -687,7 +861,8 @@ body.screen.cm-window
 	decorator: horizontal-gradient(#4F86FF30 #4F86FF08);
 }
 
-.cm-row.selected
+/* Ronin @feature 19/12/2026 DX9: a friend ticked in GO's picker is lit as the open row (GO's). */
+.cm-row.selected, .cm-row.picked
 {
 	border-left-color: #D8EAFF;
 	decorator: horizontal-gradient(#4F86FF40 #4F86FF10);

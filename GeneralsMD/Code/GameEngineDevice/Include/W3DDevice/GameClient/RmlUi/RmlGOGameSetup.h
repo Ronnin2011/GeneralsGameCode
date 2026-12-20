@@ -73,6 +73,7 @@ private:
 	void onCashPicked(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onCashSelected(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onCameraCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onCashTyped(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);	// Ronin @feature 19/12/2026 DX9: GO's typed cash
 	void onSuperweaponsChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onObserversChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLimitArmiesChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
@@ -80,17 +81,21 @@ private:
 	void onSelectMap(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onEditLobby(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onSocial(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onFeedback(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);	// Ronin @feature 17/12/2026 DX9: GO's feedback screen
 	void onStart(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onBackPressed(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onChatCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onSend(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onChatPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onChatActivate(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);	// Ronin @feature 18/12/2026 DX9: GO's double click
+	void onChatHover(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);		// and its tooltip
 
 	Rml::ElementDocument *m_document = nullptr;
 	Rml::DataModelHandle m_modelHandle;
 	RmlHqStatus m_hq;
 	GameWindow *m_root = nullptr;		// GO's menu root this hid
 	size_t m_slotsSignature = 0;		// the slots and rules are rebuilt only when what GO holds changed
+	int m_cashShown = -1;				// Ronin @feature 19/12/2026 DX9: the amount the typed field last showed (typing survives a rebuild)
 	size_t m_chatSignature = 0;
 	size_t m_infoSignature = 0;
 
@@ -117,6 +122,7 @@ private:
 		bool canTeam = false;
 		bool canEdit = false;			// any of the three
 		Rml::String playerName;
+		Rml::String playerRml;			// GO's styled slot name as RML
 		Rml::String nameColor;			// GO's friend / blocked colours
 		int playerTemplate = 0;
 		Rml::String factionLabel;
@@ -181,6 +187,7 @@ private:
 		bool mapFound = false;
 		int mapNumPlayers = 0;
 		bool teamMode = false;
+		int teamCount = 4;			// Ronin @feature 19/12/2026 DX9: GO's teams (GameSetupOptionsData::m_teamCount)
 		int unusedCount = 0;
 		bool showUnused = false;
 		int colorPopoverSlot = -1;
@@ -193,6 +200,7 @@ private:
 		Rml::Vector<OptionModel> cashOptions;
 		int startingCash = 0;
 		bool cashEnabled = false;
+		Rml::String cashText;		// Ronin @feature 19/12/2026 DX9: GO's field takes any amount
 		Rml::String cameraText;
 		bool cameraShown = false;
 		bool cameraEnabled = false;
@@ -214,10 +222,14 @@ private:
 		bool startEnabled = false;
 		bool backEnabled = true;
 		bool selectMapEnabled = false;
+		bool suggestMap = false;		// Ronin @feature 18/12/2026 DX9: a player (not the host) may suggest a map
+		Rml::String selectMapLabel;		// GO's button text: "Suggest map (12s)" while the limit runs
 		bool editLobbyShown = false;
 		bool editLobbyEnabled = false;
 		bool socialEnabled = true;		// Ronin @feature 01/12/2026 DX9: off as GO's Communicator button is (the match starting)
 		int socialCount = 0;			// unread messages and waiting requests
+		bool showFeedback = false;		// Ronin @feature 17/12/2026 DX9: GO's Send feedback, while its service takes feedback
+		Rml::String feedbackLabel;
 		int countdown = -1;				// the match start countdown's seconds, -1 without one
 
 		Rml::Vector<LineModel> chatLines;

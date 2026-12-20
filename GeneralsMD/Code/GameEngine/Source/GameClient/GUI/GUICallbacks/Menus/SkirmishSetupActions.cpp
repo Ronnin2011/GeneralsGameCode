@@ -356,6 +356,11 @@ void SkirmishSetupActions::enterSkirmishSetup()
 	TheSkirmishGameInfo->init();
 	TheSkirmishGameInfo->clearSlotList();
 	TheSkirmishGameInfo->reset();
+#if defined(GENONLINE)
+	// Ronin @feature 18/12/2026 DX9: GO's skirmish has 12 slots for a holder of the twelve-slot permission (its 12-row layout).
+	const Int hostSlots = GenOnlineHostSlotCount();
+	TheSkirmishGameInfo->setSlotCount( hostSlots );
+#endif
 	TheSkirmishGameInfo->setLocalIP( TheSkirmishGameInfo->getSlot( 0 )->getIP() );
 	TheSkirmishGameInfo->enterGame();
 
@@ -373,6 +378,11 @@ void SkirmishSetupActions::enterSkirmishSetup()
 	TheSkirmishGameInfo->setSlot( 1, aiSlot );
 
 	ParseAsciiStringToGameInfo( TheSkirmishGameInfo, prefs.getSlotList() );
+#if defined(GENONLINE)
+	// The saved slot list can come from a game with the other slot count (GO's SkirmishGameOptionsMenuInit()).
+	if( TheSkirmishGameInfo->getSlotCount() != hostSlots )
+		TheSkirmishGameInfo->setSlotCount( hostSlots );
+#endif
 	restoreLocalSlot( TheSkirmishGameInfo, localSlot );
 	for( Int i = 1; i < MAX_SLOTS; ++i )
 	{

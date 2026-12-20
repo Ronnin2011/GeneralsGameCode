@@ -25,10 +25,14 @@
 				<!-- Games hosted on the network: host, map and players. Click selects for the card on
 				     the right, double-click joins. A game already under way is dimmed. -->
 				<div class="surface games">
+					<!-- Ronin @feature 19/12/2026 DX9: GO's LAN list - a search over every column, and its heads sort (again: the other way). -->
+					<div class="ll-toolbar">
+						<input type="text" class="text-input ll-search" placeholder="Search games" data-value="game_search" data-event-change="game_search_changed"/>
+					</div>
 					<div class="list-head">
-						<div class="head-name overline">Host</div>
-						<div class="head-map overline">Map</div>
-						<div class="head-players overline"><gametext key="GUI:Players"/></div>
+						<button class="ll-sort head-name" data-class-on="game_sort == 'name'" data-event-click="game_sort_by('name')"><span>Host</span><span class="ll-arrow" data-if="game_sort == 'name'" data-class-desc="game_sort_desc">&#8250;</span></button>
+						<button class="ll-sort head-map" data-class-on="game_sort == 'map'" data-event-click="game_sort_by('map')"><span>Map</span><span class="ll-arrow" data-if="game_sort == 'map'" data-class-desc="game_sort_desc">&#8250;</span></button>
+						<button class="ll-sort head-players" data-class-on="game_sort == 'players'" data-event-click="game_sort_by('players')"><span class="ll-arrow" data-if="game_sort == 'players'" data-class-desc="game_sort_desc">&#8250;</span><span><gametext key="GUI:Players"/></span></button>
 					</div>
 					<div class="game-list">
 						<div data-for="game : games">
@@ -41,6 +45,7 @@
 							</div>
 						</div>
 						<div class="empty-state" data-if="game_count == 0">No games on your network yet</div>
+						<div class="empty-state" data-if="game_count &gt; 0 &amp;&amp; shown_count == 0">No game matches the search</div>
 					</div>
 				</div>
 
@@ -91,6 +96,9 @@
 								<div class="detail-map-name">{{details_map_display_name}}</div>
 								<div class="stat-label detail-players-label"><gametext key="GUI:Players"/></div>
 								<div class="detail-players">{{details_players_text}}</div>
+								<!-- Ronin @feature 19/12/2026 DX9: GO's game card's settings. -->
+								<div class="detail-fact"><span class="stat-label">Starting cash</span><span class="detail-fact-value">{{details_cash}}</span></div>
+								<div class="detail-fact"><span class="stat-label">Superweapons</span><span class="detail-fact-value">{{details_superweapons}}</span></div>
 								<div class="detail-chip" data-if="details_in_progress"><span class="chip-label">In progress</span></div>
 							</div>
 						</div>

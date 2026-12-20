@@ -25,6 +25,7 @@
 #include "Common/UnicodeString.h"
 #include "Common/UnicodeUtf8.h"
 #include "GameClient/CampaignManager.h"
+#include "GameClient/GameText.h"
 #include "GameClient/GUI/GUICallbacks/Menus/ScoreScreenActions.h"
 #include "GameClient/Image.h"
 #include "W3DDevice/GameClient/RmlUi/RmlTransitionSounds.h"
@@ -32,6 +33,7 @@
 #include "GameNetwork/LANAPICallbacks.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 #if defined(GENONLINE)
+#include "GameClient/GenOnlineFeedbackDialog.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOCommunicator.h"
 #endif
 
@@ -163,6 +165,9 @@ void RmlScoreScreen::load(Rml::Context *context)
 		constructor.BindEventCallback("send_chat", &RmlScoreScreen::onSendChat, this);
 		constructor.BindEventCallback("chat_entry_committed", &RmlScoreScreen::onChatEntryCommitted, this);
 		constructor.BindEventCallback("send_emote", &RmlScoreScreen::onSendEmote, this);
+		constructor.Bind("show_feedback", &m_model.showFeedback);	// Ronin @feature 17/12/2026 DX9: GO's feedback screen
+		constructor.Bind("feedback_label", &m_model.feedbackLabel);
+		constructor.BindEventCallback("feedback", &RmlScoreScreen::onFeedback, this);
 
 		m_modelHandle = constructor.GetModelHandle();
 	}
@@ -278,6 +283,9 @@ void RmlScoreScreen::refreshFromGameState()
 		m_model.showBuddiesButton = true;
 		m_model.socialCount = RmlGOCommunicator::notificationCount();
 	}
+	// Ronin @feature 17/12/2026 DX9: Send feedback in every mode while signed in, as ScoreScreenUpdate()'s
+	m_model.showFeedback = GenOnlineFeedbackAvailable() == TRUE;
+	m_model.feedbackLabel = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOFeedbackEscMenu", L"Send feedback"));
 #endif
 
 	m_model.showChallengeSplash = false;
@@ -332,6 +340,9 @@ void RmlScoreScreen::hide()
 	if (m_document)
 		m_document->Hide();
 	m_chatConnection.disconnect();
+#if defined(GENONLINE)
+	GenOnlineCloseFeedbackDialog();	// Ronin @feature 17/12/2026 DX9: the feedback screen goes with it, as ScoreScreenShutdown()
+#endif
 }
 
 bool RmlScoreScreen::isVisible() const
@@ -442,6 +453,14 @@ void RmlScoreScreen::update()
 		if (m_modelHandle)
 			m_modelHandle.DirtyVariable("social_count");
 	}
+	// Ronin @feature 17/12/2026 DX9: GenOnlineUpdateScoreScreenFeedbackButton()'s show/hide, checked each update as GO's
+	const bool showFeedback = GenOnlineFeedbackAvailable() == TRUE;
+	if (showFeedback != m_model.showFeedback)
+	{
+		m_model.showFeedback = showFeedback;
+		if (m_modelHandle)
+			m_modelHandle.DirtyVariable("show_feedback");
+	}
 #endif
 }
 
@@ -522,6 +541,15 @@ void RmlScoreScreen::onSendEmote(Rml::DataModelHandle, Rml::Event &ev, const Rml
 	RmlClearChatInput(ev);
 	if (m_modelHandle)
 		m_modelHandle.DirtyVariable("chat_entry_text");
+}
+
+// Ronin @feature 17/12/2026 DX9: ScoreScreen.cpp's feedback button: the screen reports the match that just ended
+void RmlScoreScreen::onFeedback(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+#if defined(GENONLINE)
+	if (m_model.showFeedback)
+		GenOnlineOpenFeedbackDialog(TRUE);	// RmlGOFeedbackBox draws it, modal, its description focused
+#endif
 }
 
 //-------------------------------------------------------------------------------------------------

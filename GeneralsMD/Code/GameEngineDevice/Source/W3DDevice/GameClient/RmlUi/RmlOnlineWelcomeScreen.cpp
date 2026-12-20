@@ -42,6 +42,7 @@
 #include "GameClient/Display.h"
 #include "GameClient/GameText.h"
 #include "GameClient/GenOnlineChatWrap.h"
+#include "GameClient/GenOnlineFeedbackDialog.h"
 #include "GameClient/GenOnlineMenus.h"
 #include "GameClient/GenOnlineMotd.h"
 #include "GameClient/GenOnlineMotdImages.h"
@@ -60,6 +61,7 @@
 #include "GameNetwork/RankPointValue.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOChatSpans.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOPersona.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.h"
 #include "W3DDevice/GameClient/RmlUi/RmlTransitionSounds.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 
@@ -314,6 +316,8 @@ void RmlOnlineWelcomeScreen::load(Rml::Context *context)
 		constructor.Bind("qm_max_disconnects", &m_model.qmMaxDisconnects);
 		constructor.Bind("qm_maps", &m_model.qmMaps);
 		constructor.Bind("qm_maps_text", &m_model.qmMapsText);
+		constructor.Bind("qm_queue_label", &m_model.qmQueueLabel);
+		constructor.Bind("qm_queue_text", &m_model.qmQueueText);
 		constructor.Bind("qm_log", &m_model.qmLog);
 		constructor.Bind("qm_searching", &m_model.qmSearching);
 		constructor.Bind("qm_start_enabled", &m_model.qmStartEnabled);
@@ -328,6 +332,10 @@ void RmlOnlineWelcomeScreen::load(Rml::Context *context)
 		constructor.Bind("motd_left", &m_model.motdLeft);
 		constructor.Bind("motd_right", &m_model.motdRight);
 		constructor.Bind("faction_stats", &m_model.factionStats);
+		constructor.Bind("count_online", &m_model.countOnline);	// Ronin @feature 20/12/2026 DX9: GO's counts row
+		constructor.Bind("count_lobbies", &m_model.countLobbies);
+		constructor.Bind("count_in_match", &m_model.countInMatch);
+		constructor.Bind("count_matches_today", &m_model.countMatchesToday);
 
 		constructor.Bind("rank_at_max", &m_model.rankAtMax);
 		constructor.Bind("rank_progress_width_style", &m_model.rankProgressWidthStyle);
@@ -358,6 +366,9 @@ void RmlOnlineWelcomeScreen::load(Rml::Context *context)
 		constructor.BindEventCallback("my_info", &RmlOnlineWelcomeScreen::onMyInfo, this);
 		constructor.BindEventCallback("custom_match", &RmlOnlineWelcomeScreen::onCustomMatch, this);
 		constructor.BindEventCallback("buddies", &RmlOnlineWelcomeScreen::onBuddies, this);
+		constructor.Bind("show_feedback", &m_model.showFeedback);	// Ronin @feature 17/12/2026 DX9: GO's feedback screen
+		constructor.Bind("feedback_label", &m_model.feedbackLabel);
+		constructor.BindEventCallback("feedback", &RmlOnlineWelcomeScreen::onFeedback, this);
 		constructor.BindEventCallback("log_out", &RmlOnlineWelcomeScreen::onLogOut, this);
 		constructor.BindEventCallback("qm_start", &RmlOnlineWelcomeScreen::onQmStart, this);
 		constructor.BindEventCallback("qm_stop", &RmlOnlineWelcomeScreen::onQmStop, this);
@@ -365,6 +376,7 @@ void RmlOnlineWelcomeScreen::load(Rml::Context *context)
 		constructor.BindEventCallback("qm_playlist_changed", &RmlOnlineWelcomeScreen::onQmPlaylistChanged, this);
 		constructor.BindEventCallback("qm_side_changed", &RmlOnlineWelcomeScreen::onQmSideChanged, this);
 		constructor.BindEventCallback("qm_map_toggle", &RmlOnlineWelcomeScreen::onQmMapToggle, this);
+		constructor.BindEventCallback("qm_map_hover", &RmlOnlineWelcomeScreen::onQmMapHover, this);
 		constructor.BindEventCallback("qm_all_maps", &RmlOnlineWelcomeScreen::onQmAllMaps, this);
 		constructor.BindEventCallback("qm_no_maps", &RmlOnlineWelcomeScreen::onQmNoMaps, this);
 		lobbyBind(constructor);	// Ronin @feature 29/11/2026 DX9: the Custom Match tab
@@ -417,6 +429,9 @@ void RmlOnlineWelcomeScreen::show()
 	qmRegisterCallbacks();
 	if (TheGenOnlineGame == nullptr || !TheGenOnlineGame->isGameInProgress())
 		qmReset();
+	m_qmQueue = -1;	// Ronin @feature 18/12/2026 DX9: the queue count asks again, as GO's Init resets it
+	m_qmQueueNextPoll = 0;
+	m_model.qmQueueText.clear();
 
 	// Ronin @feature 29/11/2026 DX9: back from GO's lobby menu: the tab its way out asked for, Home when none did.
 	if (m_lobbyMode || m_model.tab == "custom")
@@ -442,6 +457,7 @@ void RmlOnlineWelcomeScreen::show()
 void RmlOnlineWelcomeScreen::hide()
 {
 	++m_opening;	// replies still on their way are dropped
+	RmlGOPlayerCard::endMap();	// Ronin @feature 18/12/2026 DX9: GO's Shutdown hides its map card too
 	if (m_document && m_document->IsVisible())
 		TransitionSounds::play("WOLWelcomeMenuFade", TRUE);
 	if (m_document)
@@ -472,6 +488,13 @@ void RmlOnlineWelcomeScreen::onBack()
 	if (m_model.nameEditing)
 	{
 		closeNameEdit();
+		return;
+	}
+	if (m_model.lobbyFilterOpen)	// Ronin @feature 19/12/2026 DX9: Escape closes GO's Filters menu first, as its popup
+	{
+		m_model.lobbyFilterOpen = false;
+		if (m_modelHandle)
+			m_modelHandle.DirtyVariable("lobby_filter_open");
 		return;
 	}
 	// Ronin @feature 29/11/2026 DX9: from Custom Match, GO's own way out of its lobby menu: the silent teardown its update takes.
@@ -558,6 +581,22 @@ void RmlOnlineWelcomeScreen::update()
 		SignalUIInteraction(SHELL_SCRIPT_HOOK_GENERALS_ONLINE_ENTERED_FROM_GAME);
 
 	GenOnlineHandleBuddyResponses();
+
+	// Ronin @feature 17/12/2026 DX9: GenOnlineUpdateMenuFeedbackButton()'s show/hide, checked each update as GO's
+	const bool showFeedback = GenOnlineFeedbackAvailable() == TRUE;
+	if (showFeedback != m_model.showFeedback)
+	{
+		m_model.showFeedback = showFeedback;
+		m_model.feedbackLabel = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOFeedbackEscMenu", L"Send feedback"));
+		if (m_modelHandle)
+		{
+			m_modelHandle.DirtyVariable("show_feedback");
+			m_modelHandle.DirtyVariable("feedback_label");
+		}
+	}
+
+	if (m_model.tab == "qm")
+		qmPollQueue();
 
 	if (m_qmCountdownLastSecond > 0)
 	{
@@ -756,6 +795,16 @@ void RmlOnlineWelcomeScreen::requestFactionStats()
 			RmlOnlineWelcomeScreen &screen = instance();
 			if (screen.m_opening != opening)
 				return;
+
+			// Ronin @feature 20/12/2026 DX9: GO's counts row (drawCounts(): the number, "-" when the service has none)
+			const std::pair<Int, Rml::String *> counts[] = { { stats.playersOnline, &screen.m_model.countOnline },
+				{ stats.lobbies, &screen.m_model.countLobbies }, { stats.playersInMatch, &screen.m_model.countInMatch },
+				{ stats.matchesToday, &screen.m_model.countMatchesToday } };
+			for (const auto &count : counts)
+				*count.second = count.first >= 0 ? numberText("%d", count.first) : Rml::String("-");
+			if (screen.m_modelHandle)
+				for (const char *name : { "count_online", "count_lobbies", "count_in_match", "count_matches_today" })
+					screen.m_modelHandle.DirtyVariable(name);
 
 			screen.m_factionRows.beginUpdate();
 			for (int slot = 0; slot < (int)(sizeof(kFactionDisplayOrder) / sizeof(kFactionDisplayOrder[0])); ++slot)
@@ -1079,6 +1128,13 @@ void RmlOnlineWelcomeScreen::onBuddies(Rml::DataModelHandle, Rml::Event &, const
 	GameSpyToggleOverlay(GSOVERLAY_BUDDY);
 }
 
+// Ronin @feature 17/12/2026 DX9: GenOnlineWelcomeMenu.cpp's and GenOnlineLobbyMenu.cpp's feedback button (Custom Match is this hub)
+void RmlOnlineWelcomeScreen::onFeedback(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	if (m_model.showFeedback)
+		GenOnlineOpenFeedbackDialog();	// RmlGOFeedbackBox draws it, modal, its description focused
+}
+
 //-------------------------------------------------------------------------------------------------
 // Ronin @feature 22/11/2026 DX9: Quick Match, from GenOnlineQuickMatchMenu.cpp. GO's own screen leaves army, colour, ladder,
 // max ping and max disconnects disabled ("not supported in GO"); StartMatchmaking() takes the playlist and the maps only.
@@ -1184,6 +1240,48 @@ void RmlOnlineWelcomeScreen::qmFillMaps()
 		m_modelHandle.DirtyVariable("qm_maps");
 }
 
+// Ronin @feature 18/12/2026 DX9: GO's queue count - asked every 10 s while the Quick Match tab is open, its text as drawQueue()'s.
+void RmlOnlineWelcomeScreen::qmPollQueue()
+{
+	const unsigned now = ::GetTickCount();
+	if (m_qmQueueNextPoll == 0 || (int)(now - m_qmQueueNextPoll) >= 0)
+	{
+		m_qmQueueNextPoll = now + 10000;
+		if (GenOnlineStatsInterface *stats = GenOnlineServicesManager::GetInterface<GenOnlineStatsInterface>())
+		{
+			const unsigned opening = m_opening;
+			stats->GetGlobalStats([opening](GlobalStats reply)
+				{
+					RmlOnlineWelcomeScreen &screen = instance();
+					if (screen.m_opening == opening)
+						screen.m_qmQueue = reply.quickmatchQueue;
+				});
+		}
+	}
+
+	UnicodeString value;
+	if (m_qmQueue < 0)
+		value = UnicodeString(L"...");
+	else if (m_qmQueue == 1)
+		value = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOQuickMatchQueueOne", L"1 player");
+	else
+		value.format(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOQuickMatchQueueMany", L"%d players").str(), m_qmQueue);
+	const Rml::String text = unicodeToUtf8(value);
+	if (text == m_model.qmQueueText)
+		return;
+	// GO's label ends in a colon; our field headings carry none.
+	Rml::String label = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOQuickMatchInQueue", L"In Queue:"));
+	while (!label.empty() && (label.back() == ':' || label.back() == ' '))
+		label.pop_back();
+	m_model.qmQueueLabel = label;
+	m_model.qmQueueText = text;
+	if (m_modelHandle)
+	{
+		m_modelHandle.DirtyVariable("qm_queue_label");
+		m_modelHandle.DirtyVariable("qm_queue_text");
+	}
+}
+
 // populateQMSideComboBox(), populateQMColorComboBox() and the max disconnects list, from the saved choices.
 void RmlOnlineWelcomeScreen::qmFillOptions()
 {
@@ -1231,7 +1329,11 @@ void RmlOnlineWelcomeScreen::qmFillOptions()
 		if (def == nullptr)
 			continue;
 		QmOptionModel &row = m_colorRows.next();
-		row.label = unicodeToUtf8(TheGameText->fetch(def->getTooltipName().str()));
+		// Ronin @bugfix 19/12/2026 DX9: GO's populateQMColorComboBox: a name missing from the game text (colours 9-12) shows its key after the colon
+		const char *rawName = strchr(def->getTooltipName().str(), ':');
+		UnicodeString placeholder;
+		placeholder.format(L"%hs", rawName != nullptr ? rawName + 1 : def->getTooltipName().str());
+		row.label = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE(def->getTooltipName().str(), placeholder.str()));
 		row.colorHex = colorHex(def->getColor());
 		row.value = m_colorRows.liveCount() - 1;
 	}
@@ -1596,6 +1698,14 @@ void RmlOnlineWelcomeScreen::onQmMapToggle(Rml::DataModelHandle, Rml::Event &, c
 		return;
 	m_model.qmMaps[index].selected = !m_model.qmMaps[index].selected;
 	qmMapsChanged();
+}
+
+// Ronin @feature 18/12/2026 DX9: a map row under the mouse: GO's map card (GenOnlineUpdateMapHoverPreview()).
+void RmlOnlineWelcomeScreen::onQmMapHover(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
+{
+	const int index = args.empty() ? -1 : args[0].Get<int>();
+	if (index >= 0 && index < m_mapRows.liveCount())
+		RmlGOPlayerCard::hoverMap(ev.GetCurrentElement(), m_model.qmMaps[index].file);
 }
 
 void RmlOnlineWelcomeScreen::onQmAllMaps(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)

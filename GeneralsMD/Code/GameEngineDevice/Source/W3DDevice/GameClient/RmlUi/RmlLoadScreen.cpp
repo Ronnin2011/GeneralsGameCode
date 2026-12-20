@@ -75,7 +75,28 @@ void RmlLoadScreen::tick()
 		RmlLoadScreen &screen = instance((Kind)i);
 		if (screen.isVisible() && screen.m_seenVersion != LoadScreenData::instance().m_version)
 			screen.refresh();
+		if (screen.isVisible() && screen.m_openingShown)
+			screen.placeOpeningButton();
 	}
+}
+
+// Ronin @feature 18/12/2026 DX9: the layer takes no mouse while a map loads; GO's LoadScreen::update() polls the mouse and tests
+// this rectangle for a click, as it tested its own button window.
+void RmlLoadScreen::placeOpeningButton() const
+{
+	Int *rect = LoadScreenData::instance().m_openingUnitRect;
+	Rml::Element *button = m_document ? m_document->GetElementById("ld-queue-btn") : nullptr;
+	if (button == nullptr || !button->IsVisible())
+	{
+		rect[2] = rect[3] = 0;
+		return;
+	}
+	const Rml::Vector2f at = button->GetAbsoluteOffset(Rml::BoxArea::Border);
+	const Rml::Vector2f size = button->GetBox().GetSize(Rml::BoxArea::Border);
+	rect[0] = (Int)at.x;
+	rect[1] = (Int)at.y;
+	rect[2] = (Int)size.x;
+	rect[3] = (Int)size.y;
 }
 
 void RmlLoadScreen::load(Rml::Context *context)
@@ -174,6 +195,14 @@ void RmlLoadScreen::load(Rml::Context *context)
 		constructor.Bind("show_inner_circle", &m_showInnerCircle);
 		constructor.Bind("show_versus_backdrop", &m_showVersusBackdrop);
 		constructor.Bind("show_versus", &m_showVersus);
+		constructor.Bind("opening_shown", &m_openingShown);	// Ronin @feature 18/12/2026 DX9: GO's opening Dozer/Worker queue
+		constructor.Bind("opening_cameo", &m_openingCameo);
+		constructor.Bind("opening_key", &m_openingKey);
+		constructor.Bind("opening_name", &m_openingName);
+		constructor.Bind("opening_how", &m_openingHow);
+		constructor.Bind("opening_count", &m_openingCount);
+		constructor.Bind("opening_full", &m_openingFull);
+		constructor.Bind("row_count", &m_rowCount);	// Ronin @feature 18/12/2026 DX9
 
 		m_modelHandle = constructor.GetModelHandle();
 	}
@@ -268,12 +297,26 @@ void RmlLoadScreen::refresh()
 	m_showVersusBackdrop = data.m_showVersusBackdrop == TRUE;
 	m_showVersus = data.m_showVersus == TRUE;
 
+	// Ronin @feature 18/12/2026 DX9: GO's opening Dozer/Worker queue: published once, then the count after each click or hotkey
+	m_openingShown = data.m_openingUnitShown == TRUE;
+	m_openingCameo = data.m_openingUnitCameo.str();
+	m_openingKey = unicodeToUtf8(data.m_openingUnitKey);
+	m_openingName = unicodeToUtf8(data.m_openingUnitName);
+	m_openingHow = unicodeToUtf8(data.m_openingUnitHow);
+	char count[16] = "";
+	if (data.m_openingUnitPending > 0)
+		_snprintf_s(count, sizeof(count), _TRUNCATE, "%u", data.m_openingUnitPending);
+	m_openingCount = count;
+	m_openingFull = data.m_openingUnitCapacity > 0 && data.m_openingUnitPending >= data.m_openingUnitCapacity;
+	m_rowCount = data.m_rowCount;
+
 	for (Int i = 0; i < LOAD_VIDEO_COUNT; ++i)
 		RmlVideoElement::setSource(s_videoSources[i], data.m_videos[i]);
 
 	if (m_modelHandle)
 	{
 		m_modelHandle.DirtyVariable("rows");
+		m_modelHandle.DirtyVariable("row_count");
 		m_modelHandle.DirtyVariable("markers");
 		m_modelHandle.DirtyVariable("local_name");
 		m_modelHandle.DirtyVariable("local_features");
@@ -305,6 +348,8 @@ void RmlLoadScreen::refresh()
 		m_modelHandle.DirtyVariable("show_inner_circle");
 		m_modelHandle.DirtyVariable("show_versus_backdrop");
 		m_modelHandle.DirtyVariable("show_versus");
+		for (const char *name : { "opening_shown", "opening_cameo", "opening_key", "opening_name", "opening_how", "opening_count", "opening_full" })
+			m_modelHandle.DirtyVariable(name);
 	}
 }
 

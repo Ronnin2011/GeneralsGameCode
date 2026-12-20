@@ -26,6 +26,19 @@
 						<div class="ld-general-features">{{local_features}}</div>
 					</div>
 				</div>
+				<!-- Ronin @feature 18/12/2026 DX9: GO's opening Dozer/Worker queue; GO's LoadScreen reads the click and the hotkey. -->
+				<div class="ld-queue" data-if="opening_shown">
+					<div class="ld-queue-text">
+						<div class="ld-queue-name">{{opening_name}}</div>
+						<div class="ld-queue-how">{{opening_how}}</div>
+					</div>
+					<div id="ld-queue-btn" class="ld-queue-btn">
+						<mappedimage data-if="opening_cameo != ''" data-attr-name="opening_cameo"/>
+						<div class="ld-queue-shade" data-if="opening_full"></div>
+						<span class="ld-queue-key" data-if="opening_key != ''">{{opening_key}}</span>
+						<span class="ld-queue-count" data-if="opening_count != ''">{{opening_count}}</span>
+					</div>
+				</div>
 		</div>
 
 		<div class="ld-mid">
@@ -44,7 +57,7 @@
 		</div>
 
 			<!-- One card per player along the bottom: colour, badge, name, army, team, rank and record, progress. -->
-			<div class="ld-cards">
+			<div class="ld-cards" data-class-ld-many="row_count &gt; 8">
 				<div class="ld-card" data-for="row : rows" data-if="row.used" data-style-border-top-color="row.color_hex">
 						<div class="ld-card-top">
 							<div class="pc-badge ld-badge"><mappedimage data-if="row.has_side_image" data-attr-name="row.side_image"/><span data-if="!row.has_side_image">?</span></div>

@@ -25,10 +25,12 @@
 #include <winsock2.h>
 #include "GameNetwork/GenOnline/GenOnlineInterfaces.h"
 #include "GameNetwork/GenOnline/GenOnlineGame.h"
+#include "GameNetwork/GenOnline/GenOnlineLobbyInterface.h"
 
 #include "Common/LocalApiLobby.h"
 #include "Common/UnicodeString.h"
 #include "Common/UnicodeUtf8.h"
+#include "GameClient/GameText.h"
 #include "GameClient/GenOnlineMenus.h"
 #include "GameClient/GUI/GUICallbacks/Menus/GameSetupData.h"
 #include "GameClient/GUI/GUICallbacks/Menus/MapSelectActions.h"
@@ -86,12 +88,14 @@ void RmlGOMapSelect::load()
 		constructor.Bind("maps", &m_model.maps);
 		constructor.Bind("use_system_maps", &m_model.useSystemMaps);
 		constructor.Bind("official_only", &m_model.officialOnly);
+		constructor.Bind("ok_label", &m_model.okLabel);
 		constructor.Bind("selected_map_name", &m_model.selectedMapName);
 		constructor.Bind("selected_display_name", &m_model.selectedDisplayName);
 		constructor.Bind("has_selection", &m_model.hasSelection);
 		constructor.Bind("selected_num_players", &m_model.selectedNumPlayers);
 		constructor.Bind("start_markers", &m_model.startMarkers);
 		constructor.Bind("player_filter", &m_model.playerFilter);
+		constructor.Bind("max_players", &m_model.maxPlayers);
 		constructor.Bind("visible_count", &m_model.visibleCount);
 		constructor.Bind("search_text", &m_model.searchText);
 		constructor.Bind("sort_by_players", &m_model.sortByPlayers);
@@ -128,6 +132,10 @@ void RmlGOMapSelect::open()
 	m_model.selectedMapName = currentMap.str();
 	m_model.searchText.clear();
 	m_finishing = false;
+	// Ronin @feature 18/12/2026 DX9: a player opens it to suggest a map; GO's OK reads SUGGEST then.
+	GenOnlineLobbyInterface *lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+	m_model.okLabel = lobby != nullptr && lobby->CanSuggestMap()
+		? unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineSuggestMapButton", L"SUGGEST")) : Rml::String("Select");
 	if (TheMapCache)
 		TheMapCache->updateCache();
 	refreshMapList();
@@ -136,6 +144,7 @@ void RmlGOMapSelect::open()
 	{
 		m_modelHandle.DirtyVariable("use_system_maps");
 		m_modelHandle.DirtyVariable("official_only");
+		m_modelHandle.DirtyVariable("ok_label");
 		m_modelHandle.DirtyVariable("search_text");
 	}
 	m_hq.refresh(m_modelHandle, true);
@@ -190,11 +199,24 @@ void RmlGOMapSelect::refreshMapList()
 	m_model.selectedDisplayName.clear();
 	m_model.selectedNumPlayers = 0;
 	AsciiString mapToSelect(m_model.selectedMapName.c_str());
+	// Ronin @feature 18/12/2026 DX9: GO's list keeps out a map with more starts than the lobby offers (MapSelectList::passesScreen()).
+	const Int maxPlayers = TheGenOnlineGame != nullptr ? GenOnlineOfferedSlotCount(TheGenOnlineGame) : MAX_SLOTS;
+	// Ronin @feature 20/12/2026 DX9: the filter's 9-12 buttons follow the slots; a count past them goes back to Any
+	m_model.maxPlayers = maxPlayers;
+	if (m_model.playerFilter > maxPlayers)
+		m_model.playerFilter = 0;
+	if (m_modelHandle)
+	{
+		m_modelHandle.DirtyVariable("max_players");
+		m_modelHandle.DirtyVariable("player_filter");
+	}
 
 	auto appendEntries = [&](const MapEntryList &entries)
 	{
 		for (const MapListEntry &src : entries)
 		{
+			if (src.numPlayers > maxPlayers)
+				continue;
 			MapEntryModel &entry = m_mapRows.next();
 			entry.mapName = src.mapName.str();
 			entry.displayName = unicodeToUtf8(src.displayName);
@@ -273,7 +295,18 @@ void RmlGOMapSelect::finish(const Rml::String *mapName)
 		return;
 	m_finishing = true;
 	if (mapName != nullptr && !mapName->empty())
-		GenOnlineMapSelectMenuApplyMap(AsciiString(mapName->c_str()));
+	{
+		// Ronin @feature 18/12/2026 DX9: a player's OK posts the suggestion to the chat ("suggests <map>"), as GO's OK does.
+		GenOnlineLobbyInterface *lobby = GenOnlineServicesManager::GetInterface<GenOnlineLobbyInterface>();
+		const AsciiString path(mapName->c_str());
+		if (lobby != nullptr && lobby->CanSuggestMap())
+		{
+			if (const MapMetaData *md = TheMapCache != nullptr ? TheMapCache->findMap(path) : nullptr)
+				lobby->SuggestMap(md->m_displayName);
+		}
+		else
+			GenOnlineMapSelectMenuApplyMap(path);
+	}
 	if (WindowLayout *layout = GenOnlineMapSelectLayout)
 	{
 		GenOnlineMapSelectLayout = nullptr;

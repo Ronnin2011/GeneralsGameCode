@@ -118,6 +118,19 @@
 	color: #FFFFFF;
 }
 
+/* Ronin @feature 19/12/2026 DX9: the host's actions on a player, quiet links under the name (online: Kick, Keep out; LAN: Remove,
+   Keep out, Make host). Moved here from OnlineGameSetup.rml. */
+.screen button.row-link, .screen button.row-link:hover, .screen button.row-link:active
+{
+	flex: 0 0 auto; height: 20dp; line-height: 20dp; min-width: 0; padding: 0 6dp; margin-left: 4dp;
+	font-family: "Share Tech Mono"; font-size: 12dp; font-weight: normal; letter-spacing: 1dp; text-transform: uppercase;
+	color: #8FA9D6; background-color: transparent; border-width: 0; decorator: none; font-effect: none;
+}
+.screen button.row-link:hover { color: #D8EAFF; font-effect: glow(2dp 10dp 0dp 0dp #4F86FFB0); }
+.screen button.row-link.danger:hover { color: #FF8A7A; }
+/* Chips and links outgrow the 200dp name column (LAN's three links are 223dp): the line wraps, the row grows. */
+.prow.net .prow-sub { flex-wrap: wrap; row-gap: 3dp; }
+
 /* ---- 5:4 and 4:3 ------------------------------------------------------------------------------- */
 @media (max-aspect-ratio: 3/2)
 {

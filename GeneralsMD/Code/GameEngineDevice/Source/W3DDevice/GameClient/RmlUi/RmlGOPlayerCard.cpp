@@ -22,9 +22,15 @@
 
 #include "Common/UnicodeString.h"
 #include "Common/UnicodeUtf8.h"
+#include "GameClient/GameText.h"
+#include "GameClient/GenOnlineContextMenu.h"
 #include "GameClient/GenOnlineMenus.h"
 #include "GameClient/GenOnlineMiniProfile.h"
+#include "GameClient/Image.h"
+#include "GameClient/MapPreviewIcons.h"
+#include "GameClient/MapUtil.h"
 #include "GameClient/Mouse.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOChatSpans.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 
 #include <RmlUi/Core/Context.h>
@@ -33,6 +39,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 
 namespace
@@ -49,6 +56,14 @@ namespace
 		for (const GenOnlineProfileLine &line : lines)
 			signature += unicodeToUtf8(line.label) + '\x1F' + unicodeToUtf8(line.value) + '\x1E';
 	}
+
+	// Ronin @feature 18/12/2026 DX9: GO's SHOW_DELAY_MS (GenOnlineMiniProfile.cpp), for the map card this file times itself.
+	const unsigned kShowDelayMs = 350;
+
+	unsigned nowMs()
+	{
+		return (unsigned)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -61,7 +76,7 @@ RmlGOPlayerCard &RmlGOPlayerCard::instance()
 void RmlGOPlayerCard::tick()
 {
 	RmlGOPlayerCard &card = instance();
-	if (card.m_active && card.m_document)
+	if (card.m_document && (card.m_active || !card.m_mapFile.empty()))
 		card.refresh();
 }
 
@@ -69,6 +84,7 @@ void RmlGOPlayerCard::hoverRow(Rml::Element *row, const GenOnlinePlayerCardInfo 
 {
 	if (!row)
 		return;
+	endMap();
 	const Rml::Vector2f at = row->GetAbsoluteOffset(Rml::BoxArea::Border);
 	GenOnlineShowPlayerCard(info, (Int)at.x, (Int)at.y, (Int)(at.x + row->GetOffsetWidth()), (Int)(at.y + row->GetOffsetHeight()));
 }
@@ -87,6 +103,19 @@ void RmlGOPlayerCard::load()
 			line.RegisterMember("value", &LineModel::value);
 		}
 		constructor.RegisterArray<Rml::Vector<LineModel>>();
+		if (Rml::StructHandle<MapMarkModel> mark = constructor.RegisterStruct<MapMarkModel>())
+		{
+			mark.RegisterMember("x", &MapMarkModel::x);
+			mark.RegisterMember("y", &MapMarkModel::y);
+			mark.RegisterMember("label", &MapMarkModel::label);
+		}
+		constructor.RegisterArray<Rml::Vector<MapMarkModel>>();
+		constructor.Bind("is_map", &m_model.isMap);
+		constructor.Bind("map_file", &m_model.mapFile);
+		constructor.Bind("map_name", &m_model.mapName);
+		constructor.Bind("map_players", &m_model.mapPlayers);
+		constructor.Bind("map_starts", &m_model.mapStarts);
+		constructor.Bind("map_legend", &m_model.mapLegend);
 		constructor.Bind("name", &m_model.name);
 		constructor.Bind("name_color", &m_model.nameColor);
 		constructor.Bind("tag", &m_model.tag);
@@ -113,7 +142,42 @@ void RmlGOPlayerCard::open()
 	if (!m_document)
 		return;
 	m_active = true;
+	m_mapFile.clear();	// Ronin @feature 18/12/2026 DX9: a player hover replaces a map card
 	hide();
+}
+
+// GO's GenOnlineShowMapCard(): moving from one map to the next keeps a shown card up, only a new hover waits the delay.
+void RmlGOPlayerCard::hoverMap(Rml::Element *row, const Rml::String &mapFile)
+{
+	if (!row || mapFile.empty())
+		return;
+	RmlGOPlayerCard &card = instance();
+	const Rml::Vector2f at = row->GetAbsoluteOffset(Rml::BoxArea::Border);
+	card.m_mapHot[0] = at.x;
+	card.m_mapHot[1] = at.y;
+	card.m_mapHot[2] = at.x + row->GetOffsetWidth();
+	card.m_mapHot[3] = at.y + row->GetOffsetHeight();
+	if (card.m_mapFile == mapFile)
+		return;
+	const bool shown = !card.m_mapFile.empty() && card.isVisible();
+	card.load();
+	if (!card.m_document)
+		return;
+	card.m_mapFile = mapFile;
+	if (!shown)
+	{
+		card.m_mapSince = nowMs();
+		card.hide();
+	}
+}
+
+void RmlGOPlayerCard::endMap()
+{
+	RmlGOPlayerCard &card = instance();
+	if (card.m_mapFile.empty())
+		return;
+	card.m_mapFile.clear();
+	card.hide();
 }
 
 void RmlGOPlayerCard::close()
@@ -138,6 +202,11 @@ bool RmlGOPlayerCard::isVisible() const
 // GO's content: a new one is laid out hidden at this frame's update and shown at the next tick, placed by its own size.
 void RmlGOPlayerCard::refresh()
 {
+	if (!m_mapFile.empty())
+	{
+		refreshMap();
+		return;
+	}
 	GenOnlinePlayerCardContent content;
 	if (!GenOnlinePlayerCardRead(content))
 	{
@@ -156,7 +225,9 @@ void RmlGOPlayerCard::refresh()
 	if (signature != m_signature)
 	{
 		m_signature = signature;
-		m_model.name = unicodeToUtf8(content.name);
+		m_model.isMap = false;
+		m_document->SetProperty(Rml::PropertyId::Width, Rml::Property(340.0f, Rml::Unit::DP));
+		m_model.name = RmlGOVisibleUtf8(content.name);	// Ronin @bugfix 18/12/2026 DX9: a role holder's name carries GO's span markers
 		m_model.nameColor = hex(content.nameColor);
 		m_model.tag = unicodeToUtf8(content.tag);
 		m_model.dotColor = content.presence.empty() ? Rml::String() : hex(GenOnlinePresenceColor(content.presence.c_str()));
@@ -188,6 +259,93 @@ void RmlGOPlayerCard::refresh()
 			m_modelHandle.DirtyAllVariables();
 		if (!m_document->IsVisible())
 			return;	// a hidden document still lays out (measured: rmlcard harness)
+	}
+	place();
+	if (!m_document->IsVisible())
+	{
+		m_document->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+		m_document->PullToFront();
+	}
+}
+
+// Ronin @feature 18/12/2026 DX9: GO's drawMapCardAt() content; the mouse leaving the row or a player menu opening ends it.
+void RmlGOPlayerCard::refreshMap()
+{
+	const MouseIO *mouse = TheMouse ? TheMouse->getMouseStatus() : nullptr;
+	const bool inside = mouse != nullptr && mouse->pos.x >= m_mapHot[0] && mouse->pos.x < m_mapHot[2]
+		&& mouse->pos.y >= m_mapHot[1] && mouse->pos.y < m_mapHot[3];
+	if (!inside || GenOnlineAnyPlayerMenuOpen())
+	{
+		endMap();
+		return;
+	}
+	if (nowMs() - m_mapSince < kShowDelayMs)
+		return;
+
+	const Rml::String signature = Rml::String("\x1Cmap\x1F") + m_mapFile;
+	if (signature != m_signature)
+	{
+		const AsciiString path(m_mapFile.c_str());
+		const MapMetaData *map = TheMapCache != nullptr ? TheMapCache->findMap(path) : nullptr;
+		if (map == nullptr)
+		{
+			endMap();
+			return;
+		}
+		m_signature = signature;
+		m_model.isMap = true;
+		m_model.mapFile = m_mapFile;
+		UnicodeString name = map->m_displayName;
+		if (name.isEmpty())
+			name.translate(path);
+		m_model.mapName = unicodeToUtf8(name);
+		UnicodeString players;
+		players.format(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOMapCardPlayers", L"%d players").str(), map->m_numPlayers);
+		m_model.mapPlayers = unicodeToUtf8(players);
+
+		// The start rings at the Player_N_Start waypoints, numbered, as GO places them on its square.
+		m_model.mapStarts.clear();
+		const Real extentWidth = map->m_extent.hi.x - map->m_extent.lo.x;
+		const Real extentHeight = map->m_extent.hi.y - map->m_extent.lo.y;
+		for (Int i = 0; i < map->m_numPlayers && extentWidth > 0.0f && extentHeight > 0.0f; ++i)
+		{
+			AsciiString waypoint;
+			waypoint.format("Player_%d_Start", i + 1);
+			WaypointMap::const_iterator found = map->m_waypoints.find(waypoint);
+			if (found == map->m_waypoints.end())
+				continue;
+			MapMarkModel mark;
+			char value[32];
+			_snprintf_s(value, sizeof(value), _TRUNCATE, "%.3f%%", (found->second.x - map->m_extent.lo.x) / extentWidth * 100.0f);
+			mark.x = value;
+			_snprintf_s(value, sizeof(value), _TRUNCATE, "%.3f%%", (1.0f - (found->second.y - map->m_extent.lo.y) / extentHeight) * 100.0f);
+			mark.y = value;
+			_snprintf_s(value, sizeof(value), _TRUNCATE, "%d", i + 1);
+			mark.label = value;
+			m_model.mapStarts.push_back(mark);
+		}
+
+		// The icon counts under the map: each category's image and how many the map holds.
+		m_model.mapLegend.clear();
+		MapPreviewLegend legend;
+		getMapPreviewLegend(path, legend);
+		for (const MapPreviewLegendEntry &entry : legend)
+		{
+			if (entry.m_image == nullptr)
+				continue;
+			LineModel item;
+			item.label = entry.m_image->getName().str();
+			char count[16];
+			_snprintf_s(count, sizeof(count), _TRUNCATE, "%d", entry.m_count);
+			item.value = count;
+			m_model.mapLegend.push_back(item);
+		}
+
+		m_document->SetProperty(Rml::PropertyId::Width, Rml::Property(280.0f, Rml::Unit::DP));
+		if (m_modelHandle)
+			m_modelHandle.DirtyAllVariables();
+		if (!m_document->IsVisible())
+			return;	// laid out hidden this frame, shown at the next tick by its own size
 	}
 	place();
 	if (!m_document->IsVisible())

@@ -4,6 +4,7 @@
 	the network beside the chat (LAN has no social dock), and down the right the player name over
 	the selected game's card; the .hq-header strip on top.
 	A game already under way is dimmed with an "in progress" chip, like the .wnd's grey row.
+	Ronin @feature 19/12/2026 DX9: GO's 12.5 LAN list (search, sorting heads) and its game card's settings in the card.
 */
 
 /* ---- Side: player name ------------------------------------------------------------------- */
@@ -42,6 +43,74 @@
 	flex: 1 1 0%;
 	min-height: 0;
 	padding: 10dp 20dp 10dp 20dp;
+}
+
+/* Ronin @feature 19/12/2026 DX9: GO's LAN list - its search field and sorting heads, as the hub's (OnlineWelcome.rcss lb-*). */
+.ll-toolbar
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex: 0 0 auto;
+	margin-bottom: 10dp;
+}
+
+.screen .ll-search
+{
+	width: 330dp;
+	height: 40dp;
+	line-height: 38dp;
+	font-size: 18dp;
+}
+
+/* Quiet caps, lit while they sort; the chevron points up for ascending, down for descending. */
+.screen button.ll-sort, .screen button.ll-sort:hover, .screen button.ll-sort:active
+{
+	display: block;
+	height: 38dp;
+	line-height: 38dp;
+	padding: 0;
+	font-family: "Exo 2";
+	font-size: 15dp;
+	font-weight: normal;
+	letter-spacing: 3dp;
+	text-transform: uppercase;
+	text-align: left;
+	color: #8FA9D6;
+	background-color: transparent;
+	border-width: 0;
+	decorator: none;
+	font-effect: none;
+}
+
+.screen button.ll-sort:hover, .screen button.ll-sort.on
+{
+	color: #D8EAFF;
+}
+
+.screen button.ll-sort.head-players
+{
+	text-align: right;
+}
+
+/* After the label, before it on the right-aligned Players head: 6dp keeps "PLAYERS" and its arrow inside 100dp. */
+.ll-arrow
+{
+	display: inline-block;
+	margin-left: 6dp;
+	font-size: 18dp;
+	transform: rotate(-90deg);
+}
+
+.head-players .ll-arrow
+{
+	margin-left: 0;
+	margin-right: 6dp;
+}
+
+.ll-arrow.desc
+{
+	transform: rotate(90deg);
 }
 
 .head-name
@@ -248,6 +317,32 @@
 	color: #EEF1FA;
 }
 
+/* Ronin @feature 19/12/2026 DX9: GO's game card's settings, a caption and its value on one line. */
+.detail-fact
+{
+	display: flex;
+	flex-direction: row;
+	align-items: baseline;
+	margin-top: 8dp;
+}
+
+.detail-fact .stat-label
+{
+	flex: 1 1 0%;
+	min-width: 0;
+	letter-spacing: 0;
+	white-space: nowrap;
+}
+
+.detail-fact-value
+{
+	flex: 0 0 auto;
+	margin-left: 10dp;
+	font-size: 16dp;
+	font-weight: bold;
+	color: #EEF1FA;
+}
+
 .detail-chip
 {
 	display: block;
@@ -372,7 +467,10 @@
 {
 	.side-col { width: 320dp; }
 	.detail-map { width: 110dp; height: 110dp; margin-right: 14dp; }
-	.head-map, .game-map { flex-basis: 190dp; }
-	.head-players, .game-players { flex-basis: 70dp; }
+	.head-map, .game-map { flex-basis: 160dp; }
+	.head-players, .game-players { flex-basis: 100dp; }	/* Ronin @bugfix 19/12/2026 DX9: "PLAYERS" is 84dp */
+	.detail-fact { flex-direction: column; align-items: flex-start; }	/* the captions outgrow 166dp: value under caption */
+	.detail-fact .stat-label { flex: 0 0 auto; }
+	.detail-fact-value { margin-left: 0; }
 	.roster { flex-basis: 220dp; }
 }

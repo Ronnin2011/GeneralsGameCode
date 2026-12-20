@@ -55,4 +55,7 @@ private:
 	bool m_showSaveLoad = true;			// not in a multiplayer game or a replay (QuitNoSave.wnd)
 	bool m_restartDisabled = false;		// no surrender once beaten
 	bool m_cinematic = false;			// a cinematic's letterbox: no Save/Load and no Options, as the .wnd
+	// Ronin @feature 17/12/2026 DX9: GO's Send feedback under Options, while its service takes feedback
+	bool m_showFeedback = false;
+	Rml::String m_feedbackLabel;
 };

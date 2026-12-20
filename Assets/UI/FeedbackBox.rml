@@ -1,0 +1,60 @@
+<rml>
+<head>
+	<title>FeedbackBox</title>
+	<link type="text/rcss" href="common.rcss"/>
+	<link type="text/rcss" href="ShellCommon.rcss"/>
+	<style>
+		/* Ronin @feature 18/12/2026 DX9: GO's feedback screen in the message box's card (RmlGOFeedbackBox): category and faction
+		   as segmented rows, the description as a box of lines (Enter is a new line), GO's line, its buttons. */
+		.modal-card.fb-card { width: 680dp; }
+		.fb-field { display: block; margin-top: 20dp; }
+		.fb-field:first-child { margin-top: 0; }
+		.seg.fb-choices { display: flex; margin-top: 6dp; }
+		.screen .seg.fb-choices button.seg-item { flex: 1 1 0; padding: 0 8dp; }
+		.fb-text-wrap { display: block; position: relative; margin-top: 6dp; }
+		.screen textarea.fb-text { display: block; box-sizing: border-box; width: 100%; height: 170dp; padding: 10dp 15dp;
+			font-size: 18dp; line-height: 26dp; white-space: pre-wrap; overflow-y: auto; color: #FFFFFF;
+			background-color: #05070FD2; border: 1dp #4F86FF73; transition: border-color 0.12s cubic-out; }
+		.screen textarea.fb-text:hover { border-color: #8FA9D6; }
+		.screen textarea.fb-text:focus { border-color: #D8EAFF; background-color: #040A1CE6; }
+		.fb-hint { position: absolute; left: 16dp; top: 11dp; right: 16dp; font-size: 18dp; line-height: 26dp; color: #56627F;
+			pointer-events: none; }
+		.fb-message { display: block; min-height: 26dp; margin-top: 16dp; font-size: 18dp; line-height: 26dp; white-space: pre-wrap;
+			color: #A9B1CF; }
+	</style>
+</head>
+<body class="screen modal" data-model="feedbackbox">
+	<div class="modal-card fb-card">
+		<div class="modal-head">
+			<div class="modal-heading"><div class="modal-title">{{title}}</div></div>
+		</div>
+		<div class="modal-body">
+			<div class="fb-field">
+				<div class="overline">{{category_label}}</div>
+				<div class="seg fb-choices">
+					<button class="seg-item" data-for="c : categories" data-class-on="c.on" data-attrif-disabled="!send_enabled" data-event-click="category(c.index)">{{c.label}}</button>
+				</div>
+			</div>
+			<div class="fb-field">
+				<div class="overline">{{faction_label}}</div>
+				<div class="seg fb-choices">
+					<button class="seg-item" data-for="f : factions" data-class-on="f.on" data-attrif-disabled="!send_enabled" data-event-click="faction(f.index)">{{f.label}}</button>
+				</div>
+			</div>
+			<div class="fb-field">
+				<div class="overline">{{description_label}}</div>
+				<div class="fb-text-wrap">
+					<textarea class="fb-text" maxlength="1000" autofocus="autofocus" data-value="description" data-event-change="description_changed"></textarea>
+					<div class="fb-hint" data-if="description == ''">{{hint}}</div>
+				</div>
+			</div>
+			<div class="fb-message">{{message}}</div>
+		</div>
+		<div class="modal-actions">
+			<button class="btn-back" data-event-click="cancel"><span class="chevron">&#8249;</span><span>{{cancel_label}}</span></button>
+			<div class="spacer"></div>
+			<button class="btn-cta" data-event-click="send" data-attrif-disabled="!send_enabled">{{send_label}}</button>
+		</div>
+	</div>
+</body>
+</rml>

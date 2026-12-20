@@ -699,6 +699,21 @@ scrolllog
 	font-weight: bold;
 }
 
+/* Ronin @feature 18/12/2026 DX9: GO's translate icon before a line staff read in English, in the chat's muted colour. */
+mappedimage.go-translated
+{
+	display: inline-block;
+	width: 0.9em;
+	height: 0.9em;
+	margin-right: 0.35em;
+	vertical-align: middle;
+}
+
+mappedimage.go-translated img
+{
+	image-color: #A9B1CF;
+}
+
 /* GO's role tag before a name ("GO STAFF"), outlined in its badge colour as GO's chat draws it. */
 .go-role
 {
@@ -2276,8 +2291,8 @@ mappreview .mp-art
 	display: block;
 }
 
-/* Start positions: numbered squares, filled with the occupant's colour. Left click takes the
-   spot, right click clears it. */
+/* Start positions: numbered rings, filled with the occupant's colour. Left click takes the
+   spot, right click clears it. Ronin @tweak 18/12/2026 DX9: round, as GO's and the retail rings. */
 .marker
 {
 	display: block;
@@ -2301,6 +2316,7 @@ mappreview .mp-art
 	color: #FFFFFF;
 	font-effect: shadow(1dp 1dp #000000);
 	border: 2dp #FFFFFFB4;
+	border-radius: 15dp;
 	background-color: #05070FA0;
 	transition: border-color 0.12s cubic-out;
 }
@@ -2652,6 +2668,19 @@ mappreview .mp-art
 }
 
 .screen .team-seg button.seg-item:first-child
+{
+	flex-basis: 64dp;
+	width: 64dp;
+}
+
+/* Ronin @feature 19/12/2026 DX9: a twelve-slot game's six teams in about the width of four (the 4:3 rule's 28dp) */
+.screen .team-seg.six button.seg-item
+{
+	flex-basis: 28dp;
+	width: 28dp;
+}
+
+.screen .team-seg.six button.seg-item:first-child
 {
 	flex-basis: 64dp;
 	width: 64dp;
@@ -4508,6 +4537,42 @@ button.hq-card:hover .hq-card-title
 	flex: 1 1 0%;
 	padding: 0 4dp;
 	font-size: 17dp;
+}
+
+/* Ronin @feature 19/12/2026 DX9: GO's rules on the three setups - a typed starting cash under the amounts, the camera height
+   (moved here from OnlineGameSetup.rml). */
+.su-rules .rule-gap
+{
+	display: block;
+	margin-top: 16dp;
+}
+
+.su-rules .rule-input
+{
+	display: block;
+	width: 120dp;
+	margin-top: 8dp;
+}
+
+.su-rules .cash-typed
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	margin: 0 0 16dp 0;
+}
+
+.su-rules .cash-typed .cash-dollar
+{
+	margin-right: 8dp;
+	font-size: 17dp;
+	color: #A9B1CF;
+}
+
+.su-rules .cash-typed .rule-input
+{
+	width: 140dp;
+	margin-top: 0;
 }
 
 .su-speed

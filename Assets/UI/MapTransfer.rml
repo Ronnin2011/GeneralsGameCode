@@ -24,7 +24,7 @@
 		<div class="ld-mid"></div>
 
 		<!-- Map transfer: who is receiving the map, how far along and their state. -->
-		<div class="ld-cards">
+		<div class="ld-cards" data-class-ld-many="row_count &gt; 8">
 			<div class="ld-card" data-for="row : rows" data-if="row.used" data-style-border-top-color="row.color_hex">
 					<div class="ld-name">{{row.name}}</div>
 					<div class="ld-army">{{row.status}}</div>

@@ -48,10 +48,13 @@
 #include "W3DDevice/GameClient/RmlUi/RmlGOContextMenu.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOGamePopup.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOGameSetup.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOInGamePanel.h"	// Ronin @feature 18/12/2026 DX9: GO's in-game panel
+#include "W3DDevice/GameClient/RmlUi/RmlInGameChat.h"	// Ronin @feature 20/12/2026 DX9: the in-game chat line
 #include "W3DDevice/GameClient/RmlUi/RmlGOMapSelect.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOPresenceMenu.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOSanctionBox.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOFeedbackBox.h"	// Ronin @feature 18/12/2026 DX9: GO's feedback screen
 #include "W3DDevice/GameClient/RmlUi/RmlGOSignInBox.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOToast.h"
 #include "W3DDevice/GameClient/RmlUi/RmlInGamePopupScreen.h"
@@ -97,6 +100,7 @@
 #include <windows.h>
 #ifdef GENONLINE
 #include "GameClient/GenOnlineInGamePanel.h"				// its hidden interface: the layer takes no mouse
+#include "GameClient/GenOnlineInGamePanelView.h"			// Ronin @feature 18/12/2026 DX9: the key of its RmlUi panel
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"	// NetworkLog: the fallback faces in GO's log
 #endif
 
@@ -608,6 +612,15 @@ void RmlUiManager::registerScreens()
 	sanctionBox.back = [] { RmlGOSanctionBox::instance().back(); };
 	RmlUiScreenRegistry::registerScreen("RmlUi/GOSanctionBox", sanctionBox);
 
+	// Ronin @feature 18/12/2026 DX9: GO's feedback screen, as the sanction box: opened by RmlGOFeedbackBox::tick() when GO's window
+	// appears; modal, Escape is its Cancel.
+	RmlUiScreenHooks feedbackBox;
+	feedbackBox.open = [] { RmlGOFeedbackBox::instance().open(); };
+	feedbackBox.close = [] { RmlGOFeedbackBox::instance().close(); };
+	feedbackBox.isVisible = [] { return RmlGOFeedbackBox::instance().isVisible(); };
+	feedbackBox.back = [] { RmlGOFeedbackBox::instance().back(); };
+	RmlUiScreenRegistry::registerScreen("RmlUi/GOFeedbackBox", feedbackBox);
+
 	// Ronin @feature 22/11/2026 DX9: GO's Communicator over the hub, opened by RmlGOCommunicator::tick() while GO's buddy overlay is.
 	RmlUiScreenHooks communicator;
 	communicator.open = [] { RmlGOCommunicator::instance().open(); };
@@ -663,6 +676,24 @@ void RmlUiManager::registerScreens()
 	playerCard.isVisible = [] { return RmlGOPlayerCard::instance().isVisible(); };
 	playerCard.capturesInput = false;
 	RmlUiScreenRegistry::registerScreen("RmlUi/GOPlayerCard", playerCard);
+
+#ifdef GENONLINE
+	// Ronin @feature 18/12/2026 DX9: GO's in-game panel, shown by RmlGOInGamePanel::tick() while GO's is open. Registered, GO's window
+	// stays off the screen and keeps the keys; the card takes the mouse only over itself.
+	RmlUiScreenHooks inGamePanel;
+	inGamePanel.close = [] { RmlGOInGamePanel::instance().close(); };
+	inGamePanel.isVisible = [] { return RmlGOInGamePanel::instance().isVisible(); };
+	inGamePanel.capturesInput = false;
+	RmlUiScreenRegistry::registerScreen(GENONLINE_PANEL_RMLUI_KEY, inGamePanel);
+#endif
+
+	// Ronin @feature 20/12/2026 DX9: the in-game chat line, shown by RmlInGameChat::tick() while InGameChat.wnd is open; that
+	// window stays off the screen and keeps the keys, the strip takes the mouse only over itself.
+	RmlUiScreenHooks inGameChat;
+	inGameChat.close = [] { RmlInGameChat::instance().close(); };
+	inGameChat.isVisible = [] { return RmlInGameChat::instance().isVisible(); };
+	inGameChat.capturesInput = false;
+	RmlUiScreenRegistry::registerScreen(INGAMECHAT_RMLUI_KEY, inGameChat);
 }
 
 Rml::ElementDocument *RmlUiManager::loadScreen(const char *path)
@@ -764,6 +795,9 @@ void RmlUiManager::shutdown()
 	RmlGOToast::instance().releaseRml();
 	RmlGOPlayerCard::instance().releaseRml();
 	RmlGOSanctionBox::instance().releaseRml();
+	RmlGOFeedbackBox::instance().releaseRml();
+	RmlGOInGamePanel::instance().releaseRml();	// Ronin @feature 18/12/2026 DX9
+	RmlInGameChat::instance().releaseRml();		// Ronin @feature 20/12/2026 DX9
 	for (int i = 0; i < RmlLoadScreen::KIND_COUNT; ++i)
 		RmlLoadScreen::instance((RmlLoadScreen::Kind)i).releaseRml();
 	RmlDropChatClears();
@@ -830,6 +864,9 @@ void RmlUiManager::update()
 	RmlGOToast::tick();				// and GO's buddy notification card
 	RmlGOPlayerCard::tick();		// Ronin @feature 04/12/2026 DX9: and its hover card beside the mouse
 	RmlGOSanctionBox::tick();		// Ronin @feature 04/12/2026 DX9: and its staff sanction dialog, over the menu it came from
+	RmlGOFeedbackBox::tick();		// Ronin @feature 18/12/2026 DX9: and its feedback screen, over the page or match it came from
+	RmlGOInGamePanel::tick();		// Ronin @feature 18/12/2026 DX9: and its in-game panel (Insert)
+	RmlInGameChat::tick();			// Ronin @feature 20/12/2026 DX9: the in-game chat line (Enter)
 	RmlUiMessageBoxHook::raise();	// a box stays above screens shown after it
 	if (!hasVisibleDocument() && !m_debuggerVisible)
 		return;
@@ -868,9 +905,13 @@ void RmlUiManager::hideTooltip()
 }
 
 // Over a shell screen only (the control bar has its own); beside the pointer, to its left or above it near the screen's edges.
+// Ronin @feature 18/12/2026 DX9: and over an overlay whose body has data-tooltips (GO's in-game panel).
 void RmlUiManager::updateTooltip()
 {
-	Rml::Element *source = (m_context && screenUp()) ? tooltipSource(m_context->GetHoverElement()) : nullptr;
+	Rml::Element *hover = m_context ? m_context->GetHoverElement() : nullptr;
+	Rml::ElementDocument *hoverDoc = hover ? hover->GetOwnerDocument() : nullptr;
+	const bool tips = hover && (screenUp() || (hoverDoc && hoverDoc->HasAttribute("data-tooltips")));
+	Rml::Element *source = tips ? tooltipSource(hover) : nullptr;
 	const double now = Rml::GetSystemInterface() ? Rml::GetSystemInterface()->GetElapsedTime() : 0.0;
 	if (source != m_tooltipElement)
 	{

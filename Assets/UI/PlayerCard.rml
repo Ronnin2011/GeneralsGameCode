@@ -30,10 +30,30 @@
 		.gpc-line { display: flex; flex-direction: row; font-family: "Noto Sans"; font-size: 14dp; line-height: 21dp; }
 		.gpc-l { display: block; flex: 1 1 auto; color: #8FA9D6; white-space: nowrap; overflow: hidden; }
 		.gpc-v { display: block; flex: 0 0 auto; margin-left: 10dp; color: #EEF3FF; white-space: nowrap; }
+		/* Ronin @feature 18/12/2026 DX9: GO's map card - the name, its players, the map in a dark square with its start rings and
+		   icons, the icon counts in one centred row. */
+		.gpc-map-frame { display: block; position: relative; width: 250dp; height: 250dp; margin-top: 8dp; background-color: #000000; }
+		.gpc-start { display: block; position: absolute; width: 24dp; height: 24dp; margin-left: -12dp; margin-top: -12dp; }
+		.gpc-start mappedimage { display: block; position: absolute; left: 0; top: 0; width: 24dp; height: 24dp; }
+		.gpc-start span { display: block; position: absolute; left: 0; top: 0; width: 24dp; line-height: 24dp; text-align: center;
+			font-size: 12dp; font-weight: bold; color: #FFFFFF; font-effect: shadow(1dp 1dp #000000); }
+		.gpc-legend { display: block; margin-top: 8dp; text-align: center; white-space: nowrap; }
+		.gpc-legend-item { display: inline-block; margin: 0 5dp; font-family: "Share Tech Mono"; font-size: 14dp; line-height: 20dp; color: #EEF3FF; }
+		.gpc-legend-item mappedimage { display: inline-block; width: 18dp; height: 18dp; margin-right: 3dp; vertical-align: middle; }
 	</style>
 </head>
 <body class="screen gpcard" data-model="playercard">
-	<div class="gpc-card">
+	<div class="gpc-card" data-if="is_map">
+		<div class="gpc-name">{{map_name}}</div>
+		<div class="gpc-rankname">{{map_players}}</div>
+		<div class="gpc-map-frame">
+			<mappreview class="map-image" sites="12" data-attr-map="map_file">
+				<div data-for="s : map_starts"><div class="gpc-start" data-style-left="s.x" data-style-top="s.y"><mappedimage name="PlayerStart"/><span>{{s.label}}</span></div></div>
+			</mappreview>
+		</div>
+		<div class="gpc-legend" data-if="map_legend.size &gt; 0"><div class="gpc-legend-item" data-for="l : map_legend"><mappedimage data-attr-name="l.label"/>{{l.value}}</div></div>
+	</div>
+	<div class="gpc-card" data-if="!is_map">
 		<div class="gpc-head">
 			<div class="gpc-persona">
 				<mappedimage class="gpc-rank" data-if="rank_image != ''" data-attr-name="rank_image"/>

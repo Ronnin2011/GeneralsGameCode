@@ -81,6 +81,12 @@ private:
 	void onResetHonors(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onSelectMap(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onFillAI(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &); // "Fill with AI": (occupant state)
+	// Ronin @feature 19/12/2026 DX9: GO's skirmish rules: a typed cash, the camera height, Limit Armies.
+	void onCashTyped(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onCameraCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLimitArmiesChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	int m_cashShown = -1;	// the amounts the fields last showed: a refresh leaves a field being typed in alone
+	int m_cameraShown = -1;
 
 public:
 	// Called by RmlSkirmishMapSelectScreen when it closes (OK or Back): re-shows this screen and
@@ -168,6 +174,13 @@ private:
 
 		int startingCash = 0;
 		bool superweaponsRestricted = false;
+		// Ronin @feature 19/12/2026 DX9: GO's skirmish rules - typed cash, camera height, Limit Armies.
+		Rml::String cashText;
+		Rml::String cameraText;
+		Rml::String cameraLabel;
+		bool limitArmies = false;
+		Rml::String limitArmiesLabel;
+		bool goRules = false;		// GO's build: the extra rules show
 
 		// Not part of GameInfo -- read from SkirmishPreferences("FPS") in show(), same as the .wnd
 		// slider at SkirmishGameOptionsMenuInit(); 15..60, or 61 for "no limit" (GREATER_NO_FPS_LIMIT),
@@ -186,6 +199,7 @@ private:
 		// popover (-1: none) and why Start would be refused (GameSetupData::startBlockers()).
 		int mapNumPlayers = 0;
 		bool teamMode = false;
+		int teamCount = 4;			// Ronin @feature 19/12/2026 DX9: GO's teams (GameSetupOptionsData::m_teamCount)
 		int unusedCount = 0;
 		bool showUnused = false;
 		int colorPopoverSlot = -1;

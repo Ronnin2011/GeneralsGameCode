@@ -101,6 +101,45 @@ namespace
 		return -1;
 	}
 
+	// Ronin @feature 19/12/2026 DX9: optionAspectRatioOf(): the closest of GO's aspect ratio box's three shapes
+	const float kAspectRatios[] = { 4.0f / 3.0f, 16.0f / 9.0f, 16.0f / 10.0f };
+	const char *const kAspectNames[] = { "4:3", "16:9", "16:10" };
+	float ratioGap(float a, float b) { return a > b ? a - b : b - a; }
+	int aspectOf(Int width, Int height)
+	{
+		const float ratio = height > 0 ? (float)width / (float)height : kAspectRatios[0];
+		int closest = 0;
+		for (int i = 1; i < 3; ++i)
+			if (ratioGap(kAspectRatios[i], ratio) < ratioGap(kAspectRatios[closest], ratio))
+				closest = i;
+		return closest;
+	}
+
+	// Ronin @feature 19/12/2026 DX9: optionResolutionOfRatio(): the mode of that shape closest in height to the running size,
+	// the taller on a tie; the running size's (-1 for none) when it has the shape, or when no mode does.
+	Int modeOfAspect(int aspect)
+	{
+		const Int height = (Int)TheDisplay->getHeight();
+		if (aspectOf((Int)TheDisplay->getWidth(), height) == aspect)
+			return GetCurrentDisplayModeIndex();
+		Int best = -1, bestDistance = -1, bestHeight = 0;
+		for (Int i = 0; i < GetDisplayModeCount(); ++i)
+		{
+			Int w, h;
+			GetDisplayMode(i, w, h);
+			if (aspectOf(w, h) != aspect)
+				continue;
+			const Int distance = h > height ? h - height : height - h;
+			if (bestDistance < 0 || distance < bestDistance || (distance == bestDistance && h > bestHeight))
+			{
+				best = i;
+				bestDistance = distance;
+				bestHeight = h;
+			}
+		}
+		return best >= 0 ? best : GetCurrentDisplayModeIndex();
+	}
+
 	bool sameDetail(const DetailPresetValues &a, const DetailPresetValues &b)
 	{
 		return a.textureResolutionSliderPos == b.textureResolutionSliderPos && a.particleCap == b.particleCap
@@ -254,6 +293,8 @@ void RmlOptionsScreen::load()
 		c.Bind("server_host", &m.serverHost);
 		c.Bind("fps_limit", &m.fpsLimit);			// Ronin @feature 04/12/2026 DX9: GO's settings (OptionsOnline.rml)
 		c.Bind("adaptive_quality", &m.adaptiveQuality);
+		c.Bind("vsync", &m.vsync);					// Ronin @feature 19/12/2026 DX9: GO's VSync and aspect ratio boxes
+		c.Bind("aspect_ratio", &m.aspectRatio);
 		c.Bind("camera_rotate", &m.cameraRotate);
 		c.Bind("camera_pitch", &m.cameraPitch);
 		c.Bind("camera_zoom", &m.cameraZoom);
@@ -336,6 +377,8 @@ void RmlOptionsScreen::readCurrent()
 	m.resolution = GetCurrentDisplayModeIndex();
 	m.displayMode = runningDisplayMode();	// Ronin @feature 05/12/2026 DX9: the mode running now (-win can start another than saved)
 	m_displayModeShown = m.displayMode;
+	m.aspectRatio = aspectOf((Int)TheDisplay->getWidth(), (Int)TheDisplay->getHeight());	// Ronin @feature 19/12/2026 DX9: GO's box
+	m_aspectShown = m.aspectRatio;
 	m.brightness = GetCurrentBrightnessPercent(pref);
 
 	m.detailLevel = GetCurrentDetailLevel();
@@ -467,11 +510,45 @@ namespace
 	}
 }
 
+// Ronin @feature 19/12/2026 DX9: optionResolutionFill(): GO's build lists the modes of the chosen shape and the chosen one. Each
+// value is its mode; the running size that is no mode comes last as -1.
+void RmlOptionsScreen::fillResolutions()
+{
+	const int want = m.resolution;	// read first: emptied, the list writes its passing value into the model
+	Rml::ElementFormControlSelect *res = emptySelect(m_document, "select_resolution");
+	if (!res)
+		return;
+	char text[64], value[16];
+	int selected = -1, entries = 0;
+	for (Int i = 0; i < GetDisplayModeCount(); ++i)
+	{
+		Int w, h;
+		GetDisplayMode(i, w, h);
+		if (m_onlineRows && i != want && aspectOf(w, h) != m.aspectRatio)
+			continue;
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "%d x %d", (int)w, (int)h);
+		_snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)i);
+		res->Add(text, value);
+		if (i == want)
+			selected = entries;
+		++entries;
+	}
+	if (selected < 0)	// the running size, not in the list: added last
+	{
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "%u x %u", TheDisplay->getWidth(), TheDisplay->getHeight());
+		res->Add(text, "-1");
+		selected = entries;
+	}
+	res->SetSelection(selected);
+	m.resolution = want;
+}
+
 // Ronin @bugfix 30/10/2026 DX9: each list selects the model's entry as it is filled. Emptied, a list of a hidden document
 // falls to its first entry at the next update and writes it into the model: Options reopened at Low and 800 x 600.
 void RmlOptionsScreen::fillChoices()
 {
 	const int wantDetail = m.detailLevel, wantResolution = m.resolution, wantLan = m.lanIP, wantOnline = m.onlineIP;
+	const int wantAspect = m.aspectRatio;
 
 	// His document's lists: the preset (the .wnd combo's labels; "Very High" has no string in the shipped table) and the
 	// language, Generals Online's, only the installed one until that merge.
@@ -491,24 +568,7 @@ void RmlOptionsScreen::fillChoices()
 	}
 
 	char text[64], value[16];
-	if (Rml::ElementFormControlSelect *res = emptySelect(m_document, "select_resolution"))
-	{
-		const Int modes = GetDisplayModeCount();
-		for (Int i = 0; i < modes; ++i)
-		{
-			Int w, h;
-			GetDisplayMode(i, w, h);
-			_snprintf_s(text, sizeof(text), _TRUNCATE, "%d x %d", (int)w, (int)h);
-			_snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)i);
-			res->Add(text, value);
-		}
-		if (wantResolution < 0)	// the running size, not in the list: added last
-		{
-			_snprintf_s(text, sizeof(text), _TRUNCATE, "%u x %u", TheDisplay->getWidth(), TheDisplay->getHeight());
-			res->Add(text, "-1");
-		}
-		res->SetSelection(wantResolution < 0 ? (int)modes : wantResolution);
-	}
+	fillResolutions();
 	if (Rml::ElementFormControlSelect *desktop = emptySelect(m_document, "select_desktop_size"))	// Ronin @feature 05/12/2026 DX9: Borderless's
 	{
 		Int w, h;
@@ -516,6 +576,13 @@ void RmlOptionsScreen::fillChoices()
 		_snprintf_s(text, sizeof(text), _TRUNCATE, "%d x %d", (int)w, (int)h);
 		desktop->Add(text, "0");
 		desktop->SetSelection(0);
+	}
+	if (Rml::ElementFormControlSelect *shape = emptySelect(m_document, "select_desktop_aspect"))	// Ronin @feature 19/12/2026 DX9: the same
+	{
+		Int w, h;
+		desktopModeIndex(w, h);
+		shape->Add(kAspectNames[aspectOf(w, h)], "0");
+		shape->SetSelection(0);
 	}
 	const char *ipLists[] = { "select_lan_ip", "select_online_ip" };
 	for (const char *id : ipLists)
@@ -566,7 +633,7 @@ void RmlOptionsScreen::fillChoices()
 		// Ronin @bugfix 04/12/2026 DX9: the fragment's fixed lists take their options on the first Show, before the model
 		// reaches them, and fell to the first (Custom proxy read back as Automatic): their values go on first.
 		const std::pair<const char *, int> fixedLists[] = { { "select_proxy_mode", m.proxyMode }, { "select_server_mode", m.serverMode },
-			{ "select_chat_filter", m.chatFilter }, { "select_display_mode", m.displayMode } };
+			{ "select_chat_filter", m.chatFilter }, { "select_display_mode", m.displayMode }, { "select_aspect_ratio", wantAspect } };
 		for (const auto &list : fixedLists)
 			if (Rml::ElementFormControlSelect *select = rmlui_dynamic_cast<Rml::ElementFormControlSelect *>(m_document->GetElementById(list.first)))
 				select->SetValue(std::to_string(list.second));
@@ -575,6 +642,7 @@ void RmlOptionsScreen::fillChoices()
 	// The lists wrote their passing values into the model on the way: the settings again.
 	m.detailLevel = wantDetail;
 	m.resolution = wantResolution;
+	m.aspectRatio = wantAspect;
 	m.lanIP = wantLan;
 	m.onlineIP = wantOnline;
 	m.fpsSize = wantSizes[0];
@@ -682,6 +750,14 @@ void RmlOptionsScreen::update()
 		m.proxySystem = policy.error.empty() && !policy.source.empty() ? policy.source : std::string("Unavailable");
 		m_systemProxy.reset();
 		m_model.DirtyVariable("proxy_system");
+	}
+	// Ronin @feature 19/12/2026 DX9: a new shape lists its modes, its one closest in height to the running size chosen (GO's box)
+	if (m_onlineRows && m.aspectRatio != m_aspectShown)
+	{
+		m_aspectShown = m.aspectRatio;
+		m.resolution = modeOfAspect(m.aspectRatio);
+		fillResolutions();
+		m_model.DirtyVariable("resolution_index");
 	}
 	const int custom = GetDetailCustomLevel();
 	// The new lighting keeps cloud shadows and ground lighting on (R3DLocalLights): shown on, and not an edit of the preset.
@@ -859,6 +935,7 @@ void RmlOptionsScreen::readGOSettings()
 	GenOnlineSettings &s = GenOnlineServicesManager::Settings;
 	m.fpsLimit = s.Graphics_GetFPSLimit();
 	m.adaptiveQuality = s.Graphics_AdaptiveQuality();
+	m.vsync = s.Graphics_VSync();	// Ronin @feature 19/12/2026 DX9
 	m.cameraRotate = GenOnlineClientOptions::ClampCameraFactor(s.Camera_GetRotateFactor() * 100.0);
 	m.cameraPitch = GenOnlineClientOptions::ClampCameraFactor(s.Camera_GetPitchFactor() * 100.0);
 	m.cameraZoom = GenOnlineClientOptions::ClampCameraFactor(s.Camera_GetZoomFactor() * 100.0);
@@ -896,6 +973,12 @@ void RmlOptionsScreen::acceptGOSettings()
 		s.Graphics_SetFPS(m.fpsLimit, TheWritableGlobalData->m_useFpsLimit);
 	}
 	s.Graphics_SetAdaptiveQuality(m.adaptiveQuality);
+	if (m.vsync != s.Graphics_VSync())	// Ronin @feature 19/12/2026 DX9: optionVSyncApply(): the display reads it at a mode change
+	{
+		s.Graphics_SetVSync(m.vsync);
+		if (!TheDisplay->setDisplayMode(TheDisplay->getWidth(), TheDisplay->getHeight(), TheDisplay->getBitDepth(), TheGlobalData->m_windowed))
+			s.Graphics_SetVSync(!m.vsync);
+	}
 	s.Camera_SetFactors(m.cameraRotate, m.cameraPitch, m.cameraZoom);
 	s.Chat_SetFilterLevel((GenOnlineChatFilterList::Level)clampInt(m.chatFilter, 0, 3));
 	s.Chat_SetLifeSeconds(m.chatFade);
@@ -943,6 +1026,7 @@ void RmlOptionsScreen::defaultGOSettings()
 {
 	m.fpsLimit = 60;
 	m.adaptiveQuality = true;
+	m.vsync = GenOnlineClientOptions::VSyncDefault;	// Ronin @feature 19/12/2026 DX9
 	m.cameraRotate = m.cameraPitch = m.cameraZoom = GenOnlineClientOptions::CameraFactorDefault;
 	m.chatFilter = (int)GenOnlineChatFilterList::Level::Standard;
 	m.chatFade = 30;

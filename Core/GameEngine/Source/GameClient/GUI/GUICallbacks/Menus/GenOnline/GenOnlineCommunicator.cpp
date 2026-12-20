@@ -3756,15 +3756,17 @@ bool GenOnlineCommunicatorCardOpen()
 // Ronin @feature 02/12/2026 DX9: the RmlUi Communicator's lists and actions (GenOnlineCommunicatorModel.h), with GO's window
 // hidden under it: the rows, labels and menus drawn above, and runButton().
 static_assert((int)BUTTON_JOIN == (int)GENONLINE_ACTION_JOIN && (int)BUTTON_PROFILE == (int)GENONLINE_ACTION_PROFILE
-	&& (int)BUTTON_BAN == (int)GENONLINE_ACTION_BAN, "GenOnlineCommunicatorModel.h mirrors ButtonAction");
+	&& (int)BUTTON_BAN == (int)GENONLINE_ACTION_BAN && (int)BUTTON_PICK == (int)GENONLINE_ACTION_PICK
+	&& (int)BUTTON_INVITE_DISMISS == (int)GENONLINE_ACTION_INVITE_DISMISS, "GenOnlineCommunicatorModel.h mirrors ButtonAction");
 
-static GenOnlineCommunicatorButton communicatorButton(ButtonAction action, int64_t user, int64_t lobby, Bool red)
+static GenOnlineCommunicatorButton communicatorButton(ButtonAction action, int64_t user, int64_t lobby, Bool red, int64_t group = 0)
 {
 	GenOnlineCommunicatorButton button;
 	button.action = action;
 	button.label = buttonLabel(action, user).str();
 	button.red = red != FALSE;
 	button.lobby = action == BUTTON_JOIN ? lobby : -1;
+	button.group = group;
 	return button;
 }
 
@@ -3787,7 +3789,9 @@ void GenOnlineCommunicatorRows(int tab, std::vector<GenOnlineCommunicatorRow> &r
 		return;
 	}
 	refresh();
-	for (const Item &item : s_items[tab])
+	// Ronin @feature 19/12/2026 DX9: the open tab's list as GO shows it, the friend picker while one is open
+	const Int view = tab == s_tab ? currentView() : tab;
+	for (const Item &item : s_items[view])
 	{
 		GenOnlineCommunicatorRow row;
 		row.heading = item.heading;
@@ -3802,11 +3806,17 @@ void GenOnlineCommunicatorRows(int tab, std::vector<GenOnlineCommunicatorRow> &r
 		row.activity = item.activity;
 		row.dot = item.dot;
 		row.unread = item.unread;
-		for (Int i = 0; i < 2; ++i)
+		row.conversation = item.conversation != FALSE;
+		row.key = item.key;
+		row.kind = item.kind;
+		row.dim = item.dim != FALSE;
+		row.groupID = item.groupID;
+		row.picked = item.picked != FALSE;
+		for (Int i = 0; i < 3; ++i)
 		{
 			if (item.buttons[i].action != BUTTON_NONE)
 			{
-				row.buttons[i] = communicatorButton(item.buttons[i].action, item.user, item.lobby, item.buttons[i].style == STYLE_RED);
+				row.buttons[i] = communicatorButton(item.buttons[i].action, item.user, item.lobby, item.buttons[i].style == STYLE_RED, item.groupID);
 			}
 		}
 		rows.push_back(row);
@@ -3850,7 +3860,7 @@ void GenOnlineCommunicatorStatusOf(GenOnlineCommunicatorStatus &status)
 	}
 }
 
-void GenOnlineCommunicatorMenu(int64_t user, std::vector<GenOnlineCommunicatorButton> &entries)
+void GenOnlineCommunicatorMenu(int64_t user, int64_t group, std::vector<GenOnlineCommunicatorButton> &entries)
 {
 	entries.clear();
 	if (user <= 0)
@@ -3859,16 +3869,34 @@ void GenOnlineCommunicatorMenu(int64_t user, std::vector<GenOnlineCommunicatorBu
 	}
 	refresh();
 	const Item *item = findItem(user);
-	for (ButtonAction action : menuActions(user))
+	// Ronin @feature 19/12/2026 DX9: a clan roster row's menu adds the clan actions, as GO's openMenu() with the row's group
+	const int64_t menuGroup = s_menuGroup;
+	s_menuGroup = group;
+	const std::vector<ButtonAction> actions = menuActions(user);
+	s_menuGroup = menuGroup;
+	for (ButtonAction action : actions)
 	{
-		entries.push_back(communicatorButton(action, user, item != nullptr ? item->lobby : -1, isDestructive(action, user)));
+		entries.push_back(communicatorButton(action, user, item != nullptr ? item->lobby : -1, isDestructive(action, user), group));
 	}
 }
 
-void GenOnlineCommunicatorPress(int action, int64_t user)
+// Ronin @feature 19/12/2026 DX9: as clickAt() runs a HIT_BUTTON or HIT_MENU_ITEM: a group action on its group.
+void GenOnlineCommunicatorPress(int action, int64_t user, int64_t group)
 {
+	const ButtonAction button = static_cast<ButtonAction>(action);
+	if (isGroupAction(button))
+	{
+		runGroupAction(button, group, user);
+		return;
+	}
 	const Item *item = findItem(user);
-	runButton(static_cast<ButtonAction>(action), user, item != nullptr ? item->lobby : -1);
+	runButton(button, user, item != nullptr ? item->lobby : -1);
+}
+
+// Ronin @feature 19/12/2026 DX9: and a HIT_ACTION, a button above the lists or on the invite card.
+void GenOnlineCommunicatorPressBar(int action)
+{
+	runTopAction(static_cast<ButtonAction>(action));
 }
 
 int GenOnlineCommunicatorTab()
@@ -3880,6 +3908,13 @@ void GenOnlineCommunicatorSetTab(int tab)
 {
 	if (tab >= 0 && tab < GENONLINE_COMMUNICATOR_TABS)
 	{
+		// Ronin @bugfix 19/12/2026 GO: another tab ends the picker and the manage menu and empties the entries, as HIT_TAB
+		if (tab != s_tab)
+		{
+			s_pick = Pick();
+			s_manageOpen = FALSE;
+			clearEntries();
+		}
 		s_tab = tab;
 		s_dirty = TRUE;
 	}
@@ -3911,10 +3946,183 @@ void GenOnlineCommunicatorSearch(const std::wstring &text, bool find)
 	}
 }
 
-bool GenOnlineCommunicatorAddTyped()
+// Ronin @feature 19/12/2026 DX9: GO's 12.5 Communicator for the RmlUi page - topRow(), the Messages tab's row, drawList()'s empty text.
+void GenOnlineCommunicatorBarOf(GenOnlineCommunicatorBar &bar)
 {
-	addTypedPlayer();
-	s_dirty = TRUE;
-	return s_search != nullptr && searchText().empty();
+	bar = GenOnlineCommunicatorBar();
+	refresh();
+	const TopRow row = topRow();
+	bar.entry = row.hintText != nullptr;
+	if (bar.entry)
+	{
+		bar.hint = TheGameText->FETCH_OR_SUBSTITUTE(row.hintKey, row.hintText).str();
+	}
+	bar.tag = bar.entry && row.tag;
+	bar.tagHint = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOClanTagHint", L"Tag").str();
+	for (ButtonAction action : row.buttons)
+	{
+		bar.buttons.push_back(communicatorButton(action, 0, -1, FALSE));
+	}
+	bar.picking = s_pick.active != FALSE;
+	const Int view = currentView();
+	bar.messages = view == VIEW_MESSAGES;
+	if (bar.messages)
+	{
+		bar.newChat = communicatorButton(BUTTON_NEW_GROUP, 0, -1, FALSE);
+		bar.sort = communicatorButton(BUTTON_SORT, 0, -1, FALSE);
+		bar.filterHint = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOChatSearchHint", L"Search conversations").str();
+	}
+	static const WideChar *const empty[VIEW_COUNT] = {
+		L"No conversations yet. Start a new chat.",
+		L"No requests, recent players or blocked players yet.",
+		L"You are not in a clan. Create one above or wait for an invite.",
+		L"The players of your next games show here.",
+		L"Nobody is blocked",
+		L"No friends to choose yet.",
+	};
+	if (view == VIEW_MESSAGES && !filterText().empty())
+	{
+		bar.emptyText = L"No conversation matches the search.";
+	}
+	else if (view == VIEW_CLAN && !GenOnlineRealtimeBridge::HasPermission(GenOnlineRealtime::PERMISSION_CLANS_CREATE))
+	{
+		bar.emptyText = L"You are not in a clan. A clan invite shows here.";
+	}
+	else if (view >= 0 && view < VIEW_COUNT)
+	{
+		bar.emptyText = empty[view];
+	}
 }
 
+void GenOnlineCommunicatorSetTag(const std::wstring &text)
+{
+	if (s_tag != nullptr)
+	{
+		GadgetTextEntrySetText(s_tag, UnicodeString(text.c_str()));
+	}
+}
+
+void GenOnlineCommunicatorEntries(std::wstring &name, std::wstring &tag)
+{
+	name = s_search != nullptr ? GadgetTextEntryGetText(s_search).str() : L"";
+	tag = s_tag != nullptr ? GadgetTextEntryGetText(s_tag).str() : L"";
+}
+
+void GenOnlineCommunicatorFilter(const std::wstring &text)
+{
+	if (s_filter == nullptr)
+	{
+		return;
+	}
+	GadgetTextEntrySetText(s_filter, UnicodeString(text.c_str()));
+	s_first[VIEW_MESSAGES] = 0;
+	s_dirty = TRUE;
+}
+
+void GenOnlineCommunicatorSubmit()
+{
+	submitEntry();
+	s_dirty = TRUE;
+}
+
+// Ronin @feature 19/12/2026 DX9: drawConversation()'s header and drawInviteCard()'s card for a conversation.
+void GenOnlineCommunicatorConversationOf(int64_t key, GenOnlineCommunicatorConversation &conversation)
+{
+	conversation = GenOnlineCommunicatorConversation();
+	refresh();
+	const ConversationInfo info = conversationInfo(key);
+	if (!info.valid)
+	{
+		return;
+	}
+	conversation.valid = true;
+	conversation.group = info.group != FALSE;
+	conversation.dim = info.dim != FALSE;
+	conversation.name = info.name;
+	conversation.sub = info.sub;
+	conversation.dot = info.dot;
+	conversation.user = info.user;
+	conversation.groupID = info.groupID;
+	for (Int i = 0; i < 2; ++i)
+	{
+		if (info.buttons[i].action != BUTTON_NONE)
+		{
+			conversation.buttons[i] = communicatorButton(info.buttons[i].action, info.user, -1, info.buttons[i].style == STYLE_RED, info.groupID);
+		}
+	}
+	GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
+	const GenOnlineRealtime::Group *group = info.group && social != nullptr ? social->FindGroup(info.groupID) : nullptr;
+	if (group != nullptr)
+	{
+		conversation.kind = static_cast<int>(group->IsClan() ? GenOnlineRealtime::ConversationKind::Clan
+			: group->IsStaff() ? GenOnlineRealtime::ConversationKind::Staff : GenOnlineRealtime::ConversationKind::Group);
+		conversation.kindLabel = group->IsClan() ? from_utf8(group->tag.value_or(std::string())) : std::wstring();
+	}
+	if (key != s_selected || !s_card.present)
+	{
+		return;
+	}
+	using GenOnlineRealtime::LobbyInviteState;
+	const LobbyInviteState state = GenOnlineRealtime::LobbyInviteStateOf(s_card.card, utcNowIso());
+	conversation.card = true;
+	conversation.cardPending = state == LobbyInviteState::Pending;
+	conversation.cardLobby = s_card.lobbyID;
+	conversation.cardTitle = TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOLobbyInviteTitle", L"Game invite").str();
+	conversation.cardName = from_utf8(s_card.card.lobbyName);
+	conversation.cardDetails = from_utf8(s_card.card.mapName.empty() ? std::string("Unknown map") : s_card.card.mapName) + L" \x00B7 "
+		+ std::to_wstring(s_card.card.players) + L"/" + std::to_wstring(s_card.card.maxPlayers) + L" players";
+	if (!conversation.cardPending)
+	{
+		conversation.cardDetails += state == LobbyInviteState::Expired ? L" \x00B7 Expired" : L" \x00B7 Answered";
+	}
+	conversation.cardJoin = communicatorButton(BUTTON_INVITE_JOIN, 0, -1, FALSE);
+	conversation.cardDismiss = communicatorButton(BUTTON_INVITE_DISMISS, 0, -1, FALSE);
+}
+
+int64_t GenOnlineCommunicatorSelected()
+{
+	return s_selected;
+}
+
+void GenOnlineCommunicatorSelect(int64_t key)
+{
+	if (key != s_selected)
+	{
+		s_selected = key;
+		s_selectedSeen = FALSE;
+		s_dirty = TRUE;
+	}
+}
+
+// Ronin @feature 19/12/2026 DX9: drawClanHeader() and drawManageMenu().
+void GenOnlineCommunicatorClanOf(GenOnlineCommunicatorClan &clan)
+{
+	clan = GenOnlineCommunicatorClan();
+	GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
+	GenOnlineAuthInterface *auth = GenOnlineServicesManager::GetInterface<GenOnlineAuthInterface>();
+	const GenOnlineRealtime::Group *group = social != nullptr ? social->GetClan() : nullptr;
+	if (group == nullptr || auth == nullptr)
+	{
+		return;
+	}
+	clan.present = true;
+	clan.group = group->id;
+	clan.tag = from_utf8(group->tag.value_or(std::string()));
+	clan.title = from_utf8(GenOnlineRealtime::GroupTitle(*group, auth->GetUserID()));
+	clan.sub = std::to_wstring(group->members.size()) + L" of " + std::to_wstring(group->member_limit.value_or(0)) + L" members";
+	if (group->description.has_value() && !group->description->empty())
+	{
+		clan.sub += L" \u00B7 " + from_utf8(*group->description);
+	}
+	clan.chat = communicatorButton(BUTTON_OPEN_CHAT, 0, -1, FALSE, group->id);
+	clan.manage = buttonLabel(BUTTON_MANAGE, 0).str();
+	const GenOnlineRealtime::ClanActions actions = GenOnlineRealtime::ClanActionsFor(GenOnlineRealtime::RankOf(*group, auth->GetUserID()));
+	if (actions.leave)
+	{
+		clan.manageEntries.push_back(communicatorButton(BUTTON_LEAVE, 0, -1, FALSE, group->id));
+	}
+	if (actions.disband)
+	{
+		clan.manageEntries.push_back(communicatorButton(BUTTON_DISBAND, 0, -1, TRUE, group->id));
+	}
+}

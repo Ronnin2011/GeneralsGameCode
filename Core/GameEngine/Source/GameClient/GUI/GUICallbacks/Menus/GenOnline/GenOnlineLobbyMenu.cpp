@@ -1015,6 +1015,12 @@ struct LobbyPlayerRow
 static std::vector<LobbyPlayerRow> s_lobbyPlayerRows;   // index == row
 static std::string s_lobbyRosterSignature;              // rebuild when it changes
 
+// Ronin @feature 18/12/2026 DX9: a roster row's group heading (FRIENDS · 2), empty for a player row, for the RmlUi hub's room list.
+UnicodeString GenOnlineLobbyRosterHeading(Int row)
+{
+	return (row >= 0 && row < (Int)s_lobbyPlayerRows.size()) ? UnicodeString(s_lobbyPlayerRows[row].heading.c_str()) : UnicodeString::TheEmptyString;
+}
+
 // Last resolved (rank points, favorite side) per user; avoids icon blink on a cache miss.
 static std::unordered_map<int64_t, std::pair<Int, Int>> s_lastKnownRankByUser;
 

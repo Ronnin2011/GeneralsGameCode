@@ -91,10 +91,17 @@ body.wc-hub
 	border-left: 1dp #4F86FF50;
 }
 
-/* 5:4 and 4:3 drop the pill's count for the name elsewhere; here the count is all the pill holds. */
+/* Ronin @feature 20/12/2026 DX9: 5:4 and 4:3 give the counts' room to the title: the "Multiplayer" crumb goes (the way back
+   beside it names the menu); rmlfit: the title was 52px short at 1152x864, 124 at 1280x1024. */
 @media (max-aspect-ratio: 3/2)
 {
-	body.wc-hub .hq-count { display: inline; }
+	.wc-trail .hq-crumb { display: none; }
+}
+
+/* 5:4 is narrower still (14px short at 1280x1024): the back's ESC hint goes too; the key still works. */
+@media (max-aspect-ratio: 13/10)
+{
+	.wc-back .wc-key { display: none; }
 }
 
 /* ---- Tabs -------------------------------------------------------------------------------------- */
@@ -192,6 +199,80 @@ body.wc-hub
 {
 	left: 22dp;
 	bottom: 2dp;
+}
+
+/* Ronin @feature 20/12/2026 DX9: GO's counts in the strip before the presence dot: each number over its label (as GO's
+   drawCounts), hairlines between and after, as the clock's. */
+.wc-counts
+{
+	display: flex;
+	flex-direction: row;
+	flex: 0 0 auto;
+	align-items: center;
+	margin-right: 20dp;
+	padding-right: 20dp;
+	border-right: 1dp #4F86FF50;
+}
+
+/* The pill holds only the presence dot: a square button, the dot centred. */
+.hq-pill.wc-dot-pill
+{
+	width: 38dp;
+	padding: 0;
+	justify-content: center;
+}
+
+.hq-pill.wc-dot-pill .hq-dot
+{
+	margin-right: 0;
+}
+
+.wc-count
+{
+	display: block;
+	flex: 0 0 auto;
+	padding: 4dp 0 4dp 24dp;
+	margin-left: 24dp;
+	text-align: center;
+	border-left: 1dp #4F86FF40;
+}
+
+.wc-count:first-child
+{
+	padding-left: 0;
+	margin-left: 0;
+	border-left-width: 0;
+}
+
+.wc-count-value
+{
+	display: block;
+	font-family: "Exo 2";
+	font-size: 26dp;
+	line-height: 32dp;
+	font-weight: bold;
+	white-space: nowrap;
+	color: #EEF1FA;
+}
+
+.wc-count-label
+{
+	display: block;
+	font-family: "Share Tech Mono";
+	font-size: 12dp;
+	line-height: 16dp;
+	letter-spacing: 1dp;
+	text-transform: uppercase;
+	white-space: nowrap;
+	color: #8FA9D6;
+}
+
+/* Ronin @feature 20/12/2026 DX9: 5:4 and 4:3 leave the strip less room beside the title: tighter cells and gaps. */
+@media (max-aspect-ratio: 3/2)
+{
+	.wc-counts { margin-right: 12dp; padding-right: 12dp; }
+	.wc-count { padding-left: 12dp; margin-left: 12dp; }
+	.wc-count-value { font-size: 22dp; }
 }
 
 /* Ronin @feature 22/11/2026 DX9: while a match is being set up there is no way out: the tabs and the back link dim. */
@@ -483,6 +564,29 @@ body.wc-hub
 	min-height: 0;
 	margin-left: 32dp;
 }
+
+/* Ronin @feature 18/12/2026 DX9: the heading, and GO's queue count at its right end. */
+.wc-qm-progress-head
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+}
+
+.wc-qm-queue
+{
+	flex: 1 1 auto;
+	margin-left: 16dp;
+	text-align: right;
+	font-family: "Share Tech Mono";
+	font-size: 13dp;
+	letter-spacing: 1dp;
+	text-transform: uppercase;
+	white-space: nowrap;
+}
+
+.wc-qm-queue-l { color: #8FA9D6; }
+.wc-qm-queue-v { margin-left: 8dp; color: #EEF3FF; }
 
 .wc-qm-log
 {
@@ -1142,6 +1246,123 @@ body.wc-hub
 	margin-left: 12dp;
 }
 
+/* Ronin @feature 19/12/2026 DX9: GO's Filters menu: a select-like button, gold while a filter is on (GO's accent); its menu drops
+   over the list as a select's box, the boxes square for toggles and round for the one kind of game. */
+.lb-filters
+{
+	position: relative;
+	margin-left: 12dp;
+}
+
+.screen button.lb-filter-button, .screen button.lb-filter-button:hover, .screen button.lb-filter-button:active
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 40dp;
+	line-height: 38dp;
+	padding: 0 12dp 0 14dp;
+	font-size: 17dp;
+	font-weight: normal;
+}
+
+.screen button.lb-filter-button.active
+{
+	color: #FFC20F;
+}
+
+.screen button.lb-filter-button.open
+{
+	border-color: #D8EAFF;
+}
+
+.lb-filter-chev
+{
+	margin-left: 10dp;
+	font-size: 18dp;
+	transform: rotate(90deg);
+}
+
+.lb-filter-menu
+{
+	position: absolute;
+	top: 44dp;
+	left: 0;
+	width: 230dp;
+	z-index: 101;
+	padding: 4dp 0;
+	background-color: #090C1E;
+	border: 1dp #8FA9D6A0;
+}
+
+.lb-filter-row
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 34dp;
+	padding: 0 14dp;
+	font-size: 17dp;
+	color: #D7DCF0;
+	cursor: pointer;
+}
+
+.lb-filter-row:hover
+{
+	color: #FFFFFF;
+	background-color: #2F55A8DC;
+}
+
+.lb-filter-row.on
+{
+	color: #D8EAFF;
+}
+
+.lb-filter-box
+{
+	flex: 0 0 auto;
+	width: 10dp;
+	height: 10dp;
+	margin-right: 10dp;
+	border: 1dp #8FA9D6;
+}
+
+.lb-filter-row.radio .lb-filter-box
+{
+	border-radius: 6dp;
+}
+
+.lb-filter-row.on .lb-filter-box
+{
+	background-color: #FFC20F;
+	border-color: #FFC20F;
+}
+
+.lb-filter-row.clear.off, .lb-filter-row.clear.off:hover
+{
+	color: #56627F;
+	background-color: transparent;
+	cursor: default;
+}
+
+.lb-filter-line
+{
+	height: 1dp;
+	margin: 4dp 10dp;
+	background-color: #4F86FF40;
+}
+
+/* A body child: covers the screen under the menu, so a click elsewhere only closes it. */
+.lb-filter-catcher
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	z-index: 100;
+}
+
 .screen button.lb-refresh
 {
 	margin-left: 10dp;
@@ -1455,6 +1676,23 @@ body.wc-hub
 	min-height: 0;
 }
 
+/* Ronin @feature 18/12/2026 DX9: GO's roster group headings (FRIENDS, CLAN, STAFF, EVERYONE with a count), the section label
+   look of the panel's own overline; no hover, no press. */
+.roster-heading
+{
+	display: block;
+	height: 26dp;
+	line-height: 26dp;
+	margin-top: 6dp;
+	padding-left: 8dp;
+	font-family: "Exo 2";
+	font-size: 12dp;
+	letter-spacing: 2dp;
+	text-transform: uppercase;
+	color: #8FA9D6;
+	white-space: nowrap;
+}
+
 .roster-row
 {
 	display: flex;
@@ -1622,6 +1860,14 @@ body.wc-hub
 .facts-row .fact-value
 {
 	font-size: 17dp;
+}
+
+/* Ronin @feature 19/12/2026 DX9: the second row under the first, no rule between. */
+.facts-row.facts-more
+{
+	margin-top: 10dp;
+	padding-top: 0;
+	border-top-width: 0;
 }
 
 .members
