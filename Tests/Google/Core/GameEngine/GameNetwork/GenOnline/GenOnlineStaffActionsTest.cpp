@@ -70,6 +70,20 @@ TEST(GenOnlineStaffActions, BanNeedsAReasonAndPermanentSendsNoDuration)
 	EXPECT_EQ(nlohmann::json(body).dump(), "{\"duration_s\":2592000,\"reason\":\"cheating\",\"type\":\"ban\"}");
 }
 
+TEST(GenOnlineStaffActions, WarnShowsForItsPermissionAndNeedsAReason)
+{
+	EXPECT_TRUE(StaffMenuFor(7, 3, false, false, false, true, true).warn);
+	EXPECT_TRUE(StaffMenuFor(7, 3, false, false, false, true, true).Any());
+	EXPECT_FALSE(StaffMenuFor(7, 3, true, true, true).warn);
+	EXPECT_FALSE(StaffMenuFor(3, 3, false, false, false, true, true).warn);
+	ASSERT_EQ(SanctionDurationCount(SanctionType::Warn), 0);
+	SanctionBody body;
+	EXPECT_EQ(BuildSanctionBody(SanctionType::Warn, 0, " ", std::nullopt, body), SanctionInput::ReasonRequired);
+	ASSERT_EQ(BuildSanctionBody(SanctionType::Warn, 0, "spam", std::nullopt, body), SanctionInput::Ok);
+	EXPECT_EQ(nlohmann::json(body).dump(), "{\"reason\":\"spam\",\"type\":\"warn\"}");
+	EXPECT_EQ(SanctionDoneText(SanctionType::Warn, 0, "Bob"), "Bob is warned.");
+}
+
 TEST(GenOnlineStaffActions, ReasonKeepsTheServiceLimit)
 {
 	SanctionBody body;

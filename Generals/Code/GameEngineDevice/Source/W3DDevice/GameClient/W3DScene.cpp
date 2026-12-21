@@ -66,6 +66,9 @@
 #include "WW3D2/shader.h"
 #include "WW3D2/dx8caps.h"
 #include "WW3D2/colorspace.h"
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineInit.h"
+#endif
 
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -776,7 +779,18 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 
 			if (m_customPassMode == SCENE_PASS_DEFAULT)
 			{
-				if (ss <= OBJECTSHROUD_CLEAR)
+				// TheSuperHackers @bugfix arcticdolphin 15/10/2026 Clear objects that reach into shroud or fog keep the shroud pass
+				Bool partlyShrouded = FALSE;
+				if (ss <= OBJECTSHROUD_CLEAR && m_shroudMaterialPass && TheTerrainRenderObject)
+				{
+					const W3DShroud *shroud = TheTerrainRenderObject->getShroud();
+					if (shroud)
+					{
+						partlyShrouded = !shroud->isClearAt(sph.Center.X, sph.Center.Y, sph.Radius);
+					}
+				}
+
+				if (ss <= OBJECTSHROUD_CLEAR && !partlyShrouded)
 				{
 					robj->Render(rinfo);
 				}
@@ -871,6 +885,10 @@ void RTS3DScene::updateFixedLightEnvironments(RenderInfoClass & rinfo)
 	//Generate the default light environment
 	m_defaultLightEnv.Reset(Vector3(0,0,0), Get_Ambient_Light());
 	m_foggedLightEnv.Reset(Vector3(0,0,0), Get_Ambient_Light()*foggedLightFrac);
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 19/12/2026 Unlit player colors dim with the fogged lights, so a fogged object does not show its house color at full strength.
+	m_foggedLightEnv.Set_Emissive_Scale(GenOnlineServicesManager::Settings.Graphics_UnlitPlayerColors() ? foggedLightFrac : 1.0f);
+#endif
 
 	for (Int globalLightIndex = 0; globalLightIndex < m_numGlobalLights; globalLightIndex++)
 	{

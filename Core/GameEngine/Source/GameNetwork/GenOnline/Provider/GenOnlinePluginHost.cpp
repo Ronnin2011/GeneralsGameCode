@@ -46,6 +46,9 @@ extern HWND ApplicationHWnd;
 
 std::atomic<bool> GenOnlinePluginHost::g_bPendingExitLobby = false;
 
+// EOS_ACCVT_InternalAntiCheatViolation of EOS_EAntiCheatClientViolationType: Easy Anti-Cheat failed itself and detected nothing.
+static constexpr int32_t EAC_VIOLATION_INTERNAL_ERROR = 12;
+
 static_assert(static_cast<int32_t>(EConnectionState::CONNECTION_DISCONNECTED) == GENONLINE_PLUGIN_CONNECTION_DISCONNECTED, "Connection states must match the plugin API");
 static_assert(static_cast<uint8_t>(ENetworkChannels::Pong) == GENONLINE_PLUGIN_CHANNEL_PONG, "Channels must match the plugin API");
 static_assert(static_cast<int32_t>(EPacketReliability::PACKET_RELIABILITY_RELIABLE_ORDERED) == GENONLINE_PLUGIN_RELIABILITY_RELIABLE_ORDERED, "Reliability modes must match the plugin API");
@@ -59,8 +62,6 @@ constexpr uint32_t kPluginApiMinSize = static_cast<uint32_t>(offsetof(GenOnlineP
 constexpr uint32_t kLinkedAccountApiMinSize = static_cast<uint32_t>(sizeof(GenOnlinePluginLinkedAccountApi));
 constexpr uint32_t kAnticheatApiMinSize = static_cast<uint32_t>(offsetof(GenOnlinePluginAnticheatApi, MessageArrived) + sizeof(void*));
 constexpr uint32_t kTransportApiMinSize = static_cast<uint32_t>(offsetof(GenOnlinePluginTransportApi, DisconnectAll) + sizeof(void*));
-
-constexpr const char* s_pluginPublicKeys[] = { GenOnlinePluginKeys::kPluginsCurrent, GenOnlinePluginKeys::kPluginsNext };
 
 // The plugin names that this build loads, each with the lowest manifest version that it accepts, so an older
 // signed plugin cannot replace a newer one. A name that the list does not hold is refused. A new plugin gets an
@@ -151,28 +152,6 @@ bool IsValidPluginName(const std::string& pluginName)
 	}
 
 	return true;
-}
-
-std::wstring GetExecutableDirectory()
-{
-	std::vector<wchar_t> buffer(MAX_PATH);
-	for (;;)
-	{
-		const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-		if (length == 0)
-		{
-			return std::wstring();
-		}
-
-		if (length < buffer.size())
-		{
-			std::wstring path(buffer.data(), length);
-			const size_t separator = path.find_last_of(L"\\/");
-			return separator == std::wstring::npos ? std::wstring() : path.substr(0, separator + 1);
-		}
-
-		buffer.resize(buffer.size() * 2);
-	}
 }
 
 // The provider name goes into service routes and SetPeerTransports, so it must have the syntax of a plugin transport name.
@@ -305,6 +284,8 @@ void GENONLINE_PLUGIN_CALL Host_ConnectionStateChanged(void* /*userData*/, const
 // The plugin calls the anticheat callbacks from any thread, so they hand their reports to the main thread here.
 std::mutex s_anticheatReportsMutex;
 std::vector<GenOnlineRealtime::ReportAnticheatEventRequest> s_anticheatReportsFromPlugin;
+// Remote users the anticheat asks to drop, disconnected on the main thread because the mesh walks its maps there without a lock.
+std::vector<int64_t> s_anticheatDisconnectsFromPlugin;
 GenOnlineRealtime::AnticheatReportOutbox s_anticheatReportOutbox;
 
 void QueueAnticheatReport(const GenOnlineRealtime::ReportAnticheatEventRequest& request)
@@ -374,6 +355,20 @@ void GENONLINE_PLUGIN_CALL Host_ActionRequired(void* /*userData*/, uint64_t user
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "[AC] Disconnecting remote user, lobby isn't secure, action was requested against remote user %lld.", static_cast<long long>(userID));
 
+		std::lock_guard<std::mutex> lock(s_anticheatReportsMutex);
+		s_anticheatDisconnectsFromPlugin.push_back(userID);
+	}
+}
+
+static void DisconnectAnticheatUsers()
+{
+	std::vector<int64_t> userIDs;
+	{
+		std::lock_guard<std::mutex> lock(s_anticheatReportsMutex);
+		userIDs.swap(s_anticheatDisconnectsFromPlugin);
+	}
+	for (int64_t userID : userIDs)
+	{
 		NetworkMesh* pMesh = GenOnlineServicesManager::GetNetworkMesh();
 		if (pMesh != nullptr)
 		{
@@ -395,6 +390,13 @@ void GENONLINE_PLUGIN_CALL Host_IntegrityViolation(void* /*userData*/, const cha
 	if (szReason == nullptr)
 	{
 		szReason = "(null reason)";
+	}
+
+	// The internal error hits many players at random during play, so it is only reported for staff review.
+	if (violationType == EAC_VIOLATION_INTERNAL_ERROR)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[AC] Staying, internal AC error reported (%d): %s.", violationType, szReason);
+		return;
 	}
 
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "[AC] Leaving lobby, local AC integrity violation occured (%d): %s.", violationType, szReason);
@@ -670,37 +672,38 @@ void GenOnlinePluginHost::LoadPlugin(const std::vector<GenOnlinePluginRoles::Plu
 		return;
 	}
 
-	const std::wstring exeDirectory = GetExecutableDirectory();
-	if (exeDirectory.empty())
+	std::string exeDirectory;
+	if (!GenOnlinePluginPlatform::GetExecutableFolder(exeDirectory))
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "[Plugin] ERROR: Cannot determine the game executable directory");
 		MarkPluginLoadFailed();
 		return;
 	}
 
-	const std::string pluginsFolder = to_utf8(exeDirectory + L"plugins");
-	const std::string pluginPathUtf8 = GenOnlinePluginPlatform::JoinPath(pluginsFolder, pluginName + "\\" + pluginName + ".dll");
+	const std::string pluginsFolder = GenOnlinePluginPlatform::JoinPath(exeDirectory, "plugins");
+	const std::string pluginPathUtf8 = GenOnlinePluginPlatform::JoinPath(pluginsFolder, pluginName + "\\" + GenOnlinePluginPlatform::ModuleFileName(pluginName));
 
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "[Plugin] Attempting to load plugin from %s", pluginPathUtf8.c_str());
 
 	// The signed manifest names the SHA256 of every plugin file. The files and their folders stay locked until the plugin unloads.
 	// A build with a plugin key refuses every plugin that fails the check, debug builds included.
+	const std::span<const char* const> pluginPublicKeys = GenOnlinePluginKeys::GetPublicKeys();
 	std::string trustError;
 	bool bTrusted = false;
-	if (!GenOnlinePluginTrust::HasPublicKeys(s_pluginPublicKeys))
+	if (!GenOnlinePluginTrust::HasPublicKeys(pluginPublicKeys))
 	{
 		trustError = "this build has no plugin signing keys";
 	}
 	else
 	{
-		bTrusted = GenOnlinePluginTrust::VerifyPluginFolder(pluginsFolder, pluginName, GENONLINE_PLUGIN_API_VERSION, s_pluginPublicKeys, s_allowedPlugins, s_pluginFiles, trustError);
+		bTrusted = GenOnlinePluginTrust::VerifyPluginFolder(pluginsFolder, pluginName, GENONLINE_PLUGIN_API_VERSION, pluginPublicKeys, s_allowedPlugins, s_pluginFiles, trustError);
 	}
 
 	if (bTrusted)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "[Plugin] Plugin %s %s has a valid signed manifest", pluginName.c_str(), s_pluginFiles.GetVersion().c_str());
 	}
-	else if (!GenOnlinePluginTrust::MayLoadUnverifiedPlugin(s_pluginPublicKeys, kAllowUnsignedPlugins))
+	else if (!GenOnlinePluginTrust::MayLoadUnverifiedPlugin(pluginPublicKeys, kAllowUnsignedPlugins))
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "[Plugin] ERROR: Refusing plugin %s, %s", pluginName.c_str(), trustError.c_str());
 		FailPluginLoad(nullptr);
@@ -728,18 +731,18 @@ void GenOnlinePluginHost::LoadPlugin(const std::vector<GenOnlinePluginRoles::Plu
 		return;
 	}
 
-	// This check runs after DllMain of the module and of its imports, so it detects a swapped module only after its code ran.
-	if (!GenOnlinePluginPlatform::IsModuleBackedByFile(hModule, s_pluginFiles.GetMainFile()))
-	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "[Plugin] ERROR: The loaded module is not the hashed file %s", pluginPathUtf8.c_str());
-		FailPluginLoad(hModule);
-		return;
-	}
-
 	GenOnlinePluginGetApiFn fnGetApi = reinterpret_cast<GenOnlinePluginGetApiFn>(GenOnlinePluginPlatform::GetSymbol(hModule, GENONLINE_PLUGIN_GET_API_EXPORT_NAME));
 	if (fnGetApi == nullptr)
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "[Plugin] ERROR: %s does not export %s, it is not a GenOnline plugin API %u plugin", pluginPathUtf8.c_str(), GENONLINE_PLUGIN_GET_API_EXPORT_NAME, GENONLINE_PLUGIN_API_VERSION);
+		FailPluginLoad(hModule);
+		return;
+	}
+
+	// This check runs after DllMain of the module and of its imports, so it detects a swapped module only after its code ran.
+	if (!GenOnlinePluginPlatform::IsModuleBackedByFile(hModule, s_pluginFiles.GetMainFile()))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[Plugin] ERROR: The loaded module is not the hashed file %s", pluginPathUtf8.c_str());
 		FailPluginLoad(hModule);
 		return;
 	}
@@ -934,6 +937,7 @@ void GenOnlinePluginHost::Tick()
 
 	s_pluginApi.Tick();
 	SendAnticheatReports();
+	DisconnectAnticheatUsers();
 
 	// Do we need to refresh our token?
 	if (s_pLinkedAccount != nullptr && s_pLinkedAccount->IsSignedIn() != GENONLINE_PLUGIN_FALSE)

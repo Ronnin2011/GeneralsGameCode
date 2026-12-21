@@ -117,6 +117,11 @@ typedef MultiListIterator<PolyRemover>		PolyRemoverListIterator;
 
 #define VERTEX_BUFFER_OVERFLOW	0xffff		//'Generals' flag to signal when a mesh didn't fit in streaming vertex buffer.
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+extern "C" void GGC_BgfxSetShadowCasterOnly(int enable);
+extern "C" int GGC_BgfxIsRotorBlurTexture(TextureBaseClass * texture);
+#endif
+
 /**
 ** PolyRenderTaskClass
 ** This is a record of a polyrendere that needs to be rendered
@@ -132,6 +137,9 @@ public:
 		Renderer(p_renderer),
 		Mesh(p_mesh),
 		NextVisible(nullptr)
+#if defined(GGC_RENDER_BACKEND_BGFX)
+		,ShadowCasterOnly(false)
+#endif
 	{
 		WWASSERT(Renderer != nullptr);
 		WWASSERT(Mesh != nullptr);
@@ -149,11 +157,19 @@ public:
 	PolyRenderTaskClass *		Get_Next_Visible()									{ return NextVisible; }
 	void								Set_Next_Visible(PolyRenderTaskClass * prtc)		{ NextVisible = prtc; }
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	bool								Is_Shadow_Caster_Only() const						{ return ShadowCasterOnly; }
+	void								Set_Shadow_Caster_Only(bool enable)				{ ShadowCasterOnly = enable; }
+#endif
+
 protected:
 
 	DX8PolygonRendererClass *	Renderer;
 	MeshClass *						Mesh;
 	PolyRenderTaskClass *		NextVisible;
+#if defined(GGC_RENDER_BACKEND_BGFX)
+	bool								ShadowCasterOnly;
+#endif
 
 };
 
@@ -231,6 +247,9 @@ static bool Render_Instanced_Batch(PolyRenderTaskClass * prt, DX8PolygonRenderer
 		if (task->Peek_Polygon_Renderer() != renderer
 			|| task_mesh->Get_Base_Vertex_Offset() != mesh->Get_Base_Vertex_Offset()
 			|| task_mesh->Get_Lighting_Environment() != mesh->Get_Lighting_Environment()
+#if defined(GGC_RENDER_BACKEND_BGFX)
+			|| task->Is_Shadow_Caster_Only() != prt->Is_Shadow_Caster_Only()
+#endif
 			|| !Is_Instancing_Candidate(task_mesh))
 		{
 			break;
@@ -1110,6 +1129,14 @@ void DX8TextureCategoryClass::Add_Render_Task(DX8PolygonRendererClass * p_render
 
 	container->Add_Visible_Texture_Category(this,pass);
 }
+
+#if defined(GGC_RENDER_BACKEND_BGFX)
+void DX8TextureCategoryClass::Add_Render_Task(DX8PolygonRendererClass * p_renderer,MeshClass * p_mesh,bool shadow_caster_only)
+{
+	Add_Render_Task(p_renderer,p_mesh);
+	render_task_head->Set_Shadow_Caster_Only(shadow_caster_only);
+}
+#endif
 
 void DX8TextureCategoryClass::Add_Polygon_Renderer(DX8PolygonRendererClass* p_renderer,DX8PolygonRendererClass* add_after_this)
 {
@@ -2959,7 +2986,24 @@ void DX8TextureCategoryClass::Render()
 		//(gth) this if statement's contents are not tabbed to avoid perforce merge problems...
 		if (!DX8RendererDebugger::Is_Enabled() || !mesh->Is_Disabled_By_Debugger()) {
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
+		const bool shadowCasterOnly = prt->Is_Shadow_Caster_Only();
+		if (shadowCasterOnly)
+		{
+			GGC_BgfxSetShadowCasterOnly(1);
+		}
+#endif
 		if ((!!mesh->Peek_Model()->Get_Flag(MeshGeometryClass::SORT)) && WW3D::Is_Sorting_Enabled()) {
+#if defined(GGC_RENDER_BACKEND_BGFX)
+			// GenOnline @performance bobtista 16/12/2026 A caster only sorted mesh is skipped unless it can cast, which needs an opaque depth write or the rotor blur disc.
+			const bool sortedMayCast = theShader.Get_Depth_Mask() == ShaderClass::DEPTH_WRITE_ENABLE
+				&& theShader.Get_Src_Blend_Func() == ShaderClass::SRCBLEND_ONE
+				&& theShader.Get_Dst_Blend_Func() == ShaderClass::DSTBLEND_ZERO;
+			if (!shadowCasterOnly || sortedMayCast || GGC_BgfxIsRotorBlurTexture(Peek_Texture(0)) != 0)
+			{
+				renderer->Render_Sorted(mesh->Get_Base_Vertex_Offset(),mesh->Get_Bounding_Sphere());
+			}
+#else
 			// Ronin @perf 07/11/2026 DX9: an additive part (a rocket's flame) is drawn instanced after the sorting pool (`parts`).
 			// Ronin @feature 13/11/2026 DX9: a faded mesh (stealth) is drawn faded by the pool - its opacity rides its node (Set_Insert_Opacity).
 			const bool fadedSorted = mesh->Get_Alpha_Override() != 1.0f && !MeshClass::s_InShadowDepthPass;
@@ -2971,6 +3015,7 @@ void DX8TextureCategoryClass::Render()
 			}
 			if (fadedSorted && !TheFadeDepthPass)
 				++TheTranslucentStats.sortedMeshes;	// Ronin @diagnostic 12/11/2026 DX9: [TRANSL] - faded meshes the sorting pool draws
+#endif
 		} else {
 
 			//non-transparent mesh that will be rendered immediately.  Okay to adjust the shader/material
@@ -3103,6 +3148,12 @@ void DX8TextureCategoryClass::Render()
 					mesh->Set_Shroud_Applied_In_Shader(rigidPath == RIGID_RENDER_PATH_SINGLE_RIGID);
 				}
 			}
+#if defined(GGC_RENDER_BACKEND_BGFX)
+		if (shadowCasterOnly)
+		{
+			GGC_BgfxSetShadowCasterOnly(0);
+		}
+#endif
 //--------------------------------------------------------------------
 		if (mesh->Get_ObjectScale() != 1.0f)
 			Renderer::Set_Normalize_Normals(false);

@@ -224,3 +224,16 @@ TEST(GenOnlineChatLine, SkipsAMarkerWithoutChannels)
 	const WideChar plain[] = { L'x', 0 };
 	EXPECT_EQ(Sentence_Span_Length(plain), 0);
 }
+
+TEST(GenOnlineChatLine, PlayerTextCannotEndWithTheTranslatedMark)
+{
+	GenOnlineChatLineParts parts;
+	parts.name = UnicodeString(L"a");
+	parts.message = UnicodeString(L"hi\u00A0\u00A0\u00A0\u00A0");
+	const UnicodeString line = GenOnlineChatLine(parts);
+	EXPECT_FALSE(GenOnlineHasTranslatedLineMark(line));
+	UnicodeString translated = line;
+	translated.concat(GenOnlineTranslatedLineMark());
+	EXPECT_TRUE(GenOnlineHasTranslatedLineMark(translated));
+	EXPECT_FALSE(GenOnlineHasTranslatedLineMark(UnicodeString(L"\u00A0")));
+}

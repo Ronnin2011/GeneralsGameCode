@@ -73,6 +73,9 @@
 #include "WW3D2/shader.h"
 #include "WW3D2/dx8caps.h"
 #include "WW3D2/colorspace.h"
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineInit.h"
+#endif
 
 #include "WW3D2/shdlib.h"
 
@@ -91,6 +94,8 @@ extern void DoParticles(RenderInfoClass & rinfo);
 // casters whose shadow actually reaches the camera view. (MeshClass::Render uses the companion
 // GGC_GetBgfxSunShadowCullBox so those kept meshes are not re-dropped by the per-mesh cull.)
 extern "C" int GGC_GetBgfxSunShadowCullBox(float * center3, float * radius);
+extern "C" void GGC_BgfxSetShadowCasterPass(int active);
+extern "C" int GGC_GetBgfxSunShadowReach(const float * center3, float radius, float * reachCenter3, float * reachRadius);
 #endif
 
 // No texturing, no zbuffer reading/writing, primary gradient, no
@@ -1114,6 +1119,10 @@ void RTS3DScene::updateFixedLightEnvironments(RenderInfoClass & rinfo)
 	m_foggedLightEnv.Reset(Vector3(0,0,0), Get_Ambient_Light()*foggedLightFrac);
 	// Ronin @bugfix 08/10/2026 DX9: it IS the fog for a ghost object - the shader paths must not multiply the shroud in as well.
 	m_foggedLightEnv.Set_Fog_Dimmed(true);
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 19/12/2026 Unlit player colors dim with the fogged lights, so a fogged object does not show its house color at full strength.
+	m_foggedLightEnv.Set_Emissive_Scale(GenOnlineServicesManager::Settings.Graphics_UnlitPlayerColors() ? foggedLightFrac : 1.0f);
+#endif
 
 	Vector3 oldDiffuse, oldAmbient;
 	for (Int globalLightIndex = 0; globalLightIndex < m_numGlobalLights; globalLightIndex++)
@@ -1415,6 +1424,7 @@ void RTS3DScene::Customized_Render( RenderInfoClass &rinfo )
 		float shCullR = 0.0f;
 		if (GGC_GetBgfxSunShadowCullBox(shCullC, &shCullR) != 0 && shCullR > 0.0f)
 		{
+			GGC_BgfxSetShadowCasterPass(1);
 			RefRenderObjListIterator castIt(&RenderList);
 			for (castIt.First(); !castIt.Is_Done(); castIt.Next())
 			{
@@ -1444,8 +1454,18 @@ void RTS3DScene::Customized_Render( RenderInfoClass &rinfo )
 				{
 					continue;
 				}
+				// GenOnline @performance bobtista 16/12/2026 An object whose shadow cannot reach the camera view casts nothing visible.
+				const float casterCenter[3] = { cbs.Center.X, cbs.Center.Y, cbs.Center.Z };
+				float reachCenter[3];
+				float reachRadius = 0.0f;
+				if (GGC_GetBgfxSunShadowReach(casterCenter, cbs.Radius, reachCenter, &reachRadius) != 0
+					&& rinfo.Camera.Cull_Sphere(SphereClass(Vector3(reachCenter[0], reachCenter[1], reachCenter[2]), reachRadius)))
+				{
+					continue;
+				}
 				crobj->Render(rinfo);
 			}
+			GGC_BgfxSetShadowCasterPass(0);
 		}
 	}
 #endif

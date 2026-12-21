@@ -3,6 +3,9 @@
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
 include(${CMAKE_CURRENT_LIST_DIR}/third-party-notices.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/platform-profiles.cmake)
+if(EMSCRIPTEN)
+    include(${CMAKE_CURRENT_LIST_DIR}/web.cmake)
+endif()
 
 # Off Windows the compat shims stand in for the Windows SDK headers the game includes.
 if(NOT WIN32)
@@ -30,3 +33,6 @@ endif()
 
 # Generals Online code in Core and its libraries checks this, so every target needs it.
 add_compile_definitions(GENONLINE)
+
+# A std::mutex with the constexpr constructor crashes on a msvcp140.dll older than VS 2022 17.10, so every target opts out.
+add_compile_definitions(_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)

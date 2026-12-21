@@ -1533,6 +1533,12 @@ void Renderer::Apply_Material_State(const RenderMaterialState & material)
     memcpy(&dx_material.Ambient, material.ambient, sizeof(dx_material.Ambient));
     memcpy(&dx_material.Specular, material.specular, sizeof(dx_material.Specular));
     memcpy(&dx_material.Emissive, material.emissive, sizeof(dx_material.Emissive));
+#if defined(GENONLINE)
+    // GenOnline @bugfix arcticdolphin 19/12/2026 The emissive color dims with the emissive scale of the light environment.
+    dx_material.Emissive.r *= DX8Wrapper::Get_Emissive_Scale();
+    dx_material.Emissive.g *= DX8Wrapper::Get_Emissive_Scale();
+    dx_material.Emissive.b *= DX8Wrapper::Get_Emissive_Scale();
+#endif
     dx_material.Power = material.power;
     DX8Wrapper::Set_DX8_Material(&dx_material);
 }

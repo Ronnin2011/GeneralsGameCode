@@ -27,6 +27,9 @@
 #include <thread>
 
 class OpenALPcmStream;
+#if defined(GENONLINE) && defined(__EMSCRIPTEN__)
+class OpenALWebOutput;
+#endif
 
 // Controls, queueing and destruction belong to the thread that opens the device.
 class OpenALDevice
@@ -72,6 +75,10 @@ private:
         uint64_t recoveryEpoch = 0;
         bool connected() const { return deviceConnected; }
         std::thread::id owner = std::this_thread::get_id();
+#if defined(GENONLINE) && defined(__EMSCRIPTEN__)
+        // GenOnline @feature bobtista 17/12/2026 The browser plays the mix the web output renders from a loopback device.
+        std::unique_ptr<OpenALWebOutput> webOutput;
+#endif
         ~Context();
         bool onOwnerThread() const { return owner == std::this_thread::get_id(); }
     };

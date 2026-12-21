@@ -646,6 +646,9 @@ public:
 	static void Set_GenOnline_VSync(bool vsync);
 	// GenOnline @feature arcticdolphin 09/12/2026 The antialiasing level reaches a running device through the next reset, an unsupported level turns it off.
 	static void Set_GenOnline_MSAA(D3DMULTISAMPLE_TYPE mode);
+	// GenOnline @feature arcticdolphin 17/12/2026 The options menu lists only the antialiasing and anisotropy levels the device takes.
+	static unsigned int Get_GenOnline_Max_MSAA(bool windowed);
+	static unsigned int Get_GenOnline_Max_Anisotropy();
 
 	typedef void (*GenOnlineLogFunction)(const char *line);
 	// GenOnline @feature arcticdolphin 02/12/2026 Sends render lines to the release log of the engine, which WW3D2 cannot call itself.
@@ -767,6 +770,9 @@ public:
 	static void Set_DX8_Texture(unsigned int stage, IDirect3DBaseTexture8* texture);
 	static void Set_Light_Environment(LightEnvironmentClass* light_env);
 	static LightEnvironmentClass* Get_Light_Environment() { return Light_Environment; }
+#if defined(GENONLINE)
+	static float Get_Emissive_Scale() { return Emissive_Scale; }
+#endif
 	static void Set_Fog(bool enable, const Vector3 &color, float start, float end);
 
 	// Deferred
@@ -1114,6 +1120,9 @@ protected:
 	static Vector4							Pixel_Shader_Constants[MAX_PIXEL_SHADER_CONSTANTS];
 
 	static LightEnvironmentClass*		Light_Environment;
+#if defined(GENONLINE)
+	static float						Emissive_Scale;
+#endif
 
 	static DWORD							Vertex_Processing_Behavior;
 

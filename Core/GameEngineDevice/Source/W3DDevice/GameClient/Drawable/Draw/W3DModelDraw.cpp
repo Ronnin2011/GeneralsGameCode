@@ -3322,6 +3322,22 @@ void W3DModelDraw::setSelectable(Bool selectable)
 }
 
 //-------------------------------------------------------------------------------------------------
+#if defined(GENONLINE)
+// GenOnline @feature arcticdolphin 20/12/2026 A model without a house color draws the same either way, so only colored models rebuild.
+void W3DModelDraw::refreshIndicatorColor()
+{
+	if (m_hexColor == 0 || getRenderObject() == nullptr)
+	{
+		return;
+	}
+	const ModelConditionInfo* tmp = m_curState;
+	m_curState = nullptr;
+	m_nextState = nullptr;
+	m_nextStateAnimLoopDuration = NO_NEXT_DURATION;
+	setModelState(tmp);
+}
+#endif
+
 void W3DModelDraw::replaceIndicatorColor(Color color)
 {
 	if (!getW3DModelDrawModuleData()->m_okToChangeModelColor)

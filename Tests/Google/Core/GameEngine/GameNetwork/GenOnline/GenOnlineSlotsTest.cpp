@@ -198,6 +198,45 @@ TEST(GenOnlineSlots, RelayTakesTwoBytesInTwelveSlotGame)
 
 namespace
 {
+// Sends a run ahead metrics message through the wire format and returns the logic capacity the reader gets.
+Int roundTripLogicCapacity(Int capacity)
+{
+	NetRunAheadMetricsCommandMsg *msg = newInstance(NetRunAheadMetricsCommandMsg);
+	msg->setPlayerID(1);
+	msg->setID(3);
+	msg->setAverageLatency(0.05f);
+	msg->setAverageFps(144);
+	msg->setStallMs(12);
+	msg->setLogicCapacity(capacity);
+	NetCommandRef *ref = NEW_NETCOMMANDREF(msg);
+	msg->detach();
+	std::vector<UnsignedByte> bytes(ref->getCommand()->getSizeForNetPacket());
+	bytes.resize(ref->getCommand()->copyBytesForNetPacket(&bytes[0], *ref));
+	deleteInstance(ref);
+
+	NetCommandRef *read = NetPacket::ConstructNetCommandMsgFromRawData(&bytes[0], (UnsignedInt)bytes.size());
+	EXPECT_NE(read, nullptr);
+	if (read == nullptr)
+		return -1;
+	const NetRunAheadMetricsCommandMsg *readMsg = static_cast<const NetRunAheadMetricsCommandMsg *>(read->getCommand());
+	EXPECT_EQ(readMsg->getAverageFps(), 144);
+	EXPECT_EQ(readMsg->getStallMs(), 12);
+	const Int readCapacity = readMsg->getLogicCapacity();
+	deleteInstance(read);
+	return readCapacity;
+}
+}
+
+TEST(GenOnlineSlots, RunAheadMetricsCarryTheLogicCapacity)
+{
+	EXPECT_EQ(roundTripLogicCapacity(0), 0);
+	EXPECT_EQ(roundTripLogicCapacity(87), 87);
+	NetworkSlots slots(12);
+	EXPECT_EQ(roundTripLogicCapacity(212), 212);
+}
+
+namespace
+{
 
 // The map path of the options string goes through the file systems, so the fixture sets them up on a scratch folder.
 class GenOnlineGameInfoString : public FileSystemTestFixture
@@ -277,6 +316,17 @@ protected:
 		game.setSlot(slots - 1, ai);
 	}
 
+	// Adds colours the way the INI does, those from wideFrom on are marked for 12 slot games only.
+	static void addColors(Int count, Int wideFrom)
+	{
+		for (Int i = 0; i < count; ++i)
+		{
+			char name[16];
+			snprintf(name, sizeof(name), "Color%d", i);
+			TheMultiplayerSettings->newMultiplayerColorDefinition(AsciiString(name))->setWideSlotsOnly(i >= wideFrom);
+		}
+	}
+
 	static AsciiString slotList(const AsciiString &options)
 	{
 		const char *list = strstr(options.str(), ";S=");
@@ -316,12 +366,7 @@ TEST_F(GenOnlineGameInfoString, ShownSlotsGrowOnlyWhenASlotPastEightIsUsed)
 
 TEST_F(GenOnlineGameInfoString, ColorsPastEightStaySelectableWhileASlotHoldsOne)
 {
-	for (Int i = 0; i < 12; ++i)
-	{
-		char name[16];
-		snprintf(name, sizeof(name), "Color%d", i);
-		TheMultiplayerSettings->newMultiplayerColorDefinition(AsciiString(name));
-	}
+	addColors(12, 8);
 	SkirmishGameInfo game;
 	fill(game, 12);
 	GameSlot closed;
@@ -336,12 +381,7 @@ TEST_F(GenOnlineGameInfoString, ColorsPastEightStaySelectableWhileASlotHoldsOne)
 
 TEST_F(GenOnlineGameInfoString, ColorCountAfterCloseIgnoresOpenSlots)
 {
-	for (Int i = 0; i < 12; ++i)
-	{
-		char name[16];
-		snprintf(name, sizeof(name), "Color%d", i);
-		TheMultiplayerSettings->newMultiplayerColorDefinition(AsciiString(name));
-	}
+	addColors(12, 8);
 	SkirmishGameInfo game;
 	fill(game, 12);
 	GameSlot closed;
@@ -353,6 +393,30 @@ TEST_F(GenOnlineGameInfoString, ColorCountAfterCloseIgnoresOpenSlots)
 	game.setSlot(9, open);
 	EXPECT_EQ(GenOnlineColorCount(&game), 12);
 	EXPECT_EQ(GenOnlineColorCount(&game, TRUE), 8);
+}
+
+TEST_F(GenOnlineGameInfoString, ModColorsPastEightStayOfferedInEightSlotGame)
+{
+	addColors(14, 10);
+	SkirmishGameInfo game;
+	fill(game, 12);
+	GameSlot closed;
+	closed.setState(SLOT_CLOSED);
+	for (Int i = GENONLINE_RETAIL_SLOTS; i < 12; ++i)
+		game.setSlot(i, closed);
+	EXPECT_EQ(GenOnlineColorCount(&game), 10);
+	EXPECT_EQ(GenOnlineColorCount(&game, TRUE), 10);
+
+	game.getSlot(0)->setColor(12);
+	EXPECT_EQ(GenOnlineColorCount(&game), 14);
+}
+
+TEST_F(GenOnlineGameInfoString, ColorsWithoutTheWideMarkAllStayOffered)
+{
+	addColors(6, 6);
+	SkirmishGameInfo game;
+	fill(game, 8);
+	EXPECT_EQ(GenOnlineColorCount(&game), 6);
 }
 
 TEST_F(GenOnlineGameInfoString, EightSlotStringKeepsRetailSlotList)

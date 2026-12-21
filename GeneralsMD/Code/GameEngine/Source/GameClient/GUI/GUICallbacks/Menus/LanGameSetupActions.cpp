@@ -42,6 +42,23 @@
 
 #include <set>
 
+#if defined(GENONLINE)
+// Ronin @feature 21/12/2026 DX9: GO's cancelReadyForEdit (20/12) for the handlers that moved here: a ready client that
+// edits an own field takes the ready state back before the edit goes to the host.
+static void cancelReadyForEdit( LANGameInfo *game, Int slotIndex, Bool isIniting )
+{
+	if( game->amIHost() || slotIndex != game->getLocalSlotNum() || !AreSlotListUpdatesEnabled() || isIniting )
+		return;
+
+	LANGameSlot *slot = game->getLANSlot( slotIndex );
+	if( slot->isAccepted() )
+	{
+		TheLAN->RequestAccept();
+		slot->unAccept();
+	}
+}
+#endif
+
 Int LanGameSetupActions::getNextSelectablePlayer( LANGameInfo *game, Int start )
 {
 	if( !game || !game->amIHost() )
@@ -138,6 +155,9 @@ Bool LanGameSetupActions::selectColor( LANGameInfo *game, Int slotIndex, Int col
 		}
 	}
 
+#if defined(GENONLINE)
+	cancelReadyForEdit( game, slotIndex, isIniting );
+#endif
 	slot->setColor( color );
 
 	if( game->amIHost() )
@@ -173,6 +193,9 @@ Bool LanGameSetupActions::selectPlayerTemplate( LANGameInfo *game, Int slotIndex
 		return FALSE;
 
 	Int oldTemplate = slot->getPlayerTemplate();
+#if defined(GENONLINE)
+	cancelReadyForEdit( game, slotIndex, isIniting );
+#endif
 	slot->setPlayerTemplate( playerTemplate );
 
 	if( oldTemplate == PLAYERTEMPLATE_OBSERVER || playerTemplate == PLAYERTEMPLATE_OBSERVER )
@@ -214,6 +237,9 @@ Bool LanGameSetupActions::selectTeam( LANGameInfo *game, Int slotIndex, Int team
 	if( !slot || team == slot->getTeamNumber() )
 		return FALSE;
 
+#if defined(GENONLINE)
+	cancelReadyForEdit( game, slotIndex, isIniting );
+#endif
 	slot->setTeamNumber( team );
 	game->resetAccepted();
 
@@ -251,6 +277,9 @@ Bool LanGameSetupActions::selectStartPosition( LANGameInfo *game, Int slotIndex,
 				return FALSE;
 		}
 	}
+#if defined(GENONLINE)
+	cancelReadyForEdit( game, slotIndex, isIniting );
+#endif
 	slot->setStartPos( position );
 
 	if( game->amIHost() )

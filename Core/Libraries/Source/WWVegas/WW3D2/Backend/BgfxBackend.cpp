@@ -64,6 +64,9 @@
 #include <chrono>
 #include <unordered_map>
 #include <unordered_set>
+#if defined(GENONLINE) && defined(__EMSCRIPTEN__)
+#include <emscripten/emscripten.h>
+#endif
 
 #include "Lib/Profile.h"
 // TheSuperHackers @perf bobtista 24/06/2026 Lib/Profile.h pulls in Tracy.hpp (C++ API) but the bgfx profiler callbacks use the Tracy C API.
@@ -135,6 +138,37 @@ extern bool DX8Wrapper_IsWindowed;
 #include "vs_smudge_metal.bin.h"
 #include "fs_smudge_metal.bin.h"
 #define GGC_BGFX_SHADER(name) name##_metal
+#elif defined(GGC_BGFX_RENDERER_ESSL)
+// GenOnline @feature bobtista 17/12/2026 The web build uses ESSL 300 shaders for WebGL2.
+#include "vs_passthrough_essl.bin.h"
+#include "fs_passthrough_essl.bin.h"
+#include "vs_uber_essl.bin.h"
+#include "vs_uber_instanced_essl.bin.h"
+#include "vs_trees_essl.bin.h"
+#include "fs_uber_essl.bin.h"
+#include "fs_uber_array_essl.bin.h"
+#include "fs_uber_frameconst_essl.bin.h"
+#include "vs_uber_array_essl.bin.h"
+#include "vs_shadow_volume_essl.bin.h"
+#include "fs_shadow_volume_essl.bin.h"
+#include "vs_shadow_apply_essl.bin.h"
+#include "fs_shadow_apply_essl.bin.h"
+#include "vs_scene_composite_essl.bin.h"
+#include "fs_scene_composite_essl.bin.h"
+#include "fs_bloom_bright_essl.bin.h"
+#include "fs_bloom_blur_essl.bin.h"
+#include "fs_ssao_essl.bin.h"
+#include "fs_copy_essl.bin.h"
+#include "fs_gamma_essl.bin.h"
+#include "vs_scene_depth_essl.bin.h"
+#include "vs_scene_depth_instanced_essl.bin.h"
+#include "fs_scene_depth_essl.bin.h"
+#include "vs_shadow_caster_essl.bin.h"
+#include "vs_shadow_caster_instanced_essl.bin.h"
+#include "fs_shadow_caster_essl.bin.h"
+#include "vs_smudge_essl.bin.h"
+#include "fs_smudge_essl.bin.h"
+#define GGC_BGFX_SHADER(name) name##_essl
 #elif defined(GGC_BGFX_RENDERER_VULKAN)
 #include "vs_passthrough_spirv.bin.h"
 #include "fs_passthrough_spirv.bin.h"
@@ -207,7 +241,6 @@ extern bool DX8Wrapper_IsWindowed;
 
 #include "Backend/BgfxBackendState.h"
 
-#ifdef RTS_ZEROHOUR
 extern "C" void GGC_GetBgfxPostProcessParams(float * params);
 extern "C" void GGC_GetBgfxWipeParams(float * params);
 extern "C" void GGC_GetBgfxColorGradeParams(float * params);
@@ -246,7 +279,6 @@ extern "C" int  GGC_GetBgfxDynamicLightShadowsEnabled();
 // (Data/INI/Bgfx.ini PCannonEnhanced=Yes); the GGC_PCANNON_ENHANCED env flag still overrides.
 extern "C" int  GGC_GetPCannonEnhancedEnabled();
 extern "C" float GGC_GetPCannonDimTarget();
-#endif
 
 // Render-state globals. Defined here (external linkage), declared `extern`
 // in BgfxBackendState.h so BgfxBackendTextures.cpp can reference them.
@@ -1617,6 +1649,41 @@ bgfx::RendererType::Enum GetConfiguredRendererType()
     return requested;
 }
 
+#if defined(GENONLINE) && defined(__EMSCRIPTEN__)
+// GenOnline @feature bobtista 17/12/2026 The page acknowledges each frame it draws, so a slow page skips frames instead of queuing them.
+static int s_webFramesInFlight = 0;
+
+EM_JS(void, WebPostFrame, (int *inFlight, const char *channel), {
+    var context = GL.currentContext;
+    if (!context || !context.GLctx.canvas.transferToImageBitmap)
+    {
+        return;
+    }
+    var counters = new Int32Array(wasmMemory.buffer);
+    if (Atomics.load(counters, inFlight >> 2) >= 2)
+    {
+        return;
+    }
+    if (!globalThis.genonlinePresent)
+    {
+        globalThis.genonlinePresent = new BroadcastChannel(UTF8ToString(channel));
+    }
+    Atomics.add(counters, inFlight >> 2, 1);
+    var bitmap = context.GLctx.canvas.transferToImageBitmap();
+    globalThis.genonlinePresent.postMessage({ bitmap: bitmap, inFlight: inFlight });
+    bitmap.close();
+});
+
+static void WebPresentFrame()
+{
+    static const char *channel = getenv("GENONLINE_PRESENT_CHANNEL");
+    if (channel != nullptr)
+    {
+        WebPostFrame(&s_webFramesInFlight, channel);
+    }
+}
+#endif
+
 void *GetNativeWindowHandle(void *window)
 {
     if (window == NULL)
@@ -1669,6 +1736,10 @@ void *GetNativeWindowHandle(void *window)
             return waylandSurface;
         }
     }
+#elif defined(GENONLINE) && defined(__EMSCRIPTEN__)
+    // GenOnline @feature bobtista 17/12/2026 bgfx finds the WebGL canvas of the web build by its selector.
+    (void)props;
+    return const_cast<char *>("#canvas");
 #endif
 #endif
     return window;
@@ -2411,6 +2482,13 @@ static bool BgfxProbeFlag(const char *name)
     static const bool s_noTexBind = GgcFlags::Enabled(GgcFlag_ProbeNoTexBind);
     static const bool s_noMaterialUniform = GgcFlags::Enabled(GgcFlag_ProbeNoMatUniform);
     static const bool s_noLightUniform = GgcFlags::Enabled(GgcFlag_ProbeNoLightUniform);
+    // GenOnline @performance bobtista 16/12/2026 This runs several times per draw and no probe is set in a normal run.
+    static const bool s_anyProbe = s_nullSubmit || s_freezeState || s_noSorted
+        || s_noTexBind || s_noMaterialUniform || s_noLightUniform;
+    if (!s_anyProbe)
+    {
+        return false;
+    }
 
     if (std::strcmp(name, "GGC_PROBE_NULL_SUBMIT") == 0)
     {
@@ -2967,6 +3045,7 @@ static float s_sunShadowCullRadius = 0.0f;
 // to test whether its shadow actually reaches the camera view (a tight keep that avoids submitting
 // every nearby object as a caster).
 static float s_sunShadowCullDir[3] = { 0.0f, 0.0f, 0.0f };
+static int   s_sunShadowReachActive = 0;
 
 // TheSuperHackers @bugfix bobtista 18/06/2026 Stable scene sun direction (toward the light), locked
 // in the first time a draw presents a clearly sun-like primary light (pointing well above the
@@ -3239,6 +3318,15 @@ static void SetupSunShadowView()
     s_sunShadowCullDir[0] = sx;
     s_sunShadowCullDir[1] = sy;
     s_sunShadowCullDir[2] = sz;
+    // GenOnline @performance bobtista 16/12/2026 The reach cull only bounds sun shadows, so it stays off while dynamic lights may cast point shadows.
+    static const bool s_noReachCull = GgcFlags::Enabled(GgcFlag_NoSunShadowReachCull);
+    s_sunShadowReachActive = (!s_noReachCull && sz >= 0.05f) ? 1 : 0;
+#ifdef RTS_ZEROHOUR
+    if (GGC_GetBgfxDynamicLightShadowsEnabled() != 0)
+    {
+        s_sunShadowReachActive = 0;
+    }
+#endif
     s_sunShadowCullActive = 1;
 
     static bool s_loggedShadow = false;
@@ -3318,7 +3406,9 @@ static void SetupPointShadowView()
 
     // Wide cone so the beam's local shadow map covers nearby structures/vehicles instead of only the
     // death-radius footprint directly under the light.
-    const float kPointShadowFovDegrees = 130.0f;
+    // TheSuperHackers @tweak bobtista 18/12/2026 A blast light sits low, so its cone is wider to keep
+    // the long shadows it casts inside the map.
+    const float kPointShadowFovDegrees = g_draw.pointShadowLightTracking ? 130.0f : 160.0f;
 
     const bgfx::Caps * caps = bgfx::getCaps();
     const float pointShadowSize = static_cast<float>(g_device.pointShadowMapSize);
@@ -3472,9 +3562,8 @@ static void SetupPointShadowView2()
 
 // TheSuperHackers @feature bobtista 14/07/2026 GGC_PCANNON_ENHANCED per-frame lighting drama.
 // Runs right after SetupPointShadowView. While a shadow-casting dynamic light is active it
-// eases a dim level toward 0.68 and publishes it as a world-space radial falloff centred on
-// the light (u_dramaDim): the action around the beam keeps full brightness and the scene
-// darkens with distance, instead of a flat global dim that muddied the whole battlefield.
+// eases a dim level toward 0.72 and publishes it with the light position (u_dramaDim): the
+// action around the light glows and the screen edges darken slightly.
 // Eases back to 1.0 when the light goes away. Render-side only.
 static void UpdateDramaLighting()
 {
@@ -3661,6 +3750,24 @@ extern "C" int GGC_GetBgfxSunShadowDir(float * dir3)
         dir3[2] = s_sunShadowCullDir[2];
     }
     return s_sunShadowCullActive;
+}
+
+// GenOnline @performance bobtista 16/12/2026 Fills a sphere that holds every point at or above the ground that a caster inside the given sphere can shadow, padded for the PCF footprint and the receiver normal offset.
+extern "C" int GGC_GetBgfxSunShadowReach(const float * center3, float radius, float * reachCenter3, float * reachRadius)
+{
+    if (s_sunShadowCullActive == 0 || s_sunShadowReachActive == 0)
+    {
+        return 0;
+    }
+    const float kReachMargin = 16.0f;
+    const float r = radius + kReachMargin;
+    const float drop = center3[2] + r;
+    const float half = (drop > 0.0f) ? 0.5f * drop / s_sunShadowCullDir[2] : 0.0f;
+    reachCenter3[0] = center3[0] - s_sunShadowCullDir[0] * half;
+    reachCenter3[1] = center3[1] - s_sunShadowCullDir[1] * half;
+    reachCenter3[2] = center3[2] - s_sunShadowCullDir[2] * half;
+    *reachRadius = r + half;
+    return 1;
 }
 
 
@@ -6683,6 +6790,10 @@ void BgfxBackend::End_Scene(bool /*flip_frame*/)
         g_timing.t2_pre_frame = QueryNow();
     }
     bgfx::frame();
+#if defined(GENONLINE) && defined(__EMSCRIPTEN__)
+    // GenOnline @feature bobtista 17/12/2026 The game loop never yields to the browser, so the frame goes to the page as a bitmap.
+    WebPresentFrame();
+#endif
     DropPixelShots(true);
     g_views.engineViewDrawnThisFrame = false;
     if (g_views.engineClearColorOverridden)
@@ -7583,16 +7694,30 @@ void DeferDestroyStaticIndexResource(BgfxResourceEntry & entry)
 // TheSuperHackers @perf bobtista 02/06/2026 FNV-1a 64-bit content hash used to detect
 // byte-identical re-uploads of static-eligible buffers so the GPU buffer recreate can be
 // skipped. size_bytes seeds the hash so a size change can never collide with a content match.
+// GenOnline @performance bobtista 16/12/2026 The hash runs two 32-bit lanes over a word per step because a 64-bit multiply per byte is a library call on 32-bit x86.
 static uint64_t HashBufferContent(const void * data, unsigned int size_bytes)
 {
-    uint64_t hash = 1469598103934665603ULL ^ static_cast<uint64_t>(size_bytes);
+    uint32_t lane1 = 2166136261u ^ size_bytes;
+    uint32_t lane2 = 0x9747b28cu ^ (size_bytes * 2654435761u);
     const unsigned char * bytes = static_cast<const unsigned char *>(data);
-    for (unsigned int i = 0; i < size_bytes; ++i)
+    unsigned int i = 0;
+    for (; i + 4 <= size_bytes; i += 4)
     {
-        hash ^= static_cast<uint64_t>(bytes[i]);
-        hash *= 1099511628211ULL;
+        uint32_t word;
+        std::memcpy(&word, bytes + i, sizeof(word));
+        lane1 = (lane1 ^ word) * 16777619u;
+        lane1 ^= lane1 >> 13;
+        lane2 = (lane2 ^ word) * 0x5bd1e995u;
+        lane2 ^= lane2 >> 15;
     }
-    return hash;
+    for (; i < size_bytes; ++i)
+    {
+        lane1 = (lane1 ^ bytes[i]) * 16777619u;
+        lane1 ^= lane1 >> 13;
+        lane2 = (lane2 ^ bytes[i]) * 0x5bd1e995u;
+        lane2 ^= lane2 >> 15;
+    }
+    return (static_cast<uint64_t>(lane1) << 32) | lane2;
 }
 
 bool TryCaptureStaticVertexBuffer(const VertexBufferClass * vb,
@@ -8455,20 +8580,20 @@ static bool SortedMeshRoutingDisabled()
 }
 
 static const char * TextureDebugName(TextureBaseClass * texture);
-static bool IsCommandCenterEmblemTextureName(const char *name);
-static bool IsRotorBlurTextureName(const char *name);
+static bool IsNamedLocalModelSortedTexture(TextureBaseClass * texture);
 
 // Logs (once per texture, under GGC_TRACE) mesh-origin sorted draws that no
 // texture-name predicate covers - the cases the name-keyed routing used to
 // silently misplace, and the first place to look when a model-space sorted
 // effect misbehaves on a new faction variant.
-static void LogSortedMeshDrawWithoutNamePredicate(TextureBaseClass * texture, const char * texName)
+static void LogSortedMeshDrawWithoutNamePredicate(TextureBaseClass * texture)
 {
     static const bool s_trace = (GgcFlags::Enabled(GgcFlag_Trace));
     if (!s_trace)
     {
         return;
     }
+    const char * texName = TextureDebugName(texture);
     static TextureBaseClass * s_seen[16];
     static int s_seenCount = 0;
     for (int i = 0; i < s_seenCount; ++i)
@@ -8523,15 +8648,10 @@ void BgfxBackend::Capture_Legacy_Render_State_For_Sorted_Draw(RenderStateStruct 
     // their world via the RB_SORTED_DRAW_MESH flag; the texture-name list remains for
     // non-mesh special cases and as the name-only fallback behind
     // GGC_BGFX_DISABLE_SORTED_MESH_ROUTING.
-    const char *texName = TextureDebugName(g_draw.sourceTextures[0]);
-    const bool namedLocalModelDraw = texName != nullptr
-        && (IsCommandCenterEmblemTextureName(texName)
-            || IsRotorBlurTextureName(texName)
-            || ContainsCaseInsensitive(texName, "ubsnkatak_01")
-            || ContainsCaseInsensitive(texName, "coplight"));
+    const bool namedLocalModelDraw = IsNamedLocalModelSortedTexture(g_draw.sourceTextures[0]);
     if (meshLocalModelDraw && !namedLocalModelDraw)
     {
-        LogSortedMeshDrawWithoutNamePredicate(g_draw.sourceTextures[0], texName);
+        LogSortedMeshDrawWithoutNamePredicate(g_draw.sourceTextures[0]);
     }
     if (namedLocalModelDraw || meshLocalModelDraw)
     {
@@ -9175,6 +9295,59 @@ static bool IsRotorBlurTextureName(const char *name)
         || ContainsCaseInsensitive(name, "avcomancheag_p");
 }
 
+// GenOnline @performance bobtista 16/12/2026 The stage 0 texture changes on most draws, so the name scan results live on the texture.
+enum
+{
+    kTexNameSnk01 = 1,
+    kTexNameSnk0 = 2,
+    kTexNameRotor = 4,
+    kTexNameCoplight = 8,
+    kTexNameEmblem = 16,
+    kTexNameLightbeam = 32,
+    kTexNameStratSlab = 64,
+    kTexNameBlobShadow = 128,
+    kTexNameComputed = 0x80000000u
+};
+
+static bool IsDefaultInfantryBlobShadowTextureName(const char * name);
+
+static unsigned GetTextureNameBits(TextureBaseClass * tex)
+{
+    static unsigned s_nullBits = 0;
+    if (tex == nullptr && s_nullBits != 0)
+    {
+        return s_nullBits;
+    }
+    unsigned bits = (tex != nullptr) ? tex->Get_Name_Flags() : 0;
+    if ((bits & kTexNameComputed) == 0)
+    {
+        const char * n = TextureDebugName(tex);
+        bits = kTexNameComputed
+            | (ContainsCaseInsensitive(n, "ubsnkatak_01") ? kTexNameSnk01 : 0)
+            | (ContainsCaseInsensitive(n, "ubsnkatak_0") ? kTexNameSnk0 : 0)
+            | (IsRotorBlurTextureName(n) ? kTexNameRotor : 0)
+            | (ContainsCaseInsensitive(n, "coplight") ? kTexNameCoplight : 0)
+            | (IsCommandCenterEmblemTextureName(n) ? kTexNameEmblem : 0)
+            | (ContainsCaseInsensitive(n, "lightbeam") ? kTexNameLightbeam : 0)
+            | (ContainsCaseInsensitive(n, "atstratslab") ? kTexNameStratSlab : 0)
+            | (IsDefaultInfantryBlobShadowTextureName(n) ? kTexNameBlobShadow : 0);
+        if (tex != nullptr)
+        {
+            tex->Set_Name_Flags(bits);
+        }
+        else
+        {
+            s_nullBits = bits;
+        }
+    }
+    return bits;
+}
+
+static bool IsNamedLocalModelSortedTexture(TextureBaseClass * texture)
+{
+    return (GetTextureNameBits(texture) & (kTexNameEmblem | kTexNameRotor | kTexNameSnk01 | kTexNameCoplight)) != 0;
+}
+
 static const SortedTexNameFlags & GetSortedTexNameFlags()
 {
     static const TextureBaseClass * s_cachedTex = nullptr;
@@ -9183,13 +9356,13 @@ static const SortedTexNameFlags & GetSortedTexNameFlags()
     TextureBaseClass * tex = g_draw.sourceTextures[0];
     if (!s_valid || tex != s_cachedTex)
     {
-        const char * n = TextureDebugName(tex);
-        s_flags.snk01    = ContainsCaseInsensitive(n, "ubsnkatak_01");
-        s_flags.snk0     = ContainsCaseInsensitive(n, "ubsnkatak_0");
-        s_flags.rotor    = IsRotorBlurTextureName(n);
-        s_flags.coplight = ContainsCaseInsensitive(n, "coplight");
-        s_flags.commandCenterEmblem = IsCommandCenterEmblemTextureName(n);
-        s_flags.lightbeam = ContainsCaseInsensitive(n, "lightbeam");
+        const unsigned bits = GetTextureNameBits(tex);
+        s_flags.snk01    = (bits & kTexNameSnk01) != 0;
+        s_flags.snk0     = (bits & kTexNameSnk0) != 0;
+        s_flags.rotor    = (bits & kTexNameRotor) != 0;
+        s_flags.coplight = (bits & kTexNameCoplight) != 0;
+        s_flags.commandCenterEmblem = (bits & kTexNameEmblem) != 0;
+        s_flags.lightbeam = (bits & kTexNameLightbeam) != 0;
         s_cachedTex = tex;
         s_valid = true;
     }
@@ -9406,13 +9579,11 @@ static void LogBgfxSortedMaterialDecal(const char *event,
 
 static bool IsDefaultInfantryBlobShadowTexture(TextureBaseClass * texture)
 {
-    TextureClass * tex2d = texture ? texture->As_TextureClass() : nullptr;
-    if (tex2d == nullptr)
-    {
-        return false;
-    }
+    return texture != nullptr && (GetTextureNameBits(texture) & kTexNameBlobShadow) != 0;
+}
 
-    const char *name = tex2d->Get_Full_Path().str();
+static bool IsDefaultInfantryBlobShadowTextureName(const char * name)
+{
     const char *base = name;
     for (const char *p = name; *p != '\0'; ++p)
     {
@@ -9769,7 +9940,7 @@ static bool ShouldBindSortedParticleBaseMip(unsigned stage)
     // compatibility texture collapses them back to a dull level-0 hotspot, so
     // exclude them from this remap and let them sample the full mip chain.
     if (stage == 0
-        && ContainsCaseInsensitive(TextureDebugName(g_draw.sourceTextures[0]), "coplight"))
+        && (GetTextureNameBits(g_draw.sourceTextures[0]) & kTexNameCoplight) != 0)
     {
         return false;
     }
@@ -9779,17 +9950,7 @@ static bool ShouldBindSortedParticleBaseMip(unsigned stage)
 
 static bool IsStrategyCenterSlabTexture(TextureBaseClass *texture)
 {
-    static TextureBaseClass *s_lastTexture = nullptr;
-    static bool s_lastResult = false;
-    if (texture == s_lastTexture)
-    {
-        return s_lastResult;
-    }
-
-    s_lastTexture = texture;
-    const char *name = TextureDebugName(texture);
-    s_lastResult = ContainsCaseInsensitive(name, "atstratslab");
-    return s_lastResult;
+    return (GetTextureNameBits(texture) & kTexNameStratSlab) != 0;
 }
 
 static bgfx::TextureHandle GetCurrentStageTextureHandle(unsigned stage)
@@ -9879,6 +10040,11 @@ static bool ShouldUploadFrameConstUniform(FrameConstUniformGuard & guard,
                                           const void * data,
                                           unsigned sizeBytes)
 {
+    // GenOnline @performance bobtista 16/12/2026 A caster only draw discards its color submit, so the guard must not record a value that never reached the view.
+    if (g_draw.shadowCasterOnly && view == kBgfxEngineView)
+    {
+        return false;
+    }
     if (UniformFrequencySplitDisabled() || sizeBytes > sizeof(guard.value))
     {
         return true;
@@ -10578,6 +10744,10 @@ static void UploadMaterialUniforms(bgfx::ViewId submitView)
     }
     UploadMaterialUniforms_Body(submitView);
 }
+#if defined(GENONLINE)
+// GenOnline @bugfix arcticdolphin 19/12/2026 The emissive scale of the current light environment dims the uploaded emissive color.
+static float g_emissiveScale = 1.0f;
+#endif
 static void UploadMaterialUniforms_Body(bgfx::ViewId submitView)
 {
     g_stats.materialUniformUploads++;
@@ -10589,6 +10759,11 @@ static void UploadMaterialUniforms_Body(bgfx::ViewId submitView)
         std::memcpy(m[MU_MatDiffuse],  g_draw.matDiffuse,  sizeof(float) * 4);
         std::memcpy(m[MU_MatAmbient],  g_draw.matAmbient,  sizeof(float) * 4);
         std::memcpy(m[MU_MatEmissive], g_draw.matEmissive, sizeof(float) * 4);
+#if defined(GENONLINE)
+        m[MU_MatEmissive][0] *= g_emissiveScale;
+        m[MU_MatEmissive][1] *= g_emissiveScale;
+        m[MU_MatEmissive][2] *= g_emissiveScale;
+#endif
         m[MU_TssOps0][0] = g_draw.tssOps0[0];
         m[MU_TssOps0][1] = g_draw.tssOps0[1];
         // TheSuperHackers @bugfix bobtista 09/08/2026 Take the secondary stage ops from tssOps0
@@ -13352,6 +13527,37 @@ void BgfxBackend::Set_Normal_Bias(float bias)
     g_draw.normalBias[0] = bias;
 }
 
+static bool s_shadowCasterPassActive = false;
+
+extern "C" int GGC_BgfxShadowCasterOnlyEnabled()
+{
+    static const bool s_noCasterOnlySubmit = GgcFlags::Enabled(GgcFlag_NoCasterOnlySubmit);
+    return s_noCasterOnlySubmit ? 0 : 1;
+}
+
+// GenOnline @performance bobtista 16/12/2026 Draws queued while this is set only fill the shadow maps and skip the color view.
+extern "C" void GGC_BgfxSetShadowCasterOnly(int enable)
+{
+    g_draw.shadowCasterOnly = enable != 0 && GGC_BgfxShadowCasterOnlyEnabled() != 0;
+}
+
+// GenOnline @performance bobtista 16/12/2026 RTS3DScene sets this around its off camera caster loop so every mesh it renders is queued as caster only.
+extern "C" void GGC_BgfxSetShadowCasterPass(int active)
+{
+    s_shadowCasterPassActive = active != 0;
+}
+
+extern "C" int GGC_BgfxShadowCasterPassActive()
+{
+    return s_shadowCasterPassActive ? 1 : 0;
+}
+
+// GenOnline @performance bobtista 16/12/2026 The rotor blur disc is the one sorted mesh that casts into the sun shadow map.
+extern "C" int GGC_BgfxIsRotorBlurTexture(TextureBaseClass * texture)
+{
+    return IsRotorBlurTextureName(TextureDebugName(texture)) ? 1 : 0;
+}
+
 void BgfxBackend::Set_Fill_Mode(FillMode mode)
 {
     FixedFunctionState::Set_Fill_Mode(static_cast<unsigned>(mode));
@@ -13526,6 +13732,9 @@ static LightEnvironmentClass * g_lastLightEnv = nullptr;
 
 void BgfxBackend::Set_Light_Environment(LightEnvironmentClass * light_env)
 {
+#if defined(GENONLINE)
+    g_emissiveScale = light_env ? light_env->Get_Emissive_Scale() : 1.0f;
+#endif
     if (light_env != nullptr)
     {
         g_lastLightEnv = light_env;
@@ -14175,7 +14384,12 @@ void SubmitEngineDraw(unsigned short start_index,
     // stage-1 multiply). Sampler flags 0 = the sampler's creation-time defaults, i.e. trilinear
     // when the texture has mips.
 
-    BindTextureStages();
+    // GenOnline @performance bobtista 16/12/2026 A mesh drawn only to fill the shadow maps lies outside the camera frustum, so its color view inputs are skipped.
+    const bool shadowOnlyDraw = g_draw.shadowCasterOnly && submitView == kBgfxEngineView;
+    if (!shadowOnlyDraw)
+    {
+        BindTextureStages();
+    }
     UpdateTextureTransforms();
 
     // TheSuperHackers @bugfix bobtista 12/06/2026 The 2D override below overwrites persistent g_draw
@@ -14380,7 +14594,10 @@ void SubmitEngineDraw(unsigned short start_index,
             : 0.0f;
         UpdateAlphaMaskAndSortedModes(blendState);
     }
-    UploadMaterialUniforms(submitView);
+    if (!shadowOnlyDraw)
+    {
+        UploadMaterialUniforms(submitView);
+    }
     // TheSuperHackers @bugfix bobtista 17/07/2026 Skip the fixed-function light fallback
     // during the sorted flush: the replay has authoritatively restored the captured light
     // state, and a node captured under a zero-light environment must stay unlit instead of
@@ -14417,7 +14634,10 @@ void SubmitEngineDraw(unsigned short start_index,
     const bool fixedFunctionLightInputsNeeded =
         g_draw.lightingEnabled[0] > 0.5f
         && !forceUnlitLighting;
-    UploadLightUniforms(fixedFunctionLightInputsNeeded, submitView);
+    if (!shadowOnlyDraw)
+    {
+        UploadLightUniforms(fixedFunctionLightInputsNeeded, submitView);
+    }
     if (bgfx::isValid(g_uniforms.uSceneAmbient))
     {
         static FrameConstUniformGuard s_sceneAmbientGuard;
@@ -14707,17 +14927,25 @@ void SubmitEngineDraw(unsigned short start_index,
             program = g_device.uberFrameConstProgram;
         }
     }
-    bgfx::submit(submitView, program);
-    LogBgfxEffectSubmit("submit-engine", submitView,
-                        polygon_count, vertex_count, state, "submit");
-    LogBgfxRevealDraw("submit-engine", submitView,
-                      polygon_count, vertex_count, state, "submit");
-    g_stats.baseSubmits++;
+    if (shadowOnlyDraw)
+    {
+        bgfx::discard(BGFX_DISCARD_ALL);
+    }
+    else
+    {
+        bgfx::submit(submitView, program);
+        LogBgfxEffectSubmit("submit-engine", submitView,
+                            polygon_count, vertex_count, state, "submit");
+        LogBgfxRevealDraw("submit-engine", submitView,
+                          polygon_count, vertex_count, state, "submit");
+        g_stats.baseSubmits++;
+    }
 
     const bool hasVB = g_draw.useTransientVB
         || (g_draw.useStaticVB && bgfx::isValid(g_draw.staticVB))
         || bgfx::isValid(g_draw.vb);
     const bool casterToDepth = isSceneDepthCaster
+        && !shadowOnlyDraw
         && bgfx::isValid(g_draw.drawIsInstanced ? g_device.sceneDepthInstancedProgram : g_device.sceneDepthProgram)
         && bgfx::isValid(g_device.sceneReadableDepthFB);
     bool casterToShadow = isShadowCaster
@@ -14765,6 +14993,10 @@ void SubmitEngineDraw(unsigned short start_index,
     // per-texel self-shadowing speckles canopies); terrain never casts (grazing-angle acne).
     const bool casterToPointShadow2 = pointShadow2Armed && !drawIsTerrain && !isAlphaTested
         && (isSceneDepthCaster || isShadowCaster || rotorShadowCaster);
+    if (shadowOnlyDraw && !casterToShadow && !casterToPointShadow && !casterToPointShadow2)
+    {
+        return;
+    }
     // Diagnostic: GGC_LOG_SHADOW_CASTER_AUDIT=1 dumps each world draw that could feed the
     // sun shadow map, including excluded candidates. Use GGC_LOG_SHADOW_CASTER_START/END
     // to bracket the particle-cannon firing window without filling stderr for the whole run.

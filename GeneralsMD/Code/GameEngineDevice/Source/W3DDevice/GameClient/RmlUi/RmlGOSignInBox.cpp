@@ -52,6 +52,20 @@ namespace
 		return window != nullptr && !window->winIsHidden();
 	}
 
+	// Ronin @bugfix 21/12/2026 DX9: GO's 12.6 dialog pages this box does not show yet: the saved accounts, the connection
+	// page, the device sign-in and Retry. On them GO's own window stays up.
+	bool showsPageBoxLacks(GameWindow *root)
+	{
+		static const char *const names[] = {
+			"GOSignInDialog.wnd:ButtonAccount0", "GOSignInDialog.wnd:ButtonAddAccount", "GOSignInDialog.wnd:ButtonConnection",
+			"GOSignInDialog.wnd:ComboBoxServer", "GOSignInDialog.wnd:ButtonSignInBrowser", "GOSignInDialog.wnd:ButtonSignInDevice",
+			"GOSignInDialog.wnd:WindowQRCode", "GOSignInDialog.wnd:ButtonRetry" };
+		for (const char *name : names)
+			if (shown(child(root, name)))
+				return true;
+		return false;
+	}
+
 	template <typename T>
 	void set(Rml::DataModelHandle &handle, const char *name, T &field, const T &value)
 	{
@@ -78,10 +92,12 @@ void RmlGOSignInBox::tick()
 	if (TheWindowManager != nullptr && RmlUiScreenRegistry::isRegistered(AsciiString("Menus/MainMenu.wnd")))
 		root = child(nullptr, "GOSignInDialog.wnd:GOSignInDialogRoot");
 
-	if (root == nullptr)
+	if (root == nullptr || showsPageBoxLacks(root))
 	{
 		if (box.isVisible())
 			RmlUiScreenRegistry::close(AsciiString(kSignInBoxKey));
+		if (root != nullptr && root->winIsHidden())
+			root->winHide(FALSE);	// Ronin @bugfix 21/12/2026 DX9: GO's page, in GO's window
 		return;
 	}
 

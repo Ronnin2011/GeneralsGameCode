@@ -88,6 +88,11 @@ public:
 	** Accessors
 	*/
 	const Vector3 &	Get_Equivalent_Ambient() const			{ return OutputAmbient; }
+#if defined(GENONLINE)
+	// GenOnline @bugfix arcticdolphin 19/12/2026 The emissive scale dims self lit material colors together with the lights of the environment.
+	float Get_Emissive_Scale() const { return EmissiveScale; }
+	void Set_Emissive_Scale(float scale) { EmissiveScale = scale; }
+#endif
 	void Set_Output_Ambient(Vector3& oa) { OutputAmbient = oa; }
 	int					Get_Light_Count() const					{ return LightCount; }
 	const Vector3 &	Get_Light_Direction(int i)	const				{ return InputLights[i].Direction; }
@@ -149,6 +154,9 @@ protected:
 	InputLightStruct	InputLights[MAX_LIGHTS];	// input lights
 
 	Vector3				OutputAmbient;					// scene ambient + lights' ambients
+#if defined(GENONLINE)
+	float				EmissiveScale;
+#endif
 	OutputLightStruct	OutputLights[MAX_LIGHTS];	// output lights
 
 };

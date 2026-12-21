@@ -1471,8 +1471,18 @@ void ControlBar::update()
 	// if we're an observer, don't do the complete update
 	if( m_isObserverCommandBar)
 	{
+#if defined(GENONLINE)
+		// GenOnline @bugfix arcticdolphin 19/12/2026 The update runs every drawn frame, so the observer panel refreshes once per matching logic frame.
+		static UnsignedInt lastObserverInfoFrame = ~0u;
+		if((TheGameLogic->getFrame() % (LOGICFRAMES_PER_SECOND/2)) == 0 && TheGameLogic->getFrame() != lastObserverInfoFrame)
+		{
+			lastObserverInfoFrame = TheGameLogic->getFrame();
+			populateObserverInfoWindow();
+		}
+#else
 		if((TheGameLogic->getFrame() % (LOGICFRAMES_PER_SECOND/2)) == 0)
 			populateObserverInfoWindow();
+#endif
 
 		Drawable *drawToEvaluateFor = nullptr;
 		if( TheInGameUI->getSelectCount() > 1 )

@@ -173,10 +173,9 @@ Int FramePacer::getActualFramesPerSecondLimit() const
 
 #endif
 #if defined(GENONLINE)
-// Ronin @bugfix 24/11/2026 DX9: the menus and the shell map draw at the player's limit too (Ctrl +/-); the shell map's
-// logic holds normal speed through the logic time scale (GameLogic::onNewGame).
 Int FramePacer::getSituationCappedFramesPerSecondLimit(Int fps) const
 {
+	// GenOnline @tweak arcticdolphin 19/12/2026 The menus and the shell map render at the chosen limit like a match, the logic keeps its own rate.
 	// Without focus nobody watches the match at a high frame rate.
 	if (TheGameEngine != nullptr && !TheGameEngine->isActive())
 	{

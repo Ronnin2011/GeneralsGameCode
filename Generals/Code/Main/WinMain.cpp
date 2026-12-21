@@ -76,6 +76,7 @@
 #if defined(GENONLINE)
 #include "GameNetwork/GenOnline/GenOnlineInit.h"
 #include "GameNetwork/GenOnline/GenOnlineClientFile.h"
+#include "GameNetwork/GenOnline/GenOnlineLogFile.h"
 #endif
 
 
@@ -1181,6 +1182,10 @@ static LONG WINAPI UnHandledExceptionFilter( struct _EXCEPTION_POINTERS* e_info 
 Int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
                       LPSTR lpCmdLine, Int nCmdShow )
 {
+#if defined(GENONLINE)
+	// First statement so the allocations that follow get randomized addresses.
+	EnforceBottomUpAslr();
+#endif
 	Int exitcode = 1;
 	try {
 

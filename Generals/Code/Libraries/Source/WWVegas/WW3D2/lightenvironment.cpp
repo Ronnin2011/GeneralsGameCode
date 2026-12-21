@@ -198,6 +198,9 @@ LightEnvironmentClass::LightEnvironmentClass() :
 	ObjectCenter(0,0,0),
 	OutputAmbient(0,0,0)
 {
+#if defined(GENONLINE)
+	EmissiveScale = 1.0f;
+#endif
 }
 
 
@@ -211,6 +214,9 @@ void LightEnvironmentClass::Reset(const Vector3 & object_center,const Vector3 & 
 	LightCount = 0;
 	ObjectCenter = object_center;
 	OutputAmbient = ambient;
+#if defined(GENONLINE)
+	EmissiveScale = 1.0f;
+#endif
 }
 
 

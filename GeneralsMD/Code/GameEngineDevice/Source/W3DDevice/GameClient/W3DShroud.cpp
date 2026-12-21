@@ -818,10 +818,18 @@ Bool W3DShroud::isClearAt(Real worldX, Real worldY, Real radius) const
 
 	const W3DShroudLevel clearLevel = (W3DShroudLevel)TheGlobalData->m_clearAlpha;
 
-	Int minX = REAL_TO_INT_FLOOR((worldX - radius) / m_cellWidth);
-	Int minY = REAL_TO_INT_FLOOR((worldY - radius) / m_cellHeight);
-	Int maxX = REAL_TO_INT_FLOOR((worldX + radius) / m_cellWidth);
-	Int maxY = REAL_TO_INT_FLOOR((worldY + radius) / m_cellHeight);
+	const Real margin = m_shroudFilter == TextureFilterClass::FILTER_TYPE_NONE ? 0.0f : 0.5f;
+	Int minX = REAL_TO_INT_FLOOR((worldX - radius) / m_cellWidth - margin);
+	Int minY = REAL_TO_INT_FLOOR((worldY - radius) / m_cellHeight - margin);
+	Int maxX = REAL_TO_INT_FLOOR((worldX + radius) / m_cellWidth + margin);
+	Int maxY = REAL_TO_INT_FLOOR((worldY + radius) / m_cellHeight + margin);
+
+	if (margin > 0.0f && m_boderShroudLevel < clearLevel &&
+		(minX < 0 || minY < 0 || maxX >= m_numCellsX || maxY >= m_numCellsY))
+	{
+		return FALSE;
+	}
+
 	if (minX < 0)
 		minX = 0;
 	if (minY < 0)

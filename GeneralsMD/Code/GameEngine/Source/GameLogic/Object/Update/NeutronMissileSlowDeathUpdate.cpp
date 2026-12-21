@@ -51,6 +51,9 @@ extern "C" int GGC_GetBgfxDynamicLightShadowsEnabled();
 #include "WWMath/wwmath.h"
 
 #include <Utility/algorithm_adapter.h>
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineGameplayFixes.h"
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -259,13 +262,15 @@ UpdateSleepTime NeutronMissileSlowDeathBehavior::update()
 		// (which never reads the shadow flag). Render-only: a client display light, no CRC effect.
 		if( TheDisplay != nullptr && GGC_GetBgfxDynamicLightShadowsEnabled() != 0 )
 		{
+			// TheSuperHackers @tweak bobtista 18/12/2026 Light the blast low, bright and far so it washes the
+			// area and throws long shadows across the screen.
 			Coord3D lightPos = pos;
-			lightPos.z += 300.0f;
+			lightPos.z += 120.0f;
 			RGBColor blastColor;
-			blastColor.red = 0.85f;
-			blastColor.green = 0.65f;
-			blastColor.blue = 0.4f;
-			TheDisplay->createLightPulse( &lightPos, &blastColor, 150.0f, 450.0f, 30, 330, TRUE, 0.0015f, 0.35f );
+			blastColor.red = 1.6f;
+			blastColor.green = 1.3f;
+			blastColor.blue = 0.7f;
+			TheDisplay->createLightPulse( &lightPos, &blastColor, 400.0f, 1000.0f, 20, 360, TRUE, 0.0015f, 0.7f );
 		}
 	}
 
@@ -391,7 +396,10 @@ void NeutronMissileSlowDeathBehavior::doBlast( const BlastInfo *blastInfo )
 		}
 #endif
 
-#if RETAIL_COMPATIBLE_CRC || PRESERVE_RETAIL_NUKE_MISSILE_OUTER_RADIUS_SEARCH
+#if defined(GENONLINE)
+		// GenOnline @feature arcticdolphin 17/12/2026 The gameplay fixes of the match choose between the original and the fixed behavior.
+		const DistanceCalculationType dc = GenOnlineGameplayFixOriginal(GenOnlineGameplayFix_NukeOuterRadiusSearch) ? FROM_CENTER_2D : FROM_BOUNDINGSPHERE_3D;
+#elif RETAIL_COMPATIBLE_CRC || PRESERVE_RETAIL_NUKE_MISSILE_OUTER_RADIUS_SEARCH
 		const DistanceCalculationType dc = FROM_CENTER_2D;
 #else
 		// TheSuperHackers @bugfix xezon 16/08/2026 From FROM_CENTER_2D,
@@ -414,7 +422,32 @@ void NeutronMissileSlowDeathBehavior::doBlast( const BlastInfo *blastInfo )
 			// get other position
 			otherPos = other->getPosition();
 
-#if RETAIL_COMPATIBLE_CRC || PRESERVE_RETAIL_NUKE_MISSILE_OUTER_RADIUS_DAMAGE
+#if defined(GENONLINE)
+			// GenOnline @feature arcticdolphin 17/12/2026 The gameplay fixes of the match choose between the original and the fixed behavior.
+			if (GenOnlineGameplayFixOriginal(GenOnlineGameplayFix_NukeOuterRadiusDamage))
+			{
+			// compute vector from the missile to other object
+			forceVector = *otherPos - *missilePos;
+			}
+			else
+			{
+			// compute vector from the missile to other object
+			// TheSuperHackers @tweak xezon 16/08/2026 No longer calculate the force vector to the center of the object,
+			// but to half way between the closest edge and the center of the object. This way a more appropriate
+			// damage value is sampled for a large structure inside the damage fall off range.
+			const Coord3D missileToObjectCenter = *otherPos - *missilePos;
+
+			Coord3D missileToObjectEdge;
+			ThePartitionManager->getVectorTo(other, missilePos, FROM_BOUNDINGSPHERE_3D, missileToObjectEdge);
+
+			// flip direction
+			missileToObjectEdge = -missileToObjectEdge;
+
+			// take the average between the edge and center vectors
+			forceVector = missileToObjectEdge + missileToObjectCenter;
+			forceVector.scale(0.5f);
+			}
+#elif RETAIL_COMPATIBLE_CRC || PRESERVE_RETAIL_NUKE_MISSILE_OUTER_RADIUS_DAMAGE
 			// compute vector from the missile to other object
 			forceVector = *otherPos - *missilePos;
 #else

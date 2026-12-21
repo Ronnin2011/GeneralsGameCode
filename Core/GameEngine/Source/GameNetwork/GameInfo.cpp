@@ -47,6 +47,7 @@
 #include "ICU/utf8.h"
 #if defined(GENONLINE)
 #include "GameNetwork/GenOnline/GenOnlineSlotValidation.h"
+#include "GameNetwork/GenOnline/GenOnlineGameplayFixes.h"
 #endif
 
 
@@ -303,6 +304,9 @@ GameInfo::~GameInfo()
 	if (TheGameInfo == this)
 	{
 		TheGameInfo = nullptr;
+#if defined(GENONLINE)
+		GenOnlineGameplayFixesReset();
+#endif
 	}
 }
 
@@ -327,6 +331,7 @@ void GameInfo::reset()
 	m_maxCameraHeight = 0;
 	m_allowObservers = TRUE;
 	m_twelveSlotLobby = 1;
+	m_gameplayFixes = GenOnlineGameplayFixesForHost();
 #endif
 //	m_localIP = 0; // BGC - actually we don't want this to be reset since the m_localIP is
 										// set properly in the constructor of LANGameInfo which uses this as a base class.
@@ -1102,7 +1107,7 @@ static AsciiString buildGameInfoAsciiString(const GameInfo& game, const AsciiStr
 #if defined(GENONLINE)
 	// older parsers skip keys they do not know
 	AsciiString genOnlineOptions;
-	genOnlineOptions.format("CH=%d;AO=%c;", game.getMaxCameraHeight(), game.getAllowObservers() ? 'Y' : 'N');
+	genOnlineOptions.format("CH=%d;AO=%c;GF=%X;GN=%d;", game.getMaxCameraHeight(), game.getAllowObservers() ? 'Y' : 'N', game.getGameplayFixes(), (Int)GenOnlineGameplayFix_Count);
 	optionsString.concat(genOnlineOptions);
 #endif
 
@@ -1259,6 +1264,10 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 #if defined(GENONLINE)
 	Int maxCameraHeight = 0;
 	Bool allowObservers = TRUE;
+	// a game of an older host keeps the built in fixes
+	UnsignedInt gameplayFixes = GenOnlineGameplayFixesDefault();
+	// a writer without GN knows only the first fixes
+	Int gameplayFixCount = GenOnlineGameplayFixesFirstRelease;
 #endif
 	Int useStats = TRUE;
   Money startingCash = TheGlobalData->m_defaultStartingCash;
@@ -1396,6 +1405,14 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 		else if (key.compare("AO") == 0)
 		{
 			allowObservers = (val.compareNoCase("Y") == 0);
+		}
+		else if (key.compare("GF") == 0)
+		{
+			gameplayFixes = static_cast<UnsignedInt>(strtoul(val.str(), nullptr, 16)) & GenOnlineGameplayFixesMask();
+		}
+		else if (key.compare("GN") == 0)
+		{
+			gameplayFixCount = atoi(val.str());
 		}
 #endif
 		else if (key.getLength() == 1 && *key.str() == slotListID)
@@ -1799,6 +1816,7 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 #if defined(GENONLINE)
 		game->setMaxCameraHeight(maxCameraHeight);
 		game->setAllowObservers(allowObservers);
+		game->setGameplayFixes(GenOnlineGameplayFixesKnownBy(gameplayFixes, gameplayFixCount));
 #endif
 
 		return true;

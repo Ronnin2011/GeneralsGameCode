@@ -177,9 +177,10 @@ namespace
 	}
 
 	// Ronin @feature 19/12/2026 DX9: GO's menu rules a line above its first staff or clan action (drawPlayerMenu()).
+	// Ronin @feature 21/12/2026 DX9: GO's Warn (20/12) is the first staff action now.
 	bool staffAction(int action)
 	{
-		return action == GENONLINE_ACTION_KICK || action == GENONLINE_ACTION_MUTE || action == GENONLINE_ACTION_BAN
+		return action == GENONLINE_ACTION_WARN || action == GENONLINE_ACTION_KICK || action == GENONLINE_ACTION_MUTE || action == GENONLINE_ACTION_BAN
 			|| action == GENONLINE_ACTION_CLAN_KICK || action == GENONLINE_ACTION_PROMOTE || action == GENONLINE_ACTION_DEMOTE
 			|| action == GENONLINE_ACTION_TRANSFER;
 	}

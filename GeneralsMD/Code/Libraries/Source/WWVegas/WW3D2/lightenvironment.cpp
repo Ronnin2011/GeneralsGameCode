@@ -229,6 +229,9 @@ LightEnvironmentClass::LightEnvironmentClass() :
 	FillIntensity(0.0f),
 	FogDimmed(false)
 {
+#if defined(GENONLINE)
+	EmissiveScale = 1.0f;
+#endif
 }
 
 
@@ -242,6 +245,9 @@ void LightEnvironmentClass::Reset(const Vector3 & object_center,const Vector3 & 
 	LightCount = 0;
 	ObjectCenter = object_center;
 	OutputAmbient = ambient;
+#if defined(GENONLINE)
+	EmissiveScale = 1.0f;
+#endif
 }
 
 

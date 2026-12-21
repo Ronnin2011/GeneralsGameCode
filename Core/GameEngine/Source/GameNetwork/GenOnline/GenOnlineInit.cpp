@@ -1,3 +1,4 @@
+#include "GameNetwork/GenOnline/GenOnlineGameplayFixes.h"
 #include "GameNetwork/GenOnline/GenOnlineInterfaces.h"
 #include "GameNetwork/GenOnline/GenOnlineLogFile.h"
 #include "GameNetwork/GenOnline/GenOnlineRealtimeBridge.h"
@@ -194,6 +195,11 @@ void GenOnlineServicesManager::GetAndParseServiceConfig(std::function<void(void)
 				if (outcome.Data(config))
 				{
 					pMgr->m_ServiceConfig = config.service_config.get<ServiceConfig>();
+					// The gameplay fixes group of the game config decides the fixes of the games this client hosts.
+					if (config.service_config.is_object() && config.service_config.contains("gameplay_fixes"))
+					{
+						GenOnlineGameplayFixesSetFromService(config.service_config["gameplay_fixes"].dump().c_str());
+					}
 				}
 				else
 				{
@@ -2300,7 +2306,9 @@ void GenOnlineServicesManager::UpdateSentryUser()
 	}
 	std::string strUserID = std::format("{}", userID);
 
+#if !defined(__EMSCRIPTEN__)
 	sentry_set_tag("user_id", strUserID.c_str());
+#endif
 }
 
 void GenOnlineServicesManager::ShutdownSentry()
@@ -2312,7 +2320,9 @@ void GenOnlineServicesManager::ShutdownSentry()
 		return;
 	}
 	s_bSentryActive = FALSE;
+#if !defined(__EMSCRIPTEN__)
 	sentry_close();
+#endif
 }
 
 Bool GenOnlineServicesManager::IsSentryActive()
@@ -2358,8 +2368,10 @@ void GenOnlineServicesManager::ReportReleaseCrashToSentry(const char* reason)
 		return;
 	}
 	// the crash daemon sends the scope as it stands when the filter runs, so the reason goes in first
+#if !defined(__EMSCRIPTEN__)
 	sentry_set_tag("crash_kind", "release_crash");
 	sentry_set_extra("release_crash_reason", sentry_value_new_string(reason != nullptr ? reason : ""));
+#endif
 	RaiseReleaseCrashForSentry(sentryCrashFilter);
 }
 

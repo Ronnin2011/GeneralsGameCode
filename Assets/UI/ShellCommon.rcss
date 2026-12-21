@@ -699,13 +699,13 @@ scrolllog
 	font-weight: bold;
 }
 
-/* Ronin @feature 18/12/2026 DX9: GO's translate icon before a line staff read in English, in the chat's muted colour. */
+/* Ronin @feature 18/12/2026 DX9: GO's translate icon after a line staff read in English (GO 20/12), in the chat's muted colour. */
 mappedimage.go-translated
 {
 	display: inline-block;
 	width: 0.9em;
 	height: 0.9em;
-	margin-right: 0.35em;
+	margin-left: 0.35em;
 	vertical-align: middle;
 }
 

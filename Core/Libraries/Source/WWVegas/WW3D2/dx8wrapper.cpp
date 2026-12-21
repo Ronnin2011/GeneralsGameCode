@@ -122,6 +122,7 @@ static bool GenOnlineD3D8To9IsBorderless() { return GenOnlineBgfxBorderless; }
 static IDirect3D8 * WINAPI GenOnlineD3D8To9Create(UINT sdkVersion) { return nullptr; }
 static bool GenOnlineD3D8To9SetComposed(bool composed) { return false; }
 static bool GenOnlineD3D8To9IsComposed() { return false; }
+static bool GenOnlineD3D8To9IsFlipModel() { return false; }
 static void GenOnlineD3D8To9SetLog(DX8Wrapper::GenOnlineLogFunction log) {}
 static bool GenOnlineD3D8To9ShouldLogFailure(unsigned int count) { return count <= 32 || count % 256 == 0; }
 #else
@@ -418,6 +419,9 @@ Vector4							DX8Wrapper::Vertex_Shader_Constants[MAX_VERTEX_SHADER_CONSTANTS];
 Vector4							DX8Wrapper::Pixel_Shader_Constants[MAX_PIXEL_SHADER_CONSTANTS];
 
 LightEnvironmentClass*		DX8Wrapper::Light_Environment							= nullptr;
+#if defined(GENONLINE)
+float						DX8Wrapper::Emissive_Scale								= 1.0f;
+#endif
 
 DWORD								DX8Wrapper::Vertex_Processing_Behavior				= 0;
 ZTextureClass*					DX8Wrapper::Shadow_Map[MAX_SHADOW_MAPS];
@@ -1042,6 +1046,32 @@ void DX8Wrapper::Set_GenOnline_MSAA(D3DMULTISAMPLE_TYPE mode)
 {
 	// Ronin @build 14/12/2026 DX9: our sample-count level; Configure_Multisampling checks it at the next device reset.
 	Set_Anti_Aliasing_Level(static_cast<int>(mode));
+}
+
+unsigned int DX8Wrapper::Get_GenOnline_Max_MSAA(bool windowed)
+{
+	unsigned int level = 0;
+	if (D3DInterface == nullptr)
+	{
+		return level;
+	}
+	// Ronin @build 21/12/2026 DX9: IDirect3D9 takes a quality-level pointer as well; none is needed here.
+	for (unsigned int samples = 2; samples <= 8; samples *= 2)
+	{
+		const D3DMULTISAMPLE_TYPE type = static_cast<D3DMULTISAMPLE_TYPE>(samples);
+		if (FAILED(D3DInterface->CheckDeviceMultiSampleType(CurRenderDevice, D3DDEVTYPE_HAL, _PresentParameters.BackBufferFormat, windowed, type, nullptr))
+			|| FAILED(D3DInterface->CheckDeviceMultiSampleType(CurRenderDevice, D3DDEVTYPE_HAL, _PresentParameters.AutoDepthStencilFormat, windowed, type, nullptr)))
+		{
+			break;
+		}
+		level = samples;
+	}
+	return level;
+}
+
+unsigned int DX8Wrapper::Get_GenOnline_Max_Anisotropy()
+{
+	return CurrentCaps != nullptr ? static_cast<unsigned int>(CurrentCaps->Get_DX8_Caps().MaxAnisotropy) : 16u;
 }
 
 void DX8Wrapper::Set_GenOnline_VSync(bool vsync)
@@ -5221,6 +5251,14 @@ void DX8Wrapper::Set_Light_Environment(LightEnvironmentClass* light_env)
 {
 	// Shader light environment support															*
 	Light_Environment=light_env;
+
+	// GenOnline @bugfix arcticdolphin 19/12/2026 A new emissive scale applies the material again, because the scale is folded into its emissive color.
+	const float emissiveScale = light_env ? light_env->Get_Emissive_Scale() : 1.0f;
+	if (Emissive_Scale != emissiveScale)
+	{
+		Emissive_Scale = emissiveScale;
+		render_state_changed|=MATERIAL_CHANGED;
+	}
 
 	if (light_env)
 	{

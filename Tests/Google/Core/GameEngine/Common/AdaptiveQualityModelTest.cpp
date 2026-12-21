@@ -34,28 +34,33 @@ TEST(AdaptiveQualityModel, AMedianUnderTheSyncedDeadlineKeepsTheLevel)
 	EXPECT_EQ(0, StepsDown(Second(14.5f, 19.5f, 0, 25.0f), 60));
 }
 
-TEST(AdaptiveQualityModel, AMedianOverTheFloorStillStepsDownWithoutACapOrSync)
+TEST(AdaptiveQualityModel, AMedianUnderTheCappedDeadlineKeepsTheLevel)
 {
-	// Ronin @bugfix 18/12/2026 DX9: the median limit never goes below one 60 fps frame (16.7 ms); 14.5 ms was on time
-	EXPECT_GT(StepsDown(Second(17.0f, 19.5f, 0, 15.0f), 60), 0);
+	// a 60 fps cap without vsync: 15 ms frames are on time, about 66 fps
+	EXPECT_EQ(0, StepsDown(Second(15.0f, 16.0f, 0, 16.7f), 60));
 }
 
-TEST(AdaptiveQualityModel, AnUnknownDeadlineUsesTheFloor)
+TEST(AdaptiveQualityModel, AMedianOverOneFrameAtSixtyStillStepsDownWithoutACapOrSync)
 {
-	EXPECT_GT(StepsDown(Second(17.0f, 19.5f, 0, 0.0f), 60), 0);
+	EXPECT_GT(StepsDown(Second(17.5f, 19.5f, 0, 15.0f), 60), 0);
 }
 
-TEST(AdaptiveQualityModel, AMedianFarOverTheSyncedDeadlineStillStepsDown)
+TEST(AdaptiveQualityModel, AnUnknownDeadlineUsesOneFrameAtSixty)
 {
-	// Ronin @bugfix 18/12/2026 DX9: over the synced deadline itself; 23 ms was under it
-	EXPECT_GT(StepsDown(Second(26.0f, 30.0f, 0, 25.0f), 60), 0);
+	EXPECT_EQ(0, StepsDown(Second(15.0f, 16.0f, 0, 0.0f), 60));
+	EXPECT_GT(StepsDown(Second(17.5f, 19.5f, 0, 0.0f), 60), 0);
 }
 
-TEST(AdaptiveQualityModel, TheMedianLimitScalesWithTheDeadline)
+TEST(AdaptiveQualityModel, AMedianOverTheSyncedDeadlineStillStepsDown)
 {
-	EXPECT_DOUBLE_EQ(AdaptiveQualityTuning::values().stepDownP50Ms, AdaptiveQualityTuning::stepDownP50LimitMs(0.0));
-	EXPECT_DOUBLE_EQ(AdaptiveQualityTuning::values().stepDownP50Ms, AdaptiveQualityTuning::stepDownP50LimitMs(15.0));
-	// Ronin @bugfix 17/12/2026 DX9: the deadline itself above the floor (was 13.3 x 25/15 = 22.17)
+	EXPECT_GT(StepsDown(Second(27.0f, 30.0f, 0, 25.0f), 60), 0);
+}
+
+TEST(AdaptiveQualityModel, TheMedianLimitIsTheDeadlineAndNeverUnderOneFrameAtSixty)
+{
+	EXPECT_DOUBLE_EQ(1000.0 / 60.0, AdaptiveQualityTuning::stepDownP50LimitMs(0.0));
+	EXPECT_DOUBLE_EQ(1000.0 / 60.0, AdaptiveQualityTuning::stepDownP50LimitMs(15.0));
+	EXPECT_DOUBLE_EQ(1000.0 / 60.0, AdaptiveQualityTuning::stepDownP50LimitMs(1000.0 / 60.0));
 	EXPECT_DOUBLE_EQ(25.0, AdaptiveQualityTuning::stepDownP50LimitMs(25.0));
 }
 
@@ -99,15 +104,23 @@ TEST(AdaptiveQualityModel, ACappedPlayerWithHealthyFramesClimbsBack)
 	EXPECT_LE(seconds, 40);
 }
 
-TEST(AdaptiveQualityModel, QuietFramesOverTheStepUpLimitAreRetriedAfterTwoMinutes)
+TEST(AdaptiveQualityModel, QuietFramesOverTheStepUpLimitAreRetriedAfterAMinute)
 {
 	// on time and under the step down limit, but never under the step up limit
 	const int seconds = SecondsUntilStepUp(Second(30.0f, 34.0f, 30, 15.0f), Second(11.0f, 12.8f, 0, 15.0f), 400);
-	EXPECT_GE(seconds, 100);
-	EXPECT_LE(seconds, 140);
+	EXPECT_GE(seconds, 50);
+	EXPECT_LE(seconds, 70);
+}
+
+TEST(AdaptiveQualityModel, FramesLateTooRarelyToStepDownAreRetriedAfterAMinute)
+{
+	// 5 of 60 frames late: under the step down share, over the step up share
+	const int seconds = SecondsUntilStepUp(Second(30.0f, 34.0f, 30, 15.0f), Second(12.0f, 20.0f, 5, 15.0f), 400);
+	EXPECT_GE(seconds, 50);
+	EXPECT_LE(seconds, 70);
 }
 
 TEST(AdaptiveQualityModel, FramesThatKeepMissingNeverClimbBack)
 {
-	EXPECT_EQ(-1, SecondsUntilStepUp(Second(30.0f, 34.0f, 30, 15.0f), Second(12.0f, 20.0f, 5, 15.0f), 400));
+	EXPECT_EQ(-1, SecondsUntilStepUp(Second(30.0f, 34.0f, 30, 15.0f), Second(12.0f, 20.0f, 6, 15.0f), 400));
 }

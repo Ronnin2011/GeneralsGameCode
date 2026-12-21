@@ -6,6 +6,7 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/Common/LocalFileSharingTest.cpp
     GameEngine/Common/FramePacerTest.cpp
     GameEngine/Common/AdaptiveQualityModelTest.cpp
+    GameEngine/Common/LogicCapacityModelTest.cpp
     GameEngine/Common/FileSystemTest.cpp
     GameEngine/Common/FileSystemTestFixture.h
     GameEngine/Common/INITest.cpp
@@ -16,6 +17,7 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/GameClient/GenOnlineDefaultKeysTest.cpp
     GameEngine/GameClient/GenOnlineInGamePanelTest.cpp
     GameEngine/GameClient/GenOnlineLobbyRoomTest.cpp
+    GameEngine/GameClient/GenOnlineMapLightingTest.cpp
     GameEngine/GameClient/GenOnlineLobbyDockTest.cpp
     GameEngine/GameClient/GenOnlineMapCacheJsonTest.cpp
     GameEngine/GameClient/GenOnlineMotdImagesTest.cpp
@@ -29,7 +31,9 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/GameLogic/GenOnlineLogicRateTest.cpp
     GameEngine/GameLogic/GenOnlineQuickPathRuleTest.cpp
     GameEngine/GameLogic/PathfindHierarchyTest.cpp
+    GameEngine/GameLogic/PathfindOpenHeapTest.cpp
     GameEngine/GameLogic/PathfindTieBreakingTest.cpp
+    GameEngine/GameLogic/PathfindZoneRelabelTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineSlotValidationTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineLocalApiPipeTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineFailureTextTest.cpp
@@ -37,11 +41,17 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/GameNetwork/GenOnline/GenOnlinePermissionTicketTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineConnectionTimelineTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlinePluginRolesTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineReadyLockTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineProbeRequestTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineProxyFallbackTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMatchDataProxyTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineFeedbackTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineSignInDiscoveryTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineDeviceSignInTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineAccountsTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineQRCodeTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineMatchKeysTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineMatchmakingTextTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineRealtimeTimeoutTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineRealtimeRecordSizeTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineReleaseTagTest.cpp
@@ -63,6 +73,7 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/GameNetwork/GenOnline/GenOnlineOlderHistoryTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineLinkHealthTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineLeaveOrderTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlinePlayerTimeoutTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMapArchiveTransferTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineRunAheadCeilingTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineRunAheadSpikeControllerTest.cpp
@@ -74,6 +85,7 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/GameNetwork/GenOnline/GenOnlineMapSuggestionLimitTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMatchReportTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineStaffActionsTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineAppealsTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineAnticheatReportTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineNameTagTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineChatFilterTest.cpp
@@ -83,7 +95,10 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/GameNetwork/GenOnline/GenOnlineRegionPingTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlinePortalUpdateTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMatchUploadsTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineBridgeTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineRefereeTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMeshReconnectTest.cpp
+    GameEngine/GameNetwork/GenOnline/GenOnlineMeshQualityRaceTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMeshRaceTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineBadgesTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineGroupsTest.cpp

@@ -167,12 +167,13 @@ inline Rml::String RmlGOChatRml(const UnicodeString &line)
 	return out;
 }
 
-// Ronin @feature 18/12/2026 DX9: a lobby or room chat line staff read in English starts with GO's indent
-// (GenOnlineTranslatedLineIndent()); GO's translate icon takes its place, as GenOnlineDrawChatListTranslatedIcons() draws it.
+// Ronin @feature 18/12/2026 DX9: a lobby or room chat line staff read in English ends with GO's mark
+// (GenOnlineTranslatedLineMark(), 20/12); GO's translate icon follows the text, as GenOnlineDrawChatListTranslatedIcons() draws it.
 inline Rml::String RmlGOChatLineRml(const UnicodeString &line)
 {
-	if (!GenOnlineHasTranslatedLineIndent(line))
+	if (!GenOnlineHasTranslatedLineMark(line))
 		return RmlGOChatRml(line);
-	const UnicodeString rest(line.str() + GenOnlineTranslatedLineIndent().getLength());
-	return Rml::String("<mappedimage class=\"go-translated\" name=\"GOChatTranslated\"/>") + RmlGOChatRml(rest);
+	UnicodeString rest(line);
+	rest.truncateBy(GenOnlineTranslatedLineMark().getLength());
+	return RmlGOChatRml(rest) + Rml::String("<mappedimage class=\"go-translated\" name=\"GOChatTranslated\"/>");
 }

@@ -460,7 +460,12 @@ static void saveOptions()
 
 	//-------------------------------------------------------------------------------------------------
 	// LOD
+#if defined(GENONLINE)
+	// GenOnline @bugfix bobtista 16/12/2026 A match locks the detail selector, so detail changes made there still apply as the custom level.
+	if (comboBoxDetail && (comboBoxDetail->winGetEnabled() || index == STATIC_GAME_LOD_CUSTOM))
+#else
 	if (comboBoxDetail && comboBoxDetail->winGetEnabled())
+#endif
 	{
 		GadgetComboBoxGetSelectedPos( comboBoxDetail, &index );
 		const Bool levelChanged = TheGameLODManager->setStaticLODLevel((StaticGameLODLevel)index);
@@ -813,6 +818,19 @@ static void saveOptions()
 		prefString = show ? "yes" : "no";
 		(*pref)["ShowMoneyPerMinute"] = prefString;
 		TheWritableGlobalData->m_showMoneyPerMinute = show;
+	}
+
+	//-------------------------------------------------------------------------------------------------
+	// Set Shroud Interpolation
+	{
+		Bool interpolate = pref->getShroudInterpolation();
+		AsciiString prefString = "no";
+		if (interpolate)
+		{
+			prefString = "yes";
+		}
+		(*pref)["ShroudInterpolation"] = prefString;
+		TheWritableGlobalData->m_shroudInterpolation = interpolate;
 	}
 
 	//-------------------------------------------------------------------------------------------------
@@ -1440,7 +1458,12 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 #endif
 			comboBoxDetail->winEnable(FALSE);
 
+#if defined(GENONLINE)
+		// GenOnline @tweak arcticdolphin 17/12/2026 Signed in on the menus the resolution changes as offline, only a game locks it.
+		if (comboBoxResolution && inMatch)
+#else
 		if (comboBoxResolution)
+#endif
 			comboBoxResolution->winEnable(FALSE);
 
 		if (textEntryFirewallPortOverride)

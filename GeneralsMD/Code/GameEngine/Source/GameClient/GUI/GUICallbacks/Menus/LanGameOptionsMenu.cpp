@@ -68,6 +68,7 @@
 #include "GameClient/GenOnlineLanLobby.h"
 #include "Common/PlayerTemplate.h"
 #include "GameClient/GenOnlineStartingCash.h"
+#include "GameNetwork/GenOnline/GenOnlineReadyLock.h"
 #include "GameNetwork/GenOnline/GenOnlineDefines.h"
 #endif
 #if defined(GENONLINE)
@@ -265,6 +266,22 @@ void LANEnableStartButton(Bool enabled)
 		buttonSelectMap->winEnable(enabled);
 	LanGameSetupSignals::startButton().emit(enabled);
 }
+
+#if defined(GENONLINE)
+// Ronin @feature 21/12/2026 DX9: GO's cancelReadyForEdit is in LanGameSetupActions.cpp, with the four handlers that call it.
+
+// GenOnline @feature arcticdolphin 20/12/2026 A player who left the last LAN game as an observer starts the next game as an observer again when that game allows observers.
+static Bool savedObserver(LANPreferences &pref)
+{
+	LANPreferences::const_iterator saved = pref.find("PlayerTemplate");
+	return saved != pref.end() && atoi(saved->second.str()) == PLAYERTEMPLATE_OBSERVER;
+}
+
+static Bool localSlotAccepted(LANGameInfo *game)
+{
+	return game != nullptr && game->getLocalSlotNum() >= 0 && game->getLANSlot(game->getLocalSlotNum())->isAccepted();
+}
+#endif
 
 static void handleColorSelection(int index)
 {
@@ -496,14 +513,17 @@ void lanUpdateSlotList()
 		UpdateSlotList( TheLAN->GetMyGame(), comboBoxPlayer, comboBoxColor,
 			comboBoxPlayerTemplate, comboBoxTeam, buttonAccept, buttonStart, buttonMapStartPosition);
 #if defined(GENONLINE)
-		// GenOnline @feature arcticdolphin 11/12/2026 A player who accepted keeps the button, which takes the accept back.
+		// GenOnline @feature arcticdolphin 20/12/2026 A ready player sees the seconds of the field lock on the button, and editing an own field after the lock cancels the ready state.
 		LANGameInfo *game = TheLAN->GetMyGame();
 		if (game != nullptr && buttonStart != nullptr && game->isInGame() && !game->amIHost() && game->getLocalSlotNum() >= 0)
 		{
-			const Bool accepted = game->getLANSlot(game->getLocalSlotNum())->isAccepted();
-			if (accepted)
-				buttonStart->winEnable(TRUE);
-			buttonStart->winSetText(accepted ? TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOUnaccept", L"UNACCEPT") : TheGameText->fetch("GUI:Accept"));
+			UnicodeString label = TheGameText->fetch("GUI:Accept");
+			const Int lockMs = GenOnlineReadyFieldLockMs(game);
+			if (localSlotAccepted(game) && lockMs > 0)
+			{
+				label.format(L"%ls (%d)", TheGameText->fetch("GUI:Accept").str(), GenOnlineReadyLockSeconds(lockMs));
+			}
+			buttonStart->winSetText(label);
 		}
 #endif
 
@@ -752,6 +772,15 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 		LANPreferences pref;
 		slot->setColor( pref.getPreferredColor() );
 		slot->setPlayerTemplate( pref.getPreferredFaction() );
+#if defined(GENONLINE)
+		if (game->getAllowObservers() && savedObserver(pref))
+		{
+			slot->setPlayerTemplate(PLAYERTEMPLATE_OBSERVER);
+			slot->setColor(-1);
+			slot->setStartPos(-1);
+			slot->setTeamNumber(-1);
+		}
+#endif
 		slot->setNATBehavior(FirewallHelperClass::FIREWALL_TYPE_SIMPLE);
 		AsciiString mapName = pref.getPreferredMap();
 		const MapMetaData *mapData = TheMapCache->findMap(mapName);
@@ -800,6 +829,19 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 		TheLAN->GetMyGame()->setMapCRC( TheLAN->GetMyGame()->getMapCRC() );		// force a recheck
 		TheLAN->GetMyGame()->setMapSize( TheLAN->GetMyGame()->getMapSize() ); // of if we have the map
 		TheLAN->RequestHasMap();
+#if defined(GENONLINE)
+		{
+			LANPreferences pref;
+			LANGameInfo *game = TheLAN->GetMyGame();
+			const Int localNum = game->getLocalSlotNum();
+			if (localNum >= 0 && game->getAllowObservers() && game->getLANSlot(localNum)->getPlayerTemplate() != PLAYERTEMPLATE_OBSERVER && savedObserver(pref))
+			{
+				AsciiString options;
+				options.format("PlayerTemplate=%d", PLAYERTEMPLATE_OBSERVER);
+				TheLAN->RequestGameOptions(options, true);
+			}
+		}
+#endif
 		lanUpdateSlotList();
 		updateGameOptions();
 	}
@@ -995,6 +1037,20 @@ void LanGameOptionsMenuShutdown( WindowLayout *layout, void *userData )
 void LanGameOptionsMenuUpdate( WindowLayout * layout, void *userData)
 {
 #if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 20/12/2026 The slot list is drawn again when the seconds of the ready lock change, so the label counts down and the fields unlock.
+	static Int s_shownLockSeconds = 0;
+	LANGameInfo *lockGame = TheLAN != nullptr ? TheLAN->GetMyGame() : nullptr;
+	Int lockSeconds = 0;
+	if (lockGame != nullptr && lockGame->isInGame() && !lockGame->amIHost())
+	{
+		const Int lockMs = GenOnlineReadyFieldLockMs(lockGame);
+		lockSeconds = localSlotAccepted(lockGame) && lockMs > 0 ? GenOnlineReadyLockSeconds(lockMs) : 0;
+	}
+	if (lockSeconds != s_shownLockSeconds)
+	{
+		s_shownLockSeconds = lockSeconds;
+		lanUpdateSlotList();
+	}
 	if (GenOnlineStartingCashLeft(comboBoxStartingCash, s_startingCashFocused))
 		handleStartingCashSelection();
 	if (GenOnlineFieldLeft(textEntryCameraHeight, s_cameraHeightFocused))
@@ -1260,6 +1316,10 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 						//TheLAN->RequestGameStart();
 					}
 					else
+#if defined(GENONLINE)
+					// GenOnline @feature arcticdolphin 20/12/2026 A ready client cancels by editing an own field, so the button only makes the client ready.
+					if (!localSlotAccepted(TheLAN->GetMyGame()))
+#endif
 					{
 						//I'm the Client... send an accept message to the host.
 						LanGameSetupActions::requestAccept(TheLAN->GetMyGame());

@@ -970,7 +970,7 @@ void RmlOptionsScreen::acceptGOSettings()
 		TheFramePacer->setFramesPerSecondLimit(m.fpsLimit);
 		TheWritableGlobalData->m_useFpsLimit = m.fpsLimit != (int)RenderFpsPreset::UncappedFpsValue;
 		TheFramePacer->keepPlayerFramesPerSecondLimit();
-		s.Graphics_SetFPS(m.fpsLimit, TheWritableGlobalData->m_useFpsLimit);
+		s.Graphics_SetFPS(m.fpsLimit);
 	}
 	s.Graphics_SetAdaptiveQuality(m.adaptiveQuality);
 	if (m.vsync != s.Graphics_VSync())	// Ronin @feature 19/12/2026 DX9: optionVSyncApply(): the display reads it at a mode change
