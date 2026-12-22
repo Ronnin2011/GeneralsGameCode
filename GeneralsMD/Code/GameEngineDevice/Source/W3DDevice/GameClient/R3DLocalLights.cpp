@@ -3902,6 +3902,9 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 			now.inner = now.outer * BEAM_INNER;
 			// Ronin @bugfix 17/10/2026 DX9: the cone in the air no longer follows `beams` - the pools can be turned down alone.
 			now.shaft = s_shafts * BEAM_CONE_REF / ((s_beams > 0.01f) ? s_beams : 0.01f);
+			// Ronin @bugfix 22/12/2026 DX9: and by the time of day, as its light in the sun (`daysun`): the supply dock's day model
+			// carries four beams, drawn at night strength by day.
+			now.shaft *= 1.0f + (s_daySun - 1.0f) * s_sunNow;
 			now.coronaRadius = len * BEAM_REACH * s_range;
 			now.lampRadius = beam.lampRadius * s_lampWidth;
 			float tanOuter = beam.endRadius / len;
