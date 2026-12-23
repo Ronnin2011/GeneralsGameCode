@@ -24,6 +24,7 @@ namespace R3DPass
 	enum Filter		{ FILTER_POINT, FILTER_LINEAR };
 	enum Mip		{ MIP_NONE, MIP_POINT, MIP_LINEAR };
 	enum Address	{ ADDRESS_WRAP, ADDRESS_CLAMP };
+	enum UniformType	{ UNIFORM_VEC4, UNIFORM_MAT4 };
 	enum			{ WRITE_R = 1, WRITE_G = 2, WRITE_B = 4, WRITE_A = 8, WRITE_RGB = 7, WRITE_RGBA = 15 };
 	enum			{ MAX_SLOTS = 16 };
 
@@ -55,6 +56,11 @@ namespace R3DPass
 	// Ronin @feature 23/12/2026 DX9: a vertex + pixel program and the vertex layout it reads (the backend's own).
 	struct Program;
 
+	// Ronin @feature 23/12/2026 DX9: a shader constant by its name in the program, as bgfx has them: vec4s or mat4s. One
+	// per name, kept for the game's life. A mat4 = the 4 float4s the program reads (viewProjection's layout).
+	struct Uniform;
+	Uniform	*createUniform(const char *name, UniformType type, Int count);
+
 	// Ronin @feature 23/12/2026 DX9: both programs, or NULL (nothing created). Files through readShaderFile: loose or in
 	// a .big. fvf = its layout.
 	Program	*loadProgram(const char *vsFile, const char *psFile, UnsignedInt fvf);
@@ -72,7 +78,9 @@ namespace R3DPass
 	// the device to the stock renderer.
 	Bool	begin(void);
 	void	setProgram(const Program *program);
-	void	setConstants(Stage stage, Int reg, const float *data, Int count);	// float4s; on D3D9 the block is its registers
+	// Ronin @feature 23/12/2026 DX9: between begin() and the draw; a pass sets every uniform its programs read - one
+	// it leaves unset keeps what the backend held. D3D9 uploads at the draw what the program's constant table names.
+	void	setUniform(Uniform *uniform, const float *data, Int count);
 	void	setState(const State &state);
 	void	setSampler(Int slot, const Sampler &sampler);
 	void	setTexture(Int slot, IDirect3DBaseTexture9 *texture);				// NULL = none

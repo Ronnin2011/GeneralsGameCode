@@ -13,13 +13,45 @@
 #include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "W3DDevice/GameClient/R3DPass.h"
 #include <d3dx9.h>
+#include <string.h>
+
+// Ronin @feature 23/12/2026 DX9: a named constant's last value, and the pass it was set in.
+struct R3DPass::Uniform
+{
+	char		name[48];
+	Int			perElement;		// float4s an element takes: vec4 1, mat4 4
+	Int			float4s;		// room for this many (0: named by a program, not created by a pass yet)
+	float		*data;
+	Int			setFloat4s;		// how many the pass set
+	UnsignedInt	version;		// counts its sets
+	UnsignedInt	pass;			// the pass that set it last
+};
+
+// Ronin @feature 23/12/2026 DX9: where a program reads a uniform: its stage, first register and register count, from
+// the shader's constant table (a matrix whose last row goes unread takes 3).
+struct UniformBinding
+{
+	R3DPass::Uniform	*uniform;
+	R3DPass::Stage		stage;
+	UINT				reg;
+	UINT				regCount;
+	UnsignedInt			uploaded;	// the uniform's version on the device
+};
+enum { MAX_BINDINGS = 32, MAX_UNIFORMS = 128 };
 
 struct R3DPass::Program
 {
 	IDirect3DVertexShader9	*vs;
 	IDirect3DPixelShader9	*ps;
 	DWORD					fvf;
+	UniformBinding			bindings[MAX_BINDINGS];
+	Int						bindingCount;
 };
+
+static R3DPass::Uniform		s_uniforms[MAX_UNIFORMS];
+static Int					s_uniformCount = 0;
+static UnsignedInt			s_passSerial = 0;		// counts begin()s: a uniform set in an earlier pass is not uploaded
+static R3DPass::Program		*s_program = NULL;		// the program setProgram bound
 
 // Ronin @feature 23/12/2026 DX9: the device states a pass may change: read at begin(), put back at end().
 static const D3DRENDERSTATETYPE PASS_STATES[] = {
@@ -76,40 +108,139 @@ static D3DPRIMITIVETYPE primitiveOf(R3DPass::Primitive p)
 	return (p == R3DPass::PRIM_TRIANGLE_STRIP) ? D3DPT_TRIANGLESTRIP : D3DPT_TRIANGLELIST;
 }
 
+static R3DPass::Uniform *uniformNamed(const char *name)
+{
+	for (Int i = 0; i < s_uniformCount; ++i)
+		if (strcmp(s_uniforms[i].name, name) == 0)
+			return &s_uniforms[i];
+	if (s_uniformCount >= MAX_UNIFORMS || strlen(name) >= sizeof(s_uniforms[0].name))
+		return NULL;
+	R3DPass::Uniform &u = s_uniforms[s_uniformCount++];
+	strcpy(u.name, name);
+	u.perElement = 1;
+	u.float4s = 0;
+	u.data = NULL;
+	u.setFloat4s = 0;
+	u.version = 0;
+	u.pass = 0;
+	return &u;
+}
+
+// Ronin @feature 23/12/2026 DX9: the float4 constants a shader's table names, bound by name. FALSE without a table.
+static Bool bindConstants(R3DPass::Program *p, const DWORD *code, R3DPass::Stage stage)
+{
+	ID3DXConstantTable *table = NULL;
+	if (FAILED(D3DXGetShaderConstantTable(code, &table)) || table == NULL)
+		return FALSE;
+	D3DXCONSTANTTABLE_DESC desc;
+	if (SUCCEEDED(table->GetDesc(&desc)))
+	{
+		for (UINT i = 0; i < desc.Constants && p->bindingCount < MAX_BINDINGS; ++i)
+		{
+			D3DXCONSTANT_DESC c;
+			UINT n = 1;
+			if (FAILED(table->GetConstantDesc(table->GetConstant(NULL, i), &c, &n)) || c.RegisterSet != D3DXRS_FLOAT4)
+				continue;
+			R3DPass::Uniform *u = uniformNamed(c.Name);
+			if (u == NULL)
+				continue;
+			UniformBinding &b = p->bindings[p->bindingCount++];
+			b.uniform = u;
+			b.stage = stage;
+			b.reg = c.RegisterIndex;
+			b.regCount = c.RegisterCount;
+			b.uploaded = 0;
+		}
+	}
+	table->Release();
+	return TRUE;
+}
+
+// Ronin @feature 23/12/2026 DX9: the uniforms this pass set that the bound program reads and the device lacks.
+static void uploadUniforms(void)
+{
+	if (s_program == NULL)
+		return;
+	for (Int i = 0; i < s_program->bindingCount; ++i)
+	{
+		UniformBinding &b = s_program->bindings[i];
+		const R3DPass::Uniform *u = b.uniform;
+		if (u->pass != s_passSerial || u->version == b.uploaded || u->setFloat4s <= 0)
+			continue;
+		const UINT count = ((UINT)u->setFloat4s < b.regCount) ? (UINT)u->setFloat4s : b.regCount;
+		if (b.stage == R3DPass::STAGE_VERTEX)
+			device()->SetVertexShaderConstantF(b.reg, u->data, count);
+		else
+			device()->SetPixelShaderConstantF(b.reg, u->data, count);
+		b.uploaded = u->version;
+	}
+}
+
 R3DPass::Program *R3DPass::loadProgram(const char *vsFile, const char *psFile, UnsignedInt fvf)
 {
 	IDirect3DDevice9 *dev = device();
 	if (dev == NULL)
 		return NULL;
-	IDirect3DVertexShader9 *vs = NULL;
-	IDirect3DPixelShader9 *ps = NULL;
+	Program *p = new Program;
+	p->vs = NULL;
+	p->ps = NULL;
+	p->fvf = (DWORD)fvf;
+	p->bindingCount = 0;
+	Bool tables = TRUE;
 	DWORD *blob = W3DShaderManager::readShaderFile(vsFile);
 	if (blob != NULL)
 	{
-		if (FAILED(dev->CreateVertexShader(blob, &vs)))
-			vs = NULL;
+		if (FAILED(dev->CreateVertexShader(blob, &p->vs)))
+			p->vs = NULL;
+		tables = bindConstants(p, blob, STAGE_VERTEX) && tables;
 		HeapFree(GetProcessHeap(), 0, blob);
 	}
 	blob = W3DShaderManager::readShaderFile(psFile);
 	if (blob != NULL)
 	{
-		if (FAILED(dev->CreatePixelShader(blob, &ps)))
-			ps = NULL;
+		if (FAILED(dev->CreatePixelShader(blob, &p->ps)))
+			p->ps = NULL;
+		tables = bindConstants(p, blob, STAGE_PIXEL) && tables;
 		HeapFree(GetProcessHeap(), 0, blob);
 	}
-	if (vs == NULL || ps == NULL)
+	if (p->vs == NULL || p->ps == NULL || !tables)	// no table: its uniforms could not reach it
 	{
-		if (vs != NULL)
-			vs->Release();
-		if (ps != NULL)
-			ps->Release();
+		if (p->vs != NULL)
+			p->vs->Release();
+		if (p->ps != NULL)
+			p->ps->Release();
+		delete p;
 		return NULL;
 	}
-	Program *p = new Program;
-	p->vs = vs;
-	p->ps = ps;
-	p->fvf = (DWORD)fvf;
 	return p;
+}
+
+R3DPass::Uniform *R3DPass::createUniform(const char *name, UniformType type, Int count)
+{
+	Uniform *u = uniformNamed(name);
+	if (u == NULL || count <= 0)
+		return u;
+	if (u->data == NULL)
+	{
+		u->perElement = (type == UNIFORM_MAT4) ? 4 : 1;
+		u->float4s = u->perElement * count;
+		u->data = new float[u->float4s * 4];
+		memset(u->data, 0, sizeof(float) * 4 * u->float4s);
+	}
+	return u;
+}
+
+void R3DPass::setUniform(Uniform *uniform, const float *data, Int count)
+{
+	if (uniform == NULL || uniform->data == NULL || data == NULL)
+		return;
+	Int float4s = uniform->perElement * count;
+	if (float4s > uniform->float4s)
+		float4s = uniform->float4s;
+	memcpy(uniform->data, data, sizeof(float) * 4 * float4s);
+	uniform->setFloat4s = float4s;
+	++uniform->version;
+	uniform->pass = s_passSerial;
 }
 
 void R3DPass::freeProgram(Program *&program)
@@ -170,6 +301,8 @@ Bool R3DPass::begin(void)
 		dev->GetRenderState(PASS_STATES[i], &s_savedStates[i]);
 	s_samplerSlots = 0;
 	s_textureSlots = 0;
+	++s_passSerial;
+	s_program = NULL;
 	return TRUE;
 }
 
@@ -179,14 +312,9 @@ void R3DPass::setProgram(const Program *program)
 	DX8Wrapper::BindLayoutFVF(program->fvf, "R3DPass");
 	device()->SetVertexShader(program->vs);
 	device()->SetPixelShader(program->ps);
-}
-
-void R3DPass::setConstants(Stage stage, Int reg, const float *data, Int count)
-{
-	if (stage == STAGE_VERTEX)
-		device()->SetVertexShaderConstantF((UINT)reg, data, (UINT)count);
-	else
-		device()->SetPixelShaderConstantF((UINT)reg, data, (UINT)count);
+	s_program = const_cast<Program *>(program);
+	for (Int i = 0; i < s_program->bindingCount; ++i)
+		s_program->bindings[i].uploaded = 0;	// a program bound anew takes its uniforms again
 }
 
 void R3DPass::setState(const State &s)
@@ -247,11 +375,13 @@ void R3DPass::setBuffers(DX8VertexBufferClass *vertices, Int stride, DX8IndexBuf
 // Ronin @feature 23/12/2026 DX9: D3D9's UP draw; on D3D12 or bgfx a transient buffer.
 void R3DPass::drawUP(Primitive prim, Int primitives, const void *vertices, Int stride)
 {
+	uploadUniforms();
 	device()->DrawPrimitiveUP(primitiveOf(prim), (UINT)primitives, vertices, (UINT)stride);
 }
 
 void R3DPass::drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int startIndex, Int primitives)
 {
+	uploadUniforms();
 	device()->DrawIndexedPrimitive(primitiveOf(prim), baseVertex, 0, (UINT)vertexCount, (UINT)startIndex, (UINT)primitives);
 }
 
@@ -275,5 +405,6 @@ void R3DPass::end(void)
 	}
 	s_samplerSlots = 0;
 	s_textureSlots = 0;
+	s_program = NULL;
 	DX8Wrapper::Invalidate_Cached_Render_States();
 }

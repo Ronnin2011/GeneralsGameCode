@@ -17,6 +17,11 @@
 #include "W3DDevice/GameClient/R3DPass.h"			// Ronin @feature 23/12/2026 DX9: drawn through the pass layer
 
 static R3DPass::Program			*s_prog = NULL;
+// Ronin @feature 23/12/2026 DX9: its programs' constants by name (WaypointRibbon_vs / _ps).
+static R3DPass::Uniform			*s_uViewProj = NULL;
+static R3DPass::Uniform			*s_uFlow = NULL;
+static R3DPass::Uniform			*s_uShape = NULL;
+static R3DPass::Uniform			*s_uRing = NULL;
 static Bool						s_triedShaders = FALSE;
 static const float				WIDTH = 5.0f;	// the band's width, world units
 static const float				ALPHA = 1.0f;	// overall opacity of everything it draws
@@ -59,6 +64,10 @@ static void ensureShaders(void)
 		return;
 	s_triedShaders = TRUE;
 	s_prog = R3DPass::loadProgram("shaders\\WaypointRibbon.vso", "shaders\\WaypointRibbon.pso", RIBBON_FVF);
+	s_uViewProj = R3DPass::createUniform("g_ViewProj", R3DPass::UNIFORM_MAT4, 1);
+	s_uFlow     = R3DPass::createUniform("g_flow", R3DPass::UNIFORM_VEC4, 1);
+	s_uShape    = R3DPass::createUniform("g_shape", R3DPass::UNIFORM_VEC4, 1);
+	s_uRing     = R3DPass::createUniform("g_ring", R3DPass::UNIFORM_VEC4, 1);
 }
 
 // The frame's own pass: not the water's mirror, not the sun's depth map.
@@ -269,10 +278,10 @@ void R3DWaypointLines::drawGathered(void)
 	if (!R3DPass::begin())
 		return;
 	R3DPass::setProgram(s_prog);
-	R3DPass::setConstants(R3DPass::STAGE_VERTEX, 248, vpT, 4);
-	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 206, flow, 1);
-	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 207, shape, 1);
-	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 208, ring, 1);
+	R3DPass::setUniform(s_uViewProj, vpT, 1);
+	R3DPass::setUniform(s_uFlow, flow, 1);
+	R3DPass::setUniform(s_uShape, shape, 1);
+	R3DPass::setUniform(s_uRing, ring, 1);
 	R3DPass::setState(RIBBON_STATE);
 	drawPaths(pathCount);
 	R3DPass::end();
