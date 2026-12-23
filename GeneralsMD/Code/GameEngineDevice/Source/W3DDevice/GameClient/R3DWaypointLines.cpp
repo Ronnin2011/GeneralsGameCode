@@ -13,12 +13,10 @@
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/R3DShadowMapState.h"
 #include "W3DDevice/GameClient/R3DWaypointLines.h"
-#include <d3dx9.h>
 #include <math.h>
-#include "W3DDevice/GameClient/W3DShaderManager.h"	// Ronin @feature 24/11/2026 DX9: readShaderFile
+#include "W3DDevice/GameClient/R3DPass.h"			// Ronin @feature 23/12/2026 DX9: drawn through the pass layer
 
-static IDirect3DVertexShader9	*s_vs = NULL;
-static IDirect3DPixelShader9	*s_ps = NULL;
+static R3DPass::Program			*s_prog = NULL;
 static Bool						s_triedShaders = FALSE;
 static const float				WIDTH = 5.0f;	// the band's width, world units
 static const float				ALPHA = 1.0f;	// overall opacity of everything it draws
@@ -50,32 +48,17 @@ static Vector3		s_node[MAX_POINTS];
 static Bool			s_nodeRaised[MAX_POINTS];
 static Int			s_nodeCount = 0;
 
-// The device states this pass changes, and what they were.
-static const D3DRENDERSTATETYPE RIBBON_STATES[] = {
-	D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND, D3DRS_DESTBLEND, D3DRS_BLENDOP, D3DRS_SEPARATEALPHABLENDENABLE,
-	D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_CULLMODE, D3DRS_ALPHATESTENABLE, D3DRS_FOGENABLE,
-	D3DRS_COLORWRITEENABLE, D3DRS_STENCILENABLE, D3DRS_DEPTHBIAS, D3DRS_SLOPESCALEDEPTHBIAS };
-enum { RIBBON_STATE_COUNT = sizeof(RIBBON_STATES) / sizeof(RIBBON_STATES[0]) };
+// Over the ground, under what stands on it: depth tested, never written; colour only, not alpha.
+static const R3DPass::State RIBBON_STATE = {
+	TRUE, R3DPass::BLEND_SRC_ALPHA, R3DPass::BLEND_INV_SRC_ALPHA,
+	TRUE, FALSE, R3DPass::CMP_LESS_EQUAL, 0.0f, 0.0f, R3DPass::CULL_NONE, R3DPass::WRITE_RGB };
 
-static void ensureShaders(IDirect3DDevice9 *dev)
+static void ensureShaders(void)
 {
 	if (s_triedShaders)
 		return;
 	s_triedShaders = TRUE;
-	DWORD *blob = W3DShaderManager::readShaderFile("shaders\\WaypointRibbon.vso");
-	if (blob != NULL)
-	{
-		if (FAILED(dev->CreateVertexShader(blob, &s_vs)))
-			s_vs = NULL;
-		HeapFree(GetProcessHeap(), 0, blob);
-	}
-	blob = W3DShaderManager::readShaderFile("shaders\\WaypointRibbon.pso");
-	if (blob != NULL)
-	{
-		if (FAILED(dev->CreatePixelShader(blob, &s_ps)))
-			s_ps = NULL;
-		HeapFree(GetProcessHeap(), 0, blob);
-	}
+	s_prog = R3DPass::loadProgram("shaders\\WaypointRibbon.vso", "shaders\\WaypointRibbon.pso", RIBBON_FVF);
 }
 
 // The frame's own pass: not the water's mirror, not the sun's depth map.
@@ -244,67 +227,8 @@ void R3DWaypointLines::addPath(const Vector3 *points, Int count, Int style)
 		s_points[s_pointCount++] = points[i];
 }
 
-void R3DWaypointLines::drawGathered(void)
+static void drawPaths(Int pathCount)
 {
-	const Int pathCount = s_pathCount;
-	s_pathCount = 0;		// used up: a frame that gathers nothing draws nothing
-	if (pathCount == 0)
-		return;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == NULL)
-		return;
-	IDirect3DSurface9 *rt1 = NULL;
-	if (SUCCEEDED(dev->GetRenderTarget(1, &rt1)) && rt1 != NULL)
-	{
-		rt1->Release();		// a second target bound: not the frame's own pass
-		return;
-	}
-	ensureShaders(dev);
-	if (s_vs == NULL || s_ps == NULL)
-		return;
-
-	// The camera the scene was just drawn with (TAA's jitter in it) is on the device once the wrapper's pending changes are.
-	DX8Wrapper::Apply_Render_State_Changes();
-	D3DMATRIX view, proj;
-	dev->GetTransform(D3DTS_VIEW, &view);
-	dev->GetTransform(D3DTS_PROJECTION, &proj);
-	D3DXMATRIX vp, vpT;
-	D3DXMatrixMultiply(&vp, (const D3DXMATRIX *)&view, (const D3DXMATRIX *)&proj);
-	D3DXMatrixTranspose(&vpT, &vp);
-
-	DWORD saved[RIBBON_STATE_COUNT];
-	for (Int i = 0; i < RIBBON_STATE_COUNT; ++i)
-		dev->GetRenderState(RIBBON_STATES[i], &saved[i]);
-
-	DX8Wrapper::BindLayoutFVF(RIBBON_FVF, "R3DWaypointLines");
-	dev->SetVertexShader(s_vs);		// AFTER the layout bind - BindLayoutFVF clears the vertex shader
-	dev->SetPixelShader(s_ps);
-	dev->SetVertexShaderConstantF(248, (const float *)&vpT, 4);
-	const float flow[4]  = { secondsNow(), FLOW, 16.0f, ALPHA };	// time, arrows' speed and spacing, overall alpha
-	const float shape[4] = { 0.22f, 0.65f, 24.0f, 10.0f };			// fill, rims, the end's glow and the start's fade (units)
-	const float ring[4]  = { RINGS, 0.0f, 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(206, flow, 1);
-	dev->SetPixelShaderConstantF(207, shape, 1);
-	dev->SetPixelShaderConstantF(208, ring, 1);
-
-	// Over the ground, under what stands on it: depth tested, never written; colour only, not alpha.
-	const float zero = 0.0f;
-	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-	dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
-	dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-	dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-	dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-	dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
-	dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
-	dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-	dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-	dev->SetRenderState(D3DRS_FOGENABLE, FALSE);
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
-	dev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
-	dev->SetRenderState(D3DRS_DEPTHBIAS, *(const DWORD *)&zero);
-	dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, *(const DWORD *)&zero);
-
 	Int rings = 0;
 	for (Int i = 0; i < pathCount; ++i)
 	{
@@ -313,9 +237,9 @@ void R3DWaypointLines::drawGathered(void)
 		const Int verts = buildStrip(&s_points[gp.first], gp.count, color, 0.5f * WIDTH);
 		if (verts < 4)
 			continue;
-		dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, verts - 2, s_strip, sizeof(RibbonVertex));
+		R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_STRIP, verts - 2, s_strip, sizeof(RibbonVertex));
 		// a waypoint path rings every node past the unit; a rally line only its end
-		const Int firstRing = (gp.style == STYLE_RALLY) ? s_nodeCount - 1 : 1;
+		const Int firstRing = (gp.style == R3DWaypointLines::STYLE_RALLY) ? s_nodeCount - 1 : 1;
 		for (Int k = firstRing; k < s_nodeCount && rings < MAX_RINGS && RINGS > 0.0f; ++k)
 		{
 			buildRing(&s_ringVerts[rings * 24], s_node[k], RING, color, s_nodeRaised[k]);
@@ -323,33 +247,45 @@ void R3DWaypointLines::drawGathered(void)
 		}
 	}
 	if (rings > 0)
-		dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, rings * 8, s_ringVerts, sizeof(RibbonVertex));
+		R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_LIST, rings * 8, s_ringVerts, sizeof(RibbonVertex));
+}
 
-	dev->SetVertexShader(NULL);
-	dev->SetPixelShader(NULL);
-	for (Int i = 0; i < RIBBON_STATE_COUNT; ++i)
-		dev->SetRenderState(RIBBON_STATES[i], saved[i]);
-	// The wrapper's caches no longer match the device (its stream too, after the UP draws); its next draws set their own.
-	DX8Wrapper::Invalidate_Cached_Render_States();
+void R3DWaypointLines::drawGathered(void)
+{
+	const Int pathCount = s_pathCount;
+	s_pathCount = 0;		// used up: a frame that gathers nothing draws nothing
+	if (pathCount == 0 || R3DPass::device() == NULL || R3DPass::secondTargetBound())
+		return;				// a second target bound: not the frame's own pass
+	ensureShaders();
+	if (s_prog == NULL)
+		return;
+
+	float vpT[16];
+	R3DPass::viewProjection(vpT);		// the camera the scene was just drawn with, TAA's jitter in it
+	const float flow[4]  = { secondsNow(), FLOW, 16.0f, ALPHA };	// time, arrows' speed and spacing, overall alpha
+	const float shape[4] = { 0.22f, 0.65f, 24.0f, 10.0f };			// fill, rims, the end's glow and the start's fade (units)
+	const float ring[4]  = { RINGS, 0.0f, 0.0f, 0.0f };
+
+	if (!R3DPass::begin())
+		return;
+	R3DPass::setProgram(s_prog);
+	R3DPass::setConstants(R3DPass::STAGE_VERTEX, 248, vpT, 4);
+	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 206, flow, 1);
+	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 207, shape, 1);
+	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 208, ring, 1);
+	R3DPass::setState(RIBBON_STATE);
+	drawPaths(pathCount);
+	R3DPass::end();
 }
 
 void R3DWaypointLines::shutdown(void)
 {
-	if (s_vs != NULL)
-	{
-		s_vs->Release();
-		s_vs = NULL;
-	}
-	if (s_ps != NULL)
-	{
-		s_ps->Release();
-		s_ps = NULL;
-	}
+	R3DPass::freeProgram(s_prog);
 	s_triedShaders = FALSE;
 }
 
 // FALSE only once its shaders failed to load: drawWaypoints then draws 2003's lines and pucks.
 Bool R3DWaypointLines::getEnabled(void)
 {
-	return (!s_triedShaders || (s_vs != NULL && s_ps != NULL)) ? TRUE : FALSE;
+	return (!s_triedShaders || s_prog != NULL) ? TRUE : FALSE;
 }
