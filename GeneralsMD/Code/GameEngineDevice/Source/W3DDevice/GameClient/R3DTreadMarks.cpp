@@ -17,11 +17,10 @@
 #include "W3DDevice/GameClient/R3DShadowMapState.h"	// Ronin @feature 10/11/2026 DX9: the sun's shadow map
 #include "W3DDevice/GameClient/W3DShaderManager.h"	// Ronin @feature 10/11/2026 DX9: the ground's cloud drift
 #include "W3DDevice/GameClient/R3DTreadMarks.h"
-#include <d3dx9.h>
+#include "W3DDevice/GameClient/R3DPass.h"			// Ronin @feature 23/12/2026 DX9: drawn through the pass layer
 #include <cstring>
 
-static IDirect3DVertexShader9	*s_vs = NULL;
-static IDirect3DPixelShader9	*s_ps = NULL;
+static R3DPass::Program			*s_prog = NULL;
 static Bool						s_triedShaders = FALSE;
 static Bool						s_open     = FALSE;
 // Ronin @bugfix 10/11/2026 DX9: the pieces laid this frame, for the TAA - new marks on still ground carry no other evidence.
@@ -36,38 +35,24 @@ struct ReliefEntry { char name[64]; TextureClass *relief; };
 static ReliefEntry	s_reliefs[RELIEF_CACHE];
 static Int			s_reliefCount = 0;
 
-// The device states this pass changes, and what they were.
-static const D3DRENDERSTATETYPE RELIEF_STATES[] = {
-	D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND, D3DRS_DESTBLEND, D3DRS_BLENDOP, D3DRS_SEPARATEALPHABLENDENABLE,
-	D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_CULLMODE, D3DRS_ALPHATESTENABLE, D3DRS_FOGENABLE,
-	D3DRS_COLORWRITEENABLE };
-enum { RELIEF_STATE_COUNT = sizeof(RELIEF_STATES) / sizeof(RELIEF_STATES[0]) };
-static DWORD s_savedStates[RELIEF_STATE_COUNT];
-static const D3DSAMPLERSTATETYPE RELIEF_SAMPLER_STATES[] = {
-	D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER };
-enum { RELIEF_SAMPLER_COUNT = sizeof(RELIEF_SAMPLER_STATES) / sizeof(RELIEF_SAMPLER_STATES[0]) };
-static DWORD s_savedSamplers[4][RELIEF_SAMPLER_COUNT];	// s0 the relief map; s1, s2 the sun's map; s3 the clouds (Ronin @feature 10/11/2026 DX9)
+// Ground x 2 x output: 0.5 leaves it as it was (fog stays off: it would tint that 0.5). Depth tested as the decal,
+// never written; colour only, not alpha.
+static const R3DPass::State RELIEF_STATE = {
+	TRUE, R3DPass::BLEND_DEST_COLOR, R3DPass::BLEND_SRC_COLOR,
+	TRUE, FALSE, R3DPass::CMP_LESS_EQUAL, 0.0f, 0.0f, R3DPass::CULL_NONE, R3DPass::WRITE_RGB };
+// Ronin @feature 23/12/2026 DX9: s0 the relief map; s1, s2 the sun's map (a depth texture: the hardware's compare); s3
+// the clouds, wrapped.
+static const R3DPass::Sampler RELIEF_SAMPLER  = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_LINEAR, R3DPass::ADDRESS_CLAMP };
+static const R3DPass::Sampler SUN_MAP_SAMPLER = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_NONE, R3DPass::ADDRESS_CLAMP };
+static const R3DPass::Sampler CLOUD_SAMPLER   = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_LINEAR, R3DPass::ADDRESS_WRAP };
 static TextureClass *s_cloudTex = NULL;					// Ronin @feature 10/11/2026 DX9: the ground's cloud shadow texture (TerrainTex.cpp)
 
-static void ensureShaders(IDirect3DDevice9 *dev)
+static void ensureShaders(void)
 {
 	if (s_triedShaders)
 		return;
 	s_triedShaders = TRUE;
-	DWORD *blob = W3DShaderManager::readShaderFile("shaders\\TreadRelief.vso");
-	if (blob != NULL)
-	{
-		if (FAILED(dev->CreateVertexShader(blob, &s_vs)))
-			s_vs = NULL;
-		HeapFree(GetProcessHeap(), 0, blob);
-	}
-	blob = W3DShaderManager::readShaderFile("shaders\\TreadRelief.pso");
-	if (blob != NULL)
-	{
-		if (FAILED(dev->CreatePixelShader(blob, &s_ps)))
-			s_ps = NULL;
-		HeapFree(GetProcessHeap(), 0, blob);
-	}
+	s_prog = R3DPass::loadProgram("shaders\\TreadRelief.vso", "shaders\\TreadRelief.pso", D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
 }
 
 // "EXTnkTrack.tga" -> its relief map "EXTnkTrack_nrm.tga" (Art/Textures), loaded once; NULL when there is none.
@@ -115,36 +100,19 @@ static TextureClass *reliefFor(TextureClass *track)
 Bool R3DTreadMarks::beginRelief(DX8VertexBufferClass *vb, DX8IndexBufferClass *ib, const Matrix3D &world)
 {
 	s_markClosed = TRUE;	// Ronin @bugfix 10/11/2026 DX9: this frame's tracks are written (flush fills them all before the relief)
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == NULL || vb == NULL || ib == NULL || TheGlobalData == NULL)
+	if (!R3DPass::ready() || vb == NULL || ib == NULL || TheGlobalData == NULL)
 		return FALSE;
-	ensureShaders(dev);
-	if (s_vs == NULL || s_ps == NULL || vb->Get_DX8_Vertex_Buffer() == NULL || ib->Get_DX8_Index_Buffer() == NULL)
+	ensureShaders();
+	if (s_prog == NULL || vb->Get_DX8_Vertex_Buffer() == NULL || ib->Get_DX8_Index_Buffer() == NULL)
 		return FALSE;
 
-	// The camera the terrain was just drawn with (TAA's jitter in it) is on the device once the wrapper's pending changes are.
-	DX8Wrapper::Apply_Render_State_Changes();
-	D3DMATRIX view, proj;
-	dev->GetTransform(D3DTS_VIEW, &view);
-	dev->GetTransform(D3DTS_PROJECTION, &proj);
-	const D3DMATRIX w = To_D3DMATRIX(Matrix4x4(world));
-	D3DXMATRIX wvp, wvpT;
-	D3DXMatrixMultiply(&wvp, (const D3DXMATRIX *)&w, (const D3DXMATRIX *)&view);
-	D3DXMatrixMultiply(&wvp, &wvp, (const D3DXMATRIX *)&proj);
-	D3DXMatrixTranspose(&wvpT, &wvp);
-
-	for (Int i = 0; i < RELIEF_STATE_COUNT; ++i)
-		dev->GetRenderState(RELIEF_STATES[i], &s_savedStates[i]);
-	for (DWORD st = 0; st < 4; ++st)
-		for (Int i = 0; i < RELIEF_SAMPLER_COUNT; ++i)
-			dev->GetSamplerState(st, RELIEF_SAMPLER_STATES[i], &s_savedSamplers[st][i]);
-
-	DX8Wrapper::BindLayoutFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1, "R3DTreadMarks::relief");
-	dev->SetVertexShader(s_vs);		// AFTER the layout bind - BindLayoutFVF clears the vertex shader
-	dev->SetPixelShader(s_ps);
-	dev->SetStreamSource(0, vb->Get_DX8_Vertex_Buffer(), 0, sizeof(VertexFormatXYZDUV1));
-	dev->SetIndices(ib->Get_DX8_Index_Buffer());
-	dev->SetVertexShaderConstantF(240, (const float *)&wvpT, 4);
+	float wvpT[16];
+	R3DPass::worldViewProjection(world, wvpT);	// the camera the terrain was just drawn with, TAA's jitter in it
+	if (!R3DPass::begin())
+		return FALSE;
+	R3DPass::setProgram(s_prog);
+	R3DPass::setBuffers(vb, sizeof(VertexFormatXYZDUV1), ib);
+	R3DPass::setConstants(R3DPass::STAGE_VERTEX, 240, wvpT, 4);
 
 	// The sun as the terrain shader takes it (HeightMap.cpp: lightPos is the direction the light TRAVELS).
 	const Coord3D &lp = TheGlobalData->m_terrainLightPos[0];
@@ -157,28 +125,11 @@ Bool R3DTreadMarks::beginRelief(DX8VertexBufferClass *vb, DX8IndexBufferClass *i
 	const RGBColor &amb = TheGlobalData->m_terrainAmbient[0];
 	const float sunCol[4] = { dif.red, dif.green, dif.blue, RELIEF_STRENGTH };
 	const float ambCol[4] = { amb.red, amb.green, amb.blue, RELIEF_GROOVE };
-	dev->SetPixelShaderConstantF(200, sun, 1);
-	dev->SetPixelShaderConstantF(201, sunCol, 1);
-	dev->SetPixelShaderConstantF(202, ambCol, 1);
-
-	// Ground x 2 x output: 0.5 leaves it as it was. Depth tested as the decal, never written; colour only, not alpha.
-	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-	dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
-	dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR);
-	dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
-	dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-	dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
-	dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
-	dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-	dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-	dev->SetRenderState(D3DRS_FOGENABLE, FALSE);		// fog would tint the 0.5 that means "unchanged"
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
-	dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 200, sun, 1);
+	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 201, sunCol, 1);
+	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 202, ambCol, 1);
+	R3DPass::setState(RELIEF_STATE);
+	R3DPass::setSampler(0, RELIEF_SAMPLER);
 
 	// Ronin @feature 10/11/2026 DX9: the sun's shadow map (s1 near, s2 far) as the terrain's receiver gets it: in a shadow the
 	// grooves show no sunlit side (TreadRelief_ps sunVisible). No map this frame (shadow maps off) = lit, as before.
@@ -187,37 +138,27 @@ Bool R3DTreadMarks::beginRelief(DX8VertexBufferClass *vb, DX8IndexBufferClass *i
 	const Bool twoMaps = (sunMap && sp.cascadeCount > 1.5f && sp.shadowTexFar != NULL) ? TRUE : FALSE;
 	if (sunMap)
 	{
-		dev->SetPixelShaderConstantF(204, sp.lightViewProjT, 4);
-		dev->SetPixelShaderConstantF(208, twoMaps ? sp.lightViewProjFarT : sp.lightViewProjT, 4);
+		R3DPass::setConstants(R3DPass::STAGE_PIXEL, 204, sp.lightViewProjT, 4);
+		R3DPass::setConstants(R3DPass::STAGE_PIXEL, 208, twoMaps ? sp.lightViewProjFarT : sp.lightViewProjT, 4);
 	}
 	const float mapPrm[4]  = { sunMap ? 1.0f : 0.0f, sp.depthBias, sp.texelOffset, twoMaps ? 2.0f : 1.0f };
 	const float mapPrm2[4] = { twoMaps ? sp.depthBiasFar : sp.depthBias, sp.texelWorldSize,
 							   twoMaps ? sp.texelWorldSizeFar : sp.texelWorldSize, 0.0f };
-	dev->SetPixelShaderConstantF(212, mapPrm, 1);
-	dev->SetPixelShaderConstantF(213, mapPrm2, 1);
-	dev->SetTexture(1, sunMap ? sp.shadowTex : NULL);
-	dev->SetTexture(2, sunMap ? (twoMaps ? sp.shadowTexFar : sp.shadowTex) : NULL);
-	for (DWORD st = 1; st <= 2; ++st)
-	{
-		dev->SetSamplerState(st, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);		// a depth texture: the hardware's compare
-		dev->SetSamplerState(st, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(st, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetSamplerState(st, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		dev->SetSamplerState(st, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	}
+	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 212, mapPrm, 1);
+	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 213, mapPrm2, 1);
+	R3DPass::setTexture(1, sunMap ? sp.shadowTex : NULL);
+	R3DPass::setTexture(2, sunMap ? (twoMaps ? sp.shadowTexFar : sp.shadowTex) : NULL);
+	R3DPass::setSampler(1, SUN_MAP_SAMPLER);
+	R3DPass::setSampler(2, SUN_MAP_SAMPLER);
 	// Ronin @feature 10/11/2026 DX9: the 2003 cloud shadows (s3), mapped as the ground's (W3DShaderManager::getCloudMapState).
 	TextureClass *clouds = cloudTexture();
 	const Bool cloudsOn = (clouds != NULL && TheGlobalData->m_useCloudMap) ? TRUE : FALSE;
 	float cloudScale = 0.0f, cloudX = 0.0f, cloudY = 0.0f;
 	W3DShaderManager::getCloudMapState(&cloudScale, &cloudX, &cloudY);
 	const float cloudPrm[4] = { cloudsOn ? 1.0f : 0.0f, cloudScale, cloudX, cloudY };
-	dev->SetPixelShaderConstantF(214, cloudPrm, 1);
-	dev->SetTexture(3, cloudsOn ? clouds->Peek_D3D_Texture() : NULL);
-	dev->SetSamplerState(3, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-	dev->SetSamplerState(3, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-	dev->SetSamplerState(3, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(3, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(3, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 214, cloudPrm, 1);
+	R3DPass::setTexture(3, cloudsOn ? clouds->Peek_D3D_Texture() : NULL);
+	R3DPass::setSampler(3, CLOUD_SAMPLER);
 	s_open = TRUE;
 	return TRUE;
 }
@@ -234,9 +175,8 @@ void R3DTreadMarks::drawRelief(TextureClass *trackTexture, Int baseVertex, Int e
 	IDirect3DTexture9 *tex = relief->Peek_D3D_Texture();
 	if (tex == NULL)
 		return;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	dev->SetTexture(0, tex);
-	dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, baseVertex, 0, edgeCount * 2, 0, (edgeCount - 1) * 2);
+	R3DPass::setTexture(0, tex);
+	R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, baseVertex, edgeCount * 2, 0, (edgeCount - 1) * 2);
 }
 
 void R3DTreadMarks::endRelief(void)
@@ -244,20 +184,7 @@ void R3DTreadMarks::endRelief(void)
 	if (!s_open)
 		return;
 	s_open = FALSE;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	dev->SetTexture(0, NULL);
-	dev->SetTexture(1, NULL);
-	dev->SetTexture(2, NULL);
-	dev->SetTexture(3, NULL);
-	dev->SetVertexShader(NULL);
-	dev->SetPixelShader(NULL);
-	for (Int i = 0; i < RELIEF_STATE_COUNT; ++i)
-		dev->SetRenderState(RELIEF_STATES[i], s_savedStates[i]);
-	for (DWORD st = 0; st < 4; ++st)
-		for (Int i = 0; i < RELIEF_SAMPLER_COUNT; ++i)
-			dev->SetSamplerState(st, RELIEF_SAMPLER_STATES[i], s_savedSamplers[st][i]);
-	// The wrapper's caches no longer match the device; the decal's own Set_* calls follow. The camera stays: it was applied above.
-	DX8Wrapper::Invalidate_Cached_Render_States();
+	R3DPass::end();		// the decal's own Set_* calls follow; the camera stays: it was applied above
 }
 
 void R3DTreadMarks::shutdown(void)
@@ -266,16 +193,7 @@ void R3DTreadMarks::shutdown(void)
 		REF_PTR_RELEASE(s_reliefs[i].relief);
 	s_reliefCount = 0;
 	REF_PTR_RELEASE(s_cloudTex);	// Ronin @feature 10/11/2026 DX9
-	if (s_vs != NULL)
-	{
-		s_vs->Release();
-		s_vs = NULL;
-	}
-	if (s_ps != NULL)
-	{
-		s_ps->Release();
-		s_ps = NULL;
-	}
+	R3DPass::freeProgram(s_prog);
 	s_triedShaders = FALSE;
 }
 

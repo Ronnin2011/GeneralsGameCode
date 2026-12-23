@@ -254,7 +254,7 @@ void R3DWaypointLines::drawGathered(void)
 {
 	const Int pathCount = s_pathCount;
 	s_pathCount = 0;		// used up: a frame that gathers nothing draws nothing
-	if (pathCount == 0 || R3DPass::device() == NULL || R3DPass::secondTargetBound())
+	if (pathCount == 0 || !R3DPass::ready() || R3DPass::secondTargetBound())
 		return;				// a second target bound: not the frame's own pass
 	ensureShaders();
 	if (s_prog == NULL)
