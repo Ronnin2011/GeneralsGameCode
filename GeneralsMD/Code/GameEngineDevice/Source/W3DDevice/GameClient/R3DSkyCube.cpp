@@ -7,7 +7,6 @@
 #include "WW3D2/dx8todx9.h"
 #include "WWLib/always.h"
 #include "Lib/BaseType.h"
-#include "WW3D2/dx8wrapper.h"
 #include "WW3D2/texture.h"
 #include "WW3D2/assetmgr.h"
 #include "Common/GlobalData.h"
@@ -16,7 +15,7 @@
 #include "GameClient/TerrainVisual.h"
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/R3DSkyCube.h"
-#include <d3dx9.h>
+#include "W3DDevice/GameClient/R3DPass.h"	// Ronin @feature 24/12/2026 DX9: its textures through the pass layer
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -28,7 +27,7 @@ static const float	SKY_HORIZON  = 0.03f;	// the sky gives way to the ground over
 struct SkyFace
 {
 	Int    w, h;
-	DWORD *px;		// A8R8G8B8, rows from the top
+	UnsignedInt *px;	// ARGB, rows from the top
 };
 
 static IDirect3DCubeTexture9 *s_cube     = NULL;
@@ -46,37 +45,11 @@ static float                  s_groundAmb[3] = { 0.0f, 0.0f, 0.0f };
 static float                  s_groundLight[3] = { 1.0f, 1.0f, 1.0f };	// Ronin @feature 18/10/2026 DX9: reflections of the ground (groundLevel)
 static float                  s_groundLo = 0.0f, s_groundSpan = 0.0f;
 
-// Ronin @feature 12/10/2026 DX9: one sky picture as plain pixels. The archives hold them as DXT1; the device unpacks.
-static Bool readFace(IDirect3DDevice9 *dev, const char *name, SkyFace &out)
+// Ronin @feature 12/10/2026 DX9: one sky picture as plain pixels. The archives hold them as DXT1; the pass layer unpacks.
+static Bool readFace(const char *name, SkyFace &out)
 {
-	out.w = out.h = 0;
-	out.px = NULL;
 	TextureClass *tex = WW3DAssetManager::Get_Instance()->Get_Texture(name);
-	if (tex == NULL)
-		return FALSE;
-	if (!tex->Is_Initialized())
-		tex->Init();
-	// Ronin @feature 08/11/2026 DX9Ex: read through the lockable copy (a default-pool texture cannot be read).
-	IDirect3DTexture9 *d3d = tex->Is_Missing_Texture() ? NULL : tex->Peek_Lockable_Texture(false);
-	IDirect3DSurface9 *src = NULL, *plain = NULL;
-	D3DSURFACE_DESC desc;
-	D3DLOCKED_RECT lock;
-	if (d3d != NULL && SUCCEEDED(d3d->GetSurfaceLevel(0, &src)) && SUCCEEDED(src->GetDesc(&desc)) &&
-		SUCCEEDED(dev->CreateOffscreenPlainSurface(desc.Width, desc.Height, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &plain, NULL)) &&
-		SUCCEEDED(D3DXLoadSurfaceFromSurface(plain, NULL, NULL, src, NULL, NULL, D3DX_FILTER_NONE, 0)) &&
-		SUCCEEDED(plain->LockRect(&lock, NULL, D3DLOCK_READONLY)))
-	{
-		out.w  = (Int)desc.Width;
-		out.h  = (Int)desc.Height;
-		out.px = new DWORD[desc.Width * desc.Height];
-		for (UINT y = 0; y < desc.Height; ++y)
-			memcpy(out.px + y * desc.Width, (const char *)lock.pBits + y * lock.Pitch, desc.Width * sizeof(DWORD));
-		plain->UnlockRect();
-	}
-	if (plain != NULL)
-		plain->Release();
-	if (src != NULL)
-		src->Release();
+	out.px = R3DPass::readPixels(tex, &out.w, &out.h);
 	REF_PTR_RELEASE(tex);
 	return (out.px != NULL) ? TRUE : FALSE;
 }
@@ -89,7 +62,7 @@ static void texel(const SkyFace &f, float u, float v, float out[3])
 	const Int x0 = (Int)x, y0 = (Int)y;
 	const Int x1 = (x0 + 1 < f.w) ? x0 + 1 : x0, y1 = (y0 + 1 < f.h) ? y0 + 1 : y0;
 	const float fx = x - (float)x0, fy = y - (float)y0;
-	const DWORD a = f.px[y0 * f.w + x0], b = f.px[y0 * f.w + x1], c = f.px[y1 * f.w + x0], d = f.px[y1 * f.w + x1];
+	const UnsignedInt a = f.px[y0 * f.w + x0], b = f.px[y0 * f.w + x1], c = f.px[y1 * f.w + x0], d = f.px[y1 * f.w + x1];
 	for (Int k = 0; k < 3; ++k)
 	{
 		const Int shift = 16 - 8 * k;		// red, green, blue
@@ -228,8 +201,7 @@ static void pickSky(const WaterTransparencySetting *water, char names[5][48])
 
 static void build(const WaterTransparencySetting *water)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == NULL)
+	if (!R3DPass::ready())
 		return;
 	char names[5][48];
 	pickSky(water, names);
@@ -238,32 +210,29 @@ static void build(const WaterTransparencySetting *water)
 	SkyFace faces[5];
 	Bool ok = TRUE;
 	for (Int f = 0; f < 5; ++f)
-		ok = (readFace(dev, names[f], faces[f]) && ok) ? TRUE : FALSE;
-	DWORD cubeUsage = 0;	// Ronin @feature 08/11/2026 DX9Ex: a lockable default-pool texture on 9Ex
-	const D3DPOOL cubePool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &cubeUsage);
-	if (ok && s_cube == NULL && FAILED(dev->CreateCubeTexture(SKY_SIZE, 0, cubeUsage, D3DFMT_A8R8G8B8, cubePool, &s_cube, NULL)))
-		s_cube = NULL;
-	if (ok && s_cube != NULL)
+		ok = (readFace(names[f], faces[f]) && ok) ? TRUE : FALSE;
+	if (ok)
 	{
+		UnsignedInt *px = new UnsignedInt[6 * SKY_SIZE * SKY_SIZE];
 		for (Int face = 0; face < 6; ++face)
 		{
-			D3DLOCKED_RECT lock;
-			if (FAILED(s_cube->LockRect((D3DCUBEMAP_FACES)face, 0, &lock, NULL, 0)))
-				continue;
 			for (Int j = 0; j < SKY_SIZE; ++j)
 			{
-				DWORD *row = (DWORD *)((char *)lock.pBits + j * lock.Pitch);
+				UnsignedInt *row = px + (face * SKY_SIZE + j) * SKY_SIZE;
 				for (Int i = 0; i < SKY_SIZE; ++i)
 				{
 					float d[3], c[3];
 					texelDirection(face, ((float)i + 0.5f) / (float)SKY_SIZE * 2.0f - 1.0f, ((float)j + 0.5f) / (float)SKY_SIZE * 2.0f - 1.0f, d);
 					lookWorld(faces, d, c);
-					row[i] = 0xFF000000u | ((DWORD)(c[0] + 0.5f) << 16) | ((DWORD)(c[1] + 0.5f) << 8) | (DWORD)(c[2] + 0.5f);
+					row[i] = 0xFF000000u | ((UnsignedInt)(c[0] + 0.5f) << 16) | ((UnsignedInt)(c[1] + 0.5f) << 8) | (UnsignedInt)(c[2] + 0.5f);
 				}
 			}
-			s_cube->UnlockRect((D3DCUBEMAP_FACES)face, 0);
 		}
-		D3DXFilterTexture(s_cube, NULL, 0, D3DX_FILTER_BOX);		// its smaller levels, for the reflections to come
+		R3DPass::fillCube(s_cube, SKY_SIZE, px);		// and its smaller levels, for the reflections to come
+		delete [] px;
+	}
+	if (ok && s_cube != NULL)
+	{
 		// the ambient's six: over every direction, weighted by how squarely the axis faces it and by the texel's share of the sphere
 		for (Int axis = 0; axis < 6; ++axis)
 		{
@@ -294,11 +263,8 @@ static void build(const WaterTransparencySetting *water)
 				s_six[axis][k] = (weight > 0.0f) ? sum[k] / weight / 255.0f : 0.0f;
 		}
 	}
-	else if (s_cube != NULL)
-	{
-		s_cube->Release();		// a picture is missing: no cube, and step 2 keeps the flat ambient
-		s_cube = NULL;
-	}
+	else
+		R3DPass::freeTexture(s_cube);		// a picture is missing: no cube, and step 2 keeps the flat ambient
 	for (Int f = 0; f < 5; ++f)
 		delete [] faces[f].px;
 }
@@ -308,8 +274,7 @@ static void build(const WaterTransparencySetting *water)
 // Ronin @feature 18/10/2026 DX9: for reflections of the ground, alpha = its height over the map's lowest, blurred the same way.
 static void buildGroundMap(void)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == NULL || TheTerrainVisual == NULL || TheTerrainLogic == NULL || TheGlobalData == NULL)
+	if (!R3DPass::ready() || TheTerrainVisual == NULL || TheTerrainLogic == NULL || TheGlobalData == NULL)
 		return;
 	Region3D extent;
 	TheTerrainLogic->getExtent(&extent);
@@ -372,19 +337,10 @@ static void buildGroundMap(void)
 			}
 		}
 	}
-	DWORD groundUsage = 0;	// Ronin @feature 08/11/2026 DX9Ex: a lockable default-pool texture on 9Ex
-	const D3DPOOL groundPool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &groundUsage);
-	if (s_groundMap == NULL && FAILED(dev->CreateTexture(GROUND_MAP, GROUND_MAP, 1, groundUsage, D3DFMT_A8R8G8B8, groundPool, &s_groundMap, NULL)))
-	{
-		s_groundMap = NULL;
-		return;
-	}
-	D3DLOCKED_RECT lock;
-	if (FAILED(s_groundMap->LockRect(0, &lock, NULL, 0)))
-		return;
+	static UnsignedInt px[GROUND_MAP * GROUND_MAP];
 	for (Int y = 0; y < GROUND_MAP; ++y)
 	{
-		DWORD *row = (DWORD *)((BYTE *)lock.pBits + y * lock.Pitch);
+		UnsignedInt *row = px + y * GROUND_MAP;
 		for (Int x = 0; x < GROUND_MAP; ++x)
 		{
 			const float *p = &a[(y * GROUND_MAP + x) * 4];
@@ -395,11 +351,12 @@ static void buildGroundMap(void)
 				v[k] = (f < 0.0f) ? 0 : ((f > 255.0f) ? 255 : (Int)f);
 			}
 			const float ha = (hi > lo) ? ((p[3] - lo) / (hi - lo) * 255.0f + 0.5f) : 0.0f;
-			const DWORD va = (ha < 0.0f) ? 0 : ((ha > 255.0f) ? 255 : (DWORD)ha);
-			row[x] = (va << 24) | ((DWORD)v[0] << 16) | ((DWORD)v[1] << 8) | (DWORD)v[2];
+			const UnsignedInt va = (ha < 0.0f) ? 0 : ((ha > 255.0f) ? 255 : (UnsignedInt)ha);
+			row[x] = (va << 24) | ((UnsignedInt)v[0] << 16) | ((UnsignedInt)v[1] << 8) | (UnsignedInt)v[2];
 		}
 	}
-	s_groundMap->UnlockRect(0);
+	if (!R3DPass::fillTexture(s_groundMap, GROUND_MAP, GROUND_MAP, px))
+		return;
 	s_groundUV[0] = extent.lo.x;
 	s_groundUV[1] = extent.lo.y;
 	s_groundUV[2] = 1.0f / w;
@@ -435,12 +392,8 @@ void R3DSkyCube::rebuild(void)	{ s_wanted = TRUE; }
 
 void R3DSkyCube::shutdown(void)
 {
-	if (s_cube != NULL)
-		s_cube->Release();
-	s_cube = NULL;
-	if (s_groundMap != NULL)
-		s_groundMap->Release();
-	s_groundMap = NULL;
+	R3DPass::freeTexture(s_cube);
+	R3DPass::freeTexture(s_groundMap);
 	s_key[0] = 0;
 }
 
