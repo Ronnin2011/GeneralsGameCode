@@ -40,7 +40,7 @@ struct UniformBinding
 	UINT				regCount;
 	UnsignedInt			uploaded;	// the uniform's version on the device
 };
-enum { MAX_BINDINGS = 32, MAX_UNIFORMS = 128 };
+enum { MAX_BINDINGS = 64, MAX_UNIFORMS = 128 };	// Ronin @feature 24/12/2026 DX9: 64 - the water reads 42
 
 struct R3DPass::Program
 {
@@ -90,6 +90,12 @@ static DWORD		s_savedSamplers[R3DPass::MAX_SLOTS][SAMPLER_STATE_COUNT];
 static UnsignedInt	s_samplerSlots = 0;
 static UnsignedInt	s_textureSlots = 0;
 static UnsignedInt	s_streams = 0;		// Ronin @feature 24/12/2026 DX9: the streams past 0 a pass bound, emptied at end()
+// Ronin @feature 24/12/2026 DX9: the vertex program's slots, as the pixel ones; the stock per-draw buffers' first index.
+enum { VERTEX_SLOTS = 4 };
+static DWORD		s_savedVertexSamplers[VERTEX_SLOTS][SAMPLER_STATE_COUNT];
+static UnsignedInt	s_vertexSamplerSlots = 0;
+static UnsignedInt	s_vertexTextureSlots = 0;
+static Int			s_indexOffset = 0;
 
 static IDirect3DDevice9 *device(void) { return DX8Wrapper::_Get_D3D_Device8(); }
 
@@ -104,6 +110,8 @@ static DWORD blendOf(R3DPass::Blend b)
 		case R3DPass::BLEND_SRC_ALPHA:		return D3DBLEND_SRCALPHA;
 		case R3DPass::BLEND_SRC_COLOR:		return D3DBLEND_SRCCOLOR;
 		case R3DPass::BLEND_DEST_COLOR:		return D3DBLEND_DESTCOLOR;
+		case R3DPass::BLEND_DEST_ALPHA:		return D3DBLEND_DESTALPHA;		// Ronin @feature 24/12/2026 DX9: the water's soft edge
+		case R3DPass::BLEND_INV_DEST_ALPHA:	return D3DBLEND_INVDESTALPHA;
 		default:							return D3DBLEND_INVSRCALPHA;
 	}
 }
@@ -352,7 +360,8 @@ R3DPass::Layout *R3DPass::createLayout(const LayoutElement *elements, Int count)
 		el[i].Offset = (WORD)e.offset;
 		el[i].Type = (BYTE)((e.type == ELEMENT_FLOAT2) ? D3DDECLTYPE_FLOAT2 : ((e.type == ELEMENT_FLOAT3) ? D3DDECLTYPE_FLOAT3 : D3DDECLTYPE_D3DCOLOR));
 		el[i].Method = D3DDECLMETHOD_DEFAULT;
-		el[i].Usage = (BYTE)((e.usage == USAGE_POSITION) ? D3DDECLUSAGE_POSITION : ((e.usage == USAGE_COLOR) ? D3DDECLUSAGE_COLOR : D3DDECLUSAGE_TEXCOORD));
+		el[i].Usage = (BYTE)((e.usage == USAGE_POSITION) ? D3DDECLUSAGE_POSITION : ((e.usage == USAGE_COLOR) ? D3DDECLUSAGE_COLOR :
+			((e.usage == USAGE_NORMAL) ? D3DDECLUSAGE_NORMAL : D3DDECLUSAGE_TEXCOORD)));
 		el[i].UsageIndex = (BYTE)e.index;
 	}
 	const D3DVERTEXELEMENT9 last = D3DDECL_END();
@@ -423,6 +432,9 @@ Bool R3DPass::begin(void)
 	s_samplerSlots = 0;
 	s_textureSlots = 0;
 	s_streams = 0;
+	s_vertexSamplerSlots = 0;
+	s_vertexTextureSlots = 0;
+	s_indexOffset = 0;
 	++s_passSerial;
 	s_program = NULL;
 	s_frameTarget = NULL;
@@ -579,10 +591,52 @@ void R3DPass::setTexture(Int slot, IDirect3DBaseTexture9 *texture)
 	s_textureSlots |= 1u << slot;
 }
 
+// Ronin @feature 24/12/2026 DX9: vs_3_0's samplers sit at D3DVERTEXTEXTURESAMPLER0 and up, outside the wrapper's stages.
+void R3DPass::setVertexSampler(Int slot, const Sampler &s)
+{
+	if (slot < 0 || slot >= VERTEX_SLOTS)
+		return;
+	IDirect3DDevice9 *dev = device();
+	const DWORD stage = D3DVERTEXTEXTURESAMPLER0 + (DWORD)slot;
+	const UnsignedInt bit = 1u << slot;
+	if ((s_vertexSamplerSlots & bit) == 0)
+	{
+		for (Int i = 0; i < SAMPLER_STATE_COUNT; ++i)
+			dev->GetSamplerState(stage, SAMPLER_STATES[i], &s_savedVertexSamplers[slot][i]);
+		s_vertexSamplerSlots |= bit;
+	}
+	const DWORD address = (s.address == ADDRESS_CLAMP) ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP;
+	dev->SetSamplerState(stage, D3DSAMP_ADDRESSU, address);
+	dev->SetSamplerState(stage, D3DSAMP_ADDRESSV, address);
+	dev->SetSamplerState(stage, D3DSAMP_MINFILTER, (s.minFilter == FILTER_POINT) ? D3DTEXF_POINT : D3DTEXF_LINEAR);
+	dev->SetSamplerState(stage, D3DSAMP_MAGFILTER, (s.magFilter == FILTER_POINT) ? D3DTEXF_POINT : D3DTEXF_LINEAR);
+	dev->SetSamplerState(stage, D3DSAMP_MIPFILTER,
+		(s.mip == MIP_LINEAR) ? D3DTEXF_LINEAR : ((s.mip == MIP_POINT) ? D3DTEXF_POINT : D3DTEXF_NONE));
+}
+
+void R3DPass::setVertexTexture(Int slot, IDirect3DBaseTexture9 *texture)
+{
+	if (slot < 0 || slot >= VERTEX_SLOTS)
+		return;
+	device()->SetTexture(D3DVERTEXTEXTURESAMPLER0 + (DWORD)slot, texture);
+	s_vertexTextureSlots |= 1u << slot;
+}
+
 void R3DPass::setBuffers(DX8VertexBufferClass *vertices, Int stride, DX8IndexBufferClass *indices)
 {
 	device()->SetStreamSource(0, vertices->Get_DX8_Vertex_Buffer(), 0, (UINT)stride);
 	device()->SetIndices(indices->Get_DX8_Index_Buffer());
+	s_indexOffset = 0;
+}
+
+// Ronin @feature 24/12/2026 DX9: as the wrapper binds them - the vertices at their offset in bytes, the indices' offset added
+// at the draw.
+void R3DPass::setBuffers(const DynamicVBAccessClass &vertices, const DynamicIBAccessClass &indices)
+{
+	const UINT stride = vertices.Get_Stride();
+	device()->SetStreamSource(0, vertices.Get_D3D_VB(), (UINT)vertices.Get_VB_Offset() * stride, stride);
+	device()->SetIndices(indices.Get_D3D_IB());
+	s_indexOffset = (Int)indices.Get_IB_Offset();
 }
 
 // Ronin @feature 24/12/2026 DX9: the layout bind clears the vertex shader: the bound program's goes back on.
@@ -615,7 +669,8 @@ void R3DPass::drawUP(Primitive prim, Int primitives, const void *vertices, Int s
 void R3DPass::drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int startIndex, Int primitives)
 {
 	uploadUniforms();
-	device()->DrawIndexedPrimitive(primitiveOf(prim), baseVertex, 0, (UINT)vertexCount, (UINT)startIndex, (UINT)primitives);
+	const Int first = startIndex + s_indexOffset;
+	device()->DrawIndexedPrimitive(primitiveOf(prim), baseVertex, 0, (UINT)vertexCount, (UINT)first, (UINT)primitives);
 }
 
 // Ronin @feature 23/12/2026 DX9: no programs, the bound slots empty, its states and samplers as they were, and the
@@ -636,6 +691,16 @@ void R3DPass::end(void)
 			for (Int i = 0; i < SAMPLER_STATE_COUNT; ++i)
 				dev->SetSamplerState((DWORD)slot, SAMPLER_STATES[i], s_savedSamplers[slot][i]);
 	}
+	for (Int slot = 0; slot < VERTEX_SLOTS; ++slot)
+	{
+		const UnsignedInt bit = 1u << slot;
+		const DWORD stage = D3DVERTEXTEXTURESAMPLER0 + (DWORD)slot;
+		if ((s_vertexTextureSlots & bit) != 0)
+			dev->SetTexture(stage, NULL);
+		if ((s_vertexSamplerSlots & bit) != 0)
+			for (Int i = 0; i < SAMPLER_STATE_COUNT; ++i)
+				dev->SetSamplerState(stage, SAMPLER_STATES[i], s_savedVertexSamplers[slot][i]);
+	}
 	for (Int stream = 1; stream < 16; ++stream)
 		if ((s_streams & (1u << stream)) != 0)
 			dev->SetStreamSource((UINT)stream, NULL, 0, 0);
@@ -653,6 +718,9 @@ void R3DPass::end(void)
 	s_samplerSlots = 0;
 	s_textureSlots = 0;
 	s_streams = 0;
+	s_vertexSamplerSlots = 0;
+	s_vertexTextureSlots = 0;
+	s_indexOffset = 0;
 	s_program = NULL;
 	DX8Wrapper::Invalidate_Cached_Render_States();
 }

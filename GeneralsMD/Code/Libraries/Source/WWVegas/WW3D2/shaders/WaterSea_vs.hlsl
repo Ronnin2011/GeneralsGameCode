@@ -13,15 +13,16 @@ float4 g_NormalA     : register(c9);	// layer A: world xy -> uv rows (x0, y0, x1
 float4 g_NormalBRot  : register(c10);	// layer B: world xy -> uv rows (x0, y0, x1, y1), scale and rotation baked in
 float4 g_NormalBOff  : register(c11);	// xy: layer B's scroll offset, zw: layer A's
 // Ronin @feature 29/09/2026 DX9: phase 2 - Gerstner swell (R3DWaterSea.h), per wave two rows.
-float4 g_Wave[8]     : register(c12);	// [2i] (k dx, k dy, omega, height), [2i+1] (travel dx, travel dy, 0, 0)
-float4 g_SwellCfg    : register(c20);	// x: seconds, y: the mesh moves (the swell, or wakes - 25/10/2026), z: 1 / `swelldepth`, w: world z per sampled height
+// Ronin @feature 24/12/2026 DX9: g_Mesh* - the pixel shader's g_Wave / g_SwellCfg / g_WakeCfg hold other values; one name, one value.
+float4 g_MeshWave[8] : register(c12);	// [2i] (k dx, k dy, omega, height), [2i+1] (travel dx, travel dy, 0, 0)
+float4 g_MeshSwell   : register(c20);	// x: seconds, y: the mesh moves (the swell, or wakes - 25/10/2026), z: 1 / `swelldepth`, w: world z per sampled height
 float4 g_HeightUV    : register(c21);	// world xy -> height uv: xy scale, zw offset
 // Ronin @feature 02/10/2026 DX9: phase 4 - the river's flow map (R3DWaterSea.h).
 float4 g_Flow        : register(c22);	// x: the current, world units per second; y: one flow cycle, seconds;
 										// z: Ronin @bugfix 03/10/2026 DX9: the swell grid's real cell, world units
 // Ronin @feature 03/10/2026 DX9: phase 5 - wakes: moving units raise the mesh (W3DWater.cpp renderWakes).
 float4 g_WakeMap     : register(c23);	// world xy -> wake uv: xy scale, zw offset
-float4 g_WakeCfg     : register(c24);	// x: world z per unit of the texture's height (`wakeheight`; 0 = no wakes here)
+float4 g_MeshWake    : register(c24);	// x: world z per unit of the texture's height (`wakeheight`; 0 = no wakes here)
 
 sampler2D s_Height : register(s0);		// D3DVERTEXTEXTURESAMPLER0: the terrain heights, R32F
 sampler2D s_Wake   : register(s1);		// D3DVERTEXTEXTURESAMPLER1: the wake texture, w = the height the mesh takes
@@ -71,29 +72,29 @@ VSOutput main(VSInput input)
 	// P += sum( travel D cos(th), height sin(th) ), th = k D.xy - omega t.
 	output.swell = float3(world.xy, 0.0f);
 	float swellH = 0.0f;	// Ronin @diagnostic 03/10/2026 DX9: how far the swell moved this vertex up or down (`view 10`)
-	if (g_SwellCfg.y > 0.5f)
+	if (g_MeshSwell.y > 0.5f)
 	{
 		const float2 uv     = world.xy * g_HeightUV.xy + g_HeightUV.zw;
-		const float  ground = tex2Dlod(s_Height, float4(uv, 0.0f, 0.0f)).r * g_SwellCfg.w;
+		const float  ground = tex2Dlod(s_Height, float4(uv, 0.0f, 0.0f)).r * g_MeshSwell.w;
 		// Ronin @bugfix 03/10/2026 DX9: the swell fades by the LOWEST ground within a grid cell, not the ground under the vertex:
 		// at a cliff a vertex just inside the land must move with the water beside it, or a triangle climbs the rock.
 		float lowest = ground;
 		const float2 reach = g_Flow.z * g_HeightUV.xy;
 		for (int j = 0; j < 8; j++)
-			lowest = min(lowest, tex2Dlod(s_Height, float4(uv + RING[j] * reach, 0.0f, 0.0f)).r * g_SwellCfg.w);
-		const float  weight = saturate((world.z - lowest) * g_SwellCfg.z);
+			lowest = min(lowest, tex2Dlod(s_Height, float4(uv + RING[j] * reach, 0.0f, 0.0f)).r * g_MeshSwell.w);
+		const float  weight = saturate((world.z - lowest) * g_MeshSwell.z);
 		float3 move = float3(0.0f, 0.0f, 0.0f);
 		for (int i = 0; i < 4; i++)
 		{
 			float s, c;
-			sincos(dot(g_Wave[2 * i].xy, world.xy) - g_Wave[2 * i].z * g_SwellCfg.x, s, c);
-			move += float3(g_Wave[2 * i + 1].xy * c, g_Wave[2 * i].w * s);
+			sincos(dot(g_MeshWave[2 * i].xy, world.xy) - g_MeshWave[2 * i].z * g_MeshSwell.x, s, c);
+			move += float3(g_MeshWave[2 * i + 1].xy * c, g_MeshWave[2 * i].w * s);
 		}
 		const float restZ = world.z;
 		world.xyz   += move * weight;
 		// Ronin @feature 03/10/2026 DX9: phase 5 - a wake's broad swell, read where the swell left this vertex and faded by
 		// the same depth ramp; before the stops below, so a wake washes a beach as a crest does.
-		world.z     += tex2Dlod(s_Wake, float4(world.xy * g_WakeMap.xy + g_WakeMap.zw, 0.0f, 0.0f)).w * g_WakeCfg.x * weight;
+		world.z     += tex2Dlod(s_Wake, float4(world.xy * g_WakeMap.xy + g_WakeMap.zw, 0.0f, 0.0f)).w * g_MeshWake.x * weight;
 		// Ronin @bugfix 03/10/2026 DX9: a trough stops just above the seabed, only where the water is deeper than that (the
 		// polygons run on under the land). At the shoreline a crest washes at most 0.4 over the ground.
 		world.z      = (ground + 0.5f < restZ) ? max(world.z, ground + 0.5f) : min(world.z, max(restZ, ground + 0.4f));

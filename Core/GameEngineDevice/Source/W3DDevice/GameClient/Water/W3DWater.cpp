@@ -174,10 +174,9 @@ WaterDebugFlags TheWaterDebug = { FALSE, FALSE, FALSE, FALSE };
 // Ronin @diagnostic 28/09/2026 DX9: [WATER] panel row (W3DWater.h).
 WaterDebugStats TheWaterStats = {};
 
-// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - count a water draw and whether `expected` (and expectedVS) was bound:
+// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - count a water draw and whether `expected` was bound:
 // the shaders go on with raw device calls, so loaded is not proof of use.
-static void countWaterDraw(UnsignedInt &draws, UnsignedInt &psDraws, IDirect3DPixelShader9 *expected,
-	IDirect3DVertexShader9 *expectedVS = nullptr)
+static void countWaterDraw(UnsignedInt &draws, UnsignedInt &psDraws, IDirect3DPixelShader9 *expected)
 {
 	if (!TheWaterStats.enabled)
 		return;
@@ -191,18 +190,22 @@ static void countWaterDraw(UnsignedInt &draws, UnsignedInt &psDraws, IDirect3DPi
 		bound->Release();	// GetPixelShader adds a reference
 	if (bound != expected)
 		return;
-	if (expectedVS != nullptr)
-	{
-		IDirect3DVertexShader9 *boundVS = nullptr;
-		if (FAILED(DX8Wrapper::_Get_D3D_Device8()->GetVertexShader(&boundVS)))
-			return;
-		if (boundVS != nullptr)
-			boundVS->Release();	// GetVertexShader adds a reference
-		if (boundVS != expectedVS)
-			return;
-	}
 	++psDraws;
 }
+
+// Ronin @diagnostic 24/12/2026 DX9: [WATER] row - a draw through R3DPass, which bound its program itself.
+static void countLayerDraw(UnsignedInt &draws, UnsignedInt &psDraws)
+{
+	if (!TheWaterStats.enabled)
+		return;
+	++draws;
+	++psDraws;
+}
+
+// Ronin @feature 24/12/2026 DX9: the reflective water's state through R3DPass - the stock alpha preset's (depth test, no
+// depth write), no cull, RGB only. The sea plane draws in the same state.
+static const R3DPass::State WATER_STATE = { TRUE, R3DPass::BLEND_SRC_ALPHA, R3DPass::BLEND_INV_SRC_ALPHA, TRUE, FALSE,
+	R3DPass::CMP_LESS_EQUAL, 0.0f, 0.0f, R3DPass::CULL_NONE, R3DPass::WRITE_RGB };
 
 static Int getRiverVertexDiffuse(W3DShroud *shroud, Real x, Real y, Real shadeR, Real shadeG, Real shadeB, Int diffuse)
 {
@@ -409,12 +412,8 @@ WaterRenderObjClass::WaterRenderObjClass()
 	m_indexBufferD3D=nullptr;
 	m_vertexBufferD3DOffset=0;
 
-	m_dwWavePixelShader=0;
-	m_wavePSViews=nullptr;			// Ronin @feature 02/10/2026 DX9: phase 4 - the WaterSea variants
-	m_wavePSRiver=nullptr;
-	m_wavePSRiverViews=nullptr;
-	m_bindKind=WATER_KIND_SEA;
-	m_dwWaveVertexShader=0;
+	m_waveProg=m_waveProgViews=m_waveProgRiver=m_waveProgRiverViews=nullptr;	// Ronin @feature 24/12/2026 DX9: the pass layer's
+	m_seaLayout=nullptr;
 	m_meshData=nullptr;
 	m_meshDataSize = 0;
 	m_meshInMotion = FALSE;
@@ -793,13 +792,12 @@ void WaterRenderObjClass::ReleaseResources()
 	if (m_waterTrackSystem)
 		m_waterTrackSystem->ReleaseResources();
 
-	if (m_dwWavePixelShader) { m_dwWavePixelShader->Release(); m_dwWavePixelShader = nullptr; }
-	// Ronin @feature 02/10/2026 DX9: phase 4 - the WaterSea variants
-	if (m_wavePSViews) { m_wavePSViews->Release(); m_wavePSViews = nullptr; }
-	if (m_wavePSRiver) { m_wavePSRiver->Release(); m_wavePSRiver = nullptr; }
-	if (m_wavePSRiverViews) { m_wavePSRiverViews->Release(); m_wavePSRiverViews = nullptr; }
-
-	if (m_dwWaveVertexShader) { m_dwWaveVertexShader->Release(); m_dwWaveVertexShader = nullptr; }
+	// Ronin @feature 24/12/2026 DX9: the pass layer's WaterSea programs and the sea plane's layout
+	R3DPass::freeProgram(m_waveProg);
+	R3DPass::freeProgram(m_waveProgViews);
+	R3DPass::freeProgram(m_waveProgRiver);
+	R3DPass::freeProgram(m_waveProgRiverViews);
+	R3DPass::freeLayout(m_seaLayout);
 
 	if (m_waterPixelShader) { m_waterPixelShader->Release(); m_waterPixelShader = nullptr; }
 
@@ -807,16 +805,13 @@ void WaterRenderObjClass::ReleaseResources()
 
 	if (m_riverWaterPixelShader) { m_riverWaterPixelShader->Release(); m_riverWaterPixelShader = nullptr; }
 
-	m_dwWavePixelShader=0;
-	m_dwWaveVertexShader=0;
 	m_waterPixelShader = 0;
 	m_trapezoidWaterPixelShader=0;
 	m_riverWaterPixelShader=0;
 	// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - "not-tried" until ReAcquireResources reaches the shaders again.
 	TheWaterStats.flatPSStage  = WaterDebugStats::PS_NOT_TRIED;
 	TheWaterStats.riverPSStage = WaterDebugStats::PS_NOT_TRIED;
-	TheWaterStats.seaVSStage   = WaterDebugStats::PS_NOT_TRIED;
-	TheWaterStats.seaPSStage   = WaterDebugStats::PS_NOT_TRIED;
+	TheWaterStats.seaPrograms  = 0;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -881,22 +876,27 @@ void WaterRenderObjClass::ReAcquireResources()
 
 		// Ronin @feature 28/09/2026 DX9: SM3 ports of wave.pso/.vso (WaterSea_ps/_vs.hlsl) - DX9 refuses the DX8 vs.1.1.
 		// A failure now skips only the sea: it used to return here and skip the rest of ReAcquireResources too.
-		hr = W3DShaderManager::LoadAndCreateD3DShader("shaders\\WaterSea.pso", Declaration, 0, false, (void**)&m_dwWavePixelShader);
-		TheWaterStats.seaPSStage = SUCCEEDED(hr) ? WaterDebugStats::PS_OK : WaterDebugStats::PS_CREATE_FAILED;
-		TheWaterStats.seaPSHr = hr;
 		// Ronin @feature 02/10/2026 DX9: phase 4 - the variants (WaterSea_ps.hlsl's header). Optional: a missing one leaves
-		// its handle null and pickWavePS uses the next best; [WATER] psv counts the ones loaded.
-		TheWaterStats.psVariants = SUCCEEDED(hr) ? 1 : 0;
-		if (SUCCEEDED(W3DShaderManager::LoadAndCreateD3DShader("shaders\\WaterSeaViews.pso", Declaration, 0, false, (void**)&m_wavePSViews)) && m_wavePSViews)
-			TheWaterStats.psVariants++;
-		if (SUCCEEDED(W3DShaderManager::LoadAndCreateD3DShader("shaders\\WaterSeaRiver.pso", Declaration, 0, false, (void**)&m_wavePSRiver)) && m_wavePSRiver)
-			TheWaterStats.psVariants++;
-		if (SUCCEEDED(W3DShaderManager::LoadAndCreateD3DShader("shaders\\WaterSeaRiverViews.pso", Declaration, 0, false, (void**)&m_wavePSRiverViews)) && m_wavePSRiverViews)
-			TheWaterStats.psVariants++;
-
-		hr = W3DShaderManager::LoadAndCreateD3DShader("shaders\\WaterSea.vso", Declaration, 0, true, (void**)&m_dwWaveVertexShader);
-		TheWaterStats.seaVSStage = SUCCEEDED(hr) ? WaterDebugStats::PS_OK : WaterDebugStats::PS_CREATE_FAILED;
-		TheWaterStats.seaVSHr = hr;
+		// its program null and pickWaveProgram uses the next best; [WATER] sh counts the ones loaded.
+		R3DPass::freeProgram(m_waveProg);
+		R3DPass::freeProgram(m_waveProgViews);
+		R3DPass::freeProgram(m_waveProgRiver);
+		R3DPass::freeProgram(m_waveProgRiverViews);
+		R3DPass::freeLayout(m_seaLayout);
+		m_waveProg           = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSea.pso", dynamic_fvf_type);
+		m_waveProgViews      = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSeaViews.pso", dynamic_fvf_type);
+		m_waveProgRiver      = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSeaRiver.pso", dynamic_fvf_type);
+		m_waveProgRiverViews = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSeaRiverViews.pso", dynamic_fvf_type);
+		TheWaterStats.seaPrograms = (m_waveProg ? 1 : 0) + (m_waveProgViews ? 1 : 0) + (m_waveProgRiver ? 1 : 0) + (m_waveProgRiverViews ? 1 : 0);
+		// Ronin @feature 24/12/2026 DX9: the sea plane's layout: Declaration's, for the pass layer.
+		static const R3DPass::LayoutElement SEA_LAYOUT[] =
+		{
+			{ 0, 0,  R3DPass::ELEMENT_FLOAT3, R3DPass::USAGE_POSITION, 0 },
+			{ 0, 12, R3DPass::ELEMENT_COLOR,  R3DPass::USAGE_COLOR,    0 },
+			{ 0, 16, R3DPass::ELEMENT_FLOAT2, R3DPass::USAGE_TEXCOORD, 0 },
+			{ 0, 16, R3DPass::ELEMENT_FLOAT2, R3DPass::USAGE_NORMAL,   0 },
+		};
+		m_seaLayout = R3DPass::createLayout(SEA_LAYOUT, 4);
 
 		// Ronin @feature 03/10/2026 DX9: phase 5 - wakes: the pair that draws a trail into the wake texture. Optional: without
 		// them no wake is drawn and the vanilla sprites stay ([WATER] wake=off).
@@ -906,7 +906,7 @@ void WaterRenderObjClass::ReAcquireResources()
 			m_wakePS = nullptr;
 
 		// Create reflection texture
-		if (m_dwWavePixelShader && m_dwWaveVertexShader)
+		if (m_waveProg)
 			m_pReflectionTexture = DX8Wrapper::Create_Render_Target (SEA_REFLECTION_SIZE, SEA_REFLECTION_SIZE);
 	}
 
@@ -1071,7 +1071,7 @@ void WaterRenderObjClass::loadSeaTextures()
 	// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - 2 loaded, 1 missing (WW3D's placeholder), 0 none.
 	TheWaterStats.normalMap = (m_waterNormalTexture == nullptr) ? 0 : (m_waterNormalTexture->Is_Missing_Texture() ? 1 : 2);
 	// Ronin @feature 02/10/2026 DX9: phase 4 - the lake's calm ripples (GenWaterNormal.ps1, its lake recipe). Missing = the
-	// lake takes the sea's map (bindWaterSea).
+	// lake takes the sea's map (fillWaterSea).
 	if (m_waterNormalLake == nullptr)
 		m_waterNormalLake = WW3DAssetManager::Get_Instance()->Get_Texture("WaterNormalLake.tga", MIP_LEVELS_ALL, WW3D_FORMAT_A8R8G8B8, false);
 	if (m_waterNormalLake != nullptr && !m_waterNormalLake->Is_Initialized())
@@ -1909,7 +1909,7 @@ void WaterRenderObjClass::drawSea(RenderInfoClass& rinfo)
 	AABoxClass	seaBox;
 
 	// Ronin @bugfix 28/09/2026 DX9: a sea shader or the reflection target failed to load - draw nothing rather than crash.
-	if (!m_dwWaveVertexShader || !m_dwWavePixelShader || !m_pReflectionTexture)
+	if (!m_waveProg || !m_pReflectionTexture)
 		return;
 
 	if (!getClippedWaterPlane(&rinfo.Camera, &seaBox))
@@ -1992,22 +1992,9 @@ void WaterRenderObjClass::drawSea(RenderInfoClass& rinfo)
 
 	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZWRITEENABLE, FALSE);
 
-	m_pDev->SetVertexShader(m_dwWaveVertexShader);
-	// Ronin @bugfix 28/09/2026 DX9: DX8's SetVertexShader carried the input layout; DX9 needs the declaration bound too.
-	m_pDev->SetVertexDeclaration(W3DShaderManager::GetShaderDeclaration(m_dwWaveVertexShader));
-	m_pDev->SetPixelShader(pickWavePS(WATER_KIND_SEA));	// Ronin @feature 02/10/2026 DX9: phase 4 - the views variant under `water view`
-	// Ronin @feature 29/09/2026 DX9: the WaterSea inputs the polygons use too (R3DWaterSea.h). The sea has no water texture
-	// and no river edge, so both take the white texture.
-	bindWaterSea(m_whiteTexture->Peek_D3D_Texture(), m_whiteTexture->Peek_D3D_Texture(), 0.0f, FALSE, FALSE);	// no swell on the sea plane's patches
-
 //	Make reflection brighter to compensate for darker coloring on sea floor
 //	m_pDev->SetRenderState( D3DRS_SRCBLEND, D3DBLEND_ONE );
 //	m_pDev->SetRenderState( D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR );
-
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHABLENDENABLE, TRUE);
-	DX8Wrapper::Set_DX8_Texture(1, m_pReflectionTexture->Peek_D3D_Texture());
 
 //	m_pDev->SetRenderState(D3DRS_FILLMODE,D3DFILL_WIREFRAME);//LORENZEN
 
@@ -2020,35 +2007,48 @@ void WaterRenderObjClass::drawSea(RenderInfoClass& rinfo)
 	patchMatrix._33 = PATCH_SCALE;
 	patchMatrix._44 = 1.0f;
 
-	m_pDev->SetStreamSource(0, m_vertexBufferD3D, 0, sizeof(WaterRenderObjClass::SEA_PATCH_VERTEX));
-	m_pDev->SetIndices(m_indexBufferD3D);
-
-	for (startY = patchY = (seaBox.Center.Y - seaBox.Extent.Y) / (PATCH_WIDTH * PATCH_SCALE); (patchY * PATCH_WIDTH * PATCH_SCALE) < (seaBox.Center.Y + seaBox.Extent.Y); patchY++)
+	// Ronin @feature 24/12/2026 DX9: the sea plane through R3DPass. Its patch buffers are W3DWater's own (the dam mesh's too),
+	// bound here; each patch's world matrix is g_World.
+	if (R3DPass::begin())
 	{
-		for (startX = patchX = (seaBox.Center.X - seaBox.Extent.X) / (PATCH_WIDTH * PATCH_SCALE); (patchX * PATCH_WIDTH * PATCH_SCALE) < (seaBox.Center.X + seaBox.Extent.X); patchX++)
+		// Ronin @feature 29/09/2026 DX9: the WaterSea inputs the polygons use too (R3DWaterSea.h). The sea has no water texture
+		// and no river edge, so both take the white texture.
+		WaterSeaInputs in;
+		fillWaterSea(in, m_whiteTexture->Peek_D3D_Texture(), m_whiteTexture->Peek_D3D_Texture(), 0.0f, FALSE, FALSE);	// no swell on the sea plane's patches
+		// Ronin @feature 02/10/2026 DX9: phase 4 - the views variant under `water view`
+		const R3DPass::Program *prog = pickWaveProgram(in.kind);
+		if (prog != nullptr && m_seaLayout != nullptr)
 		{
-			D3DXMATRIX matTempWorld;
-			patchMatrix._41 = (float)(patchX * PATCH_WIDTH * PATCH_SCALE);
-			patchMatrix._43 = (float)(patchY * PATCH_WIDTH * PATCH_SCALE);
-			//convert the default D3D coordinate system into ours
-			D3DXMatrixMultiply(&matTempWorld, &patchMatrix, &matWW3D);
+			WaterSea_Set(in);	// first: its camera read applies the stock state
+			R3DPass::setProgram(prog);
+			R3DPass::setLayout(m_seaLayout);
+			R3DPass::setState(WATER_STATE);
+			m_pDev->SetStreamSource(0, m_vertexBufferD3D, 0, sizeof(WaterRenderObjClass::SEA_PATCH_VERTEX));
+			m_pDev->SetIndices(m_indexBufferD3D);
 
-			// Ronin @feature 28/09/2026 DX9: WaterSea_vs takes the patch's world matrix (c4-c7) apart from the view-projection
-			// (c0-c3, setReflectiveConstants), so the bump tiles in world space. Transposed: one dp4 per component.
-			D3DXMatrixTranspose(&matTempWorld, &matTempWorld);
-			m_pDev->SetVertexShaderConstantF(4, (const float*)&matTempWorld, 4);
+			for (startY = patchY = (seaBox.Center.Y - seaBox.Extent.Y) / (PATCH_WIDTH * PATCH_SCALE); (patchY * PATCH_WIDTH * PATCH_SCALE) < (seaBox.Center.Y + seaBox.Extent.Y); patchY++)
+			{
+				for (startX = patchX = (seaBox.Center.X - seaBox.Extent.X) / (PATCH_WIDTH * PATCH_SCALE); (patchX * PATCH_WIDTH * PATCH_SCALE) < (seaBox.Center.X + seaBox.Extent.X); patchX++)
+				{
+					D3DXMATRIX matTempWorld;
+					patchMatrix._41 = (float)(patchX * PATCH_WIDTH * PATCH_SCALE);
+					patchMatrix._43 = (float)(patchY * PATCH_WIDTH * PATCH_SCALE);
+					//convert the default D3D coordinate system into ours
+					D3DXMatrixMultiply(&matTempWorld, &patchMatrix, &matWW3D);
 
-			// Ronin @bugfix 28/09/2026 DX9: a strip of n indices is n-2 triangles; m_numIndices read two past the buffer.
-			m_pDev->DrawIndexedPrimitive(
-				D3DPT_TRIANGLESTRIP,
-				0,
-				0,
-				m_numVertices,
-				0,
-				m_numIndices - 2);
-			// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - sea patch draws, and whether the sea shaders were bound.
-			countWaterDraw(TheWaterStats.seaDraws, TheWaterStats.seaPSDraws, pickWavePS(WATER_KIND_SEA), m_dwWaveVertexShader);
+					// Ronin @feature 28/09/2026 DX9: WaterSea_vs takes the patch's world matrix (g_World) apart from the
+					// view-projection, so the bump tiles in world space. Transposed: one dp4 per component.
+					D3DXMatrixTranspose(&matTempWorld, &matTempWorld);
+					R3DPass::setUniform(WaterSea_Uniforms().world, (const float *)&matTempWorld, 1);
+
+					// Ronin @bugfix 28/09/2026 DX9: a strip of n indices is n-2 triangles; m_numIndices read two past the buffer.
+					R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_STRIP, 0, m_numVertices, 0, m_numIndices - 2);
+					// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - sea patch draws.
+					countLayerDraw(TheWaterStats.seaDraws, TheWaterStats.seaPSDraws);
+				}
+			}
 		}
+		R3DPass::end();
 	}
 //	m_pDev->SetRenderState(D3DRS_FILLMODE,D3DFILL_SOLID);
 	DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHABLENDENABLE, FALSE);
@@ -2126,7 +2126,7 @@ void WaterRenderObjClass::renderWater()
 					drawRiverWater(pTrig);
 					continue;
 				}
-				// Ronin @bugfix 01/10/2026 DX9: sea or lake, for the WaterSea opacity (bindWaterSea reads it).
+				// Ronin @bugfix 01/10/2026 DX9: sea or lake, for the WaterSea opacity (fillWaterSea reads it).
 				m_standingIsSea = isSeaPolygon(pTrig);
 				if (TheWaterStats.enabled)
 				{
@@ -3107,9 +3107,8 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 #endif
 	Renderer::Set_Texture(0,m_riverTexture);	//set to blue
 
-	if (reflect)
-		setupReflectiveWater(TRUE);
-	else
+	// Ronin @feature 24/12/2026 DX9: the reflective draw sets itself up in drawReflective (R3DPass).
+	if (!reflect)
 	{
 		DX8Wrapper::Set_Texture(0,m_riverTexture);	//set to blue
 		setupJbaWaterShader();
@@ -3131,21 +3130,18 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 	if (wireframeForDebug) {
 		Renderer::Set_Fill_Mode(RenderFillMode_Wireframe);
 	}
-	// Ronin @bugfix 15/09/2026 DX9: same stale-layout bug as drawTrapezoidWater — rivers use the same dynamic VB path.
-	DX8Wrapper::BindLayoutFVF(vb_access.FVF_Info().Get_FVF(), "WaterRenderObjClass::drawRiverWater");
-	// Ronin @feature 28/09/2026 DX9: after the layout - BindLayoutFVF clears the vertex shader.
+	// Ronin @feature 24/12/2026 DX9: the reflective draw through R3DPass (drawReflective): its own layout, buffers and mask.
 	if (reflect)
-		bindReflectiveShaders();
-	// Ronin @bugfix 03/10/2026 DX9: the WaterSea PS marks these pixels for TAA's water mask (render target 1 while TAA runs).
-	const Bool taaMarked = reflect ? R3DTaa::beginWaterMask() : FALSE;
-	DX8Wrapper::Draw_Triangles(0, rectangleCount * 2, 0, (rectangleCount + 1) * 2);
-	if (taaMarked)
-		R3DTaa::endWaterMask();
-	// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - count this draw and whether the water shader was bound for it.
-	if (reflect)
-		countWaterDraw(TheWaterStats.riverDraws, TheWaterStats.riverPSDraws, pickWavePS(WATER_KIND_RIVER), m_dwWaveVertexShader);
+		drawReflective(vb_access, ib_access, rectangleCount * 2, (rectangleCount + 1) * 2, TRUE, FALSE,
+			TheWaterStats.riverDraws, TheWaterStats.riverPSDraws);
 	else
+	{
+		// Ronin @bugfix 15/09/2026 DX9: same stale-layout bug as drawTrapezoidWater — rivers use the same dynamic VB path.
+		DX8Wrapper::BindLayoutFVF(vb_access.FVF_Info().Get_FVF(), "WaterRenderObjClass::drawRiverWater");
+		DX8Wrapper::Draw_Triangles(0, rectangleCount * 2, 0, (rectangleCount + 1) * 2);
+		// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - count this draw and whether the water shader was bound for it.
 		countWaterDraw(TheWaterStats.riverDraws, TheWaterStats.riverPSDraws, m_riverWaterPixelShader);
+	}
 
 
 	/*
@@ -3161,10 +3157,8 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 		Renderer::Set_Fill_Mode(RenderFillMode_Solid);
 	}
 
-	// Ronin @feature 28/09/2026 DX9: reflective draw - back to fixed function, texture references dropped.
-	if (reflect)
-		unbindReflectiveShaders(vb_access.FVF_Info().Get_FVF());
-	else if (m_riverWaterPixelShader) DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(0);
+	// Ronin @feature 24/12/2026 DX9: the reflective draw left nothing bound (R3DPass::end).
+	if (!reflect && m_riverWaterPixelShader) DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(0);
 
 	//restore blend mode to what W3D expects.
 	if (TheWaterTransparency->m_additiveBlend)
@@ -3293,17 +3287,16 @@ void WaterRenderObjClass::setupFlatWaterShader()
 //-------------------------------------------------------------------------------------------------
 Bool WaterRenderObjClass::useReflection() const
 {
-	return m_waterType == WATER_TYPE_2_PVSHADER && m_dwWaveVertexShader && m_dwWavePixelShader && m_pReflectionTexture;
+	return m_waterType == WATER_TYPE_2_PVSHADER && m_waveProg && m_pReflectionTexture;
 }
 
-// Ronin @feature 29/09/2026 DX9: fill the WaterSea inputs this object owns and bind them (R3DWaterSea.h). water / edge: the
+// Ronin @feature 29/09/2026 DX9: fill the WaterSea inputs this object owns (R3DWaterSea.h). water / edge: the
 // standing texture and a river's edge fade. standing: the flat polygons - they alone take the swell and the refraction.
-void WaterRenderObjClass::bindWaterSea(IDirect3DBaseTexture9 *water, IDirect3DBaseTexture9 *edge, Real edgeScaleU, Bool riverShroud, Bool standing)
+void WaterRenderObjClass::fillWaterSea(WaterSeaInputs &in, IDirect3DBaseTexture9 *water, IDirect3DBaseTexture9 *edge, Real edgeScaleU, Bool riverShroud, Bool standing)
 {
 	if (m_waterNormalTexture != nullptr && !m_waterNormalTexture->Is_Initialized())
 		m_waterNormalTexture->Init();
 
-	WaterSeaInputs in;
 	in.bump             = m_pBumpTexture[(Int)m_fBumpFrame];
 	in.reflection       = m_pReflectionTexture->Peek_D3D_Texture();
 	in.mirrorInvW       = 1.0f / (Real)std::max(1, (Int)m_pReflectionTexture->Get_Width());	// Ronin @feature 08/10/2026 DX9: `mirrorsoft`
@@ -3344,7 +3337,6 @@ void WaterRenderObjClass::bindWaterSea(IDirect3DBaseTexture9 *water, IDirect3DBa
 	// Ronin @feature 02/10/2026 DX9: phase 4 - standing: sea or lake (renderWater); a river; or the sea plane, which is sea.
 	in.kind             = standing ? (m_standingIsSea ? WATER_KIND_SEA : WATER_KIND_LAKE)
 	                               : (riverShroud ? WATER_KIND_RIVER : WATER_KIND_SEA);
-	m_bindKind          = in.kind;	// Ronin @feature 02/10/2026 DX9: phase 4 - bindReflectiveShaders picks its variant from it
 	// Ronin @feature 02/10/2026 DX9: phase 4 - the lake and the river take their own ripples when their maps loaded; else the
 	// sea's.
 	TextureClass *kindNormals = (in.kind == WATER_KIND_LAKE) ? m_waterNormalLake : (in.kind == WATER_KIND_RIVER) ? m_waterNormalRiver : nullptr;
@@ -3369,7 +3361,6 @@ void WaterRenderObjClass::bindWaterSea(IDirect3DBaseTexture9 *water, IDirect3DBa
 	in.wakeOffsetU      = m_wakeOffsetU;
 	in.wakeOffsetV      = m_wakeOffsetV;
 	in.wakeVTF          = (m_wakeFormat == 2) ? TRUE : FALSE;
-	WaterSea_Bind(in);
 }
 
 // Ronin @feature 29/09/2026 DX9: phase 3 - copy render target 0 just before the flat water draws, for its refraction.
@@ -3507,61 +3498,72 @@ void WaterRenderObjClass::buildHeightTexture()
 	TheWaterStats.heightVTF = vtf;
 }
 
-// Ronin @feature 28/09/2026 DX9: blend state and material for one reflective draw, then bindWaterSea. The shaders go on in
-// bindReflectiveShaders, AFTER the draw's BindLayoutFVF (it clears the vertex shader).
-void WaterRenderObjClass::setupReflectiveWater(Bool river)
-{
-	ShaderClass::Invalidate();	// the same one-shot re-apply setupFlatWaterShader needs, or blending can stay off
-	if (!TheWaterTransparency->m_additiveBlend)
-		DX8Wrapper::Set_Shader(ShaderClass::_PresetAlphaShader);
-	else
-		DX8Wrapper::Set_Shader(ShaderClass::_PresetAdditiveShader);
-
-	VertexMaterialClass *vmat=VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
-	DX8Wrapper::Set_Material(vmat);
-	REF_PTR_RELEASE(vmat);
-	DX8Wrapper::Set_Texture(0, nullptr);	// the textures go on raw in bindWaterSea; W3D must not re-apply one over them
-	DX8Wrapper::Apply_Render_State_Changes();	// view and projection current before bindWaterSea reads them
-
-	if (!m_riverTexture->Is_Initialized())
-		m_riverTexture->Init();
-	if (!m_riverAlphaEdge->Is_Initialized())
-		m_riverAlphaEdge->Init();
-
-	bindWaterSea(m_riverTexture->Peek_D3D_Texture(),
-		river ? m_riverAlphaEdge->Peek_D3D_Texture() : m_whiteTexture->Peek_D3D_Texture(),
-		river ? 1.0f / HEIGHT_TO_USE : 0.0f, river, !river);	// Ronin @feature 29/09/2026 DX9: the swell on standing water only
-}
-
-
-void WaterRenderObjClass::bindReflectiveShaders()
-{
-	m_pDev->SetVertexShader(m_dwWaveVertexShader);	// the FVF BindLayoutFVF set serves as its declaration
-	m_pDev->SetPixelShader(pickWavePS(m_bindKind));	// Ronin @feature 02/10/2026 DX9: phase 4 - this draw's variant
-}
-
 // Ronin @feature 02/10/2026 DX9: phase 4 - the WaterSea variant for a kind: rivers take the river build, `water view` the
 // views build. A missing variant falls back to the standing shader (river views -> river -> standing).
-IDirect3DPixelShader9 *WaterRenderObjClass::pickWavePS(Int kind) const
+const R3DPass::Program *WaterRenderObjClass::pickWaveProgram(Int kind) const
 {
 	const Bool views = (TheWaterSeaGlobal.view != 0) ? TRUE : FALSE;
 	if (kind == WATER_KIND_RIVER)
 	{
-		if (views && m_wavePSRiverViews)
-			return m_wavePSRiverViews;
-		if (!views && m_wavePSRiver)
-			return m_wavePSRiver;
+		if (views && m_waveProgRiverViews)
+			return m_waveProgRiverViews;
+		if (!views && m_waveProgRiver)
+			return m_waveProgRiver;
 	}
-	else if (views && m_wavePSViews)
-		return m_wavePSViews;
-	return m_dwWavePixelShader;
+	else if (views && m_waveProgViews)
+		return m_waveProgViews;
+	return m_waveProg;
 }
 
-void WaterRenderObjClass::unbindReflectiveShaders(DWORD fvf)
+// Ronin @feature 24/12/2026 DX9: one reflective draw of the standing polygons or a river through R3DPass: the stock presets'
+// blend (a river's additive takes source alpha, the standing soft edge destination alpha), no cull, the stock buffers.
+void WaterRenderObjClass::drawReflective(const DynamicVBAccessClass &vb, const DynamicIBAccessClass &ib, Int primitives,
+	Int vertexCount, Bool river, Bool softEdge, UnsignedInt &draws, UnsignedInt &psDraws)
 {
-	m_pDev->SetPixelShader(nullptr);
-	DX8Wrapper::BindLayoutFVF(fvf, "WaterRenderObjClass::unbindReflectiveShaders");	// clears the vertex shader too
-	WaterSea_Unbind();	// Ronin @feature 29/09/2026 DX9: drop the WaterSea texture references (R3DWaterSea.h)
+	if (!m_riverTexture->Is_Initialized())
+		m_riverTexture->Init();
+	if (!m_riverAlphaEdge->Is_Initialized())
+		m_riverAlphaEdge->Init();
+	if (!R3DPass::begin())
+		return;
+
+	WaterSeaInputs in;
+	fillWaterSea(in, m_riverTexture->Peek_D3D_Texture(),
+		river ? m_riverAlphaEdge->Peek_D3D_Texture() : m_whiteTexture->Peek_D3D_Texture(),
+		river ? 1.0f / HEIGHT_TO_USE : 0.0f, river, !river);	// Ronin @feature 29/09/2026 DX9: the swell on standing water only
+	const R3DPass::Program *prog = pickWaveProgram(in.kind);
+	if (prog != nullptr)
+	{
+		const Bool additive = TheWaterTransparency->m_additiveBlend;
+		R3DPass::State state = WATER_STATE;
+		if (river)
+		{
+			if (additive)
+				state.dst = R3DPass::BLEND_ONE;
+		}
+		else if (softEdge)
+		{
+			state.src = R3DPass::BLEND_DEST_ALPHA;
+			state.dst = additive ? R3DPass::BLEND_ONE : R3DPass::BLEND_INV_DEST_ALPHA;
+		}
+		else if (additive)
+		{
+			state.src = R3DPass::BLEND_ONE;
+			state.dst = R3DPass::BLEND_ONE;
+		}
+		WaterSea_Set(in);	// first: its camera read applies the stock state
+		R3DPass::setProgram(prog);
+		R3DPass::setState(state);
+		R3DPass::setBuffers(vb, ib);
+		// Ronin @bugfix 03/10/2026 DX9: the WaterSea PS marks these pixels for TAA's water mask (render target 1 while TAA runs).
+		// Not under the DESTALPHA blend (`depth` 0): it would scale the mark by the mask's own empty alpha.
+		const Bool taaMarked = (river || WaterSea_DepthActive(m_heightTexture != nullptr)) ? R3DTaa::beginWaterMask() : FALSE;
+		R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, 0, vertexCount, 0, primitives);
+		if (taaMarked)
+			R3DTaa::endWaterMask();
+		countLayerDraw(draws, psDraws);
+	}
+	R3DPass::end();
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -3610,7 +3612,7 @@ Real WaterRenderObjClass::swellHeight(Real x, Real y, Int kind, Real level) cons
 	const Real lastCell = (kind == WATER_KIND_SEA) ? m_swellCellSea : m_swellCellLake;
 	WaterSeaWaveNow wave[WATERSEA_WAVE_COUNT];
 	WaterSea_Waves(kind, (lastCell > 0.0f) ? lastCell : t.swellCell, wave);
-	const Real seconds = m_riverVOrigin / 0.06f;	// bindWaterSea's clock
+	const Real seconds = m_riverVOrigin / 0.06f;	// fillWaterSea's clock
 	Real px = x, py = y;
 	for (Int step = 0; step < 6; step++)
 	{
@@ -3801,7 +3803,7 @@ void WaterRenderObjClass::noteWake(UnsignedInt drawableID, const Matrix3D &mtx, 
 	const Real dy  = ahead.Y / aheadLen;
 	const Real cx  = mtx.Get_X_Translation();
 	const Real cy  = mtx.Get_Y_Translation();
-	const Real now = m_riverVOrigin / 0.06f;	// bindWaterSea's clock
+	const Real now = m_riverVOrigin / 0.06f;	// fillWaterSea's clock
 
 	// its trail; else a free one; else the one unseen longest
 	WakeTrail *trail = nullptr;
@@ -4782,9 +4784,7 @@ void WaterRenderObjClass::drawTrapezoidWater(Vector3 points[4])
 #endif
 	// Ronin @feature 28/09/2026 DX9: WaterType 2 draws the map's water polygons with the reflective WaterSea shaders.
 	const Bool reflect = useReflection();
-	if (reflect)
-		setupReflectiveWater(FALSE);
-	else
+	if (!reflect)	// Ronin @feature 24/12/2026 DX9: the reflective draw sets itself up in drawReflective (R3DPass)
 		setupFlatWaterShader();// lorenzen sez use the alpha shader
 
 	//If video card supports it and it's enabled, feather the water edge using destination alpha
@@ -4819,25 +4819,24 @@ void WaterRenderObjClass::drawTrapezoidWater(Vector3 points[4])
 
 
 	{
-		// Ronin @bugfix 15/09/2026 DX9: bind the layout explicitly again — Apply_Render_State_Changes re-uses the PREVIOUS draw's
-		// FVF/decl on a VB change (dx8wrapper.cpp:3473-3516), which streaked the ocean. Found through the new debug panel.
-		DX8Wrapper::BindLayoutFVF(vb_access.FVF_Info().Get_FVF(), "WaterRenderObjClass::drawTrapezoidWater");
-		// Ronin @feature 28/09/2026 DX9: after the layout - BindLayoutFVF clears the vertex shader.
+		// Ronin @feature 24/12/2026 DX9: the reflective draw through R3DPass (drawReflective): its own layout, buffers and mask.
+		// The destination-alpha soft edge only without the shader's depth (above).
 		if (reflect)
-			bindReflectiveShaders();
-
-		// Ronin @bugfix 03/10/2026 DX9: the WaterSea PS marks these pixels for TAA's water mask (render target 1 while TAA runs).
-		// Not under the DESTALPHA blend (`depth` 0): it would scale the mark by the mask's own empty alpha.
-		const Bool taaMarked = (reflect && WaterSea_DepthActive(m_heightTexture != nullptr)) ? R3DTaa::beginWaterMask() : FALSE;
-		DX8Wrapper::Draw_Triangles(0, rectangleCount * 2, 0, uCount* vCount);//lorenzen thinks this is where to itereate the soft shoreline effect
-		if (taaMarked)
-			R3DTaa::endWaterMask();
-		// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - count this draw and whether the water shader was bound for it.
-		if (reflect)
-			countWaterDraw(TheWaterStats.flatDraws, TheWaterStats.flatPSDraws, pickWavePS(m_bindKind), m_dwWaveVertexShader);
+		{
+			const Bool softEdge = (!WaterSea_DepthActive(m_heightTexture != nullptr) && Renderer::Get_Back_Buffer_Format() == WW3D_FORMAT_A8R8G8B8 &&
+				TheGlobalData->m_showSoftWaterEdge && TheWaterTransparency->m_transparentWaterDepth != 0) ? TRUE : FALSE;
+			drawReflective(vb_access, ib_access, rectangleCount * 2, uCount * vCount, FALSE, softEdge,
+				TheWaterStats.flatDraws, TheWaterStats.flatPSDraws);
+		}
 		else
+		{
+			// Ronin @bugfix 15/09/2026 DX9: bind the layout explicitly again — Apply_Render_State_Changes re-uses the PREVIOUS draw's
+			// FVF/decl on a VB change (dx8wrapper.cpp:3473-3516), which streaked the ocean. Found through the new debug panel.
+			DX8Wrapper::BindLayoutFVF(vb_access.FVF_Info().Get_FVF(), "WaterRenderObjClass::drawTrapezoidWater");
+			DX8Wrapper::Draw_Triangles(0, rectangleCount * 2, 0, uCount* vCount);//lorenzen thinks this is where to itereate the soft shoreline effect
+			// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - count this draw and whether the water shader was bound for it.
 			countWaterDraw(TheWaterStats.flatDraws, TheWaterStats.flatPSDraws, m_trapezoidWaterPixelShader);
-
+		}
 	}
 
 
@@ -4851,10 +4850,8 @@ void WaterRenderObjClass::drawTrapezoidWater(Vector3 points[4])
 		Renderer::Set_Fill_Mode(RenderFillMode_Solid);
 	}
 
-	// Ronin @feature 28/09/2026 DX9: reflective draw - fixed function again for the shroud pass below.
-	if (reflect)
-		unbindReflectiveShaders(vb_access.FVF_Info().Get_FVF());
-	else if (m_riverWaterPixelShader) DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(0);
+	// Ronin @feature 24/12/2026 DX9: the reflective draw left nothing bound (R3DPass::end).
+	if (!reflect && m_riverWaterPixelShader) DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(0);
 	//Restore alpha blend to default values since we may have changed them to feather edges.
 	if (!TheWaterTransparency->m_additiveBlend)
 	{	DX8Wrapper::Set_DX8_Render_State(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA );
@@ -4869,7 +4866,7 @@ void WaterRenderObjClass::drawTrapezoidWater(Vector3 points[4])
 	if (TheTerrainRenderObject->getShroud())
 	{
 		// Ronin @bugfix 03/10/2026 DX9: the reflective draw takes no second pass: the WaterSea PS samples the shroud itself, at
-		// the displaced surface (bindWaterSea, s9).
+		// the displaced surface (WaterSea_Set, s9).
 		if (reflect)
 		{
 		}

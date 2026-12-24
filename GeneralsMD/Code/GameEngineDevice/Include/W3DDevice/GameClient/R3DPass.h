@@ -14,6 +14,8 @@ struct IDirect3DTexture9;
 class TextureClass;
 class DX8VertexBufferClass;
 class DX8IndexBufferClass;
+class DynamicVBAccessClass;
+class DynamicIBAccessClass;
 class Matrix3D;
 class TextureFilterClass;
 
@@ -21,7 +23,8 @@ namespace R3DPass
 {
 	enum Stage		{ STAGE_VERTEX, STAGE_PIXEL };
 	enum Primitive	{ PRIM_TRIANGLE_LIST, PRIM_TRIANGLE_STRIP };
-	enum Blend		{ BLEND_ZERO, BLEND_ONE, BLEND_SRC_ALPHA, BLEND_INV_SRC_ALPHA, BLEND_SRC_COLOR, BLEND_DEST_COLOR };
+	enum Blend		{ BLEND_ZERO, BLEND_ONE, BLEND_SRC_ALPHA, BLEND_INV_SRC_ALPHA, BLEND_SRC_COLOR, BLEND_DEST_COLOR,
+					  BLEND_DEST_ALPHA, BLEND_INV_DEST_ALPHA };
 	enum Compare	{ CMP_LESS_EQUAL, CMP_LESS, CMP_EQUAL, CMP_GREATER_EQUAL, CMP_ALWAYS };
 	enum Cull		{ CULL_NONE, CULL_CW, CULL_CCW };
 	enum Filter		{ FILTER_POINT, FILTER_LINEAR };
@@ -29,7 +32,7 @@ namespace R3DPass
 	enum Address	{ ADDRESS_WRAP, ADDRESS_CLAMP };
 	enum UniformType	{ UNIFORM_VEC4, UNIFORM_MAT4 };
 	enum ElementType	{ ELEMENT_FLOAT2, ELEMENT_FLOAT3, ELEMENT_COLOR };
-	enum ElementUsage	{ USAGE_POSITION, USAGE_COLOR, USAGE_TEXCOORD };
+	enum ElementUsage	{ USAGE_POSITION, USAGE_COLOR, USAGE_TEXCOORD, USAGE_NORMAL };
 	enum			{ WRITE_R = 1, WRITE_G = 2, WRITE_B = 4, WRITE_A = 8, WRITE_RGB = 7, WRITE_RGBA = 15 };
 	enum			{ MAX_SLOTS = 16 };
 
@@ -112,7 +115,12 @@ namespace R3DPass
 	void	setSampler(Int slot, const Sampler &sampler);
 	void	setSampler(Int slot, TextureFilterClass &filter);					// a stock texture's own filter
 	void	setTexture(Int slot, IDirect3DBaseTexture9 *texture);				// NULL = none
+	// Ronin @feature 24/12/2026 DX9: the vertex program's own textures and samplers (vs_3_0 reads them), slots 0-3.
+	void	setVertexSampler(Int slot, const Sampler &sampler);
+	void	setVertexTexture(Int slot, IDirect3DBaseTexture9 *texture);
 	void	setBuffers(DX8VertexBufferClass *vertices, Int stride, DX8IndexBufferClass *indices);
+	// Ronin @feature 24/12/2026 DX9: the stock renderer's per-draw buffers; drawIndexed counts from their start.
+	void	setBuffers(const DynamicVBAccessClass &vertices, const DynamicIBAccessClass &indices);
 	void	setLayout(const Layout *layout);									// after setProgram; NULL = the program's own
 	void	setStream(Int stream, const Buffer *buffer, Int stride);			// streams 1 and up; 0 is setBuffers'
 
