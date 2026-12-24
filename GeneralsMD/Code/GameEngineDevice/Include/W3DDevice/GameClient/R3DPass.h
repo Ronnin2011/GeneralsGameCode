@@ -10,6 +10,8 @@
 #include "Lib/BaseType.h"
 
 struct IDirect3DBaseTexture9;
+struct IDirect3DTexture9;
+class TextureClass;
 class DX8VertexBufferClass;
 class DX8IndexBufferClass;
 class Matrix3D;
@@ -113,6 +115,13 @@ namespace R3DPass
 	void	setBuffers(DX8VertexBufferClass *vertices, Int stride, DX8IndexBufferClass *indices);
 	void	setLayout(const Layout *layout);									// after setProgram; NULL = the program's own
 	void	setStream(Int stream, const Buffer *buffer, Int stride);			// streams 1 and up; 0 is setBuffers'
+
+	// Ronin @feature 24/12/2026 DX9: targets are stock render-target textures (the texture manager rebuilds them over a
+	// reset). NULL = the frame's own target; end() puts it and its viewport back.
+	void	setTarget(TextureClass *target);
+	Bool	frameSize(UnsignedInt *width, UnsignedInt *height);
+	Bool	copyFrame(TextureClass *&copy);					// the frame as it stands; (re)made at its size and format
+	Bool	textureSize(IDirect3DTexture9 *texture, UnsignedInt *width, UnsignedInt *height);
 	void	drawUP(Primitive prim, Int primitives, const void *vertices, Int stride);	// vertices from memory
 	void	drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int startIndex, Int primitives);
 	void	end(void);

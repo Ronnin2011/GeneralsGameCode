@@ -17,6 +17,7 @@ class CameraClass;
 class RTS3DScene;
 class MeshClass;
 struct IDirect3DTexture9;
+struct IDirect3DBaseTexture9;
 
 class R3DLocalLights
 {
@@ -156,9 +157,10 @@ public:
 	static float getSunErase(void);
 	static void  setMapShadow(float v);		// 1 = a sun shadow leaves what this map's light is without its sun; 0 = 0.45 on every map
 	static float getMapShadow(void);
-	// Ronin @feature 12/10/2026 DX9: lighting, step 3. SSAO shades the map's ambient, not its sun. For SSAO's show shader: the sun's shade
-	// records on stages 1 and 2, their floor in pixel constant c0 (w = `lights aosun`, 0 = SSAO as before), which exist in c1.
-	static void  bindSunShadeForAO(Bool afterTrees);	// Ronin @bugfix 04/11/2026 DX9: TRUE = the light pass comes next, nothing between
+	// Ronin @feature 24/12/2026 DX9: for SsaoShow (SSAO shades the ambient, not the sun): s1 mesh, s2 ground, c[0..3] the floor
+	// (w = `lights aosun`), c[4..7] which exist; runs the shade pass when due. afterTrees TRUE = the light pass comes next.
+	struct SunShadeAO { IDirect3DBaseTexture9 *mesh; IDirect3DBaseTexture9 *ground; float c[8]; };
+	static void  sunShadeForAO(Bool afterTrees, SunShadeAO &out);
 	static void  setAoSun(float v);			// how far SSAO steps back where the sun reaches: 1 = down to the ambient's share; 0 = not at all
 	static float getAoSun(void);
 	// Ronin @feature 12/10/2026 DX9: lighting, step 5. What a reflective mesh mirrors: 0 = the art's one picture (as before), 1 = the
