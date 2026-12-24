@@ -235,15 +235,12 @@ void R3DSsao::beginFrame(void)
 void R3DSsao::updateDepthPrepass(CameraClass *camera, SceneClass *scene)
 {
 	s_prepassThisFrame = FALSE;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 	// Ronin @feature 17/10/2026 DX9: for the local lights too, with SSAO off - under MSAA this is their only scene depth.
-	if (dev == NULL || camera == NULL || scene == NULL || (getQuality() <= 0 && !R3DLocalLights::wantsDepthPrepass()) ||
+	// Ronin @feature 24/12/2026 DX9: Begin/End_Scene_Depth_Prepass own the target and the colour write.
+	if (camera == NULL || scene == NULL || (getQuality() <= 0 && !R3DLocalLights::wantsDepthPrepass()) ||
 		!DX8Wrapper::Begin_Scene_Depth_Prepass())
 		return;
 
-	DWORD oldColorWrite = 0xFFFFFFFF;
-	dev->GetRenderState(D3DRS_COLORWRITEENABLE, &oldColorWrite);
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, 0);
 	{
 		Debug_Statistics::DrawSubsystemScope drawTag(Debug_Statistics::DRAW_SUBSYS_PREPASS, true);
 		// Ronin @feature 06/10/2026 DX9: a second scene render (inDepthPass), not the light's (viewDepthPass). The shadow receiver is off.
@@ -256,7 +253,6 @@ void R3DSsao::updateDepthPrepass(CameraClass *camera, SceneClass *scene)
 		TheTerrainShadowPass.inDepthPass   = FALSE;
 		TheTerrainShadowPass.enabled       = receiverWas;
 	}
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, oldColorWrite);
 
 	DX8Wrapper::End_Scene_Depth_Prepass();
 	s_prepassThisFrame = TRUE;

@@ -467,6 +467,8 @@ IDirect3DSurface9 *			DX8Wrapper::SceneDepthHeld								= nullptr;
 int								DX8Wrapper::ScenePrepassTarget							= 0;
 int								DX8Wrapper::NullTargetSupport							= -1;
 bool								DX8Wrapper::SceneDepthFromPrepass						= false;
+// Ronin @feature 24/12/2026 DX9: the colour write Begin_Scene_Depth_Prepass found, put back by End.
+static DWORD						ScenePrepassColorWrite									= 0xFFFFFFFF;
 
 unsigned							DX8Wrapper::_MainThreadID								= 0;
 bool								DX8Wrapper::CurrentDX8LightEnables[MAX_LIGHTS];
@@ -3662,6 +3664,10 @@ bool DX8Wrapper::Begin_Scene_Depth_Prepass()
 	SceneDepthWritten = false;
 	SceneDepthFromPrepass = false;
 	D3DDevice->Clear(0, nullptr, D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1.0f, 0);
+	// Ronin @feature 24/12/2026 DX9: depth only - colour off until End; read from the device, the cache may hold a sentinel.
+	ScenePrepassColorWrite = 0xFFFFFFFF;
+	D3DDevice->GetRenderState(D3DRS_COLORWRITEENABLE, &ScenePrepassColorWrite);
+	Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, 0);
 	return true;
 }
 
@@ -3679,6 +3685,8 @@ void DX8Wrapper::End_Scene_Depth_Prepass()
 		return;
 	if (D3DDevice != nullptr)
 	{
+		// Ronin @feature 24/12/2026 DX9: the colour write Begin turned off.
+		Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, ScenePrepassColorWrite);
 		D3DDevice->SetDepthStencilSurface(nullptr);
 		D3DDevice->SetRenderTarget(0, ScenePrepassSavedColor);
 		D3DDevice->SetDepthStencilSurface(ScenePrepassSavedDepth);
