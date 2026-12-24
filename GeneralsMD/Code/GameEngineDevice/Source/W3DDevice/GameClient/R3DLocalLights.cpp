@@ -50,13 +50,18 @@
 // Ronin @feature 09/10/2026 DX9: more lights than this in one frame are counted (live) and left undrawn.
 static const Int MAX_LIGHTS_DRAWN = 512;		// Ronin @feature 25/10/2026 DX9: 256 -> 512, a joined string's bulbs draw a corona each
 
-static IDirect3DVertexShader9	*s_quadVS        = NULL;
-static IDirect3DPixelShader9	*s_lightPS       = NULL;
 static Bool						s_shadersTried  = FALSE;
-// Ronin @feature 24/12/2026 DX9: the same two on the pass layer, for the sun's shade, lift and shafts, and what those read.
+// Ronin @feature 24/12/2026 DX9: LocalLight_ps on the pass layer - every view of it - and the constants it reads.
 static R3DPass::Program			*s_lightProg    = NULL;
 static R3DPass::Uniform			*s_uCamera, *s_uViewPlane, *s_uViewport, *s_uTexelSize, *s_uJitter;
-static R3DPass::Uniform			*s_uLightPos, *s_uLightDiff;	// the lift's view: the shade's floor, the gain
+// Ronin @feature 24/12/2026 DX9: a light's ten vectors (LightDraw c, c5..c14) and its shadow maps' eight (c16..c29). Other views
+// use the first three their own way: the lift the shade's floor and its gain, the ground's bounce its map.
+enum { LIGHT_VECTORS = 10, LAMP_MAP_PARTS = 8 };
+static R3DPass::Uniform			*s_uLight[LIGHT_VECTORS];
+static R3DPass::Uniform			*s_uLampMap[LAMP_MAP_PARTS];
+static const Int				LAMP_MAP_AT[LAMP_MAP_PARTS] = { 0, 16, 20, 24, 28, 44, 48, 52 };	// each part's first float
+static R3DPass::Uniform			*s_uSceneLight, *s_uFrameAmb, *s_uFrameLight, *s_uDayShade, *s_uWorldX, *s_uWorldY;
+static R3DPass::Uniform			*s_uGround, *s_uGroundMap, *s_uGroundTest, *s_uGroundAmb, *s_uGroundLight;
 static R3DPass::Uniform			*s_uSunNear, *s_uSunFar, *s_uSunMap, *s_uSunMapFar, *s_uSunToLight, *s_uSunShadeCol;
 static R3DPass::Uniform			*s_uWorldZ, *s_uShaftSun, *s_uShaftGap, *s_uShaftCloud, *s_uCamX, *s_uCamY, *s_uCamZ;
 static R3DPass::Uniform			*s_uShaftTravel, *s_uShaftTexel, *s_uDrift;
@@ -81,9 +86,6 @@ static Bool						s_passDone      = FALSE;	// the first main-pass flush of the fr
 // Ronin @feature 09/10/2026 DX9: the frame before any light. A TextureClass render target, so the texture manager
 // releases and recreates it across a device reset - as the SSAO pair.
 static TextureClass				*s_copy         = NULL;
-static UnsignedInt				s_copyW         = 0;
-static UnsignedInt				s_copyH         = 0;
-static D3DFORMAT				s_copyFormat    = D3DFMT_UNKNOWN;
 
 static R3DLocalLights::Stats	s_stats;	// this frame, being counted
 static R3DLocalLights::Stats	s_shown;	// last frame, complete
@@ -147,21 +149,6 @@ static void ensureShaders(IDirect3DDevice9 *dev)
 		return;
 	s_shadersTried = TRUE;
 
-	DWORD *blob = W3DShaderManager::readShaderFile("shaders\\ScreenQuad.vso");
-	if (blob != NULL)
-	{
-		if (FAILED(dev->CreateVertexShader(blob, &s_quadVS)))
-			s_quadVS = NULL;
-		HeapFree(GetProcessHeap(), 0, blob);
-	}
-	blob = W3DShaderManager::readShaderFile("shaders\\LocalLight.pso");
-	if (blob != NULL)
-	{
-		if (FAILED(dev->CreatePixelShader(blob, &s_lightPS)))
-			s_lightPS = NULL;
-		HeapFree(GetProcessHeap(), 0, blob);
-	}
-	// Ronin @feature 24/12/2026 DX9: the pass layer's own copies.
 	s_lightProg = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\LocalLight.pso", D3DFVF_XYZ | D3DFVF_TEX1);
 	const R3DPass::UniformType V = R3DPass::UNIFORM_VEC4;
 	s_uCamera      = R3DPass::createUniform("g_Camera", V, 1);
@@ -169,8 +156,25 @@ static void ensureShaders(IDirect3DDevice9 *dev)
 	s_uViewport    = R3DPass::createUniform("g_Viewport", V, 1);
 	s_uTexelSize   = R3DPass::createUniform("g_TexelSize", V, 1);
 	s_uJitter      = R3DPass::createUniform("g_Jitter", V, 1);
-	s_uLightPos    = R3DPass::createUniform("g_LightPos", V, 1);
-	s_uLightDiff   = R3DPass::createUniform("g_LightDiff", V, 1);
+	static const char *const LIGHT_NAMES[LIGHT_VECTORS] = { "g_LightPos", "g_LightDiff", "g_LightAmb", "g_PrevPos", "g_PrevDiff", "g_PrevAmb",
+		"g_LightAxis", "g_PrevAxis", "g_Shaft", "g_Corona" };
+	for (Int i = 0; i < LIGHT_VECTORS; ++i)
+		s_uLight[i] = R3DPass::createUniform(LIGHT_NAMES[i], V, 1);
+	static const char *const LAMP_MAP_NAMES[LAMP_MAP_PARTS] = { "g_LampClip", "g_LampTile", "g_LampBias", "g_LampTaps", "g_LampClipWas",
+		"g_LampTileWas", "g_LampWas", "g_LampSides" };
+	for (Int i = 0; i < LAMP_MAP_PARTS; ++i)
+		s_uLampMap[i] = R3DPass::createUniform(LAMP_MAP_NAMES[i], (i == 0 || i == 4) ? R3DPass::UNIFORM_MAT4 : V, 1);
+	s_uSceneLight  = R3DPass::createUniform("g_SceneLight", V, 1);
+	s_uFrameAmb    = R3DPass::createUniform("g_FrameAmb", V, 1);
+	s_uFrameLight  = R3DPass::createUniform("g_FrameLight", V, 6);
+	s_uDayShade    = R3DPass::createUniform("g_DayShade", V, 1);
+	s_uWorldX      = R3DPass::createUniform("g_WorldX", V, 1);
+	s_uWorldY      = R3DPass::createUniform("g_WorldY", V, 1);
+	s_uGround      = R3DPass::createUniform("g_Ground", V, 1);
+	s_uGroundMap   = R3DPass::createUniform("g_GroundMap", V, 1);
+	s_uGroundTest  = R3DPass::createUniform("g_GroundTest", V, 1);
+	s_uGroundAmb   = R3DPass::createUniform("g_GroundAmb", V, 1);
+	s_uGroundLight = R3DPass::createUniform("g_GroundLight", V, 6);
 	s_uSunNear     = R3DPass::createUniform("g_SunNear", R3DPass::UNIFORM_MAT4, 1);
 	s_uSunFar      = R3DPass::createUniform("g_SunFar", R3DPass::UNIFORM_MAT4, 1);
 	s_uSunMap      = R3DPass::createUniform("g_SunMap", V, 1);
@@ -187,7 +191,7 @@ static void ensureShaders(IDirect3DDevice9 *dev)
 	s_uShaftTravel = R3DPass::createUniform("g_ShaftTravel", V, 1);
 	s_uShaftTexel  = R3DPass::createUniform("g_ShaftTexel", V, 1);
 	s_uDrift       = R3DPass::createUniform("g_Drift", V, 1);
-	blob = W3DShaderManager::readShaderFile("shaders\\TaaVelMesh.vso");
+	DWORD *blob = W3DShaderManager::readShaderFile("shaders\\TaaVelMesh.vso");
 	if (blob != NULL)
 	{
 		if (FAILED(dev->CreateVertexShader(blob, &s_lampVS)))
@@ -201,32 +205,6 @@ static void ensureShaders(IDirect3DDevice9 *dev)
 			s_lampPS = NULL;
 		HeapFree(GetProcessHeap(), 0, blob);
 	}
-}
-
-// Ronin @feature 09/10/2026 DX9: at the target's own size and format, so StretchRect neither scales nor converts (it resolves MSAA).
-static Bool ensureCopy(UnsignedInt width, UnsignedInt height, D3DFORMAT format)
-{
-	if (s_copy != NULL && s_copyW == width && s_copyH == height && s_copyFormat == format)
-		return TRUE;
-
-	REF_PTR_RELEASE(s_copy);
-	s_copyW = 0;
-	s_copyH = 0;
-	s_copyFormat = D3DFMT_UNKNOWN;
-
-	WW3DFormat wwFormat = D3DFormat_To_WW3DFormat(format);
-	if (wwFormat == WW3D_FORMAT_UNKNOWN)
-		wwFormat = WW3D_FORMAT_A8R8G8B8;
-	s_copy = NEW_REF(TextureClass, (width, height, wwFormat, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
-	if (s_copy->Peek_D3D_Base_Texture() == NULL)
-	{
-		REF_PTR_RELEASE(s_copy);	// a macro with its own if - keep the braces
-		return FALSE;
-	}
-	s_copyW = width;
-	s_copyH = height;
-	s_copyFormat = format;
-	return TRUE;
 }
 
 // Ronin @feature 09/10/2026 DX9: 1 / the map's own light on open ground, per channel, so frame x this ~ the surface's colour.
@@ -1761,8 +1739,9 @@ static Bool ensureLampTargets(void)
 
 // Ronin @feature 11/10/2026 DX9: draws this frame's maps. Target, depth surface and every state it touches that the pass does not
 // set again are read raw and written back raw. Called with the pass's own states already saved.
-static void drawLampMaps(IDirect3DDevice9 *dev)
+static void drawLampMaps(void)
 {
+	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 	s_lampDrawn = FALSE;
 	if (s_lampMapCount <= 0 || s_lampVS == NULL || s_lampPS == NULL || !ensureLampTargets())
 		return;
@@ -2182,7 +2161,19 @@ static UnsignedInt			s_shadeW        = 0;
 static UnsignedInt			s_shadeH        = 0;
 static Bool					s_shadeMapReuse = FALSE;	// Ronin @bugfix 04/11/2026 DX9: SSAO ran it after the trees: the light pass reads it as it is
 static UnsignedInt			s_shadeMapFrame = 0;		// Ronin @feature 21/10/2026 DX9: the s_fixFrame the shade pass last filled it in
-static Bool runShadePass(IDirect3DTexture9 *depthTex, const D3DSURFACE_DESC &rd, const CameraClass &camera);
+static Bool runShadePass(IDirect3DTexture9 *depthTex, const R3DPass::FrameInfo &frame, const CameraClass &camera);
+
+// Ronin @feature 24/12/2026 DX9: a texture of the frame's own size; the shade record when it is.
+static Bool frameSized(IDirect3DBaseTexture9 *tex, const R3DPass::FrameInfo &frame)
+{
+	UnsignedInt w = 0, h = 0;
+	return (tex != NULL && R3DPass::textureSize((IDirect3DTexture9 *)tex, &w, &h) && w == frame.width && h == frame.height) ? TRUE : FALSE;
+}
+
+static Bool shadeSized(const R3DPass::FrameInfo &frame)
+{
+	return (s_shadeTex != NULL && s_shadeW == frame.width && s_shadeH == frame.height) ? TRUE : FALSE;
+}
 static Bool					s_shadeOpen     = FALSE;	// between beginFrame and the light pass
 static Bool					s_shadeBound    = FALSE;
 static Bool					s_shadeWritten  = FALSE;	// bound at least once this frame
@@ -2337,44 +2328,33 @@ void R3DLocalLights::sunShadeForAO(Bool afterTrees, SunShadeAO &out)
 	out.ground = NULL;
 	for (Int k = 0; k < 8; ++k)
 		out.c[k] = 0.0f;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == NULL)
-		return;
 	IDirect3DBaseTexture9 *mesh = NULL;
 	IDirect3DBaseTexture9 *ground = NULL;
-	IDirect3DSurface9 *rt = NULL;
-	D3DSURFACE_DESC rd;
-	if (s_aoSun > 0.0f && s_shadeFrame && TheTerrainShadowPass.enabled && SUCCEEDED(dev->GetRenderTarget(0, &rt)) && rt != NULL &&
-		SUCCEEDED(rt->GetDesc(&rd)))
+	R3DPass::FrameInfo frame;
+	if (s_aoSun > 0.0f && s_shadeFrame && TheTerrainShadowPass.enabled && R3DPass::frameInfo(frame))
 	{
 		// Ronin @feature 21/10/2026 DX9: the shade pass's record, as the lights read it: every pixel's own shade (glass, trees and
 		// infantry too), under MSAA as well. Run here while SSAO has the scene depth out, before its own pass begins.
 		const CameraClass *cam = R3DTaa::getSceneCamera();
 		IDirect3DTexture9 *depthTex = DX8Wrapper::Peek_Scene_Depth_Texture();
-		D3DSURFACE_DESC dd;
 		Bool fromMap = FALSE;
-		if (cam != NULL && depthTex != NULL && SUCCEEDED(depthTex->GetLevelDesc(0, &dd)) && dd.Width == rd.Width && dd.Height == rd.Height)
+		if (cam != NULL && frameSized(depthTex, frame))
 		{
-			fromMap = runShadePass(depthTex, rd, *cam);
+			fromMap = runShadePass(depthTex, frame, *cam);
 			s_shadeMapReuse = (fromMap && afterTrees) ? TRUE : FALSE;
 		}
 		else
-			fromMap = (s_shadeMapFrame == s_fixFrame && s_shadeTex != NULL && s_shadeW == rd.Width && s_shadeH == rd.Height) ? TRUE : FALSE;
+			fromMap = (s_shadeMapFrame == s_fixFrame && shadeSized(frame)) ? TRUE : FALSE;
 		if (fromMap)
 			mesh = s_shadeTex->Peek_D3D_Texture();
-		else if (rd.MultiSampleType == D3DMULTISAMPLE_NONE)		// neither old record is written under MSAA
+		else if (!frame.multisampled)		// neither old record is written under MSAA
 		{
-			if (s_shadeWritten && s_shadeTex != NULL && s_shadeW == rd.Width && s_shadeH == rd.Height)
+			if (s_shadeWritten && shadeSized(frame))
 				mesh = s_shadeTex->Peek_D3D_Texture();
-			D3DSURFACE_DESC gd;
-			if (TheTerrainShadowPass.accumSurf != NULL && TheTerrainShadowPass.accumCur != NULL &&
-				SUCCEEDED(((IDirect3DTexture9 *)TheTerrainShadowPass.accumCur)->GetLevelDesc(0, &gd)) && gd.Width == rd.Width &&
-				gd.Height == rd.Height)
+			if (TheTerrainShadowPass.accumSurf != NULL && frameSized(TheTerrainShadowPass.accumCur, frame))
 				ground = TheTerrainShadowPass.accumCur;
 		}
 	}
-	if (rt != NULL)
-		rt->Release();
 	// Ronin @feature 12/10/2026 DX9: the floor as both shadow shaders make it (TerrainShadow_ps, RigidInstance_ps): 0.45, or the map's own.
 	const float *map = TheTerrainShadowPass.shadeColour;
 	float c[2 * 4] = { 0.45f, 0.45f, 0.45f, (mesh != NULL || ground != NULL) ? s_aoSun : 0.0f,
@@ -2756,7 +2736,7 @@ void R3DLocalLights::beginFrame(void)
 	if (s_enabled && dev != NULL)
 	{
 		ensureShaders(dev);
-		if (s_quadVS != NULL && s_lightPS != NULL)
+		if (s_lightProg != NULL)
 		{
 			// Ronin @feature 09/10/2026 DX9: SSAO and TAA begin the scene depth before this; begin it here only when neither did.
 			// Ronin @feature 17/10/2026 DX9: under MSAA the view prepass fills it - for SSAO, or for the lights alone (wantsDepthPrepass).
@@ -2978,6 +2958,10 @@ static const R3DPass::State	ADD_STATE = { TRUE, R3DPass::BLEND_ONE, R3DPass::BLE
 										  R3DPass::CULL_NONE, R3DPass::WRITE_RGB };
 static const R3DPass::State	LIFT_STATE = { TRUE, R3DPass::BLEND_DEST_COLOR, R3DPass::BLEND_ONE, FALSE, FALSE, R3DPass::CMP_ALWAYS, 0.0f, 0.0f,
 										   R3DPass::CULL_NONE, R3DPass::WRITE_RGB };	// frame x this + frame
+static const R3DPass::State	BOUNCE_STATE = { TRUE, R3DPass::BLEND_DEST_COLOR, R3DPass::BLEND_SRC_COLOR, FALSE, FALSE, R3DPass::CMP_ALWAYS, 0.0f, 0.0f,
+											 R3DPass::CULL_NONE, R3DPass::WRITE_RGB };	// frame x this x 2
+static const R3DPass::State	OVERLAY_STATE = { FALSE, R3DPass::BLEND_ONE, R3DPass::BLEND_ZERO, TRUE, TRUE, R3DPass::CMP_ALWAYS, 0.0f, 0.0f,
+											  R3DPass::CULL_NONE, R3DPass::WRITE_RGB };	// at the nearest depth: what draws later stays behind
 static const R3DPass::Sampler POINT_CLAMP  = { R3DPass::FILTER_POINT, R3DPass::FILTER_POINT, R3DPass::MIP_NONE, R3DPass::ADDRESS_CLAMP };
 static const R3DPass::Sampler LINEAR_CLAMP = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_NONE, R3DPass::ADDRESS_CLAMP };
 static const R3DPass::Sampler LINEAR_WRAP  = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_LINEAR, R3DPass::ADDRESS_WRAP };
@@ -2991,6 +2975,24 @@ static void screenQuad(UnsignedInt width, UnsignedInt height)
 	struct ScreenVertex { float x, y, z; float u, v; };
 	const ScreenVertex q[4] = { { l, t, 0.0f, 0.0f, 0.0f }, { r, t, 0.0f, 1.0f, 0.0f }, { l, b, 0.0f, 0.0f, 1.0f }, { r, b, 0.0f, 1.0f, 1.0f } };
 	R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_STRIP, 2, q, (Int)sizeof(ScreenVertex));
+}
+
+// Ronin @feature 09/10/2026 DX9: a rectangle of a target's pixels. D3D9 texel centres sit half a pixel off pixel centres: the geometry
+// moves, the UVs stay exact.
+static void rectQuad(const R3DPass::FrameInfo &frame, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1)
+{
+	const float w = (float)frame.width, h = (float)frame.height;
+	const float l = ((x0 - 0.5f) / w) * 2.0f - 1.0f, r = ((x1 - 0.5f) / w) * 2.0f - 1.0f;
+	const float t = 1.0f - ((y0 - 0.5f) / h) * 2.0f, b = 1.0f - ((y1 - 0.5f) / h) * 2.0f;
+	struct RectVertex { float x, y, z; float u, v; };
+	const RectVertex q[4] = { { l, t, 0.0f, u0, v0 }, { r, t, 0.0f, u1, v0 }, { l, b, 0.0f, u0, v1 }, { r, b, 0.0f, u1, v1 } };
+	R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_STRIP, 2, q, (Int)sizeof(RectVertex));
+}
+
+static void setLampMapUniforms(const float lamp[14 * 4])
+{
+	for (Int i = 0; i < LAMP_MAP_PARTS; ++i)
+		R3DPass::setUniform(s_uLampMap[i], lamp + LAMP_MAP_AT[i], 1);
 }
 
 // Ronin @feature 24/12/2026 DX9: the camera's four vectors (near, far, view, overbright; the view plane; the viewport; a texel).
@@ -3015,40 +3017,35 @@ static void setSunMapUniforms(const float c[12 * 4])
 
 // Ronin @feature 12/10/2026 DX9: HDR STAGE 1B - THE SUN LIFT. With a float frame the sun may be brighter than 1: one quad adds the
 // frame times (gain - 1) times the sun's share of each pixel, from the two shade records. Before the lamps' copy of the frame.
-static Bool sunLiftWanted(const D3DSURFACE_DESC &rd)
+static Bool sunLiftWanted(const R3DPass::FrameInfo &frame)
 {
 	float lift[3];
-	return (s_view != 1 && s_view != 2 && s_lightProg != NULL && rd.Format == D3DFMT_A16B16G16R16F &&
-			rd.MultiSampleType == D3DMULTISAMPLE_NONE && s_shadeFrame && TheTerrainShadowPass.enabled && R3DTaa::getSunLift(lift)) ? TRUE : FALSE;
+	return (s_view != 1 && s_view != 2 && s_lightProg != NULL && frame.isFloat &&
+			!frame.multisampled && s_shadeFrame && TheTerrainShadowPass.enabled && R3DTaa::getSunLift(lift)) ? TRUE : FALSE;
 }
 
 // Ronin @feature 21/10/2026 DX9: `fromMap` - the shade pass ran this frame: its record holds every pixel's shade (infantry, glass and
 // trees too, which kept none of their own), so it stands in for the meshes', the ground's and the trees' records.
-static void drawSunLift(const D3DSURFACE_DESC &rd, Bool fromMap)
+static void drawSunLift(const R3DPass::FrameInfo &frame, Bool fromMap)
 {
 	float lift[3];
-	if (!sunLiftWanted(rd) || !R3DTaa::getSunLift(lift))
+	if (!sunLiftWanted(frame) || !R3DTaa::getSunLift(lift))
 		return;
 	if (R3DPass::secondTargetBound())		// not this pass's frame
 		return;
 	IDirect3DBaseTexture9 *mesh = NULL;
 	IDirect3DBaseTexture9 *ground = NULL;
 	IDirect3DBaseTexture9 *trees = NULL;
-	if (fromMap && s_shadeTex != NULL && s_shadeW == rd.Width && s_shadeH == rd.Height)
+	if (fromMap && shadeSized(frame))
 		mesh = s_shadeTex->Peek_D3D_Texture();
 	else
 	{
-		if (s_shadeWritten && s_shadeTex != NULL && s_shadeW == rd.Width && s_shadeH == rd.Height)
+		if (s_shadeWritten && shadeSized(frame))
 			mesh = s_shadeTex->Peek_D3D_Texture();
-		D3DSURFACE_DESC gd;
-		if (TheTerrainShadowPass.accumSurf != NULL && TheTerrainShadowPass.accumCur != NULL &&
-			SUCCEEDED(((IDirect3DTexture9 *)TheTerrainShadowPass.accumCur)->GetLevelDesc(0, &gd)) && gd.Width == rd.Width &&
-			gd.Height == rd.Height)
+		if (TheTerrainShadowPass.accumSurf != NULL && frameSized(TheTerrainShadowPass.accumCur, frame))
 			ground = TheTerrainShadowPass.accumCur;
 		// Ronin @feature 12/10/2026 DX9: the trees' own record, if they drew into it this frame; else a canopy takes the ground's behind it.
-		if (s_treeShadeFrame && TheTerrainShadowPass.treeAccumCur != NULL &&
-			SUCCEEDED(((IDirect3DTexture9 *)TheTerrainShadowPass.treeAccumCur)->GetLevelDesc(0, &gd)) && gd.Width == rd.Width &&
-			gd.Height == rd.Height)
+		if (s_treeShadeFrame && frameSized(TheTerrainShadowPass.treeAccumCur, frame))
 			trees = TheTerrainShadowPass.treeAccumCur;
 	}
 	if (mesh == NULL && ground == NULL)
@@ -3073,15 +3070,15 @@ static void drawSunLift(const D3DSURFACE_DESC &rd, Bool fromMap)
 		floorOf[3] = (mesh != NULL) ? 1.0f : 0.0f;
 		gain[3] = (ground != NULL) ? 1.0f : 0.0f;
 		R3DPass::setUniform(s_uCamera, view, 1);
-		R3DPass::setUniform(s_uLightPos, floorOf, 1);
-		R3DPass::setUniform(s_uLightDiff, gain, 1);
+		R3DPass::setUniform(s_uLight[0], floorOf, 1);
+		R3DPass::setUniform(s_uLight[1], gain, 1);
 		R3DPass::setSampler(2, POINT_CLAMP);
 		R3DPass::setSampler(3, POINT_CLAMP);
 		R3DPass::setSampler(5, POINT_CLAMP);
 		R3DPass::setTexture(2, mesh);
 		R3DPass::setTexture(3, ground);
 		R3DPass::setTexture(5, trees);
-		screenQuad(rd.Width, rd.Height);
+		screenQuad(frame.width, frame.height);
 	}
 	R3DPass::end();
 }
@@ -3121,24 +3118,24 @@ static Bool sunMapConstants(const CameraClass &camera, float c84[12 * 4])
 
 // Ronin @feature 20/10/2026 DX9: THE SUN'S SHADE, in every mode. LocalLight_ps view 8 works it out per pixel from the scene depth and the
 // sun's map, into the meshes' record: MSAA has none, and theirs leaves gaps (glass, trees) where the ground behind was read.
-static Bool shadeFromSunMap(IDirect3DTexture9 *depthTex, const D3DSURFACE_DESC &rd, const CameraClass &camera, const float c0to3[16])
+static Bool shadeFromSunMap(IDirect3DTexture9 *depthTex, const R3DPass::FrameInfo &frame, const CameraClass &camera, const float c0to3[16])
 {
 	const TerrainShadowPassState &sp = TheTerrainShadowPass;
 	if (!sp.active || sp.shadowTex == NULL || depthTex == NULL || s_lightProg == NULL)
 		return FALSE;
-	if (s_shadeTex == NULL || s_shadeW != rd.Width || s_shadeH != rd.Height)
+	if (s_shadeTex == NULL || s_shadeW != frame.width || s_shadeH != frame.height)
 	{
 		REF_PTR_RELEASE(s_shadeTex);
 		s_shadeW = 0;
 		s_shadeH = 0;
-		s_shadeTex = NEW_REF(TextureClass, (rd.Width, rd.Height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
+		s_shadeTex = NEW_REF(TextureClass, (frame.width, frame.height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
 		if (s_shadeTex->Peek_D3D_Base_Texture() == NULL)
 		{
 			REF_PTR_RELEASE(s_shadeTex);	// a macro with its own if - keep the braces
 			return FALSE;
 		}
-		s_shadeW = rd.Width;
-		s_shadeH = rd.Height;
+		s_shadeW = frame.width;
+		s_shadeH = frame.height;
 	}
 	float c84[12 * 4];
 	const Bool twoMaps = sunMapConstants(camera, c84);
@@ -3165,7 +3162,7 @@ static Bool shadeFromSunMap(IDirect3DTexture9 *depthTex, const D3DSURFACE_DESC &
 		R3DPass::setTexture(8, sp.shadowTex);
 		R3DPass::setTexture(9, twoMaps ? sp.shadowTexFar : sp.shadowTex);
 		gpuMark(2);
-		screenQuad(rd.Width, rd.Height);
+		screenQuad(frame.width, frame.height);
 		gpuMark(3);
 	}
 	R3DPass::end();
@@ -3173,7 +3170,7 @@ static Bool shadeFromSunMap(IDirect3DTexture9 *depthTex, const D3DSURFACE_DESC &
 }
 
 // Ronin @feature 21/10/2026 DX9: the shade pass from the camera's own view numbers - for the light pass, and for SSAO's `aosun`.
-static Bool runShadePass(IDirect3DTexture9 *depthTex, const D3DSURFACE_DESC &rd, const CameraClass &camera)
+static Bool runShadePass(IDirect3DTexture9 *depthTex, const R3DPass::FrameInfo &frame, const CameraClass &camera)
 {
 	float zNear = 1.0f;
 	float zFar  = 1000.0f;
@@ -3182,9 +3179,9 @@ static Bool runShadePass(IDirect3DTexture9 *depthTex, const D3DSURFACE_DESC &rd,
 	camera.Get_View_Plane(planeMin, planeMax);
 	camera.Get_Viewport(vpMin, vpMax);
 	const float c0to3[16] = { zNear, zFar, 8.0f, s_over, planeMin.X, planeMax.Y, planeMax.X - planeMin.X, planeMax.Y - planeMin.Y,
-							  vpMin.X, vpMin.Y, vpMax.X - vpMin.X, vpMax.Y - vpMin.Y, 1.0f / (float)rd.Width, 1.0f / (float)rd.Height,
+							  vpMin.X, vpMin.Y, vpMax.X - vpMin.X, vpMax.Y - vpMin.Y, 1.0f / (float)frame.width, 1.0f / (float)frame.height,
 							  0.0f, 0.0f };
-	const Bool ok = shadeFromSunMap(depthTex, rd, camera, c0to3);
+	const Bool ok = shadeFromSunMap(depthTex, frame, camera, c0to3);
 	s_shadeMapFrame = ok ? s_fixFrame : 0;
 	return ok;
 }
@@ -3375,26 +3372,22 @@ static const float			GROUND_NEAR      = 1.0f;	// a point this near the ground's 
 
 static void releaseGroundNormals(void)
 {
-	if (s_groundTex != NULL)
-		s_groundTex->Release();
-	s_groundTex = NULL;
+	R3DPass::freeTexture(s_groundTex);
 	delete [] s_groundHeights;
 	s_groundHeights = NULL;
 	s_groundW = 0;
 	s_groundH = 0;
 }
 
-// Rows y0..y1 from the map, each normal as HeightMap.cpp lights a vertex: the slope across its neighbours, clamped at the map's edge.
+// Rows y0..y1 from the map (all of them make the texture), each normal as HeightMap.cpp lights a vertex: the slope across its neighbours, clamped at the map's edge.
 static Bool fillGroundRows(const UnsignedByte *h, Int y0, Int y1)
 {
-	RECT rect = { 0, (LONG)y0, (LONG)s_groundW, (LONG)(y1 + 1) };
-	D3DLOCKED_RECT lock;
-	if (FAILED(s_groundTex->LockRect(0, &lock, &rect, 0)))
-		return FALSE;
 	const Int w = s_groundW;
+	const Int rows = y1 - y0 + 1;
+	UnsignedInt *argb = new UnsignedInt[w * rows];
 	for (Int y = y0; y <= y1; ++y)
 	{
-		DWORD *row = (DWORD *)((BYTE *)lock.pBits + (y - y0) * lock.Pitch);
+		UnsignedInt *row = argb + (y - y0) * w;
 		const Int yn = (y > 0) ? y - 1 : 0;
 		const Int yp = (y < s_groundH - 1) ? y + 1 : s_groundH - 1;
 		for (Int x = 0; x < w; ++x)
@@ -3405,24 +3398,26 @@ static Bool fillGroundRows(const UnsignedByte *h, Int y0, Int y1)
 			const float dy = MAP_HEIGHT_SCALE * ((float)h[x + yp * w] - (float)h[x + yn * w]);
 			Vector3 n;
 			Vector3::Normalized_Cross_Product(Vector3(2.0f * MAP_XY_FACTOR, 0.0f, dx), Vector3(0.0f, 2.0f * MAP_XY_FACTOR, dy), &n);
-			DWORD c[3];
+			UnsignedInt c[3];
 			const float v[3] = { n.X, n.Y, n.Z };
 			for (Int k = 0; k < 3; ++k)
 			{
 				const float e = v[k] * 127.5f + 128.0f;
-				c[k] = (e <= 0.0f) ? 0 : ((e >= 255.0f) ? 255 : (DWORD)e);
+				c[k] = (e <= 0.0f) ? 0 : ((e >= 255.0f) ? 255 : (UnsignedInt)e);
 			}
-			row[x] = ((DWORD)h[x + y * w] << 24) | (c[0] << 16) | (c[1] << 8) | c[2];
+			row[x] = ((UnsignedInt)h[x + y * w] << 24) | (c[0] << 16) | (c[1] << 8) | c[2];
 		}
 	}
-	s_groundTex->UnlockRect(0);
-	memcpy(s_groundHeights + y0 * w, h + y0 * w, (size_t)((y1 - y0 + 1) * w));
-	return TRUE;
+	const Bool ok = (s_groundTex == NULL) ? R3DPass::fillTexture(s_groundTex, w, rows, argb) : R3DPass::updateTexture(s_groundTex, 0, y0, w, rows, argb);
+	delete [] argb;
+	if (ok)
+		memcpy(s_groundHeights + y0 * w, h + y0 * w, (size_t)(rows * w));
+	return ok;
 }
 
 // This frame's texture: made when a map's size is first seen, then the rows whose heights changed (and one either side: their
 // slopes read them). NULL = no map.
-static IDirect3DTexture9 *ensureGroundNormals(IDirect3DDevice9 *dev)
+static IDirect3DTexture9 *ensureGroundNormals(void)
 {
 	WorldHeightMap *map = (TheTerrainRenderObject != NULL) ? TheTerrainRenderObject->getMap() : NULL;
 	const UnsignedByte *h = (map != NULL) ? map->getDataPtr() : NULL;
@@ -3433,13 +3428,8 @@ static IDirect3DTexture9 *ensureGroundNormals(IDirect3DDevice9 *dev)
 	if (s_groundTex == NULL || w != s_groundW || ht != s_groundH)
 	{
 		releaseGroundNormals();
-		DWORD usage = 0;		// a lockable default-pool texture on 9Ex, as the sky cube's ground map
-		const D3DPOOL pool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &usage);
-		if (w <= 1 || ht <= 1 || FAILED(dev->CreateTexture(w, ht, 1, usage, D3DFMT_A8R8G8B8, pool, &s_groundTex, NULL)))
-		{
-			s_groundTex = NULL;
+		if (w <= 1 || ht <= 1)
 			return NULL;
-		}
 		s_groundHeights = new UnsignedByte[w * ht];
 		s_groundW = w;
 		s_groundH = ht;
@@ -3468,12 +3458,62 @@ static IDirect3DTexture9 *ensureGroundNormals(IDirect3DDevice9 *dev)
 // Ronin @feature 09/12/2026 DX9: the terrain's bump light reads the same normals (HeightMap's per-material pass, s11).
 IDirect3DTexture9 *R3DLocalLights::groundNormalsForTerrain(Int *w, Int *h)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	IDirect3DTexture9 *tex = (dev != NULL) ? ensureGroundNormals(dev) : NULL;
+	IDirect3DTexture9 *tex = R3DPass::ready() ? ensureGroundNormals() : NULL;
 	*w = (tex != NULL) ? s_groundW : 0;
 	*h = (tex != NULL) ? s_groundH : 0;
 	return tex;
 }
+
+// Ronin @diagnostic 11/10/2026 DX9: `lights view 4` - the lamps' shadow maps, a tile each, from the top right of the view, over the
+// lit frame. Written at the nearest depth: the water and the effects, drawn later, covered them.
+static void showLampMaps(const R3DPass::FrameInfo &frame, float zNear, float zFar, float vx0, float vy0, float vx1, float vy1)
+{
+	if (!R3DPass::begin(TRUE))
+		return;
+	R3DPass::setTarget(NULL);
+	R3DPass::setProgram(s_lightProg);
+	R3DPass::setState(OVERLAY_STATE);
+	const float view[4] = { zNear, zFar, 4.0f, s_over };
+	R3DPass::setUniform(s_uCamera, view, 1);
+	R3DPass::setSampler(5, POINT_CLAMP);
+	R3DPass::setTexture(5, s_lampColour->Peek_D3D_Texture());
+	const Int   columns = 6;
+	const float side    = floorf((vx1 - vx0) / 12.0f);
+	const float share   = (float)LAMP_TILE / (float)LAMP_ATLAS;
+	for (Int i = 0; i < s_lampMapCount; ++i)
+	{
+		const float x0 = vx1 - (float)(columns - (i % columns)) * (side + 2.0f);
+		const float y0 = vy0 + 2.0f + (float)(i / columns) * (side + 2.0f);
+		if (y0 + side > vy1)
+			break;
+		const float depths[4] = { s_lampMaps[i].nearPlane, s_lampMaps[i].farPlane, 0.0f, 0.0f };
+		R3DPass::setUniform(s_uLight[0], depths, 1);
+		const float u0 = (float)(i % LAMP_TILES_ROW) * share, v0 = (float)(i / LAMP_TILES_ROW) * share;
+		rectQuad(frame, x0, y0, x0 + side, y0 + side, u0, v0, u0 + share, v0 + share);
+	}
+	R3DPass::end();
+}
+
+// Ronin @diagnostic 12/10/2026 DX9: `lights view 5` - the sky cube as a panorama across the top of the view: all round from left
+// to right, straight up at its top edge, straight down at its bottom. Over the lit frame, at the nearest depth as view 4 is.
+static void showSkyCube(const R3DPass::FrameInfo &frame, float zNear, float zFar, float vx0, float vy0, float vx1)
+{
+	if (!R3DPass::begin(TRUE))
+		return;
+	R3DPass::setTarget(NULL);
+	R3DPass::setProgram(s_lightProg);
+	R3DPass::setState(OVERLAY_STATE);
+	const float view[4] = { zNear, zFar, 5.0f, s_over };
+	R3DPass::setUniform(s_uCamera, view, 1);
+	R3DPass::setSampler(7, LINEAR_CLAMP);
+	R3DPass::setTexture(7, R3DSkyCube::peek());
+	const float wide = floorf((vx1 - vx0) * 0.6f), high = floorf(wide * 0.5f);
+	const float x0 = vx0 + floorf((vx1 - vx0 - wide) * 0.5f), y0 = vy0 + 2.0f;
+	rectQuad(frame, x0, y0, x0 + wide, y0 + high, 0.0f, 0.0f, 1.0f, 1.0f);
+	R3DPass::end();
+}
+
+static const UnsignedInt LIGHT_MASK_WRITE = R3DPass::WRITE_G | R3DPass::WRITE_A;	// red is the reflections' (R3DTaa::lightMask)
 
 void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 {
@@ -3496,19 +3536,9 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 		last[m] = s_memo[m];
 	s_memoCount = 0;
 
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == NULL)
+	R3DPass::FrameInfo frame;
+	if (!R3DPass::frameInfo(frame))
 		return;
-
-	IDirect3DSurface9 *rt = NULL;
-	D3DSURFACE_DESC rd;
-	if (FAILED(dev->GetRenderTarget(0, &rt)) || rt == NULL)
-		return;
-	if (FAILED(rt->GetDesc(&rd)) || rd.Width == 0 || rd.Height == 0)
-	{
-		rt->Release();
-		return;
-	}
 
 	float zNear = 1.0f;
 	float zFar  = 1000.0f;
@@ -3518,8 +3548,8 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 	camera.Get_Viewport(vpMin, vpMax);
 	const float planeW = planeMax.X - planeMin.X;
 	const float planeH = planeMax.Y - planeMin.Y;
-	const float targetW = (float)rd.Width;
-	const float targetH = (float)rd.Height;
+	const float targetW = (float)frame.width;
+	const float targetH = (float)frame.height;
 	// Ronin @feature 09/10/2026 DX9: the 3D viewport in target pixels - lights never draw outside it.
 	const float vx0 = vpMin.X * targetW, vy0 = vpMin.Y * targetH;
 	const float vx1 = vpMax.X * targetW, vy1 = vpMax.Y * targetH;
@@ -4301,57 +4331,40 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 	float bounceUV[4], bounceAmb[3];
 	IDirect3DTexture9 *bounceMap = (s_bounce > 0.0f && (s_view == 0 || s_view == 6)) ? R3DSkyCube::groundMap(bounceUV, bounceAmb) : NULL;
 	// Ronin @feature 21/10/2026 DX9: HDR's sun lift (stage 1b) draws with or without a light on screen - after the shade pass below.
-	const Bool liftWanted = sunLiftWanted(rd);
+	const Bool liftWanted = sunLiftWanted(frame);
 	const Bool shaftsWanted = sunShaftsWanted();		// Ronin @feature 22/10/2026 DX9: the sun shafts draw with no light on screen too
 	if (count == 0 && s_view != 5 && s_view != 9 && bounceMap == NULL && !liftWanted && !shaftsWanted)		// Ronin @diagnostic 12/10/2026 DX9: view 5 (the sky cube) draws with no light on screen too
-	{
-		rt->Release();
 		return;
-	}
 
 	// Ronin @feature 09/10/2026 DX9: a second render target still bound would force every target to one size - as the SSAO pass.
-	IDirect3DSurface9 *rt1 = NULL;
-	if (SUCCEEDED(dev->GetRenderTarget(1, &rt1)) && rt1 != NULL)
-	{
-		rt1->Release();
-		rt->Release();
+	if (R3DPass::secondTargetBound() || !DX8Wrapper::Suspend_Scene_Depth())
 		return;
-	}
-
-	if (!DX8Wrapper::Suspend_Scene_Depth())
-	{
-		rt->Release();
-		return;
-	}
 
 	// Ronin @feature 09/10/2026 DX9: the depth must be the frame's size (it is, in both the swap and the prepass), and the
 	// frame is copied once - every light reads the frame as it stood before any of them.
 	IDirect3DTexture9 *depthTex = DX8Wrapper::Peek_Scene_Depth_Texture();
-	D3DSURFACE_DESC dd;
-	const Bool depthOK = (depthTex != NULL && SUCCEEDED(depthTex->GetLevelDesc(0, &dd)) && dd.Width == rd.Width &&
-						  dd.Height == rd.Height) ? TRUE : FALSE;
+	const Bool depthOK = frameSized(depthTex, frame);
 	// Ronin @feature 21/10/2026 DX9: the sun's shade from its map first: the lights read it, and so does HDR's lift, which goes into the
 	// frame before the copy. In every mode - MSAA has no records, and the meshes' leave gaps (glass, trees) where the ground behind was read.
-	Bool meshShade = (s_shadeWritten && s_shadeTex != NULL && s_shadeW == rd.Width && s_shadeH == rd.Height) ? TRUE : FALSE;
+	Bool meshShade = (s_shadeWritten && shadeSized(frame)) ? TRUE : FALSE;
 	Bool shadeFromMap = FALSE;
 	// Ronin @bugfix 02/11/2026 DX9: for the lamps only with one on screen - 0.43 ms at 1600x900 for none; bounce then reads the records.
 	if (depthOK && ((s_effects && s_sunFill > 0.0f && count > 0) || liftWanted))
 	{
 		// Ronin @bugfix 04/11/2026 DX9: SSAO's `aosun` ran it this frame after the trees, the scene as it stands now: 0.43 ms saved.
-		if (s_shadeMapReuse && s_shadeMapFrame == s_fixFrame && s_shadeTex != NULL && s_shadeW == rd.Width && s_shadeH == rd.Height)
+		if (s_shadeMapReuse && s_shadeMapFrame == s_fixFrame && shadeSized(frame))
 			shadeFromMap = TRUE;
 		else
-			shadeFromMap = runShadePass(depthTex, rd, camera);
+			shadeFromMap = runShadePass(depthTex, frame, camera);
 		meshShade = shadeFromMap ? TRUE : meshShade;
 	}
-	drawSunLift(rd, shadeFromMap);		// Ronin @feature 12/10/2026 DX9: HDR stage 1b: with or without a light on screen
+	drawSunLift(frame, shadeFromMap);		// Ronin @feature 12/10/2026 DX9: HDR stage 1b: with or without a light on screen
 	if (s_view == 9)		// Ronin @diagnostic 22/10/2026 DX9: the sun shafts' march alone, no light after it
 	{
 		if (depthOK)
 			drawSunShafts(depthTex, camera, 9);
 		DX8Wrapper::Invalidate_Cached_Render_States();
 		DX8Wrapper::Resume_Scene_Depth();
-		rt->Release();
 		return;
 	}
 	if (count == 0 && s_view != 5 && bounceMap == NULL)		// Ronin @feature 21/10/2026 DX9: the lift was all this frame wanted
@@ -4360,68 +4373,33 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 			drawSunShafts(depthTex, camera, 10);		// Ronin @feature 22/10/2026 DX9: ... or the sun shafts
 		DX8Wrapper::Invalidate_Cached_Render_States();
 		DX8Wrapper::Resume_Scene_Depth();
-		rt->Release();
 		return;
 	}
-	IDirect3DSurface9 *copySurf = NULL;
-	// Ronin @bugfix 02/11/2026 DX9: only the lamps read the frame's copy (s1): with none on screen - the ground's bounce alone - none is taken.
-	const Bool copyWanted = (count > 0) ? TRUE : FALSE;
-	Bool ready = (depthOK && (!copyWanted || ensureCopy(rd.Width, rd.Height, rd.Format))) ? TRUE : FALSE;
-	if (ready && copyWanted)
-	{
-		copySurf = s_copy->Get_D3D_Surface_Level();
-		ready = (copySurf != NULL && SUCCEEDED(dev->StretchRect(rt, NULL, copySurf, NULL, D3DTEXF_NONE))) ? TRUE : FALSE;
-	}
-	if (copySurf != NULL)
-		copySurf->Release();
-	rt->Release();
-	if (!ready)
+	// Ronin @feature 24/12/2026 DX9: through R3DPass from here. The constants are kept: a later draw may still count on them.
+	if (!R3DPass::begin(TRUE))
 	{
 		DX8Wrapper::Resume_Scene_Depth();
 		return;
 	}
+	// Ronin @bugfix 02/11/2026 DX9: only the lamps read the frame's copy (s1): with none on screen - the ground's bounce alone - none is taken.
+	if (!depthOK || (count > 0 && !R3DPass::copyFrame(s_copy)))
+	{
+		R3DPass::end();
+		DX8Wrapper::Resume_Scene_Depth();
+		return;
+	}
 
-	// Ronin @feature 09/10/2026 DX9: everything the pass touches is read raw and written back raw - states, viewport and the
-	// pixel constants a later draw may still count on - and the wrapper cache is invalidated at the end, as the SSAO pass.
-	DWORD zEnable, zWrite, alphaBlend, alphaTest, stencil, cull, colorWrite, srcBlend, destBlend;
-	dev->GetRenderState(D3DRS_ZENABLE,          &zEnable);
-	dev->GetRenderState(D3DRS_ZWRITEENABLE,     &zWrite);
-	dev->GetRenderState(D3DRS_ALPHABLENDENABLE, &alphaBlend);
-	dev->GetRenderState(D3DRS_ALPHATESTENABLE,  &alphaTest);
-	dev->GetRenderState(D3DRS_STENCILENABLE,    &stencil);
-	dev->GetRenderState(D3DRS_CULLMODE,         &cull);
-	dev->GetRenderState(D3DRS_COLORWRITEENABLE, &colorWrite);
-	dev->GetRenderState(D3DRS_SRCBLEND,         &srcBlend);
-	dev->GetRenderState(D3DRS_DESTBLEND,        &destBlend);
-	D3DVIEWPORT9 oldVP;
-	const Bool haveVP = SUCCEEDED(dev->GetViewport(&oldVP));
-	float savedConstants[34 * 4];		// c0..c15, c16..c29: a light's shadow maps, c30..c32: the world's axes, c33: `dayshade`
-	const Bool haveConstants = SUCCEEDED(dev->GetPixelShaderConstantF(0, savedConstants, 34));
-	float savedFrameLights[17 * 4];		// Ronin @feature 25/10/2026 DX9: c44..c50, the map's lights by facing (c42, c43, c51..c58: the ground's, 01/12)
-	const Bool haveFrameLights = SUCCEEDED(dev->GetPixelShaderConstantF(42, savedFrameLights, 17));
-
-	// Ronin @feature 11/10/2026 DX9: lamp shadow maps, stage B1: into their own target, before the pass sets anything of its own.
-	drawLampMaps(dev);
-
-	dev->SetRenderState(D3DRS_ZENABLE, FALSE);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
-	dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-	dev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
-	dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-	// Ronin @feature 09/10/2026 DX9: added to the frame (views 1 and 2 replace it). RGB only - destination alpha is the frame's.
-	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, (s_view == 1 || s_view == 2) ? FALSE : TRUE);
-	dev->SetRenderState(D3DRS_SRCBLEND,  D3DBLEND_ONE);
-	dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
+	// Ronin @feature 11/10/2026 DX9: lamp shadow maps, stage B1: into their own target, before the pass sets anything of its own (their
+	// draws are the device's still; end() puts the states they change back).
+	drawLampMaps();
 
 	// Ronin @bugfix 09/10/2026 DX9: TAA's change mask as render target 1 while the lights draw (it blends as target 0 does: summed).
-	const Bool masked = R3DTaa::beginLightMask();
+	TextureClass *mask = R3DTaa::lightMask();
+	// Ronin @feature 09/10/2026 DX9: the quads are in whole-target pixels: the viewport is the whole target for the pass.
+	R3DPass::setTarget(NULL);
+	const Bool masked = (mask != NULL && R3DPass::setSecondTarget(mask, LIGHT_MASK_WRITE)) ? TRUE : FALSE;
 	s_stats.masked = masked;
-
-	// Ronin @feature 09/10/2026 DX9: the quads are in whole-target pixels, so the viewport is the whole target for the pass.
-	D3DVIEWPORT9 fullVP;
-	fullVP.X = 0; fullVP.Y = 0; fullVP.Width = rd.Width; fullVP.Height = rd.Height; fullVP.MinZ = 0.0f; fullVP.MaxZ = 1.0f;
-	dev->SetViewport(&fullVP);
+	R3DPass::setProgram(s_lightProg);
 
 	float factor[3];
 	sceneLightFactor(factor);
@@ -4431,14 +4409,9 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 	// Ronin @feature 10/10/2026 DX9: the terrain's shade. Its shadow pass renders this frame's term into a screen texture and
 	// multiplies that into the frame (HeightMap.cpp renderTerrainShadowPass), so it is exact. Never under MSAA: not written then.
 	IDirect3DBaseTexture9 *groundShade = NULL;
-	if (s_sunFill > 0.0f && !shadeFromMap && rd.MultiSampleType == D3DMULTISAMPLE_NONE && TheTerrainShadowPass.enabled &&
-		TheTerrainShadowPass.accumSurf != NULL && TheTerrainShadowPass.accumCur != NULL)
-	{
-		D3DSURFACE_DESC gd;
-		if (SUCCEEDED(((IDirect3DTexture9 *)TheTerrainShadowPass.accumCur)->GetLevelDesc(0, &gd)) && gd.Width == rd.Width &&
-			gd.Height == rd.Height)
-			groundShade = TheTerrainShadowPass.accumCur;
-	}
+	if (s_sunFill > 0.0f && !shadeFromMap && !frame.multisampled && TheTerrainShadowPass.enabled &&
+		TheTerrainShadowPass.accumSurf != NULL && frameSized(TheTerrainShadowPass.accumCur, frame))
+		groundShade = TheTerrainShadowPass.accumCur;
 	const float shadeUse = (meshShade || groundShade != NULL) ? s_sunFill : 0.0f;
 	s_stats.sunShade = (shadeUse > 0.0f) ? ((meshShade ? (shadeFromMap ? 4 : 1) : 0) + ((groundShade != NULL) ? 2 : 0)) : 0;	// 4 = from the map
 	// Ronin @feature 15/10/2026 DX9: the shade's floor, as the shadow shaders make it, as one luminance (c4.w): where a pixel is in the sun.
@@ -4455,7 +4428,8 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 		1.0f / targetW, 1.0f / targetH, shadeUse, s_sunErase * (1.0f - s_sunNow),		// Ronin @bugfix 16/10/2026 DX9: sunerase not by day
 		factor[0], factor[1], factor[2], floorLum
 	};
-	dev->SetPixelShaderConstantF(0, shared, 5);
+	setCameraUniforms(shared);
+	R3DPass::setUniform(s_uSceneLight, &shared[16], 1);
 	// Ronin @bugfix 25/10/2026 DX9: the map's lights for the frame's light by each pixel's facing (c44..c50): ambient summed, then per
 	// light the way to it in view space and its diffuse. Off with `boost`, its own factor.
 	{
@@ -4483,17 +4457,18 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 				diff[2] = (len > 0.0001f) ? tl.diffuse.blue : 0.0f;
 			}
 		}
-		dev->SetPixelShaderConstantF(44, frameLights, 7);
+		R3DPass::setUniform(s_uFrameAmb, &frameLights[0], 1);
+		R3DPass::setUniform(s_uFrameLight, &frameLights[4], 6);
 	}
 	// Ronin @bugfix 11/10/2026 DX9: TAA shifts the frame by part of a pixel, another each frame (camera.cpp). Rebuilt from the depth as
 	// if it had not, a point is up to 0.15 units off its surface: the pools of lamps close to what they light flickered in shadow.
 	float jitterX = 0.0f, jitterY = 0.0f;
 	R3DTaa::getJitterNDC(&jitterX, &jitterY);
 	const float jitter[4] = { -0.5f * jitterX, 0.5f * jitterY, s_rays, 1.0f + (s_daySun - 1.0f) * s_sunNow };		// the shift, in viewport widths and heights; z: `lights rays`
-	dev->SetPixelShaderConstantF(15, jitter, 1);
+	R3DPass::setUniform(s_uJitter, jitter, 1);
 	// Ronin @feature 16/10/2026 DX9: c33.x - a local light's strength in a sun shadow, by the time of day (`dayshade`).
 	const float dayShade[4] = { 1.0f + (s_dayShade - 1.0f) * s_sunNow, 0.0f, 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(33, dayShade, 1);
+	R3DPass::setUniform(s_uDayShade, dayShade, 1);
 	// Ronin @feature 11/10/2026 DX9: the world's axes in view space, for every light: a blast's level maps are picked by world direction.
 	Vector3 worldX, worldY, worldZ;
 	Matrix3D::Inverse_Rotate_Vector(camera.Get_Transform(), Vector3(1.0f, 0.0f, 0.0f), &worldX);
@@ -4502,13 +4477,15 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 	// Ronin @feature 11/10/2026 DX9: their w: what else every light shares - the spill's strength and 1 / its width, `lights rayturn`.
 	const float axes[3 * 4] = { worldX.X, worldX.Y, worldX.Z, s_spill, worldY.X, worldY.Y, worldY.Z, 1.0f / s_spillWide,
 								worldZ.X, worldZ.Y, worldZ.Z, s_rayTurn ? 1.0f : 0.0f };
-	dev->SetPixelShaderConstantF(30, axes, 3);
+	R3DPass::setUniform(s_uWorldX, &axes[0], 1);
+	R3DPass::setUniform(s_uWorldY, &axes[4], 1);
+	R3DPass::setUniform(s_uWorldZ, &axes[8], 1);
 	// Ronin @feature 01/12/2026 DX9: the ground's normals for the lighting's facing: c42 (w 0 = none: the depth's), c43, c51, s12.
 	// The height check and any rows redone are timed for the [LIGHT] row.
 	{
 		LARGE_INTEGER groundStart, groundEnd, groundFreq;
 		QueryPerformanceCounter(&groundStart);
-		IDirect3DTexture9 *groundNormals = ensureGroundNormals(dev);
+		IDirect3DTexture9 *groundNormals = ensureGroundNormals();
 		QueryPerformanceCounter(&groundEnd);
 		QueryPerformanceFrequency(&groundFreq);
 		s_stats.groundUs = (float)((double)(groundEnd.QuadPart - groundStart.QuadPart) * 1000000.0 / (double)groundFreq.QuadPart);
@@ -4521,10 +4498,11 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 			1.0f / MAP_XY_FACTOR, (groundMap != NULL) ? (float)groundMap->getBorderSizeInline() : 0.0f,
 			(s_groundW > 0) ? 1.0f / (float)s_groundW : 0.0f, (s_groundH > 0) ? 1.0f / (float)s_groundH : 0.0f
 		};
-		dev->SetPixelShaderConstantF(42, groundRegs, 2);
+		R3DPass::setUniform(s_uGround, &groundRegs[0], 1);
+		R3DPass::setUniform(s_uGroundMap, &groundRegs[4], 1);
 		// Ronin @bugfix 02/12/2026 DX9: s2's alpha marks meshes only in their own records; the shade from the map sets it on every pixel.
 		const float groundTest[4] = { (shadeUse > 0.0f && meshShade && !shadeFromMap) ? 1.0f : 0.0f, GROUND_NEAR, 0.0f, 0.0f };
-		dev->SetPixelShaderConstantF(51, groundTest, 1);
+		R3DPass::setUniform(s_uGroundTest, groundTest, 1);
 		// Ronin @feature 02/12/2026 DX9: c52..c58 - the terrain's baked light as doTheLight makes it: the first light's ambient, then
 		// per light -LightPos as given (not normalised) and its diffuse; none past the map's count.
 		float groundLights[7 * 4];
@@ -4545,27 +4523,18 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 				diff[2] = TheGlobalData->m_terrainDiffuse[i].blue;
 			}
 		}
-		dev->SetPixelShaderConstantF(52, groundLights, 7);
-		dev->SetSamplerState(12, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(12, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(12, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetSamplerState(12, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		dev->SetSamplerState(12, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-		dev->SetTexture(12, groundNormals);
+		R3DPass::setUniform(s_uGroundAmb, &groundLights[0], 1);
+		R3DPass::setUniform(s_uGroundLight, &groundLights[4], 6);
+		R3DPass::setSampler(12, LINEAR_CLAMP);
+		R3DPass::setTexture(12, groundNormals);
 	}
 
-	for (DWORD stage = 0; stage < 4; ++stage)
-	{
-		dev->SetSamplerState(stage, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-		dev->SetSamplerState(stage, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-		dev->SetSamplerState(stage, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetSamplerState(stage, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		dev->SetSamplerState(stage, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	}
-	dev->SetTexture(0, depthTex);
-	dev->SetTexture(1, (s_copy != NULL) ? s_copy->Peek_D3D_Texture() : NULL);	// Ronin @bugfix 02/11/2026 DX9: none taken yet
-	dev->SetTexture(2, (shadeUse > 0.0f && meshShade) ? s_shadeTex->Peek_D3D_Texture() : NULL);
-	dev->SetTexture(3, (shadeUse > 0.0f) ? groundShade : NULL);
+	for (Int slot = 0; slot < 4; ++slot)
+		R3DPass::setSampler(slot, POINT_CLAMP);
+	R3DPass::setTexture(0, depthTex);
+	R3DPass::setTexture(1, (s_copy != NULL) ? s_copy->Peek_D3D_Texture() : NULL);	// Ronin @bugfix 02/11/2026 DX9: none taken yet
+	R3DPass::setTexture(2, (shadeUse > 0.0f && meshShade) ? s_shadeTex->Peek_D3D_Texture() : NULL);
+	R3DPass::setTexture(3, (shadeUse > 0.0f) ? groundShade : NULL);
 	// Ronin @feature 11/10/2026 DX9: the lamps' shadow maps: this frame's atlas on s4, last frame's on s6, LINEAR - the sampler
 	// compares 2x2 texels and blends.
 	IDirect3DBaseTexture9 *mapsNow = (s_lampDrawn && s_lampShadows > 0.0f && s_lampDepth[s_lampFlip] != NULL)
@@ -4573,79 +4542,55 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 	IDirect3DBaseTexture9 *mapsWas = (s_lampPrevCount > 0 && s_lampDepth[s_lampFlip ^ 1] != NULL)
 									 ? s_lampDepth[s_lampFlip ^ 1]->Peek_D3D_Base_Texture() : NULL;
 	const Bool readMaps = (mapsNow != NULL) ? TRUE : FALSE;
-	for (DWORD stage = 4; stage <= 6; stage += 2)
-	{
-		dev->SetSamplerState(stage, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(stage, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(stage, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetSamplerState(stage, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		dev->SetSamplerState(stage, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	}
-	dev->SetTexture(4, mapsNow);
-	dev->SetTexture(6, readMaps ? mapsWas : NULL);
+	R3DPass::setSampler(4, LINEAR_CLAMP);
+	R3DPass::setSampler(6, LINEAR_CLAMP);
+	R3DPass::setTexture(4, mapsNow);
+	R3DPass::setTexture(6, readMaps ? mapsWas : NULL);
 	const D3DXMATRIX viewToWorld(To_D3DMATRIX(camera.Get_Transform()));
 	float noMap[14 * 4];						// tiles of no size: the shader finds every pixel outside them, so lit
 	memset(noMap, 0, sizeof(noMap));
 	noMap[52] = -1.0f;							// c29.x: no level maps
 	Bool mapUp = TRUE;							// whatever c16..c29 hold is not ours yet
 
-	// Ronin @feature 09/10/2026 DX9: the layout goes through the wrapper - a raw SetFVF leaves its cached layout stale.
-	DX8Wrapper::BindLayoutFVF(D3DFVF_XYZ | D3DFVF_TEX1, "R3DLocalLights::renderPass");
-	dev->SetVertexShader(s_quadVS);		// AFTER the layout bind - BindLayoutFVF clears the VS
-	dev->SetPixelShader(s_lightPS);
-
 	// Ronin @feature 15/10/2026 DX9: THE GROUND AS A LIGHT (docs/Lighting_Work.md 4.4c). One quad over the frame,
-	// twice: once adding, once darkening. Before the lamps, which add to it; its own constants go back for them.
+	// adding and darkening. Before the lamps, which add to it; its own constants go back for them.
 	if (bounceMap != NULL)
 	{
 		const Vector3 eye = camera.Get_Transform().Get_Translation();
-		float bc[3 * 4] = { eye.X, eye.Y, meshShade ? 1.0f : 0.0f, (groundShade != NULL) ? 1.0f : 0.0f,
-							bounceUV[0], bounceUV[1], bounceUV[2], bounceUV[3],
-							bounceAmb[0], bounceAmb[1], bounceAmb[2], s_bounce };
-		dev->SetPixelShaderConstantF(5, bc, 3);
-		dev->SetTexture(2, meshShade ? s_shadeTex->Peek_D3D_Texture() : NULL);
-		dev->SetTexture(3, groundShade);
-		dev->SetSamplerState(5, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(5, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(5, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetSamplerState(5, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		dev->SetSamplerState(5, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-		dev->SetTexture(5, bounceMap);
-		const float bl = (-0.5f / targetW) * 2.0f - 1.0f, br = ((targetW - 0.5f) / targetW) * 2.0f - 1.0f;
-		const float bt = 1.0f - (-0.5f / targetH) * 2.0f, bb = 1.0f - ((targetH - 0.5f) / targetH) * 2.0f;
-		struct BounceVertex { float x, y, z; float u, v; };
-		const BounceVertex bq[4] = { { bl, bt, 0.0f, 0.0f, 0.0f }, { br, bt, 0.0f, 1.0f, 0.0f }, { bl, bb, 0.0f, 0.0f, 1.0f }, { br, bb, 0.0f, 1.0f, 1.0f } };
-		// Ronin @diagnostic 15/10/2026 DX9: `lights view 6` - drawn once, over the frame, as grey round its middle.
-		if (s_view == 6)
-			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
-		// Ronin @feature 18/10/2026 DX9: nothing into the reflections' change mask: the second half (dest x src) wiped it.
-		DWORD maskWrites = 0;
-		if (masked)
-		{
-			dev->GetRenderState(D3DRS_COLORWRITEENABLE1, &maskWrites);
-			dev->SetRenderState(D3DRS_COLORWRITEENABLE1, 0);
-		}
+		const float bc[3 * 4] = { eye.X, eye.Y, meshShade ? 1.0f : 0.0f, (groundShade != NULL) ? 1.0f : 0.0f,
+								  bounceUV[0], bounceUV[1], bounceUV[2], bounceUV[3],
+								  bounceAmb[0], bounceAmb[1], bounceAmb[2], s_bounce };
+		for (Int k = 0; k < 3; ++k)
+			R3DPass::setUniform(s_uLight[k], &bc[k * 4], 1);
+		R3DPass::setTexture(2, meshShade ? s_shadeTex->Peek_D3D_Texture() : NULL);
+		R3DPass::setTexture(3, groundShade);
+		R3DPass::setSampler(5, LINEAR_CLAMP);
+		R3DPass::setTexture(5, bounceMap);
 		// Ronin @bugfix 02/11/2026 DX9: both halves in one pass (c0.w 2): the shader writes (1 + k) / 2, blended dest x src x 2.
 		const float c0[4] = { shared[0], shared[1], 7.0f, (s_view == 6) ? 0.0f : 2.0f };
-		dev->SetPixelShaderConstantF(0, c0, 1);
-		dev->SetRenderState(D3DRS_SRCBLEND,  D3DBLEND_DESTCOLOR);
-		dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
-		dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, bq, sizeof(BounceVertex));
+		R3DPass::setUniform(s_uCamera, c0, 1);
+		// Ronin @diagnostic 15/10/2026 DX9: `lights view 6` - not blended: grey round its middle.
+		R3DPass::setState((s_view == 6) ? REPLACE_RGB_STATE : BOUNCE_STATE);
+		// Ronin @feature 18/10/2026 DX9: nothing into the reflections' change mask: the second half (dest x src) wiped it.
 		if (masked)
-			dev->SetRenderState(D3DRS_COLORWRITEENABLE1, maskWrites);
-		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-		dev->SetRenderState(D3DRS_SRCBLEND,  D3DBLEND_ONE);
-		dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
-		dev->SetPixelShaderConstantF(0, shared, 1);
-		dev->SetTexture(2, (shadeUse > 0.0f && meshShade) ? s_shadeTex->Peek_D3D_Texture() : NULL);
-		dev->SetTexture(3, (shadeUse > 0.0f) ? groundShade : NULL);
-		dev->SetTexture(5, NULL);
+			R3DPass::setSecondTarget(mask, 0);
+		screenQuad(frame.width, frame.height);
+		if (masked)
+			R3DPass::setSecondTarget(mask, LIGHT_MASK_WRITE);
+		R3DPass::setUniform(s_uCamera, shared, 1);
+		R3DPass::setTexture(2, (shadeUse > 0.0f && meshShade) ? s_shadeTex->Peek_D3D_Texture() : NULL);
+		R3DPass::setTexture(3, (shadeUse > 0.0f) ? groundShade : NULL);
+		R3DPass::setTexture(5, NULL);
 	}
+
+	// Ronin @feature 09/10/2026 DX9: added to the frame (views 1 and 2 replace it). RGB only - destination alpha is the frame's.
+	R3DPass::setState((s_view == 1 || s_view == 2) ? REPLACE_RGB_STATE : ADD_STATE);
 
 	for (Int i = 0; i < count; ++i)
 	{
 		const LightDraw &d = draws[i];
-		dev->SetPixelShaderConstantF(5, d.c, 10);
+		for (Int k = 0; k < LIGHT_VECTORS; ++k)
+			R3DPass::setUniform(s_uLight[k], &d.c[k * 4], 1);
 		const Bool mapNow = (readMaps && d.map >= 0) ? TRUE : FALSE;
 		const Bool mapWas = (readMaps && mapsWas != NULL && d.mapWas >= 0 && d.mapWas < s_lampPrevCount) ? TRUE : FALSE;
 		if (mapNow || mapWas)
@@ -4676,139 +4621,28 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 				lampRegisters(s_lampMapsPrev[d.mapWas], d.mapWas, viewToWorld, lamp + 28, lamp + 44);
 				lamp[48] = 2.0f * s_lampMapsPrev[d.mapWas].tanHalf / (float)LAMP_TILE;
 			}
-			dev->SetPixelShaderConstantF(16, lamp, 14);
+			setLampMapUniforms(lamp);
 			mapUp = TRUE;
 		}
 		else if (mapUp)
 		{
-			dev->SetPixelShaderConstantF(16, noMap, 14);
+			setLampMapUniforms(noMap);
 			mapUp = FALSE;
 		}
 
-		// Ronin @feature 09/10/2026 DX9: D3D9 texel centres sit half a pixel off pixel centres: the geometry moves, the UVs stay exact.
-		const float l = ((d.x0 - 0.5f) / targetW) * 2.0f - 1.0f;
-		const float r = ((d.x1 - 0.5f) / targetW) * 2.0f - 1.0f;
-		const float t = 1.0f - ((d.y0 - 0.5f) / targetH) * 2.0f;
-		const float b = 1.0f - ((d.y1 - 0.5f) / targetH) * 2.0f;
-		const float u0 = d.x0 / targetW, u1 = d.x1 / targetW;
-		const float v0 = d.y0 / targetH, v1 = d.y1 / targetH;
-		struct QuadVertex { float x, y, z; float u, v; } q[4];
-		q[0].x = l; q[0].y = t; q[0].z = 0.0f; q[0].u = u0; q[0].v = v0;
-		q[1].x = r; q[1].y = t; q[1].z = 0.0f; q[1].u = u1; q[1].v = v0;
-		q[2].x = l; q[2].y = b; q[2].z = 0.0f; q[2].u = u0; q[2].v = v1;
-		q[3].x = r; q[3].y = b; q[3].z = 0.0f; q[3].u = u1; q[3].v = v1;
-		dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(QuadVertex));
+		rectQuad(frame, d.x0, d.y0, d.x1, d.y1, d.x0 / targetW, d.y0 / targetH, d.x1 / targetW, d.y1 / targetH);
 	}
 	s_stats.drawn = lightCount;
-	if (masked)
-		R3DTaa::endLightMask();
+	R3DPass::end();
 	if (shaftsWanted)
 		drawSunShafts(depthTex, camera, 10);		// Ronin @feature 22/10/2026 DX9: after the lights - the air is in front of what they lit
 
 	// Ronin @feature 11/10/2026 DX9: the lights are in: the frame's depth goes back before the maps' view, which writes it.
-	dev->SetTexture(0, NULL);
-	dev->SetTexture(4, NULL);
-	dev->SetTexture(6, NULL);
-	dev->SetTexture(12, NULL);		// Ronin @feature 01/12/2026 DX9: the ground's normals
 	DX8Wrapper::Resume_Scene_Depth();
-
-	// Ronin @diagnostic 11/10/2026 DX9: `lights view 4` - the lamps' shadow maps, a tile each, from the top right of the view, over the
-	// lit frame. Written at the nearest depth: the water and the effects, drawn later, covered them.
 	if (s_view == 4 && s_lampDrawn && s_lampColour != NULL && s_lampColour->Peek_D3D_Texture() != NULL)
-	{
-		const float showMaps[4] = { zNear, zFar, 4.0f, s_over };
-		dev->SetPixelShaderConstantF(0, showMaps, 1);
-		DWORD zFuncWas;
-		dev->GetRenderState(D3DRS_ZFUNC, &zFuncWas);
-		dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
-		dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
-		dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
-		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
-		dev->SetSamplerState(5, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-		dev->SetSamplerState(5, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-		dev->SetSamplerState(5, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetSamplerState(5, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		dev->SetSamplerState(5, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-		dev->SetTexture(5, s_lampColour->Peek_D3D_Texture());
-		const Int   columns = 6;
-		const float side    = floorf((vx1 - vx0) / 12.0f);
-		const float share   = (float)LAMP_TILE / (float)LAMP_ATLAS;
-		for (Int i = 0; i < s_lampMapCount; ++i)
-		{
-			const float x0 = vx1 - (float)(columns - (i % columns)) * (side + 2.0f);
-			const float y0 = vy0 + 2.0f + (float)(i / columns) * (side + 2.0f);
-			if (y0 + side > vy1)
-				break;
-			const float depths[4] = { s_lampMaps[i].nearPlane, s_lampMaps[i].farPlane, 0.0f, 0.0f };
-			dev->SetPixelShaderConstantF(5, depths, 1);
-			const float l = ((x0 - 0.5f) / targetW) * 2.0f - 1.0f;
-			const float r = ((x0 + side - 0.5f) / targetW) * 2.0f - 1.0f;
-			const float t = 1.0f - ((y0 - 0.5f) / targetH) * 2.0f;
-			const float b = 1.0f - ((y0 + side - 0.5f) / targetH) * 2.0f;
-			const float u0 = (float)(i % LAMP_TILES_ROW) * share, u1 = u0 + share;
-			const float v0 = (float)(i / LAMP_TILES_ROW) * share, v1 = v0 + share;
-			struct TileVertex { float x, y, z; float u, v; } q[4];
-			q[0].x = l; q[0].y = t; q[0].z = 0.0f; q[0].u = u0; q[0].v = v0;
-			q[1].x = r; q[1].y = t; q[1].z = 0.0f; q[1].u = u1; q[1].v = v0;
-			q[2].x = l; q[2].y = b; q[2].z = 0.0f; q[2].u = u0; q[2].v = v1;
-			q[3].x = r; q[3].y = b; q[3].z = 0.0f; q[3].u = u1; q[3].v = v1;
-			dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(TileVertex));
-		}
-		dev->SetTexture(5, NULL);
-		dev->SetRenderState(D3DRS_ZFUNC, zFuncWas);
-	}
-
-	// Ronin @diagnostic 12/10/2026 DX9: `lights view 5` - the sky cube as a panorama across the top of the view: all round from left
-	// to right, straight up at its top edge, straight down at its bottom. Over the lit frame, at the nearest depth as view 4 is.
+		showLampMaps(frame, zNear, zFar, vx0, vy0, vx1, vy1);
 	if (s_view == 5 && R3DSkyCube::peek() != NULL)
-	{
-		const float showSky[4] = { zNear, zFar, 5.0f, s_over };
-		dev->SetPixelShaderConstantF(0, showSky, 1);
-		DWORD zFuncWas;
-		dev->GetRenderState(D3DRS_ZFUNC, &zFuncWas);
-		dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
-		dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
-		dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
-		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
-		dev->SetSamplerState(7, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(7, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(7, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetTexture(7, R3DSkyCube::peek());
-		const float wide = floorf((vx1 - vx0) * 0.6f), high = floorf(wide * 0.5f);
-		const float x0 = vx0 + floorf((vx1 - vx0 - wide) * 0.5f), y0 = vy0 + 2.0f;
-		const float l = ((x0 - 0.5f) / targetW) * 2.0f - 1.0f;
-		const float r = ((x0 + wide - 0.5f) / targetW) * 2.0f - 1.0f;
-		const float t = 1.0f - ((y0 - 0.5f) / targetH) * 2.0f;
-		const float b = 1.0f - ((y0 + high - 0.5f) / targetH) * 2.0f;
-		struct SkyVertex { float x, y, z; float u, v; };
-		const SkyVertex q[4] = { { l, t, 0.0f, 0.0f, 0.0f }, { r, t, 0.0f, 1.0f, 0.0f }, { l, b, 0.0f, 0.0f, 1.0f }, { r, b, 0.0f, 1.0f, 1.0f } };
-		dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(SkyVertex));
-		dev->SetTexture(7, NULL);
-		dev->SetRenderState(D3DRS_ZFUNC, zFuncWas);
-	}
-
-	// Ronin @feature 09/10/2026 DX9: unbind, then the 3D viewport, the frame's depth, states and constants; the wrapper re-asserts itself.
-	dev->SetTexture(1, NULL);
-	dev->SetTexture(2, NULL);
-	dev->SetTexture(3, NULL);
-	if (haveVP)
-		dev->SetViewport(&oldVP);
-	dev->SetRenderState(D3DRS_ZENABLE,          zEnable);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE,     zWrite);
-	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, alphaBlend);
-	dev->SetRenderState(D3DRS_ALPHATESTENABLE,  alphaTest);
-	dev->SetRenderState(D3DRS_STENCILENABLE,    stencil);
-	dev->SetRenderState(D3DRS_CULLMODE,         cull);
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE, colorWrite);
-	dev->SetRenderState(D3DRS_SRCBLEND,         srcBlend);
-	dev->SetRenderState(D3DRS_DESTBLEND,        destBlend);
-	if (haveConstants)
-		dev->SetPixelShaderConstantF(0, savedConstants, 34);
-	if (haveFrameLights)
-		dev->SetPixelShaderConstantF(42, savedFrameLights, 17);
-
-	dev->SetVertexShader(NULL);
-	dev->SetPixelShader(NULL);
+		showSkyCube(frame, zNear, zFar, vx0, vy0, vx1);
 	DX8Wrapper::Invalidate_Cached_Render_States();
 }
 
@@ -4853,9 +4687,6 @@ void R3DLocalLights::shutdown(void)
 		s_clearTex = NULL;
 	}
 	REF_PTR_RELEASE(s_copy);
-	s_copyW = 0;
-	s_copyH = 0;
-	s_copyFormat = D3DFMT_UNKNOWN;
 	releaseGroundNormals();		// Ronin @feature 01/12/2026 DX9: the ground's normals
 	REF_PTR_RELEASE(s_lampColour);
 	REF_PTR_RELEASE(s_lampDepth[0]);
@@ -4874,17 +4705,7 @@ void R3DLocalLights::shutdown(void)
 		s_lampPS->Release();
 		s_lampPS = NULL;
 	}
-	R3DPass::freeProgram(s_lightProg);		// Ronin @feature 24/12/2026 DX9: the pass layer's copies
-	if (s_lightPS != NULL)
-	{
-		s_lightPS->Release();
-		s_lightPS = NULL;
-	}
-	if (s_quadVS != NULL)
-	{
-		s_quadVS->Release();
-		s_quadVS = NULL;
-	}
+	R3DPass::freeProgram(s_lightProg);
 	s_shadersTried = FALSE;
 	s_active = FALSE;
 }

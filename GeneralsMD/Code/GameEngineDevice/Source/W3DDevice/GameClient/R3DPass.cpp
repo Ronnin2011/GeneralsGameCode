@@ -77,6 +77,8 @@ static Bool					s_viewChanged = FALSE;		// setTarget set a viewport of its own
 // Ronin @feature 24/12/2026 DX9: the frame's depth buffer and second target, off while a pass draws elsewhere.
 static IDirect3DSurface9	*s_frameDepth = NULL;
 static IDirect3DSurface9	*s_frameTarget1 = NULL;
+static Bool					s_ownTarget1 = FALSE;		// setSecondTarget's is bound; the frame's write mask for it
+static DWORD				s_savedWrite1 = 0;
 // Ronin @feature 24/12/2026 DX9: the pixel constants of begin(TRUE): D3D9's registers are shared by every program.
 enum { PS_CONSTANTS = 224 };
 static float				s_savedConstants[PS_CONSTANTS][4];
@@ -195,11 +197,37 @@ static Bool bindConstants(R3DPass::Program *p, const DWORD *code, R3DPass::Stage
 	return TRUE;
 }
 
+// Ronin @feature 24/12/2026 DX9: by register, so neighbours go up in one call.
+static void sortBindings(R3DPass::Program *p)
+{
+	for (Int i = 1; i < p->bindingCount; ++i)
+	{
+		const UniformBinding b = p->bindings[i];
+		Int k = i;
+		for (; k > 0 && (p->bindings[k - 1].stage > b.stage || (p->bindings[k - 1].stage == b.stage && p->bindings[k - 1].reg > b.reg)); --k)
+			p->bindings[k] = p->bindings[k - 1];
+		p->bindings[k] = b;
+	}
+}
+
+static void sendConstants(R3DPass::Stage stage, UINT reg, const float *data, UINT count)
+{
+	if (count == 0)
+		return;
+	if (stage == R3DPass::STAGE_VERTEX)
+		device()->SetVertexShaderConstantF(reg, data, count);
+	else
+		device()->SetPixelShaderConstantF(reg, data, count);
+}
+
 // Ronin @feature 23/12/2026 DX9: the uniforms this pass set that the bound program reads and the device lacks.
 static void uploadUniforms(void)
 {
 	if (s_program == NULL)
 		return;
+	static float run[256][4];		// neighbouring registers, gathered
+	R3DPass::Stage runStage = R3DPass::STAGE_VERTEX;
+	UINT runReg = 0, runCount = 0;
 	for (Int i = 0; i < s_program->bindingCount; ++i)
 	{
 		UniformBinding &b = s_program->bindings[i];
@@ -207,12 +235,18 @@ static void uploadUniforms(void)
 		if (u->pass != s_passSerial || u->version == b.uploaded || u->setFloat4s <= 0)
 			continue;
 		const UINT count = ((UINT)u->setFloat4s < b.regCount) ? (UINT)u->setFloat4s : b.regCount;
-		if (b.stage == R3DPass::STAGE_VERTEX)
-			device()->SetVertexShaderConstantF(b.reg, u->data, count);
-		else
-			device()->SetPixelShaderConstantF(b.reg, u->data, count);
+		if (runCount == 0 || b.stage != runStage || b.reg != runReg + runCount || runCount + count > 256)
+		{
+			sendConstants(runStage, runReg, &run[0][0], runCount);
+			runStage = b.stage;
+			runReg = b.reg;
+			runCount = 0;
+		}
+		memcpy(run[runCount], u->data, sizeof(float) * 4 * count);
+		runCount += count;
 		b.uploaded = u->version;
 	}
+	sendConstants(runStage, runReg, &run[0][0], runCount);
 }
 
 R3DPass::Program *R3DPass::loadProgram(const char *vsFile, const char *psFile, UnsignedInt fvf)
@@ -251,6 +285,7 @@ R3DPass::Program *R3DPass::loadProgram(const char *vsFile, const char *psFile, U
 		delete p;
 		return NULL;
 	}
+	sortBindings(p);
 	return p;
 }
 
@@ -295,6 +330,23 @@ void R3DPass::freeProgram(Program *&program)
 Bool R3DPass::ready(void)
 {
 	return (device() != NULL) ? TRUE : FALSE;
+}
+
+Bool R3DPass::frameInfo(FrameInfo &info)
+{
+	IDirect3DSurface9 *rt = NULL;
+	D3DSURFACE_DESC d;
+	if (device() == NULL || FAILED(device()->GetRenderTarget(0, &rt)) || rt == NULL)
+		return FALSE;
+	const Bool ok = (SUCCEEDED(rt->GetDesc(&d)) && d.Width > 0 && d.Height > 0) ? TRUE : FALSE;
+	rt->Release();
+	if (!ok)
+		return FALSE;
+	info.width = d.Width;
+	info.height = d.Height;
+	info.multisampled = (d.MultiSampleType != D3DMULTISAMPLE_NONE) ? TRUE : FALSE;
+	info.isFloat = (d.Format == D3DFMT_A16B16G16R16F) ? TRUE : FALSE;
+	return TRUE;
 }
 
 Bool R3DPass::secondTargetBound(void)
@@ -486,6 +538,17 @@ Bool R3DPass::fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, co
 	return TRUE;
 }
 
+Bool R3DPass::updateTexture(IDirect3DTexture9 *texture, Int x, Int y, Int width, Int height, const UnsignedInt *argb)
+{
+	const RECT part = { x, y, x + width, y + height };
+	D3DLOCKED_RECT lock;
+	if (texture == NULL || FAILED(texture->LockRect(0, &lock, &part, 0)))
+		return FALSE;
+	copyRows(lock, width, height, argb);
+	texture->UnlockRect(0);
+	return TRUE;
+}
+
 // Ronin @feature 24/12/2026 DX9: the smaller levels are D3DX's box filter; another backend makes its own.
 Bool R3DPass::fillCube(IDirect3DCubeTexture9 *&cube, Int size, const UnsignedInt *argb)
 {
@@ -554,6 +617,7 @@ Bool R3DPass::begin(Bool keepConstants)
 	s_frameTarget = NULL;
 	s_frameDepth = NULL;
 	s_frameTarget1 = NULL;
+	s_ownTarget1 = FALSE;
 	s_targetSwitched = FALSE;
 	s_viewChanged = FALSE;
 	s_haveViewport = SUCCEEDED(dev->GetViewport(&s_frameViewport)) ? TRUE : FALSE;
@@ -568,9 +632,40 @@ static IDirect3DSurface9 *frameTarget(void)
 	return s_frameTarget;
 }
 
+// Ronin @feature 24/12/2026 DX9: the pass's second target off, target 1's write mask back.
+static void ownTarget1Off(void)
+{
+	if (!s_ownTarget1)
+		return;
+	device()->SetRenderTarget(1, NULL);
+	device()->SetRenderState(D3DRS_COLORWRITEENABLE1, s_savedWrite1);
+	s_ownTarget1 = FALSE;
+}
+
+Bool R3DPass::setSecondTarget(TextureClass *target, UnsignedInt colorWrite)
+{
+	if (target == NULL)
+	{
+		ownTarget1Off();
+		return TRUE;
+	}
+	IDirect3DSurface9 *surface = target->Get_D3D_Surface_Level();
+	const Bool ok = (surface != NULL && SUCCEEDED(device()->SetRenderTarget(1, surface))) ? TRUE : FALSE;
+	if (surface != NULL)
+		surface->Release();
+	if (!ok)
+		return FALSE;
+	if (!s_ownTarget1)
+		device()->GetRenderState(D3DRS_COLORWRITEENABLE1, &s_savedWrite1);
+	s_ownTarget1 = TRUE;
+	device()->SetRenderState(D3DRS_COLORWRITEENABLE1, (DWORD)colorWrite);	// WRITE_* = D3DCOLORWRITEENABLE_* bits
+	return TRUE;
+}
+
 // Ronin @feature 24/12/2026 DX9: the frame's own targets and depth back, as the pass found them.
 static void frameTargetsBack(void)
 {
+	ownTarget1Off();
 	if (!s_targetSwitched)
 		return;
 	IDirect3DDevice9 *dev = device();
@@ -610,6 +705,7 @@ static Bool bindTarget(IDirect3DSurface9 *surface)
 	IDirect3DDevice9 *dev = device();
 	if (surface == NULL || frameTarget() == NULL)
 		return FALSE;
+	ownTarget1Off();
 	if (!s_targetSwitched)
 	{
 		if (FAILED(dev->GetDepthStencilSurface(&s_frameDepth)))
