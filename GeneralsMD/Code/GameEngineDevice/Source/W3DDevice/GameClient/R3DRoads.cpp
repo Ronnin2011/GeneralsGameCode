@@ -22,7 +22,6 @@
 #include "Common/MapObject.h"
 #include "GameClient/TerrainRoads.h"	// Ronin @feature 12/12/2026 DX9: a road type's texture, for its _RAILS map
 #include "W3DDevice/GameClient/R3DPass.h"			// Ronin @feature 24/12/2026 DX9: drawn through the pass layer
-#include <d3dx9.h>
 #include <cstring>
 #include <vector>
 
@@ -800,51 +799,36 @@ Real R3DRoads::switchLength(RoadSegment *pRoad)
 }
 
 // Ronin @feature 12/12/2026 DX9: a row of the texture at least half opaque, on average.
-static Bool rowOpaque(const D3DLOCKED_RECT &lock, UINT width, Int row)
+static Bool rowOpaque(const UnsignedInt *argb, Int width, Int row)
 {
-	const DWORD *px = (const DWORD *)((const char *)lock.pBits + row * lock.Pitch);
-	UINT sum = 0;
-	for (UINT x = 0; x < width; ++x)
+	const UnsignedInt *px = argb + row * width;
+	UnsignedInt sum = 0;
+	for (Int x = 0; x < width; ++x)
 		sum += px[x] >> 24;
-	return (sum >= 128 * width) ? TRUE : FALSE;
+	return (sum >= 128u * (UnsignedInt)width) ? TRUE : FALSE;
 }
 
 // Ronin @feature 12/12/2026 DX9: how far a road texture's straight strip (v 85/512) stays opaque above and below its centre:
-// the road's visible edges (TRTwoLane: 57 rows of 512, its half width 57.6). Read through the lockable copy, as R3DSkyCube.
+// the road's visible edges (TRTwoLane: 57 rows of 512, its half width 57.6). Read through R3DPass, as R3DSkyCube.
 static void readStripEdges(ReliefEntry &e)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 	WW3DAssetManager *assets = WW3DAssetManager::Get_Instance();
-	TextureClass *tex = (dev != NULL && assets != NULL) ? assets->Get_Texture(e.name) : NULL;
-	if (tex == NULL)
-		return;
-	if (!tex->Is_Initialized())
-		tex->Init();
-	IDirect3DTexture9 *d3d = tex->Is_Missing_Texture() ? NULL : tex->Peek_Lockable_Texture(false);
-	IDirect3DSurface9 *src = NULL, *plain = NULL;
-	D3DSURFACE_DESC desc;
-	D3DLOCKED_RECT lock;
-	if (d3d != NULL && SUCCEEDED(d3d->GetSurfaceLevel(0, &src)) && SUCCEEDED(src->GetDesc(&desc)) &&
-		SUCCEEDED(dev->CreateOffscreenPlainSurface(desc.Width, desc.Height, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &plain, NULL)) &&
-		SUCCEEDED(D3DXLoadSurfaceFromSurface(plain, NULL, NULL, src, NULL, NULL, D3DX_FILTER_NONE, 0)) &&
-		SUCCEEDED(plain->LockRect(&lock, NULL, D3DLOCK_READONLY)))
+	TextureClass *tex = (assets != NULL) ? assets->Get_Texture(e.name) : NULL;
+	Int width, rows;
+	UnsignedInt *argb = R3DPass::readPixels(tex, &width, &rows);
+	if (argb != NULL)
 	{
-		const Int rows = (Int)desc.Height;
 		const Int centre = (Int)(85.0f / 512.0f * (Real)rows);	// the row the centre line starts
 		Int r = centre - 1;
-		while (r >= 0 && rowOpaque(lock, desc.Width, r))
+		while (r >= 0 && rowOpaque(argb, width, r))
 			--r;
 		e.edgeAbove = 85.0f / 512.0f - (Real)(r + 1) / (Real)rows;
 		r = centre;
-		while (r < rows && rowOpaque(lock, desc.Width, r))
+		while (r < rows && rowOpaque(argb, width, r))
 			++r;
 		e.edgeBelow = (Real)r / (Real)rows - 85.0f / 512.0f;
-		plain->UnlockRect();
+		delete [] argb;
 	}
-	if (plain != NULL)
-		plain->Release();
-	if (src != NULL)
-		src->Release();
 	REF_PTR_RELEASE(tex);
 }
 

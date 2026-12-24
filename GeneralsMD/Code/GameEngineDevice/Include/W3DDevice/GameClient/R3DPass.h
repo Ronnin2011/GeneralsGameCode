@@ -11,6 +11,7 @@
 
 struct IDirect3DBaseTexture9;
 struct IDirect3DTexture9;
+struct IDirect3DCubeTexture9;
 class TextureClass;
 class DX8VertexBufferClass;
 class DX8IndexBufferClass;
@@ -93,6 +94,14 @@ namespace R3DPass
 	// a .big. fvf = its layout.
 	Program	*loadProgram(const char *vsFile, const char *psFile, UnsignedInt fvf);
 	void	freeProgram(Program *&program);
+
+	// Ronin @feature 24/12/2026 DX9: textures a pass makes on the CPU, outside begin() / end(). Pixels are ARGB, 8 bits each,
+	// rows from the top. fill makes the texture when it is NULL; FALSE = not filled.
+	UnsignedInt	*readPixels(TextureClass *texture, Int *width, Int *height);	// a stock texture's top level, delete [] it; NULL = missing
+	Bool	fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, const UnsignedInt *argb);	// one level
+	Bool	fillCube(IDirect3DCubeTexture9 *&cube, Int size, const UnsignedInt *argb);	// +x -x +y -y +z -z in a row; makes the smaller levels
+	void	freeTexture(IDirect3DTexture9 *&texture);
+	void	freeTexture(IDirect3DCubeTexture9 *&cube);
 
 	Bool	ready(void);					// a device to draw with
 	Bool	secondTargetBound(void);		// TRUE inside another pass that binds two targets (TAA's masks)

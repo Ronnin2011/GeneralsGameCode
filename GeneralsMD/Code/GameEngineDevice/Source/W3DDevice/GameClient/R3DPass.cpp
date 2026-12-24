@@ -421,6 +421,102 @@ void R3DPass::freeBuffer(Buffer *&buffer)
 	buffer = NULL;
 }
 
+// Ronin @feature 24/12/2026 DX9: read through the lockable copy (9Ex: a default-pool texture cannot be read). The archives
+// hold DXT; D3DX unpacks it.
+UnsignedInt *R3DPass::readPixels(TextureClass *texture, Int *width, Int *height)
+{
+	*width = *height = 0;
+	if (texture == NULL || device() == NULL)
+		return NULL;
+	if (!texture->Is_Initialized())
+		texture->Init();
+	IDirect3DTexture9 *d3d = texture->Is_Missing_Texture() ? NULL : texture->Peek_Lockable_Texture(false);
+	IDirect3DSurface9 *src = NULL, *plain = NULL;
+	D3DSURFACE_DESC desc;
+	D3DLOCKED_RECT lock;
+	UnsignedInt *argb = NULL;
+	if (d3d != NULL && SUCCEEDED(d3d->GetSurfaceLevel(0, &src)) && SUCCEEDED(src->GetDesc(&desc)) &&
+		SUCCEEDED(device()->CreateOffscreenPlainSurface(desc.Width, desc.Height, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &plain, NULL)) &&
+		SUCCEEDED(D3DXLoadSurfaceFromSurface(plain, NULL, NULL, src, NULL, NULL, D3DX_FILTER_NONE, 0)) &&
+		SUCCEEDED(plain->LockRect(&lock, NULL, D3DLOCK_READONLY)))
+	{
+		argb = new UnsignedInt[desc.Width * desc.Height];
+		for (UINT y = 0; y < desc.Height; ++y)
+			memcpy(argb + y * desc.Width, (const char *)lock.pBits + y * lock.Pitch, desc.Width * sizeof(UnsignedInt));
+		plain->UnlockRect();
+		*width = (Int)desc.Width;
+		*height = (Int)desc.Height;
+	}
+	if (plain != NULL)
+		plain->Release();
+	if (src != NULL)
+		src->Release();
+	return argb;
+}
+
+static void copyRows(const D3DLOCKED_RECT &lock, Int width, Int height, const UnsignedInt *argb)
+{
+	for (Int y = 0; y < height; ++y)
+		memcpy((char *)lock.pBits + y * lock.Pitch, argb + y * width, (size_t)width * sizeof(UnsignedInt));
+}
+
+// Ronin @feature 24/12/2026 DX9: the wrapper's pool, as createVertexBuffer: a lockable default-pool texture on 9Ex.
+Bool R3DPass::fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, const UnsignedInt *argb)
+{
+	if (device() == NULL)
+		return FALSE;
+	DWORD usage = 0;
+	const D3DPOOL pool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &usage);
+	if (texture == NULL && FAILED(device()->CreateTexture((UINT)width, (UINT)height, 1, usage, D3DFMT_A8R8G8B8, pool, &texture, NULL)))
+		texture = NULL;
+	D3DLOCKED_RECT lock;
+	if (texture == NULL || FAILED(texture->LockRect(0, &lock, NULL, 0)))
+		return FALSE;
+	copyRows(lock, width, height, argb);
+	texture->UnlockRect(0);
+	return TRUE;
+}
+
+// Ronin @feature 24/12/2026 DX9: the smaller levels are D3DX's box filter; another backend makes its own.
+Bool R3DPass::fillCube(IDirect3DCubeTexture9 *&cube, Int size, const UnsignedInt *argb)
+{
+	if (device() == NULL)
+		return FALSE;
+	DWORD usage = 0;
+	const D3DPOOL pool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &usage);
+	if (cube == NULL && FAILED(device()->CreateCubeTexture((UINT)size, 0, usage, D3DFMT_A8R8G8B8, pool, &cube, NULL)))
+		cube = NULL;
+	if (cube == NULL)
+		return FALSE;
+	Bool ok = TRUE;
+	for (Int face = 0; face < 6; ++face)
+	{
+		D3DLOCKED_RECT lock;
+		if (FAILED(cube->LockRect((D3DCUBEMAP_FACES)face, 0, &lock, NULL, 0)))
+		{
+			ok = FALSE;
+			continue;
+		}
+		copyRows(lock, size, size, argb + face * size * size);
+		cube->UnlockRect((D3DCUBEMAP_FACES)face, 0);
+	}
+	return (SUCCEEDED(D3DXFilterTexture(cube, NULL, 0, D3DX_FILTER_BOX)) && ok) ? TRUE : FALSE;
+}
+
+void R3DPass::freeTexture(IDirect3DTexture9 *&texture)
+{
+	if (texture != NULL)
+		texture->Release();
+	texture = NULL;
+}
+
+void R3DPass::freeTexture(IDirect3DCubeTexture9 *&cube)
+{
+	if (cube != NULL)
+		cube->Release();
+	cube = NULL;
+}
+
 // Ronin @feature 23/12/2026 DX9: the states from the device, not the wrapper's cache (that holds a sentinel).
 Bool R3DPass::begin(void)
 {
