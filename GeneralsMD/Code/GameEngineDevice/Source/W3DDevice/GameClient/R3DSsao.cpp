@@ -301,6 +301,10 @@ void R3DSsao::renderPass(const CameraClass &camera, Bool afterTrees)
 
 	IDirect3DTexture9 *depthTex = DX8Wrapper::Peek_Scene_Depth_Texture();
 	UnsignedInt depthW = 0, depthH = 0, frameW = 0, frameH = 0;
+	// Ronin @feature 24/12/2026 DX9: the sun's shade for the composite, first: it may run the lights' shade pass, a pass of its own.
+	R3DLocalLights::SunShadeAO shade = {};
+	if (APPLY_TO_FRAME && s_showProg != NULL && depthTex != NULL)
+		R3DLocalLights::sunShadeForAO(afterTrees, shade);
 	if (depthTex == NULL || !R3DPass::textureSize(depthTex, &depthW, &depthH) ||
 		!ensureTargets((depthW + activeTier().divisor - 1) / activeTier().divisor, (depthH + activeTier().divisor - 1) / activeTier().divisor) ||
 		!R3DPass::begin())
@@ -362,8 +366,6 @@ void R3DSsao::renderPass(const CameraClass &camera, Bool afterTrees)
 	// resolution. Ronin @feature 12/10/2026 DX9: the sun's shade on s1 and s2, its floor in g_Sun - AO shades the ambient only.
 	if (APPLY_TO_FRAME && s_showProg != NULL && haveFrameSize)
 	{
-		R3DLocalLights::SunShadeAO shade;
-		R3DLocalLights::sunShadeForAO(afterTrees, shade);	// may run the lights' shade pass: before this composite binds anything
 		// Ronin @feature 24/10/2026 DX9: with the bleed or coloured AO the frame may also gain light: 2x multiply.
 		const Bool coloured = (haveFrame && (gather || colourNow())) ? TRUE : FALSE;
 		R3DPass::setProgram(s_showProg);

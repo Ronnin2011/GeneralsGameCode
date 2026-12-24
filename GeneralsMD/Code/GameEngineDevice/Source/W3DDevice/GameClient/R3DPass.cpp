@@ -40,7 +40,7 @@ struct UniformBinding
 	UINT				regCount;
 	UnsignedInt			uploaded;	// the uniform's version on the device
 };
-enum { MAX_BINDINGS = 64, MAX_UNIFORMS = 128 };	// Ronin @feature 24/12/2026 DX9: 64 - the water reads 42
+enum { MAX_BINDINGS = 64, MAX_UNIFORMS = 256 };	// Ronin @feature 24/12/2026 DX9: the lights' program reads 52, the water's 42
 
 struct R3DPass::Program
 {
@@ -73,12 +73,21 @@ static IDirect3DSurface9	*s_frameTarget = NULL;
 static Bool					s_targetSwitched = FALSE;
 static D3DVIEWPORT9			s_frameViewport;
 static Bool					s_haveViewport = FALSE;
+static Bool					s_viewChanged = FALSE;		// setTarget set a viewport of its own
+// Ronin @feature 24/12/2026 DX9: the frame's depth buffer and second target, off while a pass draws elsewhere.
+static IDirect3DSurface9	*s_frameDepth = NULL;
+static IDirect3DSurface9	*s_frameTarget1 = NULL;
+// Ronin @feature 24/12/2026 DX9: the pixel constants of begin(TRUE): D3D9's registers are shared by every program.
+enum { PS_CONSTANTS = 224 };
+static float				s_savedConstants[PS_CONSTANTS][4];
+static Bool					s_constantsKept = FALSE;
 
 // Ronin @feature 23/12/2026 DX9: the device states a pass may change: read at begin(), put back at end().
 static const D3DRENDERSTATETYPE PASS_STATES[] = {
 	D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND, D3DRS_DESTBLEND, D3DRS_BLENDOP, D3DRS_SEPARATEALPHABLENDENABLE,
 	D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_CULLMODE, D3DRS_ALPHATESTENABLE, D3DRS_FOGENABLE,
-	D3DRS_COLORWRITEENABLE, D3DRS_STENCILENABLE, D3DRS_DEPTHBIAS, D3DRS_SLOPESCALEDEPTHBIAS };
+	D3DRS_COLORWRITEENABLE, D3DRS_STENCILENABLE, D3DRS_DEPTHBIAS, D3DRS_SLOPESCALEDEPTHBIAS,
+	D3DRS_SCISSORTESTENABLE, D3DRS_CLIPPLANEENABLE };	// Ronin @feature 24/12/2026 DX9: these two are setTarget's
 enum { PASS_STATE_COUNT = sizeof(PASS_STATES) / sizeof(PASS_STATES[0]) };
 static DWORD s_savedStates[PASS_STATE_COUNT];
 
@@ -503,6 +512,15 @@ Bool R3DPass::fillCube(IDirect3DCubeTexture9 *&cube, Int size, const UnsignedInt
 	return (SUCCEEDED(D3DXFilterTexture(cube, NULL, 0, D3DX_FILTER_BOX)) && ok) ? TRUE : FALSE;
 }
 
+Bool R3DPass::createTarget(IDirect3DTexture9 *&texture, UnsignedInt width, UnsignedInt height, TargetFormat format)
+{
+	freeTexture(texture);
+	const D3DFORMAT f = (format == TARGET_RGBA16F) ? D3DFMT_A16B16G16R16F : D3DFMT_A8R8G8B8;
+	if (device() == NULL || FAILED(device()->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, f, D3DPOOL_DEFAULT, &texture, NULL)))
+		texture = NULL;
+	return (texture != NULL) ? TRUE : FALSE;
+}
+
 void R3DPass::freeTexture(IDirect3DTexture9 *&texture)
 {
 	if (texture != NULL)
@@ -518,7 +536,7 @@ void R3DPass::freeTexture(IDirect3DCubeTexture9 *&cube)
 }
 
 // Ronin @feature 23/12/2026 DX9: the states from the device, not the wrapper's cache (that holds a sentinel).
-Bool R3DPass::begin(void)
+Bool R3DPass::begin(Bool keepConstants)
 {
 	IDirect3DDevice9 *dev = device();
 	if (dev == NULL)
@@ -534,8 +552,12 @@ Bool R3DPass::begin(void)
 	++s_passSerial;
 	s_program = NULL;
 	s_frameTarget = NULL;
+	s_frameDepth = NULL;
+	s_frameTarget1 = NULL;
 	s_targetSwitched = FALSE;
+	s_viewChanged = FALSE;
 	s_haveViewport = SUCCEEDED(dev->GetViewport(&s_frameViewport)) ? TRUE : FALSE;
+	s_constantsKept = (keepConstants && SUCCEEDED(dev->GetPixelShaderConstantF(0, &s_savedConstants[0][0], PS_CONSTANTS))) ? TRUE : FALSE;
 	return TRUE;
 }
 
@@ -546,22 +568,90 @@ static IDirect3DSurface9 *frameTarget(void)
 	return s_frameTarget;
 }
 
-// Ronin @feature 24/12/2026 DX9: a new target resets the viewport to the whole of it, as the passes expect.
-void R3DPass::setTarget(TextureClass *target)
+// Ronin @feature 24/12/2026 DX9: the frame's own targets and depth back, as the pass found them.
+static void frameTargetsBack(void)
 {
-	IDirect3DSurface9 *frame = frameTarget();
+	if (!s_targetSwitched)
+		return;
+	IDirect3DDevice9 *dev = device();
+	dev->SetRenderTarget(0, s_frameTarget);
+	if (s_frameTarget1 != NULL)
+	{
+		dev->SetRenderTarget(1, s_frameTarget1);
+		s_frameTarget1->Release();
+		s_frameTarget1 = NULL;
+	}
+	dev->SetDepthStencilSurface(s_frameDepth);
+	if (s_frameDepth != NULL)
+	{
+		s_frameDepth->Release();
+		s_frameDepth = NULL;
+	}
+	s_targetSwitched = FALSE;
+}
+
+// Ronin @feature 24/12/2026 DX9: the draws cover the whole of a target: its size as the viewport, no scissor or clip plane.
+static void wholeTarget(IDirect3DSurface9 *surface)
+{
+	D3DSURFACE_DESC d;
+	if (FAILED(surface->GetDesc(&d)))
+		return;
+	const D3DVIEWPORT9 vp = { 0, 0, d.Width, d.Height, 0.0f, 1.0f };
+	device()->SetViewport(&vp);
+	device()->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+	device()->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
+	s_viewChanged = TRUE;
+}
+
+// Ronin @feature 24/12/2026 DX9: the frame's depth buffer (multisampled at times) and second target are the frame's size: both
+// come off for another target.
+static Bool bindTarget(IDirect3DSurface9 *surface)
+{
+	IDirect3DDevice9 *dev = device();
+	if (surface == NULL || frameTarget() == NULL)
+		return FALSE;
+	if (!s_targetSwitched)
+	{
+		if (FAILED(dev->GetDepthStencilSurface(&s_frameDepth)))
+			s_frameDepth = NULL;
+		if (FAILED(dev->GetRenderTarget(1, &s_frameTarget1)))
+			s_frameTarget1 = NULL;
+		dev->SetDepthStencilSurface(NULL);
+		if (s_frameTarget1 != NULL)
+			dev->SetRenderTarget(1, NULL);
+		s_targetSwitched = TRUE;
+	}
+	if (FAILED(dev->SetRenderTarget(0, surface)))
+		return FALSE;
+	wholeTarget(surface);
+	return TRUE;
+}
+
+Bool R3DPass::setTarget(TextureClass *target)
+{
 	if (target == NULL)
 	{
-		if (frame != NULL)
-			device()->SetRenderTarget(0, frame);
-		return;
+		if (frameTarget() == NULL)
+			return FALSE;
+		frameTargetsBack();
+		wholeTarget(s_frameTarget);
+		return TRUE;
 	}
-	IDirect3DSurface9 *surf = target->Get_D3D_Surface_Level();
-	if (surf == NULL)
-		return;
-	device()->SetRenderTarget(0, surf);
-	surf->Release();
-	s_targetSwitched = TRUE;
+	IDirect3DSurface9 *surface = target->Get_D3D_Surface_Level();
+	const Bool ok = bindTarget(surface);
+	if (surface != NULL)
+		surface->Release();
+	return ok;
+}
+
+Bool R3DPass::setTargetTexture(IDirect3DTexture9 *target)
+{
+	IDirect3DSurface9 *surface = NULL;
+	if (target == NULL || FAILED(target->GetSurfaceLevel(0, &surface)))
+		return FALSE;
+	const Bool ok = bindTarget(surface);
+	surface->Release();
+	return ok;
 }
 
 Bool R3DPass::frameSize(UnsignedInt *width, UnsignedInt *height)
@@ -800,14 +890,15 @@ void R3DPass::end(void)
 	for (Int stream = 1; stream < 16; ++stream)
 		if ((s_streams & (1u << stream)) != 0)
 			dev->SetStreamSource((UINT)stream, NULL, 0, 0);
+	frameTargetsBack();
+	if (s_viewChanged && s_haveViewport)
+		dev->SetViewport(&s_frameViewport);
+	s_viewChanged = FALSE;
+	if (s_constantsKept)
+		dev->SetPixelShaderConstantF(0, &s_savedConstants[0][0], PS_CONSTANTS);
+	s_constantsKept = FALSE;
 	if (s_frameTarget != NULL)
 	{
-		if (s_targetSwitched)
-		{
-			dev->SetRenderTarget(0, s_frameTarget);
-			if (s_haveViewport)
-				dev->SetViewport(&s_frameViewport);
-		}
 		s_frameTarget->Release();
 		s_frameTarget = NULL;
 	}
