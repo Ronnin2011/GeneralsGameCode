@@ -3897,9 +3897,6 @@ namespace
 			// Ronin @feature 28/09/2026 DX9: WaterType 2 - the ported sea shaders, the caust frames built, the sea's patch draws.
 			if (TheGlobalData->m_waterType == 2)
 			{
-				UnicodeString seaVS, seaPS;
-				formatWaterShader(seaVS, TheWaterStats.seaVSStage, TheWaterStats.seaVSHr);
-				formatWaterShader(seaPS, TheWaterStats.seaPSStage, TheWaterStats.seaPSHr);
 				// flat/river/sea = draws / with both WaterSea shaders bound; lvl = the mirror plane's height (lvl* = from GameData);
 				// s/l = standing polygons, sea / lake; D / O = the map's soft shore; nrm = the normal maps (docs/Debug_Panel_Design.md)
 				const wchar_t *nrm = (TheWaterStats.normalMap == 2) ? L"ok" : (TheWaterStats.normalMap == 1) ? L"missing" : L"none";
@@ -3909,17 +3906,16 @@ namespace
 				// Ronin @feature 29/09/2026 DX9: hmap = the terrain-height texture (F = R32F the vertex shader reads, L8 = no swell);
 				// verts = the flat grid's vertices; refr = the frame copy: ok, FAIL or off
 				const wchar_t *refr = (TheWaterStats.refraction == 2) ? L"ok" : (TheWaterStats.refraction == 1) ? L"FAIL" : L"off";
-				// Ronin @diagnostic 02/10/2026 DX9: compact - it ran off the screen. Detail only where something is wrong: sh = both
-				// shaders and all 4 PS builds, nrm = all three normal maps, bump only when short; lvl* = from the ini, not the map.
-				const Bool shOk  = (TheWaterStats.seaVSStage == WaterDebugStats::PS_OK && TheWaterStats.seaPSStage == WaterDebugStats::PS_OK &&
-					TheWaterStats.psVariants == 4) ? TRUE : FALSE;
+				// Ronin @diagnostic 02/10/2026 DX9: compact - it ran off the screen. Detail only where something is wrong: sh = all
+				// 4 WaterSea programs, nrm = all three normal maps, bump only when short; lvl* = from the ini, not the map.
+				const Bool shOk  = (TheWaterStats.seaPrograms == 4) ? TRUE : FALSE;
 				const Bool nrmOk = (TheWaterStats.normalMap == 2 && TheWaterStats.normalMapLake == 2 && TheWaterStats.normalMapRiver == 2) ? TRUE : FALSE;
 				const wchar_t *hmap = (TheWaterStats.heightW <= 0) ? L"none" : (TheWaterStats.heightVTF ? L"F" : L"L8");
 				UnicodeString part;
 				if (shOk)
 					text.format(L"[WATER] type=2  sh=ok");
 				else
-					text.format(L"[WATER] type=2  VS=%s PS=%s psv=%d/4", seaVS.str(), seaPS.str(), TheWaterStats.psVariants);
+					text.format(L"[WATER] type=2  sh=%d/4", TheWaterStats.seaPrograms);
 				if (TheWaterStats.bumpFrames != 32)
 				{
 					part.format(L"  bump=%d/32", TheWaterStats.bumpFrames);

@@ -80,6 +80,8 @@ class PolygonTrigger;
 class WaterTracksRenderSystem;
 class ZTextureClass;
 class Xfer;
+struct WaterSeaInputs;	// Ronin @feature 24/12/2026 DX9: R3DWaterSea.h, and the pass layer's handles
+namespace R3DPass { struct Program; struct Layout; }
 /// Custom render object that draws mirrors, water, and skies.
 /**
 This render object handles drawing reflected W3D scenes.  It will only work
@@ -205,16 +207,11 @@ protected:
 	LPDIRECT3DVERTEXBUFFER8 m_vertexBufferD3D;		///<D3D vertex buffer
 	LPDIRECT3DINDEXBUFFER8	m_indexBufferD3D;	///<D3D index buffer
 	Int						m_vertexBufferD3DOffset;	///<location to start writing vertices
-	// Ronin @build DX9: Changed from DWORD handles to native DX9 shader pointers
-	IDirect3DPixelShader9*	m_dwWavePixelShader;	///<DX9 pixel shader pointer
-	// Ronin @feature 02/10/2026 DX9: phase 4 - the WaterSea variants beside m_dwWavePixelShader (standing water): with the
-	// debug views, rivers, rivers with the views. Any may be missing; pickWavePS falls back.
-	IDirect3DPixelShader9*	m_wavePSViews;
-	IDirect3DPixelShader9*	m_wavePSRiver;
-	IDirect3DPixelShader9*	m_wavePSRiverViews;
-	Int						m_bindKind;			///< the WaterKind bindWaterSea last bound, for bindReflectiveShaders
-	IDirect3DPixelShader9*	pickWavePS(Int kind) const;
-	IDirect3DVertexShader9*	m_dwWaveVertexShader;	///<DX9 vertex shader pointer
+	// Ronin @feature 24/12/2026 DX9: the four WaterSea builds through the pass layer, each with WaterSea.vso; the sea plane's
+	// layout (its patches read the uv as NORMAL0 too). Any variant may be missing; pickWaveProgram falls back.
+	R3DPass::Program		*m_waveProg, *m_waveProgViews, *m_waveProgRiver, *m_waveProgRiverViews;
+	R3DPass::Layout			*m_seaLayout;
+	const R3DPass::Program	*pickWaveProgram(Int kind) const;
 	Int	m_numVertices;				///<number of vertices in D3D vertex buffer
 	Int m_numIndices;				///<number of indices in D3D index buffer
 	LPDIRECT3DTEXTURE8 m_pBumpTexture[NUM_BUMP_FRAMES]; ///<animation frames
@@ -345,7 +342,7 @@ protected:
 	IDirect3DVertexShader9 *m_wakeVS;		///< WaterWake.vso / .pso: one trail's ribbon into it
 	IDirect3DPixelShader9  *m_wakePS;
 	Int  m_wakeFormat;			///< -1 not asked; 0 the card cannot; 1 the PS reads it; 2 the VS too (the mesh moves)
-	Bool m_wakeLive;			///< this frame's texture holds a wake: bindWaterSea hands it to the standing water
+	Bool m_wakeLive;			///< this frame's texture holds a wake: fillWaterSea hands it to the standing water
 	Real m_wakeScale, m_wakeOffsetU, m_wakeOffsetV;	///< world xy -> its uv
 	void noteWake(UnsignedInt drawableID, const Matrix3D &mtx, Real halfLength, Real halfWidth, Real depth);
 	void renderWakes();			///< once a frame, before the water draws
@@ -393,10 +390,10 @@ protected:
 	void cleanupJbaWaterShader();
 	// Ronin @feature 28/09/2026 DX9: reflective water (WaterType 2) on the map's own polygons, WaterSea_vs/_ps.
 	Bool useReflection() const;					///< WaterType 2 with both sea shaders and the reflection target
-	void setupReflectiveWater(Bool river);		///< state, textures, constants; the shaders go on in bindReflectiveShaders
-	void bindWaterSea(IDirect3DBaseTexture9 *water, IDirect3DBaseTexture9 *edge, Real edgeScaleU, Bool riverShroud, Bool standing);	///< fill and bind the R3DWaterSea.h inputs this object owns
-	void bindReflectiveShaders();				///< after the draw's BindLayoutFVF, which clears the vertex shader
-	void unbindReflectiveShaders(DWORD fvf);	///< back to fixed function, texture references dropped
+	// Ronin @feature 24/12/2026 DX9: the R3DWaterSea.h inputs this object owns; one polygon or river draw through R3DPass.
+	void fillWaterSea(WaterSeaInputs &in, IDirect3DBaseTexture9 *water, IDirect3DBaseTexture9 *edge, Real edgeScaleU, Bool riverShroud, Bool standing);
+	void drawReflective(const DynamicVBAccessClass &vb, const DynamicIBAccessClass &ib, Int primitives, Int vertexCount,
+		Bool river, Bool softEdge, UnsignedInt &draws, UnsignedInt &psDraws);
 
 	//Methods used for GeForce3 specific water
 	HRESULT generateIndexBuffer(int sizeX, int sizeY);	///<Generate static index buufer
@@ -460,8 +457,6 @@ struct WaterDebugStats
 	UnsignedInt riverDraws, riverPSDraws;
 	UnsignedInt meshDraws,  meshPSDraws;
 	// Ronin @feature 28/09/2026 DX9: WaterType 2 sea (WaterSea_vs/_ps).
-	Int         seaVSStage, seaPSStage;	///< PS_OK, PS_CREATE_FAILED (load or create) or PS_NOT_TRIED
-	HRESULT     seaVSHr, seaPSHr;
 	Int         bumpFrames;				///< caust frames initBumpMap built, of NUM_BUMP_FRAMES
 	UnsignedInt seaDraws, seaPSDraws;
 	Real        seaLevel;				///< the sea plane's height, set per map in load()
@@ -469,7 +464,7 @@ struct WaterDebugStats
 	Int         normalMap;				///< WaterNormal.tga: 2 loaded, 1 missing (WW3D's placeholder), 0 not loaded
 	Int         normalMapLake;			///< Ronin @feature 02/10/2026 DX9: WaterNormalLake.tga, the same codes
 	Int         normalMapRiver;			///< Ronin @feature 02/10/2026 DX9: WaterNormalRiver.tga, the same codes
-	Int         psVariants;				///< Ronin @feature 02/10/2026 DX9: phase 4 - WaterSea pixel shader builds loaded, of 4
+	Int         seaPrograms;			///< Ronin @feature 24/12/2026 DX9: WaterSea programs the pass layer loaded, of 4
 	Int         heightW, heightH;		///< Ronin @feature 29/09/2026 DX9: the terrain-height texture, 0 x 0 = none
 	Bool        heightVTF;				///< Ronin @feature 29/09/2026 DX9: phase 2 - it is R32F and vertex-readable (the swell)
 	UnsignedInt flatVerts;				///< Ronin @feature 29/09/2026 DX9: this frame's flat-water grid vertices

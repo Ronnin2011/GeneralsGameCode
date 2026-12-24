@@ -16,6 +16,7 @@
 #include "GameClient/Water.h"		// Ronin @feature 29/09/2026 DX9: TheWaterTransparency, the map's shore settings
 #include "W3DDevice/GameClient/R3DWaterSeaTuning.h"
 #include "W3DDevice/GameClient/R3DShadowMapState.h"	// Ronin @feature 29/09/2026 DX9: shadows on the water - TheTerrainShadowPass
+#include "W3DDevice/GameClient/R3DPass.h"	// Ronin @feature 24/12/2026 DX9: WaterSea_Set draws through the pass layer
 
 enum { WATERSEA_STAGES = 7 };	///< s0 caust, s1 reflection, s2 water, s3 edge, s4 normals (+ foam in alpha), s5 heights, s6 frame copy
 
@@ -177,39 +178,103 @@ inline Real WaterSea_Waves(Int kind, Real gridCell, WaterSeaWaveNow out[WATERSEA
 }
 
 // Ronin @feature 29/09/2026 DX9: vertex c0-c24, pixel c10-c55, samplers s0-s10 (the map is in WaterSea_vs/_ps.hlsl). Pixel
-// constants stay at c10 and up: TAA keeps g_Reproject in c1-c4. World = identity; drawSea overwrites c4-c7 per patch.
-inline void WaterSea_Bind(const WaterSeaInputs &in)
+// constants stay at c10 and up: TAA keeps g_Reproject in c1-c4. World = identity; drawSea sets g_World per patch.
+// Ronin @feature 24/12/2026 DX9: the WaterSea uniforms by their names in WaterSea_vs/_ps.hlsl, made once. g_HeightUV and
+// g_WakeMap are read by both programs, with the same value.
+struct WaterSeaUniforms
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
+	R3DPass::Uniform *viewProj, *world, *uvScale, *normalA, *normalBRot, *normalBOff, *meshWave, *meshSwell, *heightUV, *flow,
+		*wakeMap, *meshWake;
+	R3DPass::Uniform *bumpEnvMat, *texProj, *reflect, *eye, *sunDir, *sunColor, *surface, *pattern, *look, *sheen,
+		*heightCfg, *depthCfg, *foamCfg, *heightStep, *wave, *swellCfg, *seaFoam, *refraction, *lightViewProj,
+		*lightViewProjFar, *shadowCfg, *cascadeCfg, *riverFlow, *cap, *capCfg, *capTrail, *shroudMap, *wakeCfg, *mirrorSoft;
+};
+
+inline const WaterSeaUniforms &WaterSea_Uniforms()
+{
+	static WaterSeaUniforms u;
+	static Bool made = FALSE;
+	if (!made)
+	{
+		const R3DPass::UniformType V = R3DPass::UNIFORM_VEC4, M = R3DPass::UNIFORM_MAT4;
+		u.viewProj         = R3DPass::createUniform("g_ViewProj", M, 1);
+		u.world            = R3DPass::createUniform("g_World", M, 1);
+		u.uvScale          = R3DPass::createUniform("g_UVScale", V, 1);
+		u.normalA          = R3DPass::createUniform("g_NormalA", V, 1);
+		u.normalBRot       = R3DPass::createUniform("g_NormalBRot", V, 1);
+		u.normalBOff       = R3DPass::createUniform("g_NormalBOff", V, 1);
+		u.meshWave         = R3DPass::createUniform("g_MeshWave", V, 2 * WATERSEA_WAVE_COUNT);
+		u.meshSwell        = R3DPass::createUniform("g_MeshSwell", V, 1);
+		u.heightUV         = R3DPass::createUniform("g_HeightUV", V, 1);
+		u.flow             = R3DPass::createUniform("g_Flow", V, 1);
+		u.wakeMap          = R3DPass::createUniform("g_WakeMap", V, 1);
+		u.meshWake         = R3DPass::createUniform("g_MeshWake", V, 1);
+		u.bumpEnvMat       = R3DPass::createUniform("g_BumpEnvMat", V, 1);
+		u.texProj          = R3DPass::createUniform("g_TexProj", V, 1);
+		u.reflect          = R3DPass::createUniform("g_Reflect", V, 1);
+		u.eye              = R3DPass::createUniform("g_Eye", V, 1);
+		u.sunDir           = R3DPass::createUniform("g_SunDir", V, 1);
+		u.sunColor         = R3DPass::createUniform("g_SunColor", V, 1);
+		u.surface          = R3DPass::createUniform("g_Surface", V, 1);
+		u.pattern          = R3DPass::createUniform("g_Pattern", V, 1);
+		u.look             = R3DPass::createUniform("g_Look", V, 1);
+		u.sheen            = R3DPass::createUniform("g_Sheen", V, 1);
+		u.heightCfg        = R3DPass::createUniform("g_HeightCfg", V, 1);
+		u.depthCfg         = R3DPass::createUniform("g_DepthCfg", V, 1);
+		u.foamCfg          = R3DPass::createUniform("g_FoamCfg", V, 1);
+		u.heightStep       = R3DPass::createUniform("g_HeightStep", V, 1);
+		u.wave             = R3DPass::createUniform("g_Wave", V, 2 * WATERSEA_WAVE_COUNT);
+		u.swellCfg         = R3DPass::createUniform("g_SwellCfg", V, 1);
+		u.seaFoam          = R3DPass::createUniform("g_SeaFoam", V, 1);
+		u.refraction       = R3DPass::createUniform("g_Refraction", V, 1);
+		u.lightViewProj    = R3DPass::createUniform("g_LightViewProj", M, 1);
+		u.lightViewProjFar = R3DPass::createUniform("g_LightViewProjFar", M, 1);
+		u.shadowCfg        = R3DPass::createUniform("g_ShadowCfg", V, 1);
+		u.cascadeCfg       = R3DPass::createUniform("g_CascadeCfg", V, 1);
+		u.riverFlow        = R3DPass::createUniform("g_RiverFlow", V, 1);
+		u.cap              = R3DPass::createUniform("g_Cap", V, WATERSEA_WAVE_COUNT);
+		u.capCfg           = R3DPass::createUniform("g_CapCfg", V, 1);
+		u.capTrail         = R3DPass::createUniform("g_CapTrail", V, 1);
+		u.shroudMap        = R3DPass::createUniform("g_ShroudMap", V, 1);
+		u.wakeCfg          = R3DPass::createUniform("g_WakeCfg", V, 1);
+		u.mirrorSoft       = R3DPass::createUniform("g_MirrorSoft", V, 1);
+		made = TRUE;
+	}
+	return u;
+}
+
+// Ronin @feature 24/12/2026 DX9: one reflective water draw's textures, samplers and uniforms, through R3DPass, after
+// begin(). The camera first: its read applies the stock state, which can clear a bound program. World = identity.
+inline void WaterSea_Set(const WaterSeaInputs &in)
+{
+	const WaterSeaUniforms &u = WaterSea_Uniforms();
 	const WaterSeaTuning &t = WaterSea_Profile(in.kind);	// Ronin @feature 02/10/2026 DX9: phase 4 - this kind's look
 	const WaterSeaGlobal &g = TheWaterSeaGlobal;
+
+	float viewProj[16], eye[4];
+	R3DPass::viewProjection(viewProj);
+	R3DPass::eyePosition(eye);	// the camera sits at the inverse view's translation
+	eye[3] = 1.0f;
 
 	// textures: the reflection, the heights and the frame copy clamp and have one level, the rest tile; the caust frames keep
 	// point mips
 	IDirect3DBaseTexture9 *const tex[WATERSEA_STAGES] = { in.bump, in.reflection, in.water, in.edge, in.normals, in.heights, in.scene };
-	const DWORD mip[WATERSEA_STAGES] = { D3DTEXF_POINT, D3DTEXF_NONE, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE, D3DTEXF_NONE };
+	const R3DPass::Mip mip[WATERSEA_STAGES] = { R3DPass::MIP_POINT, R3DPass::MIP_NONE, R3DPass::MIP_LINEAR, R3DPass::MIP_LINEAR,
+		R3DPass::MIP_LINEAR, R3DPass::MIP_NONE, R3DPass::MIP_NONE };
 	for (Int s = 0; s < WATERSEA_STAGES; s++)
 	{
-		const DWORD address = (s == 1 || s == 5 || s == 6) ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP;
-		DX8Wrapper::Set_DX8_Texture(s, tex[s]);
-		DX8Wrapper::Set_DX8_Sampler_State(s, D3DSAMP_ADDRESSU, address);
-		DX8Wrapper::Set_DX8_Sampler_State(s, D3DSAMP_ADDRESSV, address);
-		DX8Wrapper::Set_DX8_Sampler_State(s, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		DX8Wrapper::Set_DX8_Sampler_State(s, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		DX8Wrapper::Set_DX8_Sampler_State(s, D3DSAMP_MIPFILTER, mip[s]);
+		const R3DPass::Sampler smp = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, mip[s],
+			(s == 1 || s == 5 || s == 6) ? R3DPass::ADDRESS_CLAMP : R3DPass::ADDRESS_WRAP };
+		R3DPass::setTexture(s, tex[s]);
+		R3DPass::setSampler(s, smp);
 	}
 
 	// vertex: view-projection, world, caust and edge uv
-	D3DXMATRIX view, proj, viewProj, world, invView;
-	DX8Wrapper::_Get_DX8_Transform(D3DTS_VIEW, view);
-	DX8Wrapper::_Get_DX8_Transform(D3DTS_PROJECTION, proj);
-	D3DXMatrixMultiply(&viewProj, &view, &proj);
-	D3DXMatrixTranspose(&viewProj, &viewProj);	// one dp4 per clip component
-	D3DXMatrixIdentity(&world);
-	dev->SetVertexShaderConstantF(0, (const float*)&viewProj, 4);
-	dev->SetVertexShaderConstantF(4, (const float*)&world, 4);
+	static const float IDENTITY[16] = { 1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f };
+	R3DPass::setUniform(u.viewProj, viewProj, 1);
+	R3DPass::setUniform(u.world, IDENTITY, 1);
 	const float uvScale[4] = { in.bumpTilesPerUnit, in.bumpTilesPerUnit, in.edgeScaleU, (in.edgeScaleU != 0.0f) ? 1.0f : 0.0f };
-	dev->SetVertexShaderConstantF(8, uvScale, 1);
+	R3DPass::setUniform(u.uvScale, uvScale, 1);
 
 	// vertex: two normal layers crossing at `cross` degrees. Offsets stay inside -1..1, so the uv keeps its precision.
 	const Real tileA = 1.0f / (190.0f * t.tile);
@@ -220,8 +285,8 @@ inline void WaterSea_Bind(const WaterSeaInputs &in)
 	const Real windA  = (in.kind == WATER_KIND_SEA) ? t.swellDir * 0.017453293f : 0.0f;
 	const Real windB  = windA - t.cross * 0.017453293f;
 	const Real aC = cosf(windA), aS = sinf(windA), bC = cosf(windB), bS = sinf(windB);
-	float normalA[4]    = { aC * tileA, aS * tileA, -aS * tileA, aC * tileA };
-	float normalBRot[4] = { bC * tileB, bS * tileB, -bS * tileB, bC * tileB };
+	const float normalA[4]    = { aC * tileA, aS * tileA, -aS * tileA, aC * tileA };
+	const float normalBRot[4] = { bC * tileB, bS * tileB, -bS * tileB, bC * tileB };
 	float normalBOff[4] = { fmodf(sec * -0.006f, 1.0f), fmodf(sec * 0.014f, 1.0f), fmodf(sec * 0.011f, 1.0f), fmodf(sec * 0.004f, 1.0f) };
 	// Ronin @feature 02/10/2026 DX9: phase 4 - a river's layers stand still in world space: its flow map moves them
 	// (c22 here, c46 below; the drift per vertex comes from drawRiverWater). `speed` is its current, world units a second.
@@ -232,13 +297,12 @@ inline void WaterSea_Bind(const WaterSeaInputs &in)
 	}
 	// Ronin @bugfix 03/10/2026 DX9: z - the swell grid's real cell: the VS fades the swell by the lowest ground that far around
 	const float flowVS[4] = { t.speed, WATERSEA_FLOW_CYCLE, (in.swellCell > 0.0f) ? in.swellCell : t.swellCell, 0.0f };
-	dev->SetVertexShaderConstantF(9, normalA, 1);
-	dev->SetVertexShaderConstantF(10, normalBRot, 1);
-	dev->SetVertexShaderConstantF(11, normalBOff, 1);
-	dev->SetVertexShaderConstantF(22, flowVS, 1);
+	R3DPass::setUniform(u.normalA, normalA, 1);
+	R3DPass::setUniform(u.normalBRot, normalBRot, 1);
+	R3DPass::setUniform(u.normalBOff, normalBOff, 1);
+	R3DPass::setUniform(u.flow, flowVS, 1);
 
 	// pixel: camera, and the sun - terrain light 0, whose position holds the direction the light travels
-	D3DXMatrixInverse(&invView, nullptr, &view);	// the camera sits at the inverse view's translation
 	const Coord3D &lightDir = TheGlobalData->m_terrainLightPos[0];
 	Real sx = -lightDir.x, sy = -lightDir.y, sz = -lightDir.z;
 	const Real len = sqrtf(sx * sx + sy * sy + sz * sz);
@@ -251,24 +315,23 @@ inline void WaterSea_Bind(const WaterSeaInputs &in)
 	const float texProj[4]    = { 0.5f, -0.5f, 0.5f + 0.5f * in.jitterX, 0.5f - 0.5f * in.jitterY };
 	// Ronin @bugfix 01/10/2026 DX9: `water mirror 0` = reflections off - no share, not the last mirror image frozen in place.
 	const float reflect[4]    = { g.mirror ? t.reflect : 0.0f, t.fresnelRipple, 0.0f, 0.0f };
-	const float eye[4]        = { invView._41, invView._42, invView._43, 1.0f };
 	const float sunDir[4]     = { sx, sy, sz, t.gloss };
 	const float sunSharp[4]   = { sun.red * t.spec, sun.green * t.spec, sun.blue * t.spec, 0.0f };
 	const float surface[4]    = { t.normals ? t.ripple : 0.0f, t.fresnel ? 1.0f : 0.0f, t.distort, t.f0 };	// Ronin @feature 02/10/2026 DX9: x = `ripple`
 	const float look[4]       = { t.refract, t.shade, t.fresnelPow, (float)g.view };
 	const float sheen[4]      = { sun.red * t.sheen, sun.green * t.sheen, sun.blue * t.sheen, t.sheenPow };
-	dev->SetPixelShaderConstantF(10, bumpEnvMat, 1);
-	dev->SetPixelShaderConstantF(11, texProj, 1);
-	dev->SetPixelShaderConstantF(12, reflect, 1);
-	dev->SetPixelShaderConstantF(13, eye, 1);
-	dev->SetPixelShaderConstantF(14, sunDir, 1);
-	dev->SetPixelShaderConstantF(15, sunSharp, 1);
-	dev->SetPixelShaderConstantF(16, surface, 1);
+	R3DPass::setUniform(u.bumpEnvMat, bumpEnvMat, 1);
+	R3DPass::setUniform(u.texProj, texProj, 1);
+	R3DPass::setUniform(u.reflect, reflect, 1);
+	R3DPass::setUniform(u.eye, eye, 1);
+	R3DPass::setUniform(u.sunDir, sunDir, 1);
+	R3DPass::setUniform(u.sunColor, sunSharp, 1);
+	R3DPass::setUniform(u.surface, surface, 1);
 	// Ronin @bugfix 10/11/2026 DX9: c17 = `pattern`; set every bind - TAA's night pass writes c17 too.
 	const float pattern[4]    = { t.pattern, 0.0f, 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(17, pattern, 1);
-	dev->SetPixelShaderConstantF(18, look, 1);
-	dev->SetPixelShaderConstantF(19, sheen, 1);
+	R3DPass::setUniform(u.pattern, pattern, 1);
+	R3DPass::setUniform(u.look, look, 1);
+	R3DPass::setUniform(u.sheen, sheen, 1);
 
 	// Ronin @feature 29/09/2026 DX9: phase 1 - depth from the terrain heights. The sea's opacity is `opacity` (capped at the
 	// map's MinOpacity), faded in over `shore` units from the waterline; a lake's is the map's own (c33.zw below).
@@ -283,52 +346,43 @@ inline void WaterSea_Bind(const WaterSeaInputs &in)
 	// Ronin @bugfix 29/09/2026 DX9: one height texel in uv, and 1 / world units per texel - the terrain slope, which turns the
 	// depth into a distance from the waterline; w: the depth shore effects stop at.
 	const float heightStep[4] = { in.heightScaleU * MAP_XY_FACTOR, in.heightScaleV * MAP_XY_FACTOR, 1.0f / MAP_XY_FACTOR, t.shoreDepth };
-	dev->SetPixelShaderConstantF(20, heightUV, 1);
-	dev->SetPixelShaderConstantF(21, heightCfg, 1);
-	dev->SetPixelShaderConstantF(22, depthCfg, 1);
-	dev->SetPixelShaderConstantF(23, foamCfg, 1);
-	dev->SetPixelShaderConstantF(24, heightStep, 1);
+	R3DPass::setUniform(u.heightUV, heightUV, 1);
+	R3DPass::setUniform(u.heightCfg, heightCfg, 1);
+	R3DPass::setUniform(u.depthCfg, depthCfg, 1);
+	R3DPass::setUniform(u.foamCfg, foamCfg, 1);
+	R3DPass::setUniform(u.heightStep, heightStep, 1);
 	// Ronin @feature 29/09/2026 DX9: the open-water lace (phase 1's first foam).
 	const float seaFoam[4] = { t.seaFoam, 1.0f / t.seaFoamDepth, 1.0f / t.seaFoamTile, t.ownOpacity ? 0.0f : 1.0f };
-	dev->SetPixelShaderConstantF(34, seaFoam, 1);
+	R3DPass::setUniform(u.seaFoam, seaFoam, 1);
 	// Ronin @feature 29/09/2026 DX9: phase 3 - refraction: the frame copy's texel size, the bend, on.
 	const float refraction[4] = { in.sceneInvW, in.sceneInvH, t.bend, (in.scene != nullptr) ? 1.0f : 0.0f };
-	dev->SetPixelShaderConstantF(35, refraction, 1);
+	R3DPass::setUniform(u.refraction, refraction, 1);
 	// Ronin @feature 08/10/2026 DX9: `mirrorsoft` - c62: the extra taps' offset in mirror uv, z: on. Above the wake's c56-c61.
 	const float mirrorSoft[4] = { g.mirrorSoft * in.mirrorInvW, g.mirrorSoft * in.mirrorInvH, (g.mirrorSoft > 0.0f) ? 1.0f : 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(62, mirrorSoft, 1);
+	R3DPass::setUniform(u.mirrorSoft, mirrorSoft, 1);
 
 	// Ronin @feature 29/09/2026 DX9: shadows on the water - the terrain's shadow map, as W3DTreeBuffer binds it: off in the depth pass (the
-	// map is the render target there). s7 through the wrapper (it caches stages 0-7), s8 raw. LINEAR = hardware PCF.
+	// map is the render target there). LINEAR = hardware PCF.
 	const TerrainShadowPassState &sp = TheTerrainShadowPass;
 	const Bool shadowOn = (sp.shadowTex != nullptr && !sp.inDepthPass && t.shadow > 0.0f) ? TRUE : FALSE;
 	const float shadowCfg[4]  = { shadowOn ? 1.0f : 0.0f, sp.depthBias, sp.texelOffset, t.shadow };
 	const float cascadeCfg[4] = { sp.depthBiasFar, sp.cascadeCount, 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(44, shadowCfg, 1);
-	dev->SetPixelShaderConstantF(45, cascadeCfg, 1);
+	R3DPass::setUniform(u.shadowCfg, shadowCfg, 1);
+	R3DPass::setUniform(u.cascadeCfg, cascadeCfg, 1);
 	// Ronin @feature 02/10/2026 DX9: phase 4 - c46: the river's flow cycle, and layer A's uv -> the bank foam's (`foamtile`) and the
 	// current foam's (`seafoamtile`).
 	const float riverFlow[4] = { 1.0f / WATERSEA_FLOW_CYCLE, (190.0f * t.tile) / t.foamTile, (190.0f * t.tile) / t.seaFoamTile, 0.0f };
-	dev->SetPixelShaderConstantF(46, riverFlow, 1);
+	R3DPass::setUniform(u.riverFlow, riverFlow, 1);
 	if (shadowOn)
 	{
-		dev->SetPixelShaderConstantF(36, sp.lightViewProjT, 4);
-		dev->SetPixelShaderConstantF(40, sp.lightViewProjFarT, 4);
+		R3DPass::setUniform(u.lightViewProj, sp.lightViewProjT, 1);
+		R3DPass::setUniform(u.lightViewProjFar, sp.lightViewProjFarT, 1);
 	}
-	IDirect3DBaseTexture9 *const shadowNear = shadowOn ? sp.shadowTex : nullptr;
-	IDirect3DBaseTexture9 *const shadowFar  = shadowOn ? ((sp.shadowTexFar != nullptr) ? sp.shadowTexFar : sp.shadowTex) : nullptr;
-	DX8Wrapper::Set_DX8_Texture(7, shadowNear);
-	DX8Wrapper::Set_DX8_Sampler_State(7, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-	DX8Wrapper::Set_DX8_Sampler_State(7, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	DX8Wrapper::Set_DX8_Sampler_State(7, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(7, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(7, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-	dev->SetTexture(8, shadowFar);
-	dev->SetSamplerState(8, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(8, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(8, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(8, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(8, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+	const R3DPass::Sampler CLAMP_LINEAR = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_NONE, R3DPass::ADDRESS_CLAMP };
+	R3DPass::setTexture(7, shadowOn ? sp.shadowTex : nullptr);
+	R3DPass::setSampler(7, CLAMP_LINEAR);
+	R3DPass::setTexture(8, shadowOn ? ((sp.shadowTexFar != nullptr) ? sp.shadowTexFar : sp.shadowTex) : nullptr);
+	R3DPass::setSampler(8, CLAMP_LINEAR);
 
 	// Ronin @feature 29/09/2026 DX9: phase 2 - Gerstner swell, vertex c12-c21, pixel c25-c33. The VS moves the grid by the
 	// waves at least 4 cells long, ramped in over `swellDepth` from the waterline; the PS shades with all of them.
@@ -384,60 +438,43 @@ inline void WaterSea_Bind(const WaterSeaInputs &in)
 	const Real lakeSpan  = TheWaterTransparency->m_transparentWaterDepth * minOpacity;
 	const Real lakeSlope = (TheGlobalData->m_showSoftWaterEdge && lakeSpan > 0.0f) ? 1.0f / lakeSpan : 0.0f;
 	const float swellPS[4]  = { in.clockSeconds, swellOn ? 1.0f : 0.0f, lakeSlope, minOpacity };
-	dev->SetVertexShaderConstantF(12, &vsWave[0][0], 2 * WATERSEA_WAVE_COUNT);
-	dev->SetVertexShaderConstantF(20, swellVS, 1);
-	dev->SetVertexShaderConstantF(21, heightUV, 1);
-	dev->SetPixelShaderConstantF(25, &psWave[0][0], 2 * WATERSEA_WAVE_COUNT);
-	dev->SetPixelShaderConstantF(33, swellPS, 1);
+	R3DPass::setUniform(u.meshWave, &vsWave[0][0], 2 * WATERSEA_WAVE_COUNT);
+	R3DPass::setUniform(u.meshSwell, swellVS, 1);
+	R3DPass::setUniform(u.wave, &psWave[0][0], 2 * WATERSEA_WAVE_COUNT);
+	R3DPass::setUniform(u.swellCfg, swellPS, 1);
 	// Ronin @feature 03/10/2026 DX9: phase 5 - whitecaps: c47-c50 the trails per wave, c51 the foam's threshold and edge,
 	// c52 the trail weights and `swelltint`.
 	const float capCfg[4]   = { t.whitecapAt, 1.0f / WATERSEA_CAP_SOFT, t.whitecaps, WATERSEA_CAP_NOISE };
 	// Ronin @feature 03/10/2026 DX9: phase 5 - w: shore breakers, the shore foam on the swell's time (needs the swell on)
 	const float capTrail[4] = { WATERSEA_CAP_TRAIL[0], WATERSEA_CAP_TRAIL[1], t.swellTint, (t.breakers && swellOn) ? 1.0f : 0.0f };
-	dev->SetPixelShaderConstantF(47, &capWave[0][0], WATERSEA_WAVE_COUNT);
-	dev->SetPixelShaderConstantF(51, capCfg, 1);
-	dev->SetPixelShaderConstantF(52, capTrail, 1);
+	R3DPass::setUniform(u.cap, &capWave[0][0], WATERSEA_WAVE_COUNT);
+	R3DPass::setUniform(u.capCfg, capCfg, 1);
+	R3DPass::setUniform(u.capTrail, capTrail, 1);
 	// Ronin @bugfix 03/10/2026 DX9: the shroud in the PS. The second pass that applied it drew the grid flat, in fixed
-	// function: a sheet at the rest level over the troughs, and crests left unshrouded. s9 raw, as s8.
+	// function: a sheet at the rest level over the troughs, and crests left unshrouded.
 	const float shroudMap[4] = { in.shroudScaleX, in.shroudScaleY, in.shroudOffsetX, in.shroudOffsetY };
-	dev->SetPixelShaderConstantF(53, shroudMap, 1);
-	dev->SetTexture(9, in.shroud);
-	dev->SetSamplerState(9, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(9, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(9, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(9, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(9, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+	R3DPass::setUniform(u.shroudMap, shroudMap, 1);
+	R3DPass::setTexture(9, in.shroud);
+	R3DPass::setSampler(9, CLAMP_LINEAR);
 	// Ronin @feature 03/10/2026 DX9: phase 5 - wakes (`wakeOn`, `wakeMesh` above). No texture: every strength 0, so whatever
 	// an unbound sampler returns is not used. `wakeheight` is in the texture (renderWakes), height and slope together.
 	const float wakeMap[4]  = { in.wakeScale, in.wakeScale, in.wakeOffsetU, in.wakeOffsetV };
 	const float wakePS[4]   = { wakeOn ? g.wakes * g.wakeFoam : 0.0f, wakeOn ? g.wakes * g.wakeShade : 0.0f,
 	                            wakeOn ? g.wakes / WATERSEA_SWELL_REF : 0.0f, wakeOn ? g.wakeTint : 0.0f };	// w: `waketint` (25/10/2026)
 	const float wakeVS[4]   = { wakeMesh ? g.wakes : 0.0f, 0.0f, 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(54, wakeMap, 1);
-	dev->SetPixelShaderConstantF(55, wakePS, 1);
-	dev->SetVertexShaderConstantF(23, wakeMap, 1);
-	dev->SetVertexShaderConstantF(24, wakeVS, 1);
-	dev->SetTexture(10, wakeOn ? in.wake : nullptr);
-	dev->SetSamplerState(10, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(10, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(10, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(10, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(10, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+	R3DPass::setUniform(u.wakeMap, wakeMap, 1);
+	R3DPass::setUniform(u.wakeCfg, wakePS, 1);
+	R3DPass::setUniform(u.meshWake, wakeVS, 1);
+	R3DPass::setTexture(10, wakeOn ? in.wake : nullptr);
+	R3DPass::setSampler(10, CLAMP_LINEAR);
 
-	// the vertex shader's heights: vs_3_0 s0 is D3DVERTEXTEXTURESAMPLER0, outside the wrapper's cached stages. Point sampled -
-	// the one filter every vertex-texture format takes.
-	dev->SetTexture(D3DVERTEXTEXTURESAMPLER0, meshOn ? in.heights : nullptr);	// Ronin @feature 25/10/2026 DX9: swell or wakes
-	dev->SetSamplerState(D3DVERTEXTEXTURESAMPLER0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(D3DVERTEXTEXTURESAMPLER0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(D3DVERTEXTEXTURESAMPLER0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-	dev->SetSamplerState(D3DVERTEXTEXTURESAMPLER0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-	dev->SetSamplerState(D3DVERTEXTEXTURESAMPLER0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-	dev->SetTexture(D3DVERTEXTEXTURESAMPLER1, wakeMesh ? in.wake : nullptr);	// Ronin @feature 03/10/2026 DX9: phase 5 - wakes
-	dev->SetSamplerState(D3DVERTEXTEXTURESAMPLER1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(D3DVERTEXTEXTURESAMPLER1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(D3DVERTEXTEXTURESAMPLER1, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-	dev->SetSamplerState(D3DVERTEXTEXTURESAMPLER1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-	dev->SetSamplerState(D3DVERTEXTEXTURESAMPLER1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+	// the vertex shader's heights and wakes, the vertex program's own slots. Point sampled - the one filter every
+	// vertex-texture format takes.
+	const R3DPass::Sampler CLAMP_POINT = { R3DPass::FILTER_POINT, R3DPass::FILTER_POINT, R3DPass::MIP_NONE, R3DPass::ADDRESS_CLAMP };
+	R3DPass::setVertexTexture(0, meshOn ? in.heights : nullptr);	// Ronin @feature 25/10/2026 DX9: swell or wakes
+	R3DPass::setVertexSampler(0, CLAMP_POINT);
+	R3DPass::setVertexTexture(1, wakeMesh ? in.wake : nullptr);	// Ronin @feature 03/10/2026 DX9: phase 5 - wakes
+	R3DPass::setVertexSampler(1, CLAMP_POINT);
 }
 
 // Ronin @feature 29/09/2026 DX9: phase 2 - the flat water's grid densifies to `swellCell` while this is TRUE.
@@ -467,18 +504,4 @@ inline Bool WaterSea_ShoreFoamActive(Bool haveHeights)
 {
 	const Bool anyFoam = (WaterSea_Profile(WATER_KIND_SEA).foam > 0.0f || WaterSea_Profile(WATER_KIND_LAKE).foam > 0.0f) ? TRUE : FALSE;
 	return (WaterSea_DepthActive(haveHeights) && anyFoam && !TheWaterSeaGlobal.oldWaves) ? TRUE : FALSE;
-}
-
-// Ronin @feature 29/09/2026 DX9: drop the WaterSea texture references once the draw is done.
-inline void WaterSea_Unbind()
-{
-	for (Int s = 0; s < WATERSEA_STAGES; s++)
-		DX8Wrapper::Set_DX8_Texture(s, nullptr);
-	DX8Wrapper::_Get_D3D_Device8()->SetTexture(D3DVERTEXTEXTURESAMPLER0, nullptr);	// Ronin @feature 29/09/2026 DX9: phase 2
-	DX8Wrapper::Set_DX8_Texture(7, nullptr);										// Ronin @feature 29/09/2026 DX9: shadows on the water
-	DX8Wrapper::_Get_D3D_Device8()->SetTexture(8, nullptr);
-	DX8Wrapper::_Get_D3D_Device8()->SetTexture(9, nullptr);	// Ronin @bugfix 03/10/2026 DX9: the shroud
-	// Ronin @feature 03/10/2026 DX9: phase 5 - the wakes: next frame it is a render target again
-	DX8Wrapper::_Get_D3D_Device8()->SetTexture(10, nullptr);
-	DX8Wrapper::_Get_D3D_Device8()->SetTexture(D3DVERTEXTEXTURESAMPLER1, nullptr);
 }
