@@ -21,12 +21,12 @@
 #include "W3DDevice/GameClient/R3DRoadArc.h"
 #include "Common/MapObject.h"
 #include "GameClient/TerrainRoads.h"	// Ronin @feature 12/12/2026 DX9: a road type's texture, for its _RAILS map
+#include "W3DDevice/GameClient/R3DPass.h"			// Ronin @feature 24/12/2026 DX9: drawn through the pass layer
 #include <d3dx9.h>
 #include <cstring>
 #include <vector>
 
-static IDirect3DVertexShader9	*s_vs = NULL;
-static IDirect3DPixelShader9	*s_ps = NULL;
+static R3DPass::Program			*s_prog = NULL;
 static Bool						s_triedShaders = FALSE;
 static Bool						s_open = FALSE;
 static Bool						s_enabled = TRUE;
@@ -73,13 +73,13 @@ static RailsRange	s_railRanges[MAX_RAIL_BUFFERS];
 static Int			s_railRangeCount = 0;
 // Ronin @bugfix 13/12/2026 DX9: each vertex's across direction in plan, a second stream for Road_ps's POM - per triangle it
 // turned with each 5-degree piece of a bend and stepped the rails. A bend's pairs share u: the line between them is the across.
-struct FramesEntry { DX8VertexBufferClass *vb; IDirect3DVertexBuffer9 *gpu; Int cap, count; };
+struct FramesEntry { DX8VertexBufferClass *vb; R3DPass::Buffer *gpu; Int cap, count; };
 static FramesEntry	s_frames[MAX_RAIL_BUFFERS];
 static Int			s_framesCount = 0;
 static Int			s_framesNext = 0;		// the slot a new buffer takes once all are used
 static std::vector<float> s_frameCpu;		// x, y a vertex: the road type being loaded
 static Int			s_frameFill = 0;
-static IDirect3DVertexDeclaration9 *s_frameDecl = NULL;
+static R3DPass::Layout	*s_frameLayout = NULL;
 static const FramesEntry *framesFor(DX8VertexBufferClass *vb);
 // Ronin @feature 12/12/2026 DX9: each built switch by its pieces: its branch's texture turned round (its straight runs into it)
 // and, a road merge's, where its top layer covers the main road's edge band (s: along the main road from the corner).
@@ -99,45 +99,50 @@ static const Real	MERGE_BAND = 0.12f;	// the patch: the outer 12% of the half wi
 static const Real	MERGE_TAPER = 2.0f;	// over which the patch draws in to the texture's edge at the mouth and the gore
 static const Real	MERGE_READ = 0.2f;	// how far back the patch reads across (1 = a mirror): the light band beside the line
 
-// The device states this pass changes, and what they were.
-static const D3DRENDERSTATETYPE ROAD_STATES[] = {
-	D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND, D3DRS_DESTBLEND, D3DRS_BLENDOP, D3DRS_SEPARATEALPHABLENDENABLE,
-	D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_ALPHATESTENABLE, D3DRS_FOGENABLE };
-enum { ROAD_STATE_COUNT = sizeof(ROAD_STATES) / sizeof(ROAD_STATES[0]) };
-static DWORD s_savedStates[ROAD_STATE_COUNT];
-static const D3DSAMPLERSTATETYPE ROAD_SAMPLER_STATES[] = {
-	D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER };
-enum { ROAD_SAMPLER_COUNT = sizeof(ROAD_SAMPLER_STATES) / sizeof(ROAD_SAMPLER_STATES[0]) };
-static DWORD s_savedSamplers[4][ROAD_SAMPLER_COUNT];	// s0 the road texture, s1 the clouds, s2 the light map, s3 the relief map
+// Ronin @feature 24/12/2026 DX9: its programs' constants by name (Road_vs / _ps).
+static R3DPass::Uniform			*s_uWorldViewProj = NULL;
+static R3DPass::Uniform			*s_uNoise = NULL;
+static R3DPass::Uniform			*s_uFlags = NULL;
+static R3DPass::Uniform			*s_uSunDir = NULL;
+static R3DPass::Uniform			*s_uSunCol = NULL;
+static R3DPass::Uniform			*s_uAmbCol = NULL;
+static R3DPass::Uniform			*s_uPom = NULL;
+static R3DPass::Uniform			*s_uEye = NULL;
+static R3DPass::Uniform			*s_uFrames = NULL;
 
-static void ensureShaders(IDirect3DDevice9 *dev)
+// Blended into the terrain by the texture's alpha, depth tested, never written: as the 2003 road passes. Ronin @feature
+// 24/12/2026 DX9: cull and colour as the frame had them there (measured): clockwise culled, colour only, not alpha.
+static const R3DPass::State ROAD_STATE = {
+	TRUE, R3DPass::BLEND_SRC_ALPHA, R3DPass::BLEND_INV_SRC_ALPHA,
+	TRUE, FALSE, R3DPass::CMP_LESS_EQUAL, 0.0f, 0.0f, R3DPass::CULL_CW, R3DPass::WRITE_RGB };
+// Ronin @feature 24/12/2026 DX9: s1 the clouds, s2 the light map (point down, linear up, as the ground's), s3 the relief
+// map; s0 takes the road texture's own filter.
+static const R3DPass::Sampler CLOUD_SAMPLER  = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_NONE, R3DPass::ADDRESS_WRAP };
+static const R3DPass::Sampler LIGHT_SAMPLER  = { R3DPass::FILTER_POINT, R3DPass::FILTER_LINEAR, R3DPass::MIP_NONE, R3DPass::ADDRESS_WRAP };
+static const R3DPass::Sampler RELIEF_SAMPLER = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_LINEAR, R3DPass::ADDRESS_WRAP };
+
+static void ensureShaders(void)
 {
 	if (s_triedShaders)
 		return;
 	s_triedShaders = TRUE;
-	DWORD *blob = W3DShaderManager::readShaderFile("shaders\\Road.vso");
-	if (blob != NULL)
-	{
-		if (FAILED(dev->CreateVertexShader(blob, &s_vs)))
-			s_vs = NULL;
-		HeapFree(GetProcessHeap(), 0, blob);
-	}
-	blob = W3DShaderManager::readShaderFile("shaders\\Road.pso");
-	if (blob != NULL)
-	{
-		if (FAILED(dev->CreatePixelShader(blob, &s_ps)))
-			s_ps = NULL;
-		HeapFree(GetProcessHeap(), 0, blob);
-	}
+	s_prog = R3DPass::loadProgram("shaders\\Road.vso", "shaders\\Road.pso", DX8_FVF_XYZDUV1);
 	// Ronin @bugfix 13/12/2026 DX9: the road vertex (XYZ, DIFFUSE, UV1) + its across direction from stream 1 (Road_vs TEXCOORD1)
-	static const D3DVERTEXELEMENT9 FRAME_DECL[] = {
-		{ 0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0 },
-		{ 0, 12, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0 },
-		{ 0, 16, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
-		{ 1, 0, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1 },
-		D3DDECL_END() };
-	if (FAILED(dev->CreateVertexDeclaration(FRAME_DECL, &s_frameDecl)))
-		s_frameDecl = NULL;
+	static const R3DPass::LayoutElement FRAME_LAYOUT[] = {
+		{ 0, 0, R3DPass::ELEMENT_FLOAT3, R3DPass::USAGE_POSITION, 0 },
+		{ 0, 12, R3DPass::ELEMENT_COLOR, R3DPass::USAGE_COLOR, 0 },
+		{ 0, 16, R3DPass::ELEMENT_FLOAT2, R3DPass::USAGE_TEXCOORD, 0 },
+		{ 1, 0, R3DPass::ELEMENT_FLOAT2, R3DPass::USAGE_TEXCOORD, 1 } };
+	s_frameLayout = R3DPass::createLayout(FRAME_LAYOUT, 4);
+	s_uWorldViewProj = R3DPass::createUniform("g_WorldViewProj", R3DPass::UNIFORM_MAT4, 1);
+	s_uNoise         = R3DPass::createUniform("g_noise", R3DPass::UNIFORM_VEC4, 1);
+	s_uFlags         = R3DPass::createUniform("g_flags", R3DPass::UNIFORM_VEC4, 1);
+	s_uSunDir        = R3DPass::createUniform("g_sunDir", R3DPass::UNIFORM_VEC4, 1);
+	s_uSunCol        = R3DPass::createUniform("g_sunCol", R3DPass::UNIFORM_VEC4, 1);
+	s_uAmbCol        = R3DPass::createUniform("g_ambCol", R3DPass::UNIFORM_VEC4, 1);
+	s_uPom           = R3DPass::createUniform("g_pom", R3DPass::UNIFORM_VEC4, 1);
+	s_uEye           = R3DPass::createUniform("g_eye", R3DPass::UNIFORM_VEC4, 1);
+	s_uFrames        = R3DPass::createUniform("g_frames", R3DPass::UNIFORM_VEC4, 1);
 }
 
 // "TRTrainTrack.tga" + "_NRM" -> "TRTrainTrack_NRM.tga" (a .dds of that name first, as every texture); NULL = none.
@@ -198,29 +203,18 @@ static TextureClass *reliefFor(TextureClass *road)
 
 Bool R3DRoads::begin(TextureClass *clouds, TextureClass *lightMap)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!s_enabled || dev == NULL || TheGlobalData == NULL)
+	if (!s_enabled || !R3DPass::ready() || TheGlobalData == NULL)
 		return FALSE;
-	ensureShaders(dev);
-	if (s_vs == NULL || s_ps == NULL)
+	ensureShaders();
+	if (s_prog == NULL)
 		return FALSE;
 
-	// The camera the terrain was just drawn with (TAA's jitter in it) is on the device once the wrapper's pending changes are.
-	DX8Wrapper::Apply_Render_State_Changes();
-	D3DXMATRIX world, view, proj, wvp, wvpT;
-	dev->GetTransform(D3DTS_WORLD, &world);
-	dev->GetTransform(D3DTS_VIEW, &view);
-	dev->GetTransform(D3DTS_PROJECTION, &proj);
-	wvp = world * view * proj;
-	D3DXMatrixTranspose(&wvpT, &wvp);
-
-	for (Int i = 0; i < ROAD_STATE_COUNT; ++i)
-		dev->GetRenderState(ROAD_STATES[i], &s_savedStates[i]);
-	for (DWORD st = 0; st < 4; ++st)
-		for (Int i = 0; i < ROAD_SAMPLER_COUNT; ++i)
-			dev->GetSamplerState(st, ROAD_SAMPLER_STATES[i], &s_savedSamplers[st][i]);
-
-	dev->SetVertexShaderConstantF(240, (const float *)&wvpT, 4);
+	float wvpT[16], eye[4];
+	R3DPass::worldViewProjection(wvpT);	// the camera the terrain was just drawn with, TAA's jitter in it
+	R3DPass::eyePosition(eye);			// Ronin @feature 13/12/2026 DX9: POM's camera (the road buffer is in world space)
+	if (!R3DPass::begin())
+		return FALSE;
+	R3DPass::setUniform(s_uWorldViewProj, wvpT, 1);
 
 	// The sun as the terrain shader takes it (HeightMap.cpp: lightPos is the direction the light TRAVELS).
 	const Coord3D &lp = TheGlobalData->m_terrainLightPos[0];
@@ -233,19 +227,15 @@ Bool R3DRoads::begin(TextureClass *clouds, TextureClass *lightMap)
 	const RGBColor &amb = TheGlobalData->m_terrainAmbient[0];
 	const float sunCol[4] = { dif.red, dif.green, dif.blue, 0.0f };
 	const float ambCol[4] = { amb.red, amb.green, amb.blue, 0.0f };
-	dev->SetPixelShaderConstantF(217, sun, 1);
-	dev->SetPixelShaderConstantF(218, sunCol, 1);
-	dev->SetPixelShaderConstantF(219, ambCol, 1);
+	R3DPass::setUniform(s_uSunDir, sun, 1);
+	R3DPass::setUniform(s_uSunCol, sunCol, 1);
+	R3DPass::setUniform(s_uAmbCol, ambCol, 1);
 
-	// Ronin @feature 13/12/2026 DX9: POM - c220 = the relief's height, the terrain's fade and switch; c221 = the camera (the view's
-	// inverse; the road buffer is in world space).
-	D3DXMATRIX viewInv;
-	D3DXMatrixInverse(&viewInv, NULL, &view);
-	const float eye[4] = { viewInv._41, viewInv._42, viewInv._43, 0.0f };
+	// Ronin @feature 13/12/2026 DX9: POM - the relief's height, the terrain's fade and switch; the camera.
 	const float pom[4] = { ROAD_RELIEF_DEPTH * s_pomScale, TheGlobalData->m_terrainPOMFadeStart, TheGlobalData->m_terrainPOMFadeEnd,
 		(TheGlobalData->m_useTerrainPOM && s_pomScale > 0.0f) ? 1.0f : 0.0f };
-	dev->SetPixelShaderConstantF(220, pom, 1);
-	dev->SetPixelShaderConstantF(221, eye, 1);
+	R3DPass::setUniform(s_uPom, pom, 1);
+	R3DPass::setUniform(s_uEye, eye, 1);
 
 	// The clouds and the light map as the ground's (TerrainPerMaterialShader::set): world xy x 1 / (31.5 cells), clouds drifting.
 	float cloudScale = 0.0f, cloudX = 0.0f, cloudY = 0.0f;
@@ -257,36 +247,14 @@ Bool R3DRoads::begin(TextureClass *clouds, TextureClass *lightMap)
 	s_flags[1] = (lightTex != NULL) ? 1.0f : 0.0f;
 	s_flags[2] = 0.0f;
 	s_flags[3] = 0.0f;
-	dev->SetPixelShaderConstantF(215, noise, 1);
-	dev->SetPixelShaderConstantF(216, s_flags, 1);
-	dev->SetTexture(1, cloudTex);
-	dev->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-	dev->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-	dev->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-	dev->SetTexture(2, lightTex);
-	dev->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-	dev->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-	dev->SetSamplerState(2, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-	dev->SetSamplerState(2, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-	dev->SetSamplerState(3, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-	dev->SetSamplerState(3, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-	dev->SetSamplerState(3, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(3, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(3, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-
-	// Blended into the terrain by the texture's alpha, depth tested, never written: as the 2003 road passes.
-	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-	dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
-	dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-	dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-	dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
-	dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
-	dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-	dev->SetRenderState(D3DRS_FOGENABLE, FALSE);	// ps_3_0 draws no fixed-function fog; the terrain's shader has none either
+	R3DPass::setUniform(s_uNoise, noise, 1);
+	R3DPass::setUniform(s_uFlags, s_flags, 1);
+	R3DPass::setTexture(1, cloudTex);
+	R3DPass::setSampler(1, CLOUD_SAMPLER);
+	R3DPass::setTexture(2, lightTex);
+	R3DPass::setSampler(2, LIGHT_SAMPLER);
+	R3DPass::setSampler(3, RELIEF_SAMPLER);
+	R3DPass::setState(ROAD_STATE);
 	s_open = TRUE;
 	return TRUE;
 }
@@ -297,28 +265,21 @@ void R3DRoads::draw(TextureClass *roadTexture, DX8VertexBufferClass *vb, DX8Inde
 		return;
 	if (vb->Get_DX8_Vertex_Buffer() == NULL || ib->Get_DX8_Index_Buffer() == NULL || roadTexture->Peek_D3D_Texture() == NULL)
 		return;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 
 	// RoadType::applyTexture bound the 2003 layout, which clears the vertex shader: bind ours after it.
-	// Ronin @bugfix 13/12/2026 DX9: with the type's across directions as stream 1 when loaded (c223.x = 1), else the 2003 FVF.
+	// Ronin @bugfix 13/12/2026 DX9: with the type's across directions as stream 1 when loaded (g_frames.x = 1), else the 2003 layout.
 	const FramesEntry *frames = framesFor(vb);
-	const Bool haveFrames = (frames != NULL && frames->gpu != NULL && frames->count >= numVertices && s_frameDecl != NULL);
+	const Bool haveFrames = (frames != NULL && frames->gpu != NULL && frames->count >= numVertices && s_frameLayout != NULL);
+	R3DPass::setProgram(s_prog);
+	R3DPass::setLayout(haveFrames ? s_frameLayout : NULL);
 	if (haveFrames)
-	{
-		DX8Wrapper::BindLayoutDecl(s_frameDecl, "R3DRoads::draw");
-		dev->SetStreamSource(1, frames->gpu, 0, 2 * sizeof(float));
-	}
-	else
-		DX8Wrapper::BindLayoutFVF(DX8_FVF_XYZDUV1, "R3DRoads::draw");
+		R3DPass::setStream(1, frames->gpu, 2 * sizeof(float));
 	const float frameOn[4] = { haveFrames ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(223, frameOn, 1);
-	dev->SetVertexShader(s_vs);
-	dev->SetPixelShader(s_ps);
-	dev->SetStreamSource(0, vb->Get_DX8_Vertex_Buffer(), 0, sizeof(VertexFormatXYZDUV1));
-	dev->SetIndices(ib->Get_DX8_Index_Buffer());
+	R3DPass::setUniform(s_uFrames, frameOn, 1);
+	R3DPass::setBuffers(vb, sizeof(VertexFormatXYZDUV1), ib);
 
-	dev->SetTexture(0, roadTexture->Peek_D3D_Texture());
-	roadTexture->Get_Filter().Apply(0);		// the road texture's own filter and wrap, as the 2003 pass set them
+	R3DPass::setTexture(0, roadTexture->Peek_D3D_Texture());
+	R3DPass::setSampler(0, roadTexture->Get_Filter());		// the road texture's own filter and wrap, as the 2003 pass set them
 
 	TextureClass *relief = reliefFor(roadTexture);
 	for (Int i = 0; i < s_reliefCount; ++i)	// the size drawn, for the panel (the road buffer drops pieces past its limits)
@@ -330,12 +291,12 @@ void R3DRoads::draw(TextureClass *roadTexture, DX8VertexBufferClass *vb, DX8Inde
 	if (relief != NULL && !relief->Is_Initialized())
 		relief->Init();		// a device reset invalidates the asset manager's textures; Init loads it again
 	IDirect3DBaseTexture9 *reliefTex = (relief != NULL) ? relief->Peek_D3D_Texture() : NULL;
-	dev->SetTexture(3, reliefTex);
+	R3DPass::setTexture(3, reliefTex);
 	s_flags[2] = (reliefTex != NULL) ? 1.0f : 0.0f;
 	s_flags[3] = 1.0f;	// Ronin @bugfix 13/12/2026 DX9: a road's texels are square: v as dense as u
-	dev->SetPixelShaderConstantF(216, s_flags, 1);
+	R3DPass::setUniform(s_uFlags, s_flags, 1);
 
-	dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, numVertices, 0, numIndices / 3);
+	R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, 0, numVertices, 0, numIndices / 3);
 
 	// Ronin @feature 12/12/2026 DX9: built switches' top layer, over everything of this type: a track's rails from its _RAILS map
 	// (no relief), a road merge's cut branch from the road's own texture.
@@ -349,25 +310,25 @@ void R3DRoads::draw(TextureClass *roadTexture, DX8VertexBufferClass *vb, DX8Inde
 		return;
 	if (rails == NULL)	// road merges' top layer: the road's own texture and relief, as bound
 	{
-		dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, numVertices, numIndices, railIndices / 3);
+		R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, 0, numVertices, numIndices, railIndices / 3);
 		return;
 	}
 	if (!rails->Is_Initialized())
 		rails->Init();
 	if (rails->Peek_D3D_Texture() == NULL)
 		return;
-	dev->SetTexture(0, rails->Peek_D3D_Texture());
-	rails->Get_Filter().Apply(0);
+	R3DPass::setTexture(0, rails->Peek_D3D_Texture());
+	R3DPass::setSampler(0, rails->Get_Filter());
 	// Ronin @feature 13/12/2026 DX9: the rails lit as the track's own when the overlay has its relief (_RAILS_NRM), flat without
 	TextureClass *railsRelief = maps->railsRelief;
 	if (railsRelief != NULL && !railsRelief->Is_Initialized())
 		railsRelief->Init();
 	IDirect3DBaseTexture9 *railsReliefTex = (railsRelief != NULL) ? railsRelief->Peek_D3D_Texture() : NULL;
-	dev->SetTexture(3, railsReliefTex);
+	R3DPass::setTexture(3, railsReliefTex);
 	s_flags[2] = (railsReliefTex != NULL) ? 1.0f : 0.0f;
 	s_flags[3] = RAILS_V_PER_U;
-	dev->SetPixelShaderConstantF(216, s_flags, 1);
-	dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, numVertices, numIndices, railIndices / 3);
+	R3DPass::setUniform(s_uFlags, s_flags, 1);
+	R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, 0, numVertices, numIndices, railIndices / 3);
 }
 
 void R3DRoads::end(void)
@@ -375,19 +336,7 @@ void R3DRoads::end(void)
 	if (!s_open)
 		return;
 	s_open = FALSE;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	for (DWORD st = 0; st < 4; ++st)
-		dev->SetTexture(st, NULL);
-	dev->SetStreamSource(1, NULL, 0, 0);	// Ronin @bugfix 13/12/2026 DX9: the across directions' stream
-	dev->SetVertexShader(NULL);
-	dev->SetPixelShader(NULL);
-	for (Int i = 0; i < ROAD_STATE_COUNT; ++i)
-		dev->SetRenderState(ROAD_STATES[i], s_savedStates[i]);
-	for (DWORD st = 0; st < 4; ++st)
-		for (Int i = 0; i < ROAD_SAMPLER_COUNT; ++i)
-			dev->SetSamplerState(st, ROAD_SAMPLER_STATES[i], s_savedSamplers[st][i]);
-	// The wrapper's caches no longer match the device, as after the 2003 road pixel shader (its reset invalidated them too).
-	DX8Wrapper::Invalidate_Cached_Render_States();
+	R3DPass::end();		// the wrapper's caches dropped, as after the 2003 road pixel shader (its reset invalidated them too)
 }
 
 void R3DRoads::shutdown(void)
@@ -402,28 +351,13 @@ void R3DRoads::shutdown(void)
 	s_railRangeCount = 0;
 	for (Int i = 0; i < s_framesCount; ++i)	// Ronin @bugfix 13/12/2026 DX9: the across directions' buffers and layout
 	{
-		if (s_frames[i].gpu != NULL)
-			s_frames[i].gpu->Release();
-		s_frames[i].gpu = NULL;
+		R3DPass::freeBuffer(s_frames[i].gpu);
 		s_frames[i].vb = NULL;
 	}
 	s_framesCount = 0;
 	s_framesNext = 0;
-	if (s_frameDecl != NULL)
-	{
-		s_frameDecl->Release();
-		s_frameDecl = NULL;
-	}
-	if (s_vs != NULL)
-	{
-		s_vs->Release();
-		s_vs = NULL;
-	}
-	if (s_ps != NULL)
-	{
-		s_ps->Release();
-		s_ps = NULL;
-	}
+	R3DPass::freeLayout(s_frameLayout);
+	R3DPass::freeProgram(s_prog);
 	s_triedShaders = FALSE;
 }
 
@@ -431,7 +365,7 @@ void R3DRoads::setEnabled(Bool on) { s_enabled = on; }
 Bool R3DRoads::isEnabled(void) { return s_enabled; }
 void R3DRoads::setPomScale(Real k) { s_pomScale = (k > 0.0f) ? k : 0.0f; }
 Real R3DRoads::pomScale(void) { return s_pomScale; }
-Bool R3DRoads::isLoaded(void) { return (s_vs != NULL && s_ps != NULL) ? TRUE : FALSE; }
+Bool R3DRoads::isLoaded(void) { return (s_prog != NULL) ? TRUE : FALSE; }
 Int R3DRoads::reliefCount(void) { return s_reliefCount; }
 
 Bool R3DRoads::smoothBends(void) { return s_smoothBends; }
@@ -602,8 +536,7 @@ static void commitFrames(DX8VertexBufferClass *vb)
 {
 	const Int n = s_frameFill;
 	s_frameFill = 0;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (vb == NULL || dev == NULL)
+	if (vb == NULL || !R3DPass::ready())
 		return;
 	FramesEntry *e = NULL;
 	for (Int i = 0; i < s_framesCount && e == NULL; ++i)
@@ -626,28 +559,17 @@ static void commitFrames(DX8VertexBufferClass *vb)
 	if (n <= 0)
 		return;
 	if (e->gpu != NULL && e->cap < n)
-	{
-		e->gpu->Release();
-		e->gpu = NULL;
-	}
-	// Ronin @bugfix 13/12/2026 DX9: the wrapper's pool - 9Ex refuses MANAGED (default + dynamic there, kept over its reset)
-	DWORD usage = D3DUSAGE_WRITEONLY;
-	const D3DPOOL pool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &usage);
+		R3DPass::freeBuffer(e->gpu);
 	if (e->gpu == NULL)
 	{
 		const Int cap = (TheGlobalData != NULL && TheGlobalData->m_maxRoadVertex + 4 > n) ? TheGlobalData->m_maxRoadVertex + 4 : n;
-		if (FAILED(dev->CreateVertexBuffer(cap * 2 * sizeof(float), usage, 0, pool, &e->gpu, NULL)))
-		{
-			e->gpu = NULL;
+		e->gpu = R3DPass::createVertexBuffer(cap * 2 * (Int)sizeof(float));
+		if (e->gpu == NULL)
 			return;
-		}
 		e->cap = cap;
 	}
-	void *p = NULL;
-	if (FAILED(e->gpu->Lock(0, n * 2 * sizeof(float), &p, (usage & D3DUSAGE_DYNAMIC) ? D3DLOCK_DISCARD : 0)) || p == NULL)
+	if (!R3DPass::updateBuffer(e->gpu, &s_frameCpu[0], n * 2 * (Int)sizeof(float)))
 		return;
-	memcpy(p, &s_frameCpu[0], n * 2 * sizeof(float));
-	e->gpu->Unlock();
 	e->count = n;
 }
 

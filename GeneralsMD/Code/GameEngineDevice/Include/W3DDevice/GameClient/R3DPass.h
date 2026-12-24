@@ -13,6 +13,7 @@ struct IDirect3DBaseTexture9;
 class DX8VertexBufferClass;
 class DX8IndexBufferClass;
 class Matrix3D;
+class TextureFilterClass;
 
 namespace R3DPass
 {
@@ -25,6 +26,8 @@ namespace R3DPass
 	enum Mip		{ MIP_NONE, MIP_POINT, MIP_LINEAR };
 	enum Address	{ ADDRESS_WRAP, ADDRESS_CLAMP };
 	enum UniformType	{ UNIFORM_VEC4, UNIFORM_MAT4 };
+	enum ElementType	{ ELEMENT_FLOAT2, ELEMENT_FLOAT3, ELEMENT_COLOR };
+	enum ElementUsage	{ USAGE_POSITION, USAGE_COLOR, USAGE_TEXCOORD };
 	enum			{ WRITE_R = 1, WRITE_G = 2, WRITE_B = 4, WRITE_A = 8, WRITE_RGB = 7, WRITE_RGBA = 15 };
 	enum			{ MAX_SLOTS = 16 };
 
@@ -53,8 +56,28 @@ namespace R3DPass
 		Address		address;
 	};
 
+	// Ronin @feature 24/12/2026 DX9: one attribute of a vertex layout: its stream, byte offset, type, usage and index.
+	struct LayoutElement
+	{
+		Int				stream;
+		Int				offset;
+		ElementType		type;
+		ElementUsage	usage;
+		Int				index;
+	};
+
 	// Ronin @feature 23/12/2026 DX9: a vertex + pixel program and the vertex layout it reads (the backend's own).
 	struct Program;
+
+	// Ronin @feature 24/12/2026 DX9: a vertex layout over several streams, for a draw that reads more than its program's
+	// own; and a pass's own vertex buffer, filled from the CPU and kept over a device reset.
+	struct Layout;
+	struct Buffer;
+	Layout	*createLayout(const LayoutElement *elements, Int count);
+	void	freeLayout(Layout *&layout);
+	Buffer	*createVertexBuffer(Int bytes);
+	Bool	updateBuffer(Buffer *buffer, const void *data, Int bytes);
+	void	freeBuffer(Buffer *&buffer);
 
 	// Ronin @feature 23/12/2026 DX9: a shader constant by its name in the program, as bgfx has them: vec4s or mat4s. One
 	// per name, kept for the game's life. A mat4 = the 4 float4s the program reads (viewProjection's layout).
@@ -73,6 +96,8 @@ namespace R3DPass
 	// projection, or world x view x projection.
 	void	viewProjection(float out[16]);
 	void	worldViewProjection(const Matrix3D &world, float out[16]);
+	void	worldViewProjection(float out[16]);		// the stock renderer's current world
+	void	eyePosition(float out[4]);				// the camera's position in the world, w 0
 
 	// Ronin @feature 23/12/2026 DX9: begin() reads what a pass may change from the device; end() puts it back and hands
 	// the device to the stock renderer.
@@ -83,8 +108,11 @@ namespace R3DPass
 	void	setUniform(Uniform *uniform, const float *data, Int count);
 	void	setState(const State &state);
 	void	setSampler(Int slot, const Sampler &sampler);
+	void	setSampler(Int slot, TextureFilterClass &filter);					// a stock texture's own filter
 	void	setTexture(Int slot, IDirect3DBaseTexture9 *texture);				// NULL = none
 	void	setBuffers(DX8VertexBufferClass *vertices, Int stride, DX8IndexBufferClass *indices);
+	void	setLayout(const Layout *layout);									// after setProgram; NULL = the program's own
+	void	setStream(Int stream, const Buffer *buffer, Int stride);			// streams 1 and up; 0 is setBuffers'
 	void	drawUP(Primitive prim, Int primitives, const void *vertices, Int stride);	// vertices from memory
 	void	drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int startIndex, Int primitives);
 	void	end(void);

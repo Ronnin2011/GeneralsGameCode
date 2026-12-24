@@ -10,6 +10,7 @@
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/dx8vertexbuffer.h"
 #include "WW3D2/dx8indexbuffer.h"
+#include "WW3D2/texturefilter.h"
 #include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "W3DDevice/GameClient/R3DPass.h"
 #include <d3dx9.h>
@@ -48,6 +49,19 @@ struct R3DPass::Program
 	Int						bindingCount;
 };
 
+// Ronin @feature 24/12/2026 DX9: a vertex declaration; a pass's own vertex buffer in the wrapper's pool.
+struct R3DPass::Layout
+{
+	IDirect3DVertexDeclaration9	*decl;
+};
+
+struct R3DPass::Buffer
+{
+	IDirect3DVertexBuffer9	*vb;
+	Int						bytes;
+	DWORD					usage;
+};
+
 static R3DPass::Uniform		s_uniforms[MAX_UNIFORMS];
 static Int					s_uniformCount = 0;
 static UnsignedInt			s_passSerial = 0;		// counts begin()s: a uniform set in an earlier pass is not uploaded
@@ -68,6 +82,7 @@ enum { SAMPLER_STATE_COUNT = sizeof(SAMPLER_STATES) / sizeof(SAMPLER_STATES[0]) 
 static DWORD		s_savedSamplers[R3DPass::MAX_SLOTS][SAMPLER_STATE_COUNT];
 static UnsignedInt	s_samplerSlots = 0;
 static UnsignedInt	s_textureSlots = 0;
+static UnsignedInt	s_streams = 0;		// Ronin @feature 24/12/2026 DX9: the streams past 0 a pass bound, emptied at end()
 
 static IDirect3DDevice9 *device(void) { return DX8Wrapper::_Get_D3D_Device8(); }
 
@@ -291,6 +306,105 @@ void R3DPass::worldViewProjection(const Matrix3D &world, float out[16])
 	D3DXMatrixTranspose((D3DXMATRIX *)out, &wvp);
 }
 
+void R3DPass::worldViewProjection(float out[16])
+{
+	DX8Wrapper::Apply_Render_State_Changes();
+	D3DMATRIX world, view, proj;
+	device()->GetTransform(D3DTS_WORLD, &world);
+	device()->GetTransform(D3DTS_VIEW, &view);
+	device()->GetTransform(D3DTS_PROJECTION, &proj);
+	D3DXMATRIX wvp;
+	D3DXMatrixMultiply(&wvp, (const D3DXMATRIX *)&world, (const D3DXMATRIX *)&view);
+	D3DXMatrixMultiply(&wvp, &wvp, (const D3DXMATRIX *)&proj);
+	D3DXMatrixTranspose((D3DXMATRIX *)out, &wvp);
+}
+
+// Ronin @feature 24/12/2026 DX9: the view's inverse's translation, as the wrapper applied it.
+void R3DPass::eyePosition(float out[4])
+{
+	DX8Wrapper::Apply_Render_State_Changes();
+	D3DXMATRIX view, inv;
+	device()->GetTransform(D3DTS_VIEW, &view);
+	D3DXMatrixInverse(&inv, NULL, &view);
+	out[0] = inv._41;
+	out[1] = inv._42;
+	out[2] = inv._43;
+	out[3] = 0.0f;
+}
+
+R3DPass::Layout *R3DPass::createLayout(const LayoutElement *elements, Int count)
+{
+	enum { MAX_ELEMENTS = 16 };
+	if (device() == NULL || elements == NULL || count <= 0 || count > MAX_ELEMENTS)
+		return NULL;
+	D3DVERTEXELEMENT9 el[MAX_ELEMENTS + 1];
+	for (Int i = 0; i < count; ++i)
+	{
+		const LayoutElement &e = elements[i];
+		el[i].Stream = (WORD)e.stream;
+		el[i].Offset = (WORD)e.offset;
+		el[i].Type = (BYTE)((e.type == ELEMENT_FLOAT2) ? D3DDECLTYPE_FLOAT2 : ((e.type == ELEMENT_FLOAT3) ? D3DDECLTYPE_FLOAT3 : D3DDECLTYPE_D3DCOLOR));
+		el[i].Method = D3DDECLMETHOD_DEFAULT;
+		el[i].Usage = (BYTE)((e.usage == USAGE_POSITION) ? D3DDECLUSAGE_POSITION : ((e.usage == USAGE_COLOR) ? D3DDECLUSAGE_COLOR : D3DDECLUSAGE_TEXCOORD));
+		el[i].UsageIndex = (BYTE)e.index;
+	}
+	const D3DVERTEXELEMENT9 last = D3DDECL_END();
+	el[count] = last;
+	IDirect3DVertexDeclaration9 *decl = NULL;
+	if (FAILED(device()->CreateVertexDeclaration(el, &decl)) || decl == NULL)
+		return NULL;
+	Layout *layout = new Layout;
+	layout->decl = decl;
+	return layout;
+}
+
+void R3DPass::freeLayout(Layout *&layout)
+{
+	if (layout == NULL)
+		return;
+	layout->decl->Release();
+	delete layout;
+	layout = NULL;
+}
+
+// Ronin @feature 24/12/2026 DX9: the wrapper's pool - 9Ex refuses MANAGED (default + dynamic there, kept over its reset).
+R3DPass::Buffer *R3DPass::createVertexBuffer(Int bytes)
+{
+	if (device() == NULL || bytes <= 0)
+		return NULL;
+	DWORD usage = D3DUSAGE_WRITEONLY;
+	const D3DPOOL pool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &usage);
+	IDirect3DVertexBuffer9 *vb = NULL;
+	if (FAILED(device()->CreateVertexBuffer((UINT)bytes, usage, 0, pool, &vb, NULL)) || vb == NULL)
+		return NULL;
+	Buffer *buffer = new Buffer;
+	buffer->vb = vb;
+	buffer->bytes = bytes;
+	buffer->usage = usage;
+	return buffer;
+}
+
+Bool R3DPass::updateBuffer(Buffer *buffer, const void *data, Int bytes)
+{
+	if (buffer == NULL || data == NULL || bytes <= 0 || bytes > buffer->bytes)
+		return FALSE;
+	void *p = NULL;
+	if (FAILED(buffer->vb->Lock(0, (UINT)bytes, &p, (buffer->usage & D3DUSAGE_DYNAMIC) ? D3DLOCK_DISCARD : 0)) || p == NULL)
+		return FALSE;
+	memcpy(p, data, (size_t)bytes);
+	buffer->vb->Unlock();
+	return TRUE;
+}
+
+void R3DPass::freeBuffer(Buffer *&buffer)
+{
+	if (buffer == NULL)
+		return;
+	buffer->vb->Release();
+	delete buffer;
+	buffer = NULL;
+}
+
 // Ronin @feature 23/12/2026 DX9: the states from the device, not the wrapper's cache (that holds a sentinel).
 Bool R3DPass::begin(void)
 {
@@ -301,6 +415,7 @@ Bool R3DPass::begin(void)
 		dev->GetRenderState(PASS_STATES[i], &s_savedStates[i]);
 	s_samplerSlots = 0;
 	s_textureSlots = 0;
+	s_streams = 0;
 	++s_passSerial;
 	s_program = NULL;
 	return TRUE;
@@ -337,18 +452,22 @@ void R3DPass::setState(const State &s)
 	dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, floatBits(s.slopeBias));
 }
 
+static void saveSampler(Int slot)
+{
+	const UnsignedInt bit = 1u << slot;
+	if ((s_samplerSlots & bit) != 0)
+		return;
+	for (Int i = 0; i < SAMPLER_STATE_COUNT; ++i)
+		device()->GetSamplerState((DWORD)slot, SAMPLER_STATES[i], &s_savedSamplers[slot][i]);
+	s_samplerSlots |= bit;
+}
+
 void R3DPass::setSampler(Int slot, const Sampler &s)
 {
 	if (slot < 0 || slot >= MAX_SLOTS)
 		return;
 	IDirect3DDevice9 *dev = device();
-	const UnsignedInt bit = 1u << slot;
-	if ((s_samplerSlots & bit) == 0)
-	{
-		for (Int i = 0; i < SAMPLER_STATE_COUNT; ++i)
-			dev->GetSamplerState((DWORD)slot, SAMPLER_STATES[i], &s_savedSamplers[slot][i]);
-		s_samplerSlots |= bit;
-	}
+	saveSampler(slot);
 	const DWORD address = (s.address == ADDRESS_CLAMP) ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP;
 	dev->SetSamplerState((DWORD)slot, D3DSAMP_ADDRESSU, address);
 	dev->SetSamplerState((DWORD)slot, D3DSAMP_ADDRESSV, address);
@@ -356,6 +475,15 @@ void R3DPass::setSampler(Int slot, const Sampler &s)
 	dev->SetSamplerState((DWORD)slot, D3DSAMP_MAGFILTER, (s.magFilter == FILTER_POINT) ? D3DTEXF_POINT : D3DTEXF_LINEAR);
 	dev->SetSamplerState((DWORD)slot, D3DSAMP_MIPFILTER,
 		(s.mip == MIP_LINEAR) ? D3DTEXF_LINEAR : ((s.mip == MIP_POINT) ? D3DTEXF_POINT : D3DTEXF_NONE));
+}
+
+// Ronin @feature 24/12/2026 DX9: the stock filter sets its own states (through the wrapper, as the stock draws do).
+void R3DPass::setSampler(Int slot, TextureFilterClass &filter)
+{
+	if (slot < 0 || slot >= MAX_SLOTS)
+		return;
+	saveSampler(slot);
+	filter.Apply((unsigned int)slot);
 }
 
 void R3DPass::setTexture(Int slot, IDirect3DBaseTexture9 *texture)
@@ -370,6 +498,26 @@ void R3DPass::setBuffers(DX8VertexBufferClass *vertices, Int stride, DX8IndexBuf
 {
 	device()->SetStreamSource(0, vertices->Get_DX8_Vertex_Buffer(), 0, (UINT)stride);
 	device()->SetIndices(indices->Get_DX8_Index_Buffer());
+}
+
+// Ronin @feature 24/12/2026 DX9: the layout bind clears the vertex shader: the bound program's goes back on.
+void R3DPass::setLayout(const Layout *layout)
+{
+	if (s_program == NULL)
+		return;
+	if (layout != NULL)
+		DX8Wrapper::BindLayoutDecl(layout->decl, "R3DPass");
+	else
+		DX8Wrapper::BindLayoutFVF(s_program->fvf, "R3DPass");
+	device()->SetVertexShader(s_program->vs);
+}
+
+void R3DPass::setStream(Int stream, const Buffer *buffer, Int stride)
+{
+	if (stream < 1 || stream >= 16)
+		return;
+	device()->SetStreamSource((UINT)stream, (buffer != NULL) ? buffer->vb : NULL, 0, (UINT)stride);
+	s_streams |= 1u << stream;
 }
 
 // Ronin @feature 23/12/2026 DX9: D3D9's UP draw; on D3D12 or bgfx a transient buffer.
@@ -403,8 +551,12 @@ void R3DPass::end(void)
 			for (Int i = 0; i < SAMPLER_STATE_COUNT; ++i)
 				dev->SetSamplerState((DWORD)slot, SAMPLER_STATES[i], s_savedSamplers[slot][i]);
 	}
+	for (Int stream = 1; stream < 16; ++stream)
+		if ((s_streams & (1u << stream)) != 0)
+			dev->SetStreamSource((UINT)stream, NULL, 0, 0);
 	s_samplerSlots = 0;
 	s_textureSlots = 0;
+	s_streams = 0;
 	s_program = NULL;
 	DX8Wrapper::Invalidate_Cached_Render_States();
 }
