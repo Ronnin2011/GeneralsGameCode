@@ -21,6 +21,16 @@
 #include <cstring>
 
 static R3DPass::Program			*s_prog = NULL;
+// Ronin @feature 23/12/2026 DX9: its programs' constants by name (TreadRelief_vs / _ps).
+static R3DPass::Uniform			*s_uWorldViewProj = NULL;
+static R3DPass::Uniform			*s_uSunDir = NULL;
+static R3DPass::Uniform			*s_uSunCol = NULL;
+static R3DPass::Uniform			*s_uAmbCol = NULL;
+static R3DPass::Uniform			*s_uSunVP = NULL;
+static R3DPass::Uniform			*s_uSunVPFar = NULL;
+static R3DPass::Uniform			*s_uSunMapPrm = NULL;
+static R3DPass::Uniform			*s_uSunMapPrm2 = NULL;
+static R3DPass::Uniform			*s_uCloudPrm = NULL;
 static Bool						s_triedShaders = FALSE;
 static Bool						s_open     = FALSE;
 // Ronin @bugfix 10/11/2026 DX9: the pieces laid this frame, for the TAA - new marks on still ground carry no other evidence.
@@ -53,6 +63,15 @@ static void ensureShaders(void)
 		return;
 	s_triedShaders = TRUE;
 	s_prog = R3DPass::loadProgram("shaders\\TreadRelief.vso", "shaders\\TreadRelief.pso", D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+	s_uWorldViewProj = R3DPass::createUniform("g_WorldViewProj", R3DPass::UNIFORM_MAT4, 1);
+	s_uSunDir        = R3DPass::createUniform("g_sunDir", R3DPass::UNIFORM_VEC4, 1);
+	s_uSunCol        = R3DPass::createUniform("g_sunCol", R3DPass::UNIFORM_VEC4, 1);
+	s_uAmbCol        = R3DPass::createUniform("g_ambCol", R3DPass::UNIFORM_VEC4, 1);
+	s_uSunVP         = R3DPass::createUniform("g_SunVP", R3DPass::UNIFORM_MAT4, 1);
+	s_uSunVPFar      = R3DPass::createUniform("g_SunVPFar", R3DPass::UNIFORM_MAT4, 1);
+	s_uSunMapPrm     = R3DPass::createUniform("g_SunMapPrm", R3DPass::UNIFORM_VEC4, 1);
+	s_uSunMapPrm2    = R3DPass::createUniform("g_SunMapPrm2", R3DPass::UNIFORM_VEC4, 1);
+	s_uCloudPrm      = R3DPass::createUniform("g_CloudPrm", R3DPass::UNIFORM_VEC4, 1);
 }
 
 // "EXTnkTrack.tga" -> its relief map "EXTnkTrack_nrm.tga" (Art/Textures), loaded once; NULL when there is none.
@@ -112,7 +131,7 @@ Bool R3DTreadMarks::beginRelief(DX8VertexBufferClass *vb, DX8IndexBufferClass *i
 		return FALSE;
 	R3DPass::setProgram(s_prog);
 	R3DPass::setBuffers(vb, sizeof(VertexFormatXYZDUV1), ib);
-	R3DPass::setConstants(R3DPass::STAGE_VERTEX, 240, wvpT, 4);
+	R3DPass::setUniform(s_uWorldViewProj, wvpT, 1);
 
 	// The sun as the terrain shader takes it (HeightMap.cpp: lightPos is the direction the light TRAVELS).
 	const Coord3D &lp = TheGlobalData->m_terrainLightPos[0];
@@ -125,9 +144,9 @@ Bool R3DTreadMarks::beginRelief(DX8VertexBufferClass *vb, DX8IndexBufferClass *i
 	const RGBColor &amb = TheGlobalData->m_terrainAmbient[0];
 	const float sunCol[4] = { dif.red, dif.green, dif.blue, RELIEF_STRENGTH };
 	const float ambCol[4] = { amb.red, amb.green, amb.blue, RELIEF_GROOVE };
-	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 200, sun, 1);
-	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 201, sunCol, 1);
-	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 202, ambCol, 1);
+	R3DPass::setUniform(s_uSunDir, sun, 1);
+	R3DPass::setUniform(s_uSunCol, sunCol, 1);
+	R3DPass::setUniform(s_uAmbCol, ambCol, 1);
 	R3DPass::setState(RELIEF_STATE);
 	R3DPass::setSampler(0, RELIEF_SAMPLER);
 
@@ -138,14 +157,14 @@ Bool R3DTreadMarks::beginRelief(DX8VertexBufferClass *vb, DX8IndexBufferClass *i
 	const Bool twoMaps = (sunMap && sp.cascadeCount > 1.5f && sp.shadowTexFar != NULL) ? TRUE : FALSE;
 	if (sunMap)
 	{
-		R3DPass::setConstants(R3DPass::STAGE_PIXEL, 204, sp.lightViewProjT, 4);
-		R3DPass::setConstants(R3DPass::STAGE_PIXEL, 208, twoMaps ? sp.lightViewProjFarT : sp.lightViewProjT, 4);
+		R3DPass::setUniform(s_uSunVP, sp.lightViewProjT, 1);
+		R3DPass::setUniform(s_uSunVPFar, twoMaps ? sp.lightViewProjFarT : sp.lightViewProjT, 1);
 	}
 	const float mapPrm[4]  = { sunMap ? 1.0f : 0.0f, sp.depthBias, sp.texelOffset, twoMaps ? 2.0f : 1.0f };
 	const float mapPrm2[4] = { twoMaps ? sp.depthBiasFar : sp.depthBias, sp.texelWorldSize,
 							   twoMaps ? sp.texelWorldSizeFar : sp.texelWorldSize, 0.0f };
-	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 212, mapPrm, 1);
-	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 213, mapPrm2, 1);
+	R3DPass::setUniform(s_uSunMapPrm, mapPrm, 1);
+	R3DPass::setUniform(s_uSunMapPrm2, mapPrm2, 1);
 	R3DPass::setTexture(1, sunMap ? sp.shadowTex : NULL);
 	R3DPass::setTexture(2, sunMap ? (twoMaps ? sp.shadowTexFar : sp.shadowTex) : NULL);
 	R3DPass::setSampler(1, SUN_MAP_SAMPLER);
@@ -156,7 +175,7 @@ Bool R3DTreadMarks::beginRelief(DX8VertexBufferClass *vb, DX8IndexBufferClass *i
 	float cloudScale = 0.0f, cloudX = 0.0f, cloudY = 0.0f;
 	W3DShaderManager::getCloudMapState(&cloudScale, &cloudX, &cloudY);
 	const float cloudPrm[4] = { cloudsOn ? 1.0f : 0.0f, cloudScale, cloudX, cloudY };
-	R3DPass::setConstants(R3DPass::STAGE_PIXEL, 214, cloudPrm, 1);
+	R3DPass::setUniform(s_uCloudPrm, cloudPrm, 1);
 	R3DPass::setTexture(3, cloudsOn ? clouds->Peek_D3D_Texture() : NULL);
 	R3DPass::setSampler(3, CLOUD_SAMPLER);
 	s_open = TRUE;
