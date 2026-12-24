@@ -32,6 +32,7 @@ namespace R3DPass
 	enum Mip		{ MIP_NONE, MIP_POINT, MIP_LINEAR };
 	enum Address	{ ADDRESS_WRAP, ADDRESS_CLAMP };
 	enum UniformType	{ UNIFORM_VEC4, UNIFORM_MAT4 };
+	enum TargetFormat	{ TARGET_RGBA8, TARGET_RGBA16F };
 	enum ElementType	{ ELEMENT_FLOAT2, ELEMENT_FLOAT3, ELEMENT_COLOR };
 	enum ElementUsage	{ USAGE_POSITION, USAGE_COLOR, USAGE_TEXCOORD, USAGE_NORMAL };
 	enum			{ WRITE_R = 1, WRITE_G = 2, WRITE_B = 4, WRITE_A = 8, WRITE_RGB = 7, WRITE_RGBA = 15 };
@@ -100,6 +101,8 @@ namespace R3DPass
 	UnsignedInt	*readPixels(TextureClass *texture, Int *width, Int *height);	// a stock texture's top level, delete [] it; NULL = missing
 	Bool	fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, const UnsignedInt *argb);	// one level
 	Bool	fillCube(IDirect3DCubeTexture9 *&cube, Int size, const UnsignedInt *argb);	// +x -x +y -y +z -z in a row; makes the smaller levels
+	// Ronin @feature 24/12/2026 DX9: a pass's own render target. Not rebuilt over a reset: its owner frees it before one.
+	Bool	createTarget(IDirect3DTexture9 *&texture, UnsignedInt width, UnsignedInt height, TargetFormat format);
 	void	freeTexture(IDirect3DTexture9 *&texture);
 	void	freeTexture(IDirect3DCubeTexture9 *&cube);
 
@@ -114,8 +117,8 @@ namespace R3DPass
 	void	eyePosition(float out[4]);				// the camera's position in the world, w 0
 
 	// Ronin @feature 23/12/2026 DX9: begin() reads what a pass may change from the device; end() puts it back and hands
-	// the device to the stock renderer.
-	Bool	begin(void);
+	// the device to the stock renderer. keepConstants: the pixel constants too, for a pass among draws that set their own once.
+	Bool	begin(Bool keepConstants = FALSE);
 	void	setProgram(const Program *program);
 	// Ronin @feature 23/12/2026 DX9: between begin() and the draw; a pass sets every uniform its programs read - one
 	// it leaves unset keeps what the backend held. D3D9 uploads at the draw what the program's constant table names.
@@ -134,8 +137,10 @@ namespace R3DPass
 	void	setStream(Int stream, const Buffer *buffer, Int stride);			// streams 1 and up; 0 is setBuffers'
 
 	// Ronin @feature 24/12/2026 DX9: targets are stock render-target textures (the texture manager rebuilds them over a
-	// reset). NULL = the frame's own target; end() puts it and its viewport back.
-	void	setTarget(TextureClass *target);
+	// reset). NULL = the frame's own target; end() puts it and its viewport back. The draws then cover the whole target,
+	// no scissor or clip plane; another target has no depth buffer and no second target. FALSE = not bound: do not draw.
+	Bool	setTarget(TextureClass *target);
+	Bool	setTargetTexture(IDirect3DTexture9 *target);		// one of createTarget's
 	Bool	frameSize(UnsignedInt *width, UnsignedInt *height);
 	Bool	copyFrame(TextureClass *&copy);					// the frame as it stands; (re)made at its size and format
 	Bool	textureSize(IDirect3DTexture9 *texture, UnsignedInt *width, UnsignedInt *height);
