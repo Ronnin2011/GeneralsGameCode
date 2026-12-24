@@ -2297,8 +2297,12 @@ float R3DLocalLights::getMapShadow(void)	{ return s_mapShadow; }
 
 // Ronin @feature 12/10/2026 DX9: LIGHTING, STEP 3 - SSAO is the shade of the map's AMBIENT. Where the sun reaches, the ambient is only
 // the shade's floor over the shade of the pixel's light: SSAO's multiply (SsaoShow_ps) takes that much. Needs the sun's shadow maps.
-void R3DLocalLights::bindSunShadeForAO(Bool afterTrees)
+void R3DLocalLights::sunShadeForAO(Bool afterTrees, SunShadeAO &out)
 {
+	out.mesh = NULL;
+	out.ground = NULL;
+	for (Int k = 0; k < 8; ++k)
+		out.c[k] = 0.0f;
 	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 	if (dev == NULL)
 		return;
@@ -2359,17 +2363,10 @@ void R3DLocalLights::bindSunShadeForAO(Bool afterTrees)
 		if (c[ch] < 0.05f)
 			c[ch] = 0.05f;
 	}
-	dev->SetPixelShaderConstantF(0, c, 2);
-	for (DWORD stage = 1; stage <= 2; ++stage)
-	{
-		dev->SetSamplerState(stage, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-		dev->SetSamplerState(stage, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-		dev->SetSamplerState(stage, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetSamplerState(stage, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		dev->SetSamplerState(stage, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	}
-	dev->SetTexture(1, mesh);
-	dev->SetTexture(2, ground);
+	for (Int k = 0; k < 8; ++k)
+		out.c[k] = c[k];
+	out.mesh = mesh;
+	out.ground = ground;
 }
 
 void  R3DLocalLights::setAoSun(float v)	{ s_aoSun = (v < 0.0f) ? 0.0f : ((v > 3.0f) ? 3.0f : v); }
@@ -3023,7 +3020,7 @@ static void drawSunLift(IDirect3DDevice9 *dev, const D3DSURFACE_DESC &rd, Bool f
 	fullVP.X = 0; fullVP.Y = 0; fullVP.Width = rd.Width; fullVP.Height = rd.Height; fullVP.MinZ = 0.0f; fullVP.MaxZ = 1.0f;
 	dev->SetViewport(&fullVP);
 
-	// Ronin @feature 12/10/2026 DX9: the floor as both shadow shaders make it: 0.45, or the map's own (as bindSunShadeForAO).
+	// Ronin @feature 12/10/2026 DX9: the floor as both shadow shaders make it: 0.45, or the map's own (as sunShadeForAO).
 	const float *map = TheTerrainShadowPass.shadeColour;
 	float c[7 * 4];
 	memset(c, 0, sizeof(c));

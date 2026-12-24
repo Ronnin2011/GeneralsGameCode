@@ -11,6 +11,8 @@
 #include "WW3D2/dx8vertexbuffer.h"
 #include "WW3D2/dx8indexbuffer.h"
 #include "WW3D2/texturefilter.h"
+#include "WW3D2/texture.h"
+#include "WW3D2/formconv.h"
 #include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "W3DDevice/GameClient/R3DPass.h"
 #include <d3dx9.h>
@@ -66,6 +68,11 @@ static R3DPass::Uniform		s_uniforms[MAX_UNIFORMS];
 static Int					s_uniformCount = 0;
 static UnsignedInt			s_passSerial = 0;		// counts begin()s: a uniform set in an earlier pass is not uploaded
 static R3DPass::Program		*s_program = NULL;		// the program setProgram bound
+// Ronin @feature 24/12/2026 DX9: the frame's target as the pass found it, held while it draws elsewhere; its viewport.
+static IDirect3DSurface9	*s_frameTarget = NULL;
+static Bool					s_targetSwitched = FALSE;
+static D3DVIEWPORT9			s_frameViewport;
+static Bool					s_haveViewport = FALSE;
 
 // Ronin @feature 23/12/2026 DX9: the device states a pass may change: read at begin(), put back at end().
 static const D3DRENDERSTATETYPE PASS_STATES[] = {
@@ -418,6 +425,84 @@ Bool R3DPass::begin(void)
 	s_streams = 0;
 	++s_passSerial;
 	s_program = NULL;
+	s_frameTarget = NULL;
+	s_targetSwitched = FALSE;
+	s_haveViewport = SUCCEEDED(dev->GetViewport(&s_frameViewport)) ? TRUE : FALSE;
+	return TRUE;
+}
+
+static IDirect3DSurface9 *frameTarget(void)
+{
+	if (s_frameTarget == NULL && (FAILED(device()->GetRenderTarget(0, &s_frameTarget)) || s_frameTarget == NULL))
+		s_frameTarget = NULL;
+	return s_frameTarget;
+}
+
+// Ronin @feature 24/12/2026 DX9: a new target resets the viewport to the whole of it, as the passes expect.
+void R3DPass::setTarget(TextureClass *target)
+{
+	IDirect3DSurface9 *frame = frameTarget();
+	if (target == NULL)
+	{
+		if (frame != NULL)
+			device()->SetRenderTarget(0, frame);
+		return;
+	}
+	IDirect3DSurface9 *surf = target->Get_D3D_Surface_Level();
+	if (surf == NULL)
+		return;
+	device()->SetRenderTarget(0, surf);
+	surf->Release();
+	s_targetSwitched = TRUE;
+}
+
+Bool R3DPass::frameSize(UnsignedInt *width, UnsignedInt *height)
+{
+	IDirect3DSurface9 *frame = frameTarget();
+	D3DSURFACE_DESC d;
+	if (frame == NULL || FAILED(frame->GetDesc(&d)))
+		return FALSE;
+	*width = d.Width;
+	*height = d.Height;
+	return TRUE;
+}
+
+Bool R3DPass::copyFrame(TextureClass *&copy)
+{
+	IDirect3DSurface9 *frame = frameTarget();
+	D3DSURFACE_DESC fd;
+	if (frame == NULL || FAILED(frame->GetDesc(&fd)))
+		return FALSE;
+	WW3DFormat format = D3DFormat_To_WW3DFormat(fd.Format);
+	if (format == WW3D_FORMAT_UNKNOWN)
+		format = WW3D_FORMAT_A8R8G8B8;
+	D3DSURFACE_DESC cd;
+	IDirect3DTexture9 *have = (copy != NULL) ? copy->Peek_D3D_Texture() : NULL;
+	if (have == NULL || FAILED(have->GetLevelDesc(0, &cd)) || cd.Width != fd.Width || cd.Height != fd.Height ||
+		cd.Format != WW3DFormat_To_D3DFormat(format))
+	{
+		REF_PTR_RELEASE(copy);
+		copy = NEW_REF(TextureClass, (fd.Width, fd.Height, format, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
+		if (copy->Peek_D3D_Base_Texture() == NULL)
+		{
+			REF_PTR_RELEASE(copy);	// a macro with its own if - keep the braces
+			return FALSE;
+		}
+	}
+	IDirect3DSurface9 *dst = copy->Get_D3D_Surface_Level();
+	const Bool ok = (dst != NULL && SUCCEEDED(device()->StretchRect(frame, NULL, dst, NULL, D3DTEXF_NONE))) ? TRUE : FALSE;
+	if (dst != NULL)
+		dst->Release();
+	return ok;
+}
+
+Bool R3DPass::textureSize(IDirect3DTexture9 *texture, UnsignedInt *width, UnsignedInt *height)
+{
+	D3DSURFACE_DESC d;
+	if (texture == NULL || FAILED(texture->GetLevelDesc(0, &d)))
+		return FALSE;
+	*width = d.Width;
+	*height = d.Height;
 	return TRUE;
 }
 
@@ -554,6 +639,17 @@ void R3DPass::end(void)
 	for (Int stream = 1; stream < 16; ++stream)
 		if ((s_streams & (1u << stream)) != 0)
 			dev->SetStreamSource((UINT)stream, NULL, 0, 0);
+	if (s_frameTarget != NULL)
+	{
+		if (s_targetSwitched)
+		{
+			dev->SetRenderTarget(0, s_frameTarget);
+			if (s_haveViewport)
+				dev->SetViewport(&s_frameViewport);
+		}
+		s_frameTarget->Release();
+		s_frameTarget = NULL;
+	}
 	s_samplerSlots = 0;
 	s_textureSlots = 0;
 	s_streams = 0;
