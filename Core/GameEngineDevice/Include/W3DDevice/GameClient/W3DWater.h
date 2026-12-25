@@ -81,7 +81,7 @@ class WaterTracksRenderSystem;
 class ZTextureClass;
 class Xfer;
 struct WaterSeaInputs;	// Ronin @feature 24/12/2026 DX9: R3DWaterSea.h, and the pass layer's handles
-namespace R3DPass { struct Program; struct Layout; struct Buffer; }
+namespace R3DPass { struct Program; struct Layout; struct Buffer; struct State; }
 /// Custom render object that draws mirrors, water, and skies.
 /**
 This render object handles drawing reflected W3D scenes.  It will only work
@@ -164,15 +164,10 @@ public:
 
 	void replaceSkyboxTexture(const AsciiString& oldTexName, const AsciiString& newTextName);
 
-	// Ronin @bugfix 26/12/2025: Cleanup function to prevent texture stage state pollution
-	void cleanupWaterShaderState(void);
-
 protected:
 	DX8IndexBufferClass			*m_indexBuffer;	///<indices defining quad
 	SceneClass							*m_parentScene;	///<scene to be reflected
-	ShaderClass m_shaderClass; ///<shader or rendering state for heightmap
 	VertexMaterialClass	  		*m_vertexMaterialClass;	///<vertex lighting material
-	VertexMaterialClass			*m_meshVertexMaterialClass; ///<vertex lighting marial for 3D water.
 	TextureClass *m_alphaClippingTexture;	///<used for faked clipping using alpha
 	Real	m_dx;	///<x extent of water surface (offset from local center)
 	Real	m_dy;	///<y extent of water surface (offset from local center)
@@ -203,10 +198,6 @@ protected:
 	static_assert(offsetof(WaterRenderObjClass::SEA_PATCH_VERTEX, tu) == 16, "SEA_PATCH_VERTEX.tu offset must be 16");
 
 
-	LPDIRECT3DDEVICE8 m_pDev;						///<pointer to D3D Device
-	LPDIRECT3DVERTEXBUFFER8 m_vertexBufferD3D;		///<D3D vertex buffer
-	LPDIRECT3DINDEXBUFFER8	m_indexBufferD3D;	///<D3D index buffer
-	Int						m_vertexBufferD3DOffset;	///<location to start writing vertices
 	// Ronin @feature 24/12/2026 DX9: the four WaterSea builds through the pass layer, each with WaterSea.vso; the sea plane's
 	// layout (its patches read the uv as NORMAL0 too). Any variant may be missing; pickWaveProgram falls back.
 	R3DPass::Program		*m_waveProg, *m_waveProgViews, *m_waveProgRiver, *m_waveProgRiverViews;
@@ -215,8 +206,11 @@ protected:
 	Int						m_seaIndexCount;
 	void					buildSeaPatch();	///< the map's water level and the time of day's colour are in its vertices
 	const R3DPass::Program	*pickWaveProgram(Int kind) const;
-	Int	m_numVertices;				///<number of vertices in D3D vertex buffer
-	Int m_numIndices;				///<number of indices in D3D index buffer
+	// Ronin @feature 25/12/2026 DX9: the old look, standing water and the dam's mesh / rivers; the mesh's own buffers.
+	R3DPass::Program		*m_flatProg, *m_flatProgRiver;
+	R3DPass::Buffer			*m_gridVertices, *m_gridIndices;
+	Int						m_gridIndexCount;
+	void					buildGridBuffers();	///< at the grid's size; renderWaterMesh fills the vertices every frame
 	IDirect3DTexture9	*m_pBumpTexture[NUM_BUMP_FRAMES]; ///<animation frames
 	Real				m_fBumpFrame;	///<current animation frame
 	Real				m_fBumpScale;	///<scales bump map uv perturbation
@@ -226,14 +220,6 @@ protected:
 	ZTextureClass * m_pReflectionDepth;
 	RenderObjClass	*m_skyBox;		///<box around level
 	WaterTracksRenderSystem *m_waterTrackSystem;	///<object responsible for rendering water wakes
-	// Ronin @build DX9: Changed from DWORD handles to native DX9 shader pointers
-	IDirect3DPixelShader9* m_waterPixelShader;		///<DX9 pixel shader pointer
-	IDirect3DPixelShader9* m_riverWaterPixelShader;		///<DX9 pixel shader pointer
-	IDirect3DPixelShader9* m_trapezoidWaterPixelShader;	///<DX9 pixel shader pointer
-	// Ronin @bugfix 30/11/2025: Cached vertex declarations for water shaders
-	IDirect3DVertexDeclaration9* m_riverWaterDecl;			///<DX9 vertex declaration for river water
-	IDirect3DVertexDeclaration9* m_seaWaterDecl;			///<DX9 vertex declaration for sea/ocean water
-	IDirect3DVertexDeclaration9* m_trapezoidWaterDecl;		///<DX9 vertex declaration for trapezoid water
 
 	enum WaterMeshStatus
 	{
@@ -386,9 +372,8 @@ protected:
 	///bounding box of frustum clipped polygon plane
 	Bool getClippedWaterPlane(CameraClass *cam, AABoxClass *box);
 
-	void setupFlatWaterShader();
-	void setupJbaWaterShader();
-	void cleanupJbaWaterShader();
+	// Ronin @feature 25/12/2026 DX9: R3DPass::begin() and all of the old look but its buffers; TRUE = draw, then R3DPass::end().
+	Bool beginFlat(const Matrix3D &world, Bool river, const R3DPass::State &state);
 	// Ronin @feature 28/09/2026 DX9: reflective water (WaterType 2) on the map's own polygons, WaterSea_vs/_ps.
 	Bool useReflection() const;					///< WaterType 2 with both sea shaders and the reflection target
 	// Ronin @feature 24/12/2026 DX9: the R3DWaterSea.h inputs this object owns; one polygon or river draw through R3DPass.
@@ -399,10 +384,6 @@ protected:
 	// GenOnline @feature bobtista 14/12/2026 Fills the textures and settings shared by the bgfx water draws.
 	void fillWaterDraw(RenderWaterDraw &water);
 #endif
-
-	//Methods used for GeForce3 specific water
-	HRESULT generateIndexBuffer(int sizeX, int sizeY);	///<Generate static index buufer
-	HRESULT generateVertexBuffer( Int sizeX, Int sizeY, Int vertexSize);///<Create the water mesh's vertex buffer
 
 	// snapshot methods for save/load
 	virtual void crc( Xfer *xfer ) override;
@@ -452,13 +433,9 @@ extern WaterDebugFlags TheWaterDebug;
 // every frame and sets `enabled`. docs/Water_Work.md §5 step 1.
 struct WaterDebugStats
 {
-	enum { PS_NOT_TRIED = 0, PS_ASM_FAILED, PS_CREATE_FAILED, PS_OK };
-	Bool        enabled;				///< count draws and check the bound shader only while TRUE
-	Int         flatPSStage;			///< m_trapezoidWaterPixelShader's last creation attempt, a PS_ value
-	Int         riverPSStage;			///< m_riverWaterPixelShader's last creation attempt
-	HRESULT     flatPSHr;				///< result of the call that failed
-	HRESULT     riverPSHr;
-	UnsignedInt flatDraws,  flatPSDraws;	///< this frame's draws / of them, with the water shader bound
+	Bool        enabled;				///< count draws only while TRUE
+	Int         flatPrograms;			///< Ronin @feature 25/12/2026 DX9: the old look's programs loaded, of 2
+	UnsignedInt flatDraws,  flatPSDraws;	///< this frame's draws / of them, with a water shader
 	UnsignedInt riverDraws, riverPSDraws;
 	UnsignedInt meshDraws,  meshPSDraws;
 	// Ronin @feature 28/09/2026 DX9: WaterType 2 sea (WaterSea_vs/_ps).

@@ -3595,17 +3595,6 @@ namespace
 	}
 
 	// Ronin @diagnostic 28/09/2026 DX9: [WATER] - a water shader's last creation attempt as text.
-	void formatWaterShader(UnicodeString &out, Int stage, HRESULT hr)
-	{
-		switch (stage)
-		{
-			case WaterDebugStats::PS_OK:            out = L"ok"; break;
-			case WaterDebugStats::PS_ASM_FAILED:    out.format(L"FAIL(asm %08X)", (UnsignedInt)hr); break;
-			case WaterDebugStats::PS_CREATE_FAILED: out.format(L"FAIL(create %08X)", (UnsignedInt)hr); break;
-			default:                                out = L"not-tried"; break;
-		}
-	}
-
 	// Ronin @feature 28/09/2026 DX9: every row, each behind its `rows` switch. The first seven lived in W3DDisplay.cpp.
 	void renderReadouts()
 	{
@@ -3891,13 +3880,10 @@ namespace
 			putRow(R3DDebugPanel::ROW_TAA, text, GameMakeColor(255, 200, 120, 255));
 		}
 
-		// Ronin @diagnostic 28/09/2026 DX9: [WATER] - Water_Work.md §5 step 1. flat/river/mesh = draws / draws with the water
-		// shader bound on the device; N/0 = the fixed-function fallback. other = the rest of [DRAW] water (sky, shore waves).
+		// Ronin @diagnostic 28/09/2026 DX9: [WATER] - Water_Work.md §5 step 1. flat/river/mesh = draws / draws with a water
+		// shader. other = the rest of [DRAW] water (sky, shore waves).
 		if (s_rowOn[R3DDebugPanel::ROW_WATER] && TheWaterRenderObj != nullptr)
 		{
-			UnicodeString flatPS, riverPS;
-			formatWaterShader(flatPS, TheWaterStats.flatPSStage, TheWaterStats.flatPSHr);
-			formatWaterShader(riverPS, TheWaterStats.riverPSStage, TheWaterStats.riverPSHr);
 			const unsigned all   = s_drawNow[Debug_Statistics::DRAW_SUBSYS_WATER];
 			const unsigned known = s_waterNow.flatDraws + s_waterNow.riverDraws + s_waterNow.meshDraws;
 			// the soft shore edge, the same three terms as W3DWater.cpp drawTrapezoidWater
@@ -3960,8 +3946,8 @@ namespace
 			}
 			else
 			{
-				text.format(L"[WATER] type=%d  chip=%d  flatPS=%s  riverPS=%s  flat=%u/%u  river=%u/%u  mesh=%u/%u  other=%u  edge=%d",
-					TheGlobalData->m_waterType, (Int)W3DShaderManager::getChipset(), flatPS.str(), riverPS.str(),
+				text.format(L"[WATER] type=%d  sh=%d/2  flat=%u/%u  river=%u/%u  mesh=%u/%u  other=%u  edge=%d",
+					TheGlobalData->m_waterType, TheWaterStats.flatPrograms,
 					s_waterNow.flatDraws, s_waterNow.flatPSDraws,
 					s_waterNow.riverDraws, s_waterNow.riverPSDraws,
 					s_waterNow.meshDraws, s_waterNow.meshPSDraws,

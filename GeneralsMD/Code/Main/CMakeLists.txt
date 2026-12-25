@@ -266,6 +266,16 @@ if(MSVC)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/WaterWake.pso"
             "${ZEROHOUR_INSTALL_PATH}/shaders/WaterWake.pso"
+        # Ronin @build 25/12/2026 Water - the old look and the dam's mesh (WaterFlat_vs/_ps, W3DWater.cpp beginFlat)
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/WaterFlat.vso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/WaterFlat.vso"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/WaterFlat.pso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/WaterFlat.pso"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/WaterFlatRiver.pso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/WaterFlatRiver.pso"
         # Ronin @build 09/10/2026 Local lights - the screen-space light pass (R3DLocalLights).
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/LocalLight.pso"
