@@ -2265,7 +2265,8 @@ void R3DLocalLights::sunShadeForAO(Bool afterTrees, SunShadeAO &out)
 		if (cam != NULL && frameSized(depthTex, frame))
 		{
 			fromMap = runShadePass(depthTex, frame, *cam);
-			s_shadeMapReuse = (fromMap && afterTrees) ? TRUE : FALSE;
+			// Ronin @bugfix 25/12/2026 DX9: under MSAA before the trees too: the prepass depth both read holds none and stays as it is.
+			s_shadeMapReuse = (fromMap && (afterTrees || R3DSsao::getPrepassTarget() != 0)) ? TRUE : FALSE;
 		}
 		else
 			fromMap = (s_shadeMapFrame == s_fixFrame && shadeSized(frame)) ? TRUE : FALSE;
@@ -4261,10 +4262,14 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 	Bool meshShade = (s_shadeWritten && shadeSized(frame)) ? TRUE : FALSE;
 	Bool shadeFromMap = FALSE;
 	// Ronin @bugfix 02/11/2026 DX9: for the lamps only with one on screen - 0.43 ms at 1600x900 for none; bounce then reads the records.
-	if (depthOK && ((s_effects && s_sunFill > 0.0f && count > 0) || liftWanted))
+	// Ronin @bugfix 25/12/2026 DX9: for the bounce too, where SSAO ran it or MSAA keeps no records: a light coming on or going out
+	// switched every shadowed slope between the bounce with its shade and the bounce without.
+	const Bool shadeThere = (s_shadeMapReuse && s_shadeMapFrame == s_fixFrame && shadeSized(frame)) ? TRUE : FALSE;
+	const Bool bounceShade = (bounceMap != NULL && (shadeThere || frame.multisampled)) ? TRUE : FALSE;
+	if (depthOK && ((s_effects && s_sunFill > 0.0f && count > 0) || liftWanted || bounceShade))
 	{
 		// Ronin @bugfix 04/11/2026 DX9: SSAO's `aosun` ran it this frame after the trees, the scene as it stands now: 0.43 ms saved.
-		if (s_shadeMapReuse && s_shadeMapFrame == s_fixFrame && shadeSized(frame))
+		if (shadeThere)
 			shadeFromMap = TRUE;
 		else
 			shadeFromMap = runShadePass(depthTex, frame, camera);
