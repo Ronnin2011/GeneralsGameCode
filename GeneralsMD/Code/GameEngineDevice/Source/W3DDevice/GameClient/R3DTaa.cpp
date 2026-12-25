@@ -34,6 +34,7 @@
 #include <d3dx9math.h>		// Ronin @bugfix 20/09/2026 DX9: D3DX matrix maths, to match the shadow map's convention
 #include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "W3DDevice/GameClient/R3DSsao.h"
+#include "W3DDevice/GameClient/R3DPass.h"
 #include "Common/GlobalData.h"		// Ronin @feature 26/09/2026 DX9: Options.ini DX9TAA keys
 #include "W3DDevice/GameClient/R3DShadowMap.h"	// Ronin @bugfix 27/09/2026 DX9: the sun matrix, for the moving-shadow mask
 #include "GameClient/Drawable.h"				// Ronin @bugfix 27/09/2026 DX9: idle infantry - which object a mesh belongs to
@@ -93,7 +94,6 @@ static Bool         s_lastFrameWanted = FALSE;	// R3DLocalLights, every frame: t
 static TextureClass *s_reflColour     = NULL;
 static TextureClass *s_reflDepth      = NULL;
 static UnsignedInt  s_reflW = 0, s_reflH = 0;
-static D3DFORMAT    s_reflFormat      = D3DFMT_UNKNOWN;
 static UnsignedInt  s_reflFrame       = 0;
 static D3DXMATRIX   s_reflViewProj;
 static float        s_reflView[4]     = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -525,8 +525,6 @@ static void nightConstants(float c[8], float levelOut[3], Bool lampMask)
 static UnsignedInt   s_frameNo        = 0;		// every frame, TAA or not (beginFrame)
 static UnsignedInt   s_lightMaskFrame = 0;		// the s_frameNo the light mask was drawn in
 static TextureClass *s_finishCopy     = NULL;	// the frame at its own size and format: StretchRect resolves MSAA into it
-static UnsignedInt   s_finishW = 0, s_finishH = 0;
-static D3DFORMAT     s_finishFormat   = D3DFMT_UNKNOWN;
 // Ronin @feature 21/10/2026 DX9: THE GRADE (`grade`) - the daytime colour, from the "Zero Hour: Enhanced" shots measured: a warm tint
 // (luminance kept), more saturation, darker mid-tones. Off by default (DX9Lights.ini sets it); never at night - the night look's.
 static Bool  s_gradeOn   = FALSE;
@@ -536,15 +534,6 @@ static float s_gradeMids = 1.34f;		// `grade mids`: the mid-tones' power, 1 = no
 static Bool gradeNow(void)
 {
 	return (s_gradeOn && R3DLocalLights::isEnabled() && TheGlobalData != NULL && TheGlobalData->m_timeOfDay != TIME_OF_DAY_NIGHT) ? TRUE : FALSE;
-}
-
-// Ronin @feature 21/10/2026 DX9: the grade into a screen copy of the resolve shader: c20 = (on, saturation, mid-tones' power), c21 = the
-// warm tint. Every screen copy sets it, so none reads a stale one.
-static void bindGrade(IDirect3DDevice9 *dev)
-{
-	const float c20[8] = { gradeNow() ? 1.0f : 0.0f, s_gradeSat, s_gradeMids, 0.0f,
-						   1.0f, 1.0f - 0.12f * s_gradeWarm, 1.0f - 0.28f * s_gradeWarm, 0.0f };
-	dev->SetPixelShaderConstantF(20, c20, 2);
 }
 
 void  R3DTaa::setGrade(Bool on)			{ s_gradeOn = on; }
@@ -594,8 +583,6 @@ static float                  s_glowStrength  = 0.8f;		// `lights modelglow` (0 
 static float                  s_glowGain      = 8.0f;		// `lights modelglowgain`: the art's light before the blur
 static float                  s_glowSize      = 1.0f;		// `lights modelglowsize`: the blur's width
 static Int                    s_glowView      = 0;			// `lights modelglowview`: 1 = the glow alone, 2 = its unblurred source
-static IDirect3DPixelShader9 *s_glowArtPS     = NULL;		// GlowArt.pso, with TaaDecalMark.vso
-static IDirect3DPixelShader9 *s_glowBlurPS    = NULL;		// GlowBlur.pso
 static void releaseGlow(void);
 static Bool glowWanted(void)
 {
@@ -1874,6 +1861,50 @@ static Bool ensureHistory(UnsignedInt width, UnsignedInt height)
 	return TRUE;
 }
 
+// Ronin @feature 24/12/2026 DX9: the screen copy (and local contrast's surroundings), last frame's depth and the glow round a lamp
+// draw through R3DPass. Missing = no glow; without the copy the scene is not redirected.
+static R3DPass::Program *s_copyProgram     = NULL;		// the resolve shader: weight 0 copies, below 0 builds the surroundings
+static R3DPass::Program *s_storeProgram    = NULL;
+static R3DPass::Program *s_glowArtProgram  = NULL;
+static R3DPass::Program *s_glowBlurProgram = NULL;
+static R3DPass::Uniform *s_uParams, *s_uViewport, *s_uDebug, *s_uSharpen, *s_uFlash, *s_uTone, *s_uNight, *s_uNightKeep, *s_uNightLift;
+static R3DPass::Uniform *s_uGrade, *s_uGradeTint, *s_uVivid, *s_uGlow, *s_uSurroundSrc, *s_uDepthCfg;
+static R3DPass::Uniform *s_uGlowVP, *s_uGlowPrevVP, *s_uGlowColour, *s_uGlowVpPx, *s_uGlowVpUv, *s_uGlowHide, *s_uGlowPass, *s_uGlowRect;
+
+static void loadCopyPrograms(void)
+{
+	const UnsignedInt quad = D3DFVF_XYZ | D3DFVF_TEX1;
+	s_copyProgram     = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\TaaResolve.pso", quad);
+	s_storeProgram    = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\TaaDepthStore.pso", quad);
+	s_glowBlurProgram = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\GlowBlur.pso", quad);
+	s_glowArtProgram  = R3DPass::loadProgram("shaders\\TaaDecalMark.vso", "shaders\\GlowArt.pso",
+		D3DFVF_XYZ | D3DFVF_TEX2 | D3DFVF_TEXCOORDSIZE2(0) | D3DFVF_TEXCOORDSIZE3(1));
+	const R3DPass::UniformType V = R3DPass::UNIFORM_VEC4;
+	s_uParams      = R3DPass::createUniform("g_TaaParams", V, 1);
+	s_uViewport    = R3DPass::createUniform("g_Viewport", V, 1);
+	s_uDebug       = R3DPass::createUniform("g_TaaDebug", V, 1);
+	s_uSharpen     = R3DPass::createUniform("g_TaaSharpen", V, 1);
+	s_uFlash       = R3DPass::createUniform("g_FlashPrm", V, 1);
+	s_uTone        = R3DPass::createUniform("g_Tone", V, 1);
+	s_uNight       = R3DPass::createUniform("g_Night", V, 1);
+	s_uNightKeep   = R3DPass::createUniform("g_NightKeep", V, 1);
+	s_uNightLift   = R3DPass::createUniform("g_NightLift", V, 1);
+	s_uGrade       = R3DPass::createUniform("g_Grade", V, 1);
+	s_uGradeTint   = R3DPass::createUniform("g_GradeTint", V, 1);
+	s_uVivid       = R3DPass::createUniform("g_Vivid", V, 1);
+	s_uGlow        = R3DPass::createUniform("g_GlowPrm", V, 1);
+	s_uSurroundSrc = R3DPass::createUniform("g_SurroundSrc", V, 1);
+	s_uDepthCfg    = R3DPass::createUniform("g_DepthCfg", V, 1);
+	s_uGlowVP      = R3DPass::createUniform("g_CurVP", R3DPass::UNIFORM_MAT4, 1);
+	s_uGlowPrevVP  = R3DPass::createUniform("g_PrevVP", R3DPass::UNIFORM_MAT4, 1);
+	s_uGlowColour  = R3DPass::createUniform("g_Colour", V, 1);
+	s_uGlowVpPx    = R3DPass::createUniform("g_VpPx", V, 1);
+	s_uGlowVpUv    = R3DPass::createUniform("g_VpUv", V, 1);
+	s_uGlowHide    = R3DPass::createUniform("g_Hide", V, 1);
+	s_uGlowPass    = R3DPass::createUniform("g_Pass", V, 1);
+	s_uGlowRect    = R3DPass::createUniform("g_Rect", V, 1);
+}
+
 static void ensureShaders(IDirect3DDevice9 *dev)
 {
 	if (s_shadersTried)
@@ -1953,21 +1984,7 @@ static void ensureShaders(IDirect3DDevice9 *dev)
 			s_waterMaskPS = NULL;
 		HeapFree(GetProcessHeap(), 0, blob);
 	}
-	// Ronin @feature 18/11/2026 DX9: the glow round a lamp - its art drawn again, and its blur. Missing = no glow.
-	blob = W3DShaderManager::readShaderFile("shaders\\GlowArt.pso");
-	if (blob != NULL)
-	{
-		if (FAILED(dev->CreatePixelShader(blob, &s_glowArtPS)))
-			s_glowArtPS = NULL;
-		HeapFree(GetProcessHeap(), 0, blob);
-	}
-	blob = W3DShaderManager::readShaderFile("shaders\\GlowBlur.pso");
-	if (blob != NULL)
-	{
-		if (FAILED(dev->CreatePixelShader(blob, &s_glowBlurPS)))
-			s_glowBlurPS = NULL;
-		HeapFree(GetProcessHeap(), 0, blob);
-	}
+	loadCopyPrograms();
 	gpuCreate(dev);
 }
 
@@ -2232,8 +2249,10 @@ void R3DTaa::shutdown(void)
 	s_camera = NULL;
 	releaseSurround();		// Ronin @feature 22/10/2026 DX9: local contrast's surroundings
 	releaseGlow();			// Ronin @feature 18/11/2026 DX9: the glow round a lamp
-	if (s_glowArtPS  != NULL) { s_glowArtPS->Release();  s_glowArtPS  = NULL; }
-	if (s_glowBlurPS != NULL) { s_glowBlurPS->Release(); s_glowBlurPS = NULL; }
+	R3DPass::freeProgram(s_copyProgram);
+	R3DPass::freeProgram(s_storeProgram);
+	R3DPass::freeProgram(s_glowArtProgram);
+	R3DPass::freeProgram(s_glowBlurProgram);
 	if (s_resolvePS != NULL) { s_resolvePS->Release(); s_resolvePS = NULL; }
 	if (s_quadVS    != NULL) { s_quadVS->Release();    s_quadVS    = NULL; }
 	if (s_depthStorePS != NULL) { s_depthStorePS->Release(); s_depthStorePS = NULL; }
@@ -2308,8 +2327,6 @@ void R3DTaa::shutdown(void)
 	s_reflW     = 0;
 	s_reflH     = 0;
 	s_reflFrame = 0;
-	s_finishW        = 0;
-	s_finishH        = 0;
 	s_waterMaskW     = 0;
 	s_waterMaskH     = 0;
 	s_waterMaskReady = FALSE;
@@ -2332,29 +2349,38 @@ static void releaseSurround(void)
 	s_surroundReady = FALSE;
 }
 
-static void surroundQuad(IDirect3DDevice9 *dev, UnsignedInt width, UnsignedInt height)
+// Ronin @feature 24/12/2026 DX9: these passes' states and samplers.
+static const R3DPass::State   COPY_STATE     = { FALSE, R3DPass::BLEND_ONE, R3DPass::BLEND_ZERO, FALSE, FALSE, R3DPass::CMP_ALWAYS, 0.0f, 0.0f,
+												 R3DPass::CULL_NONE, R3DPass::WRITE_RGBA };
+static const R3DPass::State   COPY_RGB_STATE = { FALSE, R3DPass::BLEND_ONE, R3DPass::BLEND_ZERO, FALSE, FALSE, R3DPass::CMP_ALWAYS, 0.0f, 0.0f,
+												 R3DPass::CULL_NONE, R3DPass::WRITE_RGB };
+static const R3DPass::State   GLOW_STATE     = { TRUE, R3DPass::BLEND_ONE, R3DPass::BLEND_ONE, FALSE, FALSE, R3DPass::CMP_ALWAYS, 0.0f, 0.0f,
+												 R3DPass::CULL_NONE, R3DPass::WRITE_RGBA };
+static const R3DPass::Sampler POINT_CLAMP    = { R3DPass::FILTER_POINT, R3DPass::FILTER_POINT, R3DPass::MIP_NONE, R3DPass::ADDRESS_CLAMP };
+static const R3DPass::Sampler LINEAR_CLAMP   = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_NONE, R3DPass::ADDRESS_CLAMP };
+static const R3DPass::Sampler LINEAR_WRAP    = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_LINEAR, R3DPass::ADDRESS_WRAP };
+
+static void surroundQuad(UnsignedInt width, UnsignedInt height)
 {
 	const float w = (float)width, h = (float)height;
 	const float l = (-0.5f / w) * 2.0f - 1.0f, r = ((w - 0.5f) / w) * 2.0f - 1.0f;		// half a pixel: the UVs land on texel centres
 	const float t = 1.0f - (-0.5f / h) * 2.0f, b = 1.0f - ((h - 0.5f) / h) * 2.0f;
 	struct SurroundVertex { float x, y, z; float u, v; };
 	const SurroundVertex q[4] = { { l, t, 0.0f, 0.0f, 0.0f }, { r, t, 0.0f, 1.0f, 0.0f }, { l, b, 0.0f, 0.0f, 1.0f }, { r, b, 0.0f, 1.0f, 1.0f } };
-	dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(SurroundVertex));
+	R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_STRIP, 2, q, sizeof(SurroundVertex));
 }
 
-// Ronin @feature 22/10/2026 DX9: `src` (texW x texH) with its 3D view at `rect` (0..1 of it); the frame's targets, depth and states put back.
-static Bool buildSurround(IDirect3DDevice9 *dev, IDirect3DBaseTexture9 *src, UnsignedInt texW, UnsignedInt texH, const float rect[4],
-						  Bool floatScene)
+// Ronin @feature 22/10/2026 DX9: `src` (texW x texH) with its 3D view at `rect` (0..1 of it), for the screen copy about to draw.
+static void buildSurround(IDirect3DBaseTexture9 *src, UnsignedInt texW, UnsignedInt texH, const float rect[4], Bool floatScene)
 {
 	s_surroundReady = FALSE;
-	if (!vividNow() || contrastNow() <= 0.0f || dev == NULL || src == NULL || s_resolvePS == NULL || s_quadVS == NULL || texW == 0 ||
-		texH == 0)
-		return FALSE;
+	if (!vividNow() || contrastNow() <= 0.0f || src == NULL || s_copyProgram == NULL || texW == 0 || texH == 0)
+		return;
 	const UnsignedInt vpW = (UnsignedInt)(rect[2] * (float)texW + 0.5f);
 	const UnsignedInt vpH = (UnsignedInt)(rect[3] * (float)texH + 0.5f);
 	const UnsignedInt w = (vpW + 3) / 4, h = (vpH + 3) / 4;
 	if (w == 0 || h == 0)
-		return FALSE;
+		return;
 	if (s_surround[0] == NULL || s_surround[1] == NULL || s_surroundW != w || s_surroundH != h)
 	{
 		releaseSurround();
@@ -2364,106 +2390,47 @@ static Bool buildSurround(IDirect3DDevice9 *dev, IDirect3DBaseTexture9 *src, Uns
 			if (s_surround[i]->Peek_D3D_Base_Texture() == NULL)
 			{
 				releaseSurround();
-				return FALSE;
+				return;
 			}
 		}
 		s_surroundW = w;
 		s_surroundH = h;
 	}
-	IDirect3DSurface9 *oldRT = NULL, *oldRT1 = NULL, *oldDS = NULL;
-	if (FAILED(dev->GetRenderTarget(0, &oldRT)) || oldRT == NULL)
-		return FALSE;
-	if (SUCCEEDED(dev->GetRenderTarget(1, &oldRT1)) && oldRT1 != NULL)
-		dev->SetRenderTarget(1, NULL);
-	dev->GetDepthStencilSurface(&oldDS);
-	dev->SetDepthStencilSurface(NULL);		// the frame's may be multisampled, and is larger
-	D3DVIEWPORT9 oldVp;
-	const Bool haveOldVp = SUCCEEDED(dev->GetViewport(&oldVp)) ? TRUE : FALSE;
-	DWORD oldZ = 0, oldZW = 0, oldAB = 0, oldAT = 0, oldCull = 0, oldCW = 0;
-	dev->GetRenderState(D3DRS_ZENABLE,          &oldZ);
-	dev->GetRenderState(D3DRS_ZWRITEENABLE,     &oldZW);
-	dev->GetRenderState(D3DRS_ALPHABLENDENABLE, &oldAB);
-	dev->GetRenderState(D3DRS_ALPHATESTENABLE,  &oldAT);
-	dev->GetRenderState(D3DRS_CULLMODE,         &oldCull);
-	dev->GetRenderState(D3DRS_COLORWRITEENABLE, &oldCW);
-	dev->SetRenderState(D3DRS_ZENABLE,          FALSE);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE,     FALSE);
-	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
-	dev->SetRenderState(D3DRS_ALPHATESTENABLE,  FALSE);
-	dev->SetRenderState(D3DRS_CULLMODE,         D3DCULL_NONE);
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE |
-												D3DCOLORWRITEENABLE_ALPHA);
-	DX8Wrapper::BindLayoutFVF(D3DFVF_XYZ | D3DFVF_TEX1, "R3DTaa::buildSurround");
-	dev->SetVertexShader(s_quadVS);		// after the layout bind - BindLayoutFVF clears the VS
-	dev->SetPixelShader(s_resolvePS);
-	const float c9[4] = { s_white, floatScene ? 1.0f : 0.0f, s_spill, 0.0f };
-	dev->SetPixelShaderConstantF(9, c9, 1);
-	dev->SetPixelShaderConstantF(24, rect, 1);
-	// Ronin @feature 23/10/2026 DX9: the dark lift, so the night's surroundings are as shown (c19 is uploaded after this).
+	if (!R3DPass::begin())
+		return;
+	R3DPass::setProgram(s_copyProgram);
+	R3DPass::setState(COPY_STATE);
+	R3DPass::setSampler(0, LINEAR_CLAMP);
+	const float tone[4] = { s_white, floatScene ? 1.0f : 0.0f, s_spill, 0.0f };
+	R3DPass::setUniform(s_uTone, tone, 1);
+	R3DPass::setUniform(s_uSurroundSrc, rect, 1);
+	// Ronin @feature 23/10/2026 DX9: the dark lift, so the night's surroundings are as shown.
 	const float nightLiftC[4] = { s_nightLift, (s_nightOn && R3DLocalLights::isEnabled() && vividNight()) ? 1.0f : 0.0f, 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(19, nightLiftC, 1);
+	R3DPass::setUniform(s_uNightLift, nightLiftC, 1);
 	const float step = (float)vpH / 900.0f;
 	Bool ok = TRUE;
 	for (Int pass = 0; pass < 3 && ok; ++pass)
 	{
-		IDirect3DSurface9 *surf = s_surround[(pass == 1) ? 1 : 0]->Get_D3D_Surface_Level();
-		ok = (surf != NULL && SUCCEEDED(dev->SetRenderTarget(0, surf))) ? TRUE : FALSE;
-		if (surf != NULL)
-			surf->Release();
+		ok = R3DPass::setTarget(s_surround[(pass == 1) ? 1 : 0]);
 		if (!ok)
 			break;
-		D3DVIEWPORT9 svp;
-		svp.X = 0; svp.Y = 0; svp.Width = w; svp.Height = h; svp.MinZ = 0.0f; svp.MaxZ = 1.0f;
-		dev->SetViewport(&svp);
-		const float c0[4] = { -1.0f - (float)pass, (pass == 0) ? 1.0f / (float)texW : 1.0f / (float)w,
-							  (pass == 0) ? 1.0f / (float)texH : 1.0f / (float)h, step };
-		dev->SetPixelShaderConstantF(0, c0, 1);
-		dev->SetTexture(0, (pass == 0) ? src : s_surround[(pass == 1) ? 0 : 1]->Peek_D3D_Base_Texture());
-		setResolveSampler(dev, 0, TRUE);
-		surroundQuad(dev, w, h);
+		const float params[4] = { -1.0f - (float)pass, (pass == 0) ? 1.0f / (float)texW : 1.0f / (float)w,
+								  (pass == 0) ? 1.0f / (float)texH : 1.0f / (float)h, step };
+		R3DPass::setUniform(s_uParams, params, 1);
+		R3DPass::setTexture(0, (pass == 0) ? src : s_surround[(pass == 1) ? 0 : 1]->Peek_D3D_Base_Texture());
+		surroundQuad(w, h);
 	}
-	dev->SetTexture(0, NULL);
-	dev->SetRenderTarget(0, oldRT);
-	if (oldRT1 != NULL)
-	{
-		dev->SetRenderTarget(1, oldRT1);
-		oldRT1->Release();
-	}
-	dev->SetDepthStencilSurface(oldDS);
-	if (oldDS != NULL)
-		oldDS->Release();
-	oldRT->Release();
-	if (haveOldVp)
-		dev->SetViewport(&oldVp);
-	dev->SetRenderState(D3DRS_ZENABLE,          oldZ);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE,     oldZW);
-	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, oldAB);
-	dev->SetRenderState(D3DRS_ALPHATESTENABLE,  oldAT);
-	dev->SetRenderState(D3DRS_CULLMODE,         oldCull);
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE, oldCW);
+	R3DPass::end();
 	s_surroundReady = ok;
-	return ok;
 }
 
-// Ronin @feature 22/10/2026 DX9: vibrance and local contrast into a screen copy: c22 and s11. Every screen copy sets it.
-static void bindVivid(IDirect3DDevice9 *dev)
-{
-	const float c22[4] = { vividNow() ? 1.0f : 0.0f, vibranceNow(), s_surroundReady ? contrastNow() : 0.0f, vividNight() ? 1.0f : 0.0f };
-	dev->SetPixelShaderConstantF(22, c22, 1);
-	if (s_surroundReady)
-	{
-		dev->SetTexture(11, s_surround[0]->Peek_D3D_Base_Texture());
-		setResolveSampler(dev, 11, TRUE);
-	}
-}
-
-// Ronin @feature 18/11/2026 DX9: the glow's targets - raw, default pool, 16-bit float (8-bit if the card refuses): releaseResources
+// Ronin @feature 18/11/2026 DX9: the glow's targets - R3DPass's own, default pool, 16-bit float (8-bit if the card refuses): releaseResources
 // lets them go before a reset, the next glow frame makes them again.
 static void releaseGlow(void)
 {
-	if (s_glowSrc != NULL) { s_glowSrc->Release(); s_glowSrc = NULL; }
-	if (s_glowBlur[0] != NULL) { s_glowBlur[0]->Release(); s_glowBlur[0] = NULL; }
-	if (s_glowBlur[1] != NULL) { s_glowBlur[1]->Release(); s_glowBlur[1] = NULL; }
+	R3DPass::freeTexture(s_glowSrc);
+	R3DPass::freeTexture(s_glowBlur[0]);
+	R3DPass::freeTexture(s_glowBlur[1]);
 	s_glowSrcW  = 0;
 	s_glowSrcH  = 0;
 	s_glowW     = 0;
@@ -2471,18 +2438,17 @@ static void releaseGlow(void)
 	s_glowReady = FALSE;
 }
 
-static Bool ensureGlowTargets(IDirect3DDevice9 *dev, UnsignedInt srcW, UnsignedInt srcH, UnsignedInt w, UnsignedInt h)
+static Bool ensureGlowTargets(UnsignedInt srcW, UnsignedInt srcH, UnsignedInt w, UnsignedInt h)
 {
 	if (s_glowSrc != NULL && s_glowBlur[0] != NULL && s_glowBlur[1] != NULL && s_glowSrcW == srcW && s_glowSrcH == srcH &&
 		s_glowW == w && s_glowH == h)
 		return TRUE;
 	releaseGlow();
-	const D3DFORMAT formats[2] = { D3DFMT_A16B16G16R16F, D3DFMT_A8R8G8B8 };
+	const R3DPass::TargetFormat formats[2] = { R3DPass::TARGET_RGBA16F, R3DPass::TARGET_RGBA8 };
 	for (Int f = 0; f < 2; ++f)
 	{
-		if (SUCCEEDED(dev->CreateTexture(srcW, srcH, 1, D3DUSAGE_RENDERTARGET, formats[f], D3DPOOL_DEFAULT, &s_glowSrc, NULL)) &&
-			SUCCEEDED(dev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, formats[f], D3DPOOL_DEFAULT, &s_glowBlur[0], NULL)) &&
-			SUCCEEDED(dev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, formats[f], D3DPOOL_DEFAULT, &s_glowBlur[1], NULL)))
+		if (R3DPass::createTarget(s_glowSrc, srcW, srcH, formats[f]) && R3DPass::createTarget(s_glowBlur[0], w, h, formats[f]) &&
+			R3DPass::createTarget(s_glowBlur[1], w, h, formats[f]))
 		{
 			s_glowSrcW   = srcW;
 			s_glowSrcH   = srcH;
@@ -2513,86 +2479,39 @@ static Bool cameraViewProj(D3DXMATRIX &viewProj, float &zNear, float &zFar)
 }
 
 // Ronin @feature 18/11/2026 DX9: the glow round a lamp, for the screen copy about to draw: the lit art drawn again over `vp` (the 3D
-// view in a texW x texH frame) where `depthTex` holds nothing nearer, then a quarter of it blurred across and down. Targets, depth and
-// states put back.
-static Bool buildGlow(IDirect3DDevice9 *dev, IDirect3DTexture9 *depthTex, UnsignedInt texW, UnsignedInt texH, const D3DVIEWPORT9 &vp,
-					  const D3DXMATRIX &viewProj, float zNear, float zFar)
+// view in a texW x texH frame) where `depthTex` holds nothing nearer, then a quarter of it blurred across and down.
+static void buildGlow(IDirect3DTexture9 *depthTex, UnsignedInt texW, UnsignedInt texH, const D3DVIEWPORT9 &vp, const D3DXMATRIX &viewProj,
+					  float zNear, float zFar)
 {
 	s_glowReady = FALSE;
 	s_glowDrawn = 0;
 	const Int arts = R3DLocalLights::getGlowArtCount();
-	if (s_glowStrength <= 0.0f || arts <= 0 || dev == NULL || depthTex == NULL ||
-		s_decalMarkVS == NULL || s_glowArtPS == NULL || s_glowBlurPS == NULL || s_quadVS == NULL)
-		return FALSE;
+	if (s_glowStrength <= 0.0f || arts <= 0 || depthTex == NULL || s_glowArtProgram == NULL || s_glowBlurProgram == NULL)
+		return;
 	if (texW == 0 || texH == 0 || vp.Width == 0 || vp.Height == 0 || vp.X + vp.Width > texW || vp.Y + vp.Height > texH)
-		return FALSE;
+		return;
 	const UnsignedInt w = (vp.Width + 3) / 4, h = (vp.Height + 3) / 4;
-	if (!ensureGlowTargets(dev, texW, texH, w, h))
-		return FALSE;
-	IDirect3DSurface9 *oldRT = NULL, *oldRT1 = NULL, *oldDS = NULL;
-	if (FAILED(dev->GetRenderTarget(0, &oldRT)) || oldRT == NULL)
-		return FALSE;
-	// Ronin @bugfix 18/11/2026 DX9: the shaders put back too - TAA's screen copy draws with whatever this leaves bound.
-	IDirect3DVertexShader9 *oldVS = NULL;
-	IDirect3DPixelShader9  *oldPS = NULL;
-	dev->GetVertexShader(&oldVS);
-	dev->GetPixelShader(&oldPS);
-	if (SUCCEEDED(dev->GetRenderTarget(1, &oldRT1)) && oldRT1 != NULL)
-		dev->SetRenderTarget(1, NULL);
-	dev->GetDepthStencilSurface(&oldDS);
-	dev->SetDepthStencilSurface(NULL);		// the art is tested against the scene depth in its shader
-	D3DVIEWPORT9 oldVp;
-	const Bool haveOldVp = SUCCEEDED(dev->GetViewport(&oldVp)) ? TRUE : FALSE;
-	DWORD oldZ = 0, oldZW = 0, oldAB = 0, oldAT = 0, oldCull = 0, oldCW = 0, oldSrc = 0, oldDst = 0, oldOp = 0;
-	dev->GetRenderState(D3DRS_ZENABLE,          &oldZ);
-	dev->GetRenderState(D3DRS_ZWRITEENABLE,     &oldZW);
-	dev->GetRenderState(D3DRS_ALPHABLENDENABLE, &oldAB);
-	dev->GetRenderState(D3DRS_ALPHATESTENABLE,  &oldAT);
-	dev->GetRenderState(D3DRS_CULLMODE,         &oldCull);
-	dev->GetRenderState(D3DRS_COLORWRITEENABLE, &oldCW);
-	dev->GetRenderState(D3DRS_SRCBLEND,         &oldSrc);
-	dev->GetRenderState(D3DRS_DESTBLEND,        &oldDst);
-	dev->GetRenderState(D3DRS_BLENDOP,          &oldOp);
-	dev->SetRenderState(D3DRS_ZENABLE,          FALSE);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE,     FALSE);
-	dev->SetRenderState(D3DRS_ALPHATESTENABLE,  FALSE);
-	dev->SetRenderState(D3DRS_CULLMODE,         D3DCULL_NONE);
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE |
-												D3DCOLORWRITEENABLE_ALPHA);
+	if (!ensureGlowTargets(texW, texH, w, h) || !R3DPass::begin())
+		return;
+	const float vpUv[4] = { (float)vp.X / (float)texW, (float)vp.Y / (float)texH, (float)vp.Width / (float)texW,
+							(float)vp.Height / (float)texH };
 
 	// The art, added up where lamps overlap, into the source's 3D view - cleared first.
-	IDirect3DSurface9 *surf = NULL;
-	Bool ok = (SUCCEEDED(s_glowSrc->GetSurfaceLevel(0, &surf)) && surf != NULL && SUCCEEDED(dev->SetRenderTarget(0, surf))) ? TRUE : FALSE;
-	if (surf != NULL)
-		surf->Release();
+	Bool ok = R3DPass::setTargetTexture(s_glowSrc);
 	if (ok)
 	{
-		dev->SetViewport(&vp);
-		dev->Clear(0, NULL, D3DCLEAR_TARGET, 0x00000000, 1.0f, 0);		// the viewport's rect
-		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-		dev->SetRenderState(D3DRS_SRCBLEND,         D3DBLEND_ONE);
-		dev->SetRenderState(D3DRS_DESTBLEND,        D3DBLEND_ONE);
-		dev->SetRenderState(D3DRS_BLENDOP,          D3DBLENDOP_ADD);
-		DX8Wrapper::BindLayoutFVF(D3DFVF_XYZ | D3DFVF_TEX2 | D3DFVF_TEXCOORDSIZE2(0) | D3DFVF_TEXCOORDSIZE3(1), "R3DTaa::buildGlow");
-		dev->SetVertexShader(s_decalMarkVS);	// after the layout bind - BindLayoutFVF clears the VS
-		dev->SetPixelShader(s_glowArtPS);
-		// Ronin @bugfix 18/11/2026 DX9: c30-c32 - the resolve never reads them; c10-c12 it may, after this.
-		const float c30[4] = { (float)vp.Width, (float)vp.Height, zNear, zFar };
-		const float c31[4] = { (float)vp.X / (float)texW, (float)vp.Y / (float)texH, (float)vp.Width / (float)texW,
-							   (float)vp.Height / (float)texH };
-		const float c32[4] = { 1.0f, 0.004f, 0.0f, 0.0f };		// hidden once 1 unit behind the scene's surface, 0.4% of its depth further off
-		dev->SetPixelShaderConstantF(30, c30, 1);
-		dev->SetPixelShaderConstantF(31, c31, 1);
-		dev->SetPixelShaderConstantF(32, c32, 1);
-		IDirect3DBaseTexture9 *oldTex2 = NULL;		// TAA's pass 2 keeps the depth on stage 2: put back below
-		dev->GetTexture(2, &oldTex2);
-		dev->SetTexture(2, depthTex);
-		setResolveSampler(dev, 2);		// POINT, 1:1 with the frame
-		dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(0, D3DSAMP_ADDRESSU,  D3DTADDRESS_WRAP);
-		dev->SetSamplerState(0, D3DSAMP_ADDRESSV,  D3DTADDRESS_WRAP);
+		R3DPass::setView(vp.X, vp.Y, vp.Width, vp.Height);
+		R3DPass::clear(0);
+		R3DPass::setProgram(s_glowArtProgram);
+		R3DPass::setState(GLOW_STATE);
+		const float vpPx[4] = { (float)vp.Width, (float)vp.Height, zNear, zFar };
+		const float hide[4] = { 1.0f, 0.004f, 0.0f, 0.0f };		// hidden once 1 unit behind the scene's surface, 0.4% of its depth further off
+		R3DPass::setUniform(s_uGlowVpPx, vpPx, 1);
+		R3DPass::setUniform(s_uGlowVpUv, vpUv, 1);
+		R3DPass::setUniform(s_uGlowHide, hide, 1);
+		R3DPass::setSampler(2, POINT_CLAMP);		// 1:1 with the frame
+		R3DPass::setTexture(2, depthTex);			// the art is tested against the scene depth in its shader
+		R3DPass::setSampler(0, LINEAR_WRAP);
 		struct GlowVertex { float x, y, z; float u, v; float px, py, pz; };
 		static GlowVertex verts[GLOW_MAX_VERTS];
 		for (Int a = 0; a < arts; ++a)
@@ -2625,102 +2544,140 @@ static Bool buildGlow(IDirect3DDevice9 *dev, IDirect3DTexture9 *depthTex, Unsign
 			D3DXMATRIX world(To_D3DMATRIX(mesh->Get_Transform())), m, mT;
 			D3DXMatrixMultiply(&m, &world, &viewProj);
 			D3DXMatrixTranspose(&mT, &m);
-			dev->SetVertexShaderConstantF(0, (const float *)&mT, 4);
-			dev->SetVertexShaderConstantF(4, (const float *)&mT, 4);	// TaaDecalMark.vso's last-frame output, unused here
-			const float c0[4] = { colour[0] * s_glowGain, colour[1] * s_glowGain, colour[2] * s_glowGain, 0.0f };
-			dev->SetPixelShaderConstantF(0, c0, 1);
-			dev->SetTexture(0, tex->Peek_D3D_Base_Texture());
-			dev->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, (UINT)vcount, (UINT)pcount, polys, D3DFMT_INDEX16, verts, sizeof(GlowVertex));
+			R3DPass::setUniform(s_uGlowVP, (const float *)&mT, 1);
+			R3DPass::setUniform(s_uGlowPrevVP, (const float *)&mT, 1);	// TaaDecalMark.vso's last-frame output, unused here
+			const float level[4] = { colour[0] * s_glowGain, colour[1] * s_glowGain, colour[2] * s_glowGain, 0.0f };
+			R3DPass::setUniform(s_uGlowColour, level, 1);
+			R3DPass::setTexture(0, tex->Peek_D3D_Base_Texture());
+			R3DPass::drawIndexedUP(R3DPass::PRIM_TRIANGLE_LIST, vcount, pcount, (const UnsignedShort *)polys, verts, sizeof(GlowVertex));
 			++s_glowDrawn;
 		}
-		dev->SetTexture(0, NULL);
-		dev->SetTexture(2, oldTex2);
-		if (oldTex2 != NULL)
-			oldTex2->Release();
-		dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+		R3DPass::setTexture(2, NULL);
 	}
 	// A quarter of it, then across, then down: [0] -> [1] -> [0].
 	if (ok && s_glowDrawn > 0)
 	{
-		DX8Wrapper::BindLayoutFVF(D3DFVF_XYZ | D3DFVF_TEX1, "R3DTaa::buildGlow blur");
-		dev->SetVertexShader(s_quadVS);		// after the layout bind - BindLayoutFVF clears the VS
-		dev->SetPixelShader(s_glowBlurPS);
-		const float rect[4] = { (float)vp.X / (float)texW, (float)vp.Y / (float)texH, (float)vp.Width / (float)texW,
-								(float)vp.Height / (float)texH };
-		dev->SetPixelShaderConstantF(30, rect, 1);		// Ronin @bugfix 18/11/2026 DX9: c30, as GlowArt's - never the resolve's
+		R3DPass::setProgram(s_glowBlurProgram);
+		R3DPass::setState(COPY_STATE);
+		R3DPass::setSampler(0, LINEAR_CLAMP);
+		R3DPass::setUniform(s_uGlowRect, vpUv, 1);
 		const float step = 0.4f * s_glowSize * (float)vp.Height / 900.0f;		// sigma 2 quarter texels, 8 pixels, at 900 rows
 		for (Int pass = 0; pass < 3 && ok; ++pass)
 		{
-			IDirect3DSurface9 *dst = NULL;
-			ok = (SUCCEEDED(s_glowBlur[(pass == 1) ? 1 : 0]->GetSurfaceLevel(0, &dst)) && dst != NULL &&
-				  SUCCEEDED(dev->SetRenderTarget(0, dst))) ? TRUE : FALSE;
-			if (dst != NULL)
-				dst->Release();
+			ok = R3DPass::setTargetTexture(s_glowBlur[(pass == 1) ? 1 : 0]);
 			if (!ok)
 				break;
-			D3DVIEWPORT9 bvp;
-			bvp.X = 0; bvp.Y = 0; bvp.Width = w; bvp.Height = h; bvp.MinZ = 0.0f; bvp.MaxZ = 1.0f;
-			dev->SetViewport(&bvp);
-			const float c0[4] = { (float)pass, (pass == 0) ? 1.0f / (float)texW : 1.0f / (float)w,
-								  (pass == 0) ? 1.0f / (float)texH : 1.0f / (float)h, step };
-			dev->SetPixelShaderConstantF(0, c0, 1);
-			dev->SetTexture(0, (pass == 0) ? s_glowSrc : s_glowBlur[(pass == 1) ? 0 : 1]);
-			setResolveSampler(dev, 0, TRUE);
-			surroundQuad(dev, w, h);
+			const float params[4] = { (float)pass, (pass == 0) ? 1.0f / (float)texW : 1.0f / (float)w,
+									  (pass == 0) ? 1.0f / (float)texH : 1.0f / (float)h, step };
+			R3DPass::setUniform(s_uGlowPass, params, 1);
+			R3DPass::setTexture(0, (pass == 0) ? s_glowSrc : s_glowBlur[(pass == 1) ? 0 : 1]);
+			surroundQuad(w, h);
 		}
-		dev->SetTexture(0, NULL);
 	}
-	dev->SetRenderTarget(0, oldRT);
-	if (oldRT1 != NULL)
-	{
-		dev->SetRenderTarget(1, oldRT1);
-		oldRT1->Release();
-	}
-	dev->SetDepthStencilSurface(oldDS);
-	if (oldDS != NULL)
-		oldDS->Release();
-	oldRT->Release();
-	if (haveOldVp)
-		dev->SetViewport(&oldVp);
-	dev->SetRenderState(D3DRS_ZENABLE,          oldZ);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE,     oldZW);
-	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, oldAB);
-	dev->SetRenderState(D3DRS_ALPHATESTENABLE,  oldAT);
-	dev->SetRenderState(D3DRS_CULLMODE,         oldCull);
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE, oldCW);
-	dev->SetRenderState(D3DRS_SRCBLEND,         oldSrc);
-	dev->SetRenderState(D3DRS_DESTBLEND,        oldDst);
-	dev->SetRenderState(D3DRS_BLENDOP,          oldOp);
-	// Ronin @bugfix 18/11/2026 DX9: both screen copies draw an XYZ + UV quad - that layout, through the wrapper so its cache agrees,
-	// then the shaders found here (BindLayoutFVF clears the VS).
-	DX8Wrapper::BindLayoutFVF(D3DFVF_XYZ | D3DFVF_TEX1, "R3DTaa::buildGlow done");
-	dev->SetVertexShader(oldVS);
-	dev->SetPixelShader(oldPS);
-	if (oldVS != NULL)
-		oldVS->Release();
-	if (oldPS != NULL)
-		oldPS->Release();
+	R3DPass::end();
 	s_glowReady = (ok && s_glowDrawn > 0) ? TRUE : FALSE;
-	return s_glowReady;
 }
 
-// Ronin @feature 18/11/2026 DX9: the glow into a screen copy: c23 and s13. Every screen copy sets c23 - the rigid and tree shaders use
-// that register too, and a stale one would switch the glow on. `lights modelglowview 2` binds the unblurred source instead.
-static void bindGlow(IDirect3DDevice9 *dev)
+// Ronin @feature 17/10/2026 DX9: clip space spans the viewport, so the quad is the full -1..1 rect; its UVs address `vp`, that
+// sub-rect of a texW x texH texture. The half-pixel shift is measured (postRender's quad).
+static void viewQuad(const D3DVIEWPORT9 &vp, UnsignedInt texW, UnsignedInt texH)
 {
-	const float c23[4] = { s_glowReady ? s_glowStrength : 0.0f, (s_glowView > 0) ? 1.0f : 0.0f, (s_glowView == 2) ? 1.0f : 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(23, c23, 1);
+	const float u0 = (float)vp.X / (float)texW;
+	const float v0 = (float)vp.Y / (float)texH;
+	const float u1 = (float)(vp.X + vp.Width)  / (float)texW;
+	const float v1 = (float)(vp.Y + vp.Height) / (float)texH;
+	const float hx = 1.0f / (float)vp.Width;
+	const float hy = 1.0f / (float)vp.Height;
+	struct QuadVertex { float x, y, z; float u, v; };
+	const QuadVertex q[4] = { { -1.0f - hx,  1.0f + hy, 0.0f, u0, v0 }, { 1.0f - hx,  1.0f + hy, 0.0f, u1, v0 },
+							  { -1.0f - hx, -1.0f + hy, 0.0f, u0, v1 }, { 1.0f - hx, -1.0f + hy, 0.0f, u1, v1 } };
+	R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_STRIP, 2, q, sizeof(QuadVertex));
+}
+
+// Ronin @feature 24/12/2026 DX9: what the screen copy shows: `src` (texW x texH) over `vp`, the 3D view at `view` (0..1 of it).
+struct ScreenCopy
+{
+	IDirect3DBaseTexture9	*src;
+	UnsignedInt				texW, texH;
+	D3DVIEWPORT9			vp;
+	float					view[4];
+	Bool					floatScene;		// the tone curve bends a float scene only
+	Bool					lightMask;		// this frame's: its alpha keeps a lamp-lit pixel's colour in the night look
+	float					debug;
+	float					sharpen;
+	float					flash[4];		// rgb = 1 / the map's light, w = strength
+	IDirect3DBaseTexture9	*flashMask;
+};
+
+// Ronin @feature 24/12/2026 DX9: the resolve shader at weight 0, for TAA's last step and the finish pass alike. RGB only: the frame
+// buffer's alpha belongs to the soft water edge (Windowednew 31).
+static void drawScreenCopy(const ScreenCopy &c)
+{
+	if (s_copyProgram == NULL || !R3DPass::begin())
+		return;
+	R3DPass::setView(c.vp.X, c.vp.Y, c.vp.Width, c.vp.Height);
+	R3DPass::setProgram(s_copyProgram);
+	R3DPass::setState(COPY_RGB_STATE);
+	const float params[4]  = { 0.0f, 1.0f / (float)c.texW, 1.0f / (float)c.texH, 0.0f };
+	const float debug[4]   = { c.debug, 0.0f, 0.0f, 0.0f };
+	const float sharpen[4] = { c.sharpen, 0.0f, 0.0f, 0.0f };
+	const float tone[4]    = { s_white, c.floatScene ? 1.0f : 0.0f, s_spill, 0.0f };
+	R3DPass::setUniform(s_uParams, params, 1);
+	R3DPass::setUniform(s_uViewport, c.view, 1);
+	R3DPass::setUniform(s_uDebug, debug, 1);
+	R3DPass::setUniform(s_uSharpen, sharpen, 1);
+	R3DPass::setUniform(s_uFlash, c.flash, 1);
+	R3DPass::setUniform(s_uTone, tone, 1);
+	// Ronin @feature 15/10/2026 DX9: THE NIGHT LOOK (`night`): the dim's tint, w = on; lo, hi, floor. Then the dark lift (`night lift`):
+	// at night, with the look switched on.
+	float nightC[8], nightLevel[3];
+	nightConstants(nightC, nightLevel, c.lightMask);
+	const Bool night = (s_nightOn && R3DLocalLights::isEnabled() && TheGlobalData != NULL && TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT) ? TRUE : FALSE;
+	const float nightLiftC[4] = { s_nightLift, night ? 1.0f : 0.0f, 0.0f, 0.0f };
+	R3DPass::setUniform(s_uNight, nightC, 1);
+	R3DPass::setUniform(s_uNightKeep, nightC + 4, 1);
+	R3DPass::setUniform(s_uNightLift, nightLiftC, 1);
+	// Ronin @feature 21/10/2026 DX9: the grade: (on, saturation, mid-tones' power), the warm tint.
+	const float gradeC[4] = { gradeNow() ? 1.0f : 0.0f, s_gradeSat, s_gradeMids, 0.0f };
+	const float tint[4]   = { 1.0f, 1.0f - 0.12f * s_gradeWarm, 1.0f - 0.28f * s_gradeWarm, 0.0f };
+	R3DPass::setUniform(s_uGrade, gradeC, 1);
+	R3DPass::setUniform(s_uGradeTint, tint, 1);
+	// Ronin @feature 22/10/2026 DX9: vibrance and local contrast.
+	const float vivid[4] = { vividNow() ? 1.0f : 0.0f, vibranceNow(), s_surroundReady ? contrastNow() : 0.0f, vividNight() ? 1.0f : 0.0f };
+	R3DPass::setUniform(s_uVivid, vivid, 1);
+	// Ronin @feature 18/11/2026 DX9: the glow. `lights modelglowview 2` binds the unblurred source instead.
+	const float glow[4] = { s_glowReady ? s_glowStrength : 0.0f, (s_glowView > 0) ? 1.0f : 0.0f, (s_glowView == 2) ? 1.0f : 0.0f, 0.0f };
+	R3DPass::setUniform(s_uGlow, glow, 1);
+	R3DPass::setSampler(0, POINT_CLAMP);
+	R3DPass::setTexture(0, c.src);
+	if (c.lightMask)
+	{
+		R3DPass::setSampler(8, POINT_CLAMP);
+		R3DPass::setTexture(8, s_lightMaskTex->Peek_D3D_Texture());
+	}
+	if (c.flashMask != NULL)
+	{
+		R3DPass::setSampler(10, POINT_CLAMP);		// 1:1 with the frame
+		R3DPass::setTexture(10, c.flashMask);
+	}
+	if (s_surroundReady)
+	{
+		R3DPass::setSampler(11, LINEAR_CLAMP);
+		R3DPass::setTexture(11, s_surround[0]->Peek_D3D_Base_Texture());
+	}
 	if (s_glowReady)
 	{
-		dev->SetTexture(13, (s_glowView == 2) ? s_glowSrc : s_glowBlur[0]);
-		setResolveSampler(dev, 13, TRUE);
+		R3DPass::setSampler(13, LINEAR_CLAMP);
+		R3DPass::setTexture(13, (s_glowView == 2) ? s_glowSrc : s_glowBlur[0]);
 	}
+	viewQuad(c.vp, c.texW, c.texH);
+	R3DPass::end();
 }
 
-// Ronin @feature 17/10/2026 DX9: the screen copy without TAA - `src` over `vp` through the resolve shader at weight 0: the tone curve
-// for the float scene, then at night the dark lift and the night look. No history, CAS or flash (the scene drew its own).
-static void drawFinish(IDirect3DDevice9 *dev, IDirect3DTexture9 *src, const D3DVIEWPORT9 &vp, UnsignedInt texW, UnsignedInt texH,
-					   Bool floatScene, IDirect3DTexture9 *depthTex)
+// Ronin @feature 17/10/2026 DX9: the screen copy without TAA - `src` over `vp`: the tone curve for the float scene, then at night the
+// dark lift and the night look. No history, CAS or flash (the scene drew its own).
+static void drawFinish(IDirect3DTexture9 *src, const D3DVIEWPORT9 &vp, UnsignedInt texW, UnsignedInt texH, Bool floatScene,
+					   IDirect3DTexture9 *depthTex)
 {
 	// Ronin @feature 18/11/2026 DX9: the glow round a lamp, from the camera's clean view; `depthTex` NULL = none this frame.
 	D3DXMATRIX glowViewProj;
@@ -2728,218 +2685,99 @@ static void drawFinish(IDirect3DDevice9 *dev, IDirect3DTexture9 *src, const D3DV
 	if (!cameraViewProj(glowViewProj, glowNear, glowFar))
 		s_glowReady = FALSE;
 	else
-		buildGlow(dev, depthTex, texW, texH, vp, glowViewProj, glowNear, glowFar);
-	// Ronin @feature 22/10/2026 DX9: local contrast's surroundings, from this source, before anything below is set.
+		buildGlow(depthTex, texW, texH, vp, glowViewProj, glowNear, glowFar);
+	// Ronin @feature 22/10/2026 DX9: local contrast's surroundings, from this source.
 	const float surroundRect[4] = { (float)vp.X / (float)texW, (float)vp.Y / (float)texH, (float)vp.Width / (float)texW,
 								   (float)vp.Height / (float)texH };
-	buildSurround(dev, src, texW, texH, surroundRect, floatScene);
-	D3DVIEWPORT9 oldVp;
-	const Bool haveOldVp = SUCCEEDED(dev->GetViewport(&oldVp)) ? TRUE : FALSE;
-	dev->SetViewport(&vp);
-	DWORD oldZ = 0, oldZW = 0, oldAB = 0, oldAT = 0, oldCull = 0, oldCW = 0;
-	dev->GetRenderState(D3DRS_ZENABLE,          &oldZ);
-	dev->GetRenderState(D3DRS_ZWRITEENABLE,     &oldZW);
-	dev->GetRenderState(D3DRS_ALPHABLENDENABLE, &oldAB);
-	dev->GetRenderState(D3DRS_ALPHATESTENABLE,  &oldAT);
-	dev->GetRenderState(D3DRS_CULLMODE,         &oldCull);
-	dev->GetRenderState(D3DRS_COLORWRITEENABLE, &oldCW);
-	dev->SetRenderState(D3DRS_ZENABLE,          FALSE);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE,     FALSE);
-	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
-	dev->SetRenderState(D3DRS_ALPHATESTENABLE,  FALSE);
-	dev->SetRenderState(D3DRS_CULLMODE,         D3DCULL_NONE);
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
-
-	// Ronin @feature 17/10/2026 DX9: as postRender's screen copy - the quad spans the viewport, its UVs that sub-rect of `src`.
+	buildSurround(src, texW, texH, surroundRect, floatScene);
 	const float u0 = (float)vp.X / (float)texW;
 	const float v0 = (float)vp.Y / (float)texH;
-	const float u1 = (float)(vp.X + vp.Width)  / (float)texW;
-	const float v1 = (float)(vp.Y + vp.Height) / (float)texH;
-	const float hx = 1.0f / (float)vp.Width;
-	const float hy = 1.0f / (float)vp.Height;
-	struct QuadVertex { float x, y, z; float u, v; } q[4];
-	q[0].x = -1.0f - hx; q[0].y =  1.0f + hy; q[0].u = u0; q[0].v = v0;
-	q[1].x =  1.0f - hx; q[1].y =  1.0f + hy; q[1].u = u1; q[1].v = v0;
-	q[2].x = -1.0f - hx; q[2].y = -1.0f + hy; q[2].u = u0; q[2].v = v1;
-	q[3].x =  1.0f - hx; q[3].y = -1.0f + hy; q[3].u = u1; q[3].v = v1;
-	for (int i = 0; i < 4; ++i)
-		q[i].z = 0.0f;
-
-	DX8Wrapper::BindLayoutFVF(D3DFVF_XYZ | D3DFVF_TEX1, "R3DTaa::drawFinish");
-	dev->SetVertexShader(s_quadVS);		// after the layout bind - BindLayoutFVF clears the VS
-	dev->SetPixelShader(s_resolvePS);
-	const float c0[4] = { 0.0f, 1.0f / (float)texW, 1.0f / (float)texH, 0.0f };
-	dev->SetPixelShaderConstantF(0, c0, 1);
-	const float c5[4] = { u0, v0, u1 - u0, v1 - v0 };
-	dev->SetPixelShaderConstantF(5, c5, 1);
-	const float zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(6, zero4, 1);		// no debug view
-	dev->SetPixelShaderConstantF(7, zero4, 1);		// no CAS: it is TAA's
-	const float c8[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
-	dev->SetPixelShaderConstantF(8, c8, 1);			// no flash: without TAA the scene draws its own
-	const float c9[4] = { s_white, floatScene ? 1.0f : 0.0f, s_spill, 0.0f };
-	dev->SetPixelShaderConstantF(9, c9, 1);			// the tone curve bends a float scene only
-	const Bool nightMask = (s_lightMaskTex != NULL && s_lightMaskFrame == s_frameNo && s_lightMaskW == texW &&
-							s_lightMaskH == texH) ? TRUE : FALSE;
-	if (nightMask)
-	{
-		dev->SetTexture(8, s_lightMaskTex->Peek_D3D_Texture());
-		setResolveSampler(dev, 8);
-	}
-	float nightC[8], nightLevel[3];
-	nightConstants(nightC, nightLevel, nightMask);
-	dev->SetPixelShaderConstantF(17, nightC, 2);
-	const Bool night = (s_nightOn && R3DLocalLights::isEnabled() && TheGlobalData != NULL && TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT) ? TRUE : FALSE;
-	const float nightLiftC[4] = { s_nightLift, night ? 1.0f : 0.0f, 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(19, nightLiftC, 1);
-	bindGrade(dev);		// Ronin @feature 21/10/2026 DX9: the daytime grade
-	bindVivid(dev);
-	bindGlow(dev);		// Ronin @feature 18/11/2026 DX9: the glow round a lamp
-	dev->SetTexture(0, src);
-	setResolveSampler(dev, 0);
-	dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(QuadVertex));
-
-	dev->SetTexture(13, NULL);
-	dev->SetTexture(11, NULL);
-	dev->SetTexture(8, NULL);
-	dev->SetTexture(0, NULL);
-	dev->SetVertexShader(NULL);
-	dev->SetPixelShader(NULL);
-	dev->SetRenderState(D3DRS_ZENABLE,          oldZ);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE,     oldZW);
-	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, oldAB);
-	dev->SetRenderState(D3DRS_ALPHATESTENABLE,  oldAT);
-	dev->SetRenderState(D3DRS_CULLMODE,         oldCull);
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE, oldCW);
-	if (haveOldVp)
-		dev->SetViewport(&oldVp);
-	ShaderClass::Invalidate();
-	DX8Wrapper::Invalidate_Cached_Render_States();
-	DX8Wrapper::Invalidate_Texture_State(0, 1);
+	ScreenCopy c;
+	c.src = src;
+	c.texW = texW;
+	c.texH = texH;
+	c.vp = vp;
+	c.view[0] = u0;
+	c.view[1] = v0;
+	c.view[2] = (float)(vp.X + vp.Width) / (float)texW - u0;
+	c.view[3] = (float)(vp.Y + vp.Height) / (float)texH - v0;
+	c.floatScene = floatScene;
+	c.lightMask = (s_lightMaskTex != NULL && s_lightMaskFrame == s_frameNo && s_lightMaskW == texW && s_lightMaskH == texH) ? TRUE : FALSE;
+	c.debug = 0.0f;
+	c.sharpen = 0.0f;		// CAS is TAA's
+	c.flash[0] = c.flash[1] = c.flash[2] = 1.0f;
+	c.flash[3] = 0.0f;		// no flash: without TAA the scene draws its own
+	c.flashMask = NULL;
+	drawScreenCopy(c);
 }
 
-// Ronin @feature 19/10/2026 DX9: screen-space reflections without TAA - `src` (the frame, or HDR's float scene) copied, the scene
+// Ronin @feature 19/10/2026 DX9: screen-space reflections without TAA - `src` (NULL = the frame; HDR's float scene) copied, the scene
 // depth stored beside it, linear, and their camera, for next frame's getLastFrame. vp = the 3D view in `src`.
-static void storeLastFrame(IDirect3DDevice9 *dev, IDirect3DSurface9 *src, IDirect3DTexture9 *depthTex, const CameraClass *camera,
-						   const D3DVIEWPORT9 &vp)
+static void storeLastFrame(IDirect3DTexture9 *src, IDirect3DTexture9 *depthTex, const CameraClass *camera, const D3DVIEWPORT9 &vp)
 {
 	s_reflFrame = 0;
-	D3DSURFACE_DESC sd, dd;
-	if (src == NULL || depthTex == NULL || camera == NULL || FAILED(src->GetDesc(&sd)) || FAILED(depthTex->GetLevelDesc(0, &dd)) ||
-		dd.Width != sd.Width || dd.Height != sd.Height || sd.Width == 0 || sd.Height == 0)
-		return;
-	ensureShaders(dev);
-	if (s_quadVS == NULL || s_depthStorePS == NULL)
-		return;
-	if (s_reflColour == NULL || s_reflDepth == NULL || s_reflW != sd.Width || s_reflH != sd.Height || s_reflFormat != sd.Format)
+	UnsignedInt w = 0, h = 0, depthW = 0, depthH = 0;
+	R3DPass::FrameInfo frame;
+	if (src != NULL)
 	{
-		REF_PTR_RELEASE(s_reflColour);
+		if (!R3DPass::textureSize(src, &w, &h))
+			return;
+	}
+	else if (R3DPass::frameInfo(frame))
+	{
+		w = frame.width;
+		h = frame.height;
+	}
+	if (camera == NULL || s_storeProgram == NULL || !R3DPass::textureSize(depthTex, &depthW, &depthH) || depthW != w || depthH != h ||
+		w == 0 || h == 0)
+		return;
+	if (s_reflDepth == NULL || s_reflW != w || s_reflH != h)
+	{
 		REF_PTR_RELEASE(s_reflDepth);
 		s_reflW = 0;
 		s_reflH = 0;
-		WW3DFormat wwFormat = D3DFormat_To_WW3DFormat(sd.Format);
-		if (wwFormat == WW3D_FORMAT_UNKNOWN)
-			wwFormat = WW3D_FORMAT_A8R8G8B8;
-		s_reflColour = NEW_REF(TextureClass, (sd.Width, sd.Height, wwFormat, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
-		s_reflDepth  = NEW_REF(TextureClass, (sd.Width, sd.Height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
-		if (s_reflColour->Peek_D3D_Base_Texture() == NULL || s_reflDepth->Peek_D3D_Base_Texture() == NULL)
+		s_reflDepth = NEW_REF(TextureClass, (w, h, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
+		if (s_reflDepth->Peek_D3D_Base_Texture() == NULL)
 		{
-			REF_PTR_RELEASE(s_reflColour);	// macros with their own if - keep the braces
-			REF_PTR_RELEASE(s_reflDepth);
+			REF_PTR_RELEASE(s_reflDepth);	// a macro with its own if - keep the braces
 			return;
 		}
-		s_reflW      = sd.Width;
-		s_reflH      = sd.Height;
-		s_reflFormat = sd.Format;
+		s_reflW = w;
+		s_reflH = h;
 	}
-	IDirect3DSurface9 *colourSurf = s_reflColour->Get_D3D_Surface_Level();
-	IDirect3DSurface9 *depthSurf  = s_reflDepth->Get_D3D_Surface_Level();
-	IDirect3DSurface9 *oldRT = NULL, *oldDS = NULL;
-	// Ronin @feature 19/10/2026 DX9: StretchRect resolves a multisampled frame.
-	if (colourSurf != NULL && depthSurf != NULL && SUCCEEDED(dev->StretchRect(src, NULL, colourSurf, NULL, D3DTEXF_NONE)) &&
-		SUCCEEDED(dev->GetRenderTarget(0, &oldRT)) && oldRT != NULL)
+	if (!R3DPass::begin())
+		return;
+	const Bool copied = (src != NULL) ? R3DPass::copyTexture(s_reflColour, src) : R3DPass::copyFrame(s_reflColour);
+	if (copied && R3DPass::setTarget(s_reflDepth))
 	{
-		D3DVIEWPORT9 oldVp;
-		const Bool haveOldVp = SUCCEEDED(dev->GetViewport(&oldVp)) ? TRUE : FALSE;
-		dev->GetDepthStencilSurface(&oldDS);		// none while the store draws: the frame's may be multisampled
-		dev->SetDepthStencilSurface(NULL);
-		if (SUCCEEDED(dev->SetRenderTarget(0, depthSurf)))
-		{
-			DWORD oldZ = 0, oldZW = 0, oldAB = 0, oldAT = 0, oldCull = 0, oldCW = 0;
-			dev->GetRenderState(D3DRS_ZENABLE,          &oldZ);
-			dev->GetRenderState(D3DRS_ZWRITEENABLE,     &oldZW);
-			dev->GetRenderState(D3DRS_ALPHABLENDENABLE, &oldAB);
-			dev->GetRenderState(D3DRS_ALPHATESTENABLE,  &oldAT);
-			dev->GetRenderState(D3DRS_CULLMODE,         &oldCull);
-			dev->GetRenderState(D3DRS_COLORWRITEENABLE, &oldCW);
-			dev->SetRenderState(D3DRS_ZENABLE,          FALSE);
-			dev->SetRenderState(D3DRS_ZWRITEENABLE,     FALSE);
-			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
-			dev->SetRenderState(D3DRS_ALPHATESTENABLE,  FALSE);
-			dev->SetRenderState(D3DRS_CULLMODE,         D3DCULL_NONE);
-			dev->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE |
-														D3DCOLORWRITEENABLE_ALPHA);
-			CameraClass &cam = const_cast<CameraClass &>(*camera);
-			float zn = 1.0f, zf = 1000.0f;
-			cam.Get_Clip_Planes(zn, zf);
-			// Ronin @feature 19/10/2026 DX9: the whole target, texel for texel with the depth
-			const float hx = 1.0f / (float)sd.Width;
-			const float hy = 1.0f / (float)sd.Height;
-			struct QuadVertex { float x, y, z; float u, v; } q[4];
-			q[0].x = -1.0f - hx; q[0].y =  1.0f + hy; q[0].u = 0.0f; q[0].v = 0.0f;
-			q[1].x =  1.0f - hx; q[1].y =  1.0f + hy; q[1].u = 1.0f; q[1].v = 0.0f;
-			q[2].x = -1.0f - hx; q[2].y = -1.0f + hy; q[2].u = 0.0f; q[2].v = 1.0f;
-			q[3].x =  1.0f - hx; q[3].y = -1.0f + hy; q[3].u = 1.0f; q[3].v = 1.0f;
-			for (int i = 0; i < 4; ++i)
-				q[i].z = 0.0f;
-			DX8Wrapper::BindLayoutFVF(D3DFVF_XYZ | D3DFVF_TEX1, "R3DTaa::storeLastFrame");
-			dev->SetVertexShader(s_quadVS);		// after the layout bind - BindLayoutFVF clears the VS
-			dev->SetPixelShader(s_depthStorePS);
-			const float dcfg[4] = { 0.0f, zn, zf, 0.0f };		// w = 0: no auto-reactive flag
-			dev->SetPixelShaderConstantF(0, dcfg, 1);
-			dev->SetTexture(2, depthTex);
-			setResolveSampler(dev, 2);
-			dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(QuadVertex));
-			dev->SetTexture(2, NULL);
-			dev->SetVertexShader(NULL);
-			dev->SetPixelShader(NULL);
-			dev->SetRenderState(D3DRS_ZENABLE,          oldZ);
-			dev->SetRenderState(D3DRS_ZWRITEENABLE,     oldZW);
-			dev->SetRenderState(D3DRS_ALPHABLENDENABLE, oldAB);
-			dev->SetRenderState(D3DRS_ALPHATESTENABLE,  oldAT);
-			dev->SetRenderState(D3DRS_CULLMODE,         oldCull);
-			dev->SetRenderState(D3DRS_COLORWRITEENABLE, oldCW);
-			// Ronin @feature 19/10/2026 DX9: the camera, D3D convention as postRender builds it; no jitter without TAA
-			Matrix4x4 projMtx;
-			cam.Get_D3D_Projection_Matrix(&projMtx);
-			const Matrix4x4 viewMtx(cam.Get_View_Matrix());
-			const D3DMATRIX dv = To_D3DMATRIX(viewMtx);
-			const D3DMATRIX dp = To_D3DMATRIX(projMtx);
-			D3DXMATRIX dxView(dv), dxProj(dp);
-			D3DXMatrixMultiply(&s_reflViewProj, &dxView, &dxProj);
-			s_reflView[0] = (float)vp.X / (float)sd.Width;
-			s_reflView[1] = (float)vp.Y / (float)sd.Height;
-			s_reflView[2] = (float)vp.Width / (float)sd.Width;
-			s_reflView[3] = (float)vp.Height / (float)sd.Height;
-			s_reflFar   = zf;
-			s_reflFrame = s_frameNo;
-		}
-		dev->SetRenderTarget(0, oldRT);
-		dev->SetDepthStencilSurface(oldDS);
-		if (haveOldVp)
-			dev->SetViewport(&oldVp);
-		ShaderClass::Invalidate();
-		DX8Wrapper::Invalidate_Cached_Render_States();
-		DX8Wrapper::Invalidate_Texture_State(2, 1);
+		CameraClass &cam = const_cast<CameraClass &>(*camera);
+		float zn = 1.0f, zf = 1000.0f;
+		cam.Get_Clip_Planes(zn, zf);
+		R3DPass::setProgram(s_storeProgram);
+		R3DPass::setState(COPY_STATE);
+		const float dcfg[4] = { 0.0f, zn, zf, 0.0f };		// w = 0: no auto-reactive flag
+		R3DPass::setUniform(s_uDepthCfg, dcfg, 1);
+		R3DPass::setSampler(2, POINT_CLAMP);
+		R3DPass::setTexture(2, depthTex);
+		// Ronin @feature 19/10/2026 DX9: the whole target, texel for texel with the depth
+		const D3DVIEWPORT9 whole = { 0, 0, w, h, 0.0f, 1.0f };
+		viewQuad(whole, w, h);
+		// Ronin @feature 19/10/2026 DX9: the camera, D3D convention as postRender builds it; no jitter without TAA
+		Matrix4x4 projMtx;
+		cam.Get_D3D_Projection_Matrix(&projMtx);
+		const Matrix4x4 viewMtx(cam.Get_View_Matrix());
+		const D3DMATRIX dv = To_D3DMATRIX(viewMtx);
+		const D3DMATRIX dp = To_D3DMATRIX(projMtx);
+		D3DXMATRIX dxView(dv), dxProj(dp);
+		D3DXMatrixMultiply(&s_reflViewProj, &dxView, &dxProj);
+		s_reflView[0] = (float)vp.X / (float)w;
+		s_reflView[1] = (float)vp.Y / (float)h;
+		s_reflView[2] = (float)vp.Width / (float)w;
+		s_reflView[3] = (float)vp.Height / (float)h;
+		s_reflFar   = zf;
+		s_reflFrame = s_frameNo;
 	}
-	if (oldDS != NULL)
-		oldDS->Release();
-	if (oldRT != NULL)
-		oldRT->Release();
-	if (colourSurf != NULL)
-		colourSurf->Release();
-	if (depthSurf != NULL)
-		depthSurf->Release();
+	R3DPass::end();
 }
 
 // Ronin @feature 17/10/2026 DX9: HDR WITHOUT TAA (MSAA off) - the scene still goes to the float target; postRender brings it back
@@ -2952,7 +2790,7 @@ static Bool beginHdrAlone(void)
 		return FALSE;
 	ensureShaders(dev);
 	s_viewportOK = SUCCEEDED(dev->GetViewport(&s_viewport)) ? TRUE : FALSE;
-	if (s_quadVS == NULL || s_resolvePS == NULL || !s_viewportOK || !W3DShaderManager::canRenderToTexture() ||
+	if (s_copyProgram == NULL || !s_viewportOK || !W3DShaderManager::canRenderToTexture() ||
 		W3DShaderManager::isRenderingToTexture())
 		return FALSE;
 	W3DShaderManager::startRenderToTexture();
@@ -2976,16 +2814,9 @@ static void endHdrAlone(void)
 	WW3D::Get_Render_Target_Resolution(fbW, fbH, bits, windowed);
 	// Ronin @feature 19/10/2026 DX9: screen-space reflections without TAA read this float scene next frame, before its tone curve.
 	if (s_lastFrameWanted && depthSuspended && s_viewportOK)
-	{
-		IDirect3DSurface9 *sceneSurf = NULL;
-		if (SUCCEEDED(sceneTex->GetSurfaceLevel(0, &sceneSurf)) && sceneSurf != NULL)
-		{
-			storeLastFrame(dev, sceneSurf, DX8Wrapper::Peek_Scene_Depth_Texture(), s_camera, s_viewport);
-			sceneSurf->Release();
-		}
-	}
+		storeLastFrame(sceneTex, DX8Wrapper::Peek_Scene_Depth_Texture(), s_camera, s_viewport);
 	if (fbW > 0 && fbH > 0 && s_viewportOK)
-		drawFinish(dev, sceneTex, s_viewport, (UnsignedInt)fbW, (UnsignedInt)fbH, TRUE,
+		drawFinish(sceneTex, s_viewport, (UnsignedInt)fbW, (UnsignedInt)fbH, TRUE,
 				   depthSuspended ? DX8Wrapper::Peek_Scene_Depth_Texture() : NULL);	// Ronin @feature 18/11/2026 DX9: for the glow
 	if (depthSuspended)
 		DX8Wrapper::Resume_Scene_Depth();
@@ -3030,7 +2861,7 @@ Bool R3DTaa::preRender(const CameraClass &camera)
 	if (dev == NULL)
 		return FALSE;
 	ensureShaders(dev);
-	if (s_quadVS == NULL || s_resolvePS == NULL)
+	if (s_quadVS == NULL || s_resolvePS == NULL || s_copyProgram == NULL)
 		return FALSE;
 
 	// A script's view filter (black & white, motion blur, crossfade) already redirects the scene and owns the target.
@@ -3061,70 +2892,37 @@ void R3DTaa::finishScene(const CameraClass &camera)
 	if (dev == NULL || W3DShaderManager::isRenderingToTexture())
 		return;		// a script's view filter holds the frame
 	ensureShaders(dev);
-	if (s_quadVS == NULL || s_resolvePS == NULL)
+	R3DPass::FrameInfo frame;
+	if (s_copyProgram == NULL || !R3DPass::frameInfo(frame))
 		return;
-	IDirect3DSurface9 *rt = NULL;
-	if (FAILED(dev->GetRenderTarget(0, &rt)) || rt == NULL)
-		return;
-	D3DSURFACE_DESC rd;
-	const Bool descOK = (SUCCEEDED(rt->GetDesc(&rd)) && rd.Width > 0 && rd.Height > 0) ? TRUE : FALSE;
-	Bool ready = (descOK && finish) ? TRUE : FALSE;		// Ronin @feature 19/10/2026 DX9: the finish pass's own copy
-	if (ready && (s_finishCopy == NULL || s_finishW != rd.Width || s_finishH != rd.Height || s_finishFormat != rd.Format))
+	Bool ready = FALSE;		// Ronin @feature 19/10/2026 DX9: the finish pass's own copy
+	if (finish && R3DPass::begin())
 	{
-		REF_PTR_RELEASE(s_finishCopy);
-		s_finishW = 0;
-		s_finishH = 0;
-		WW3DFormat wwFormat = D3DFormat_To_WW3DFormat(rd.Format);
-		if (wwFormat == WW3D_FORMAT_UNKNOWN)
-			wwFormat = WW3D_FORMAT_A8R8G8B8;
-		s_finishCopy = NEW_REF(TextureClass, (rd.Width, rd.Height, wwFormat, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
-		if (s_finishCopy->Peek_D3D_Base_Texture() == NULL)
-		{
-			REF_PTR_RELEASE(s_finishCopy);	// a macro with its own if - keep the braces
-			ready = FALSE;
-		}
-		else
-		{
-			s_finishW = rd.Width;
-			s_finishH = rd.Height;
-			s_finishFormat = rd.Format;
-		}
-	}
-	if (ready)
-	{
-		IDirect3DSurface9 *copySurf = s_finishCopy->Get_D3D_Surface_Level();
-		ready = (copySurf != NULL && SUCCEEDED(dev->StretchRect(rt, NULL, copySurf, NULL, D3DTEXF_NONE))) ? TRUE : FALSE;
-		if (copySurf != NULL)
-			copySurf->Release();
-	}
-	if (!descOK)
-	{
-		rt->Release();
-		return;
+		ready = R3DPass::copyFrame(s_finishCopy);
+		R3DPass::end();
 	}
 
 	Vector2 vpMin, vpMax;
 	camera.Get_Viewport(vpMin, vpMax);
 	D3DVIEWPORT9 vp;
-	vp.X      = (DWORD)(vpMin.X * (float)rd.Width + 0.5f);
-	vp.Y      = (DWORD)(vpMin.Y * (float)rd.Height + 0.5f);
-	vp.Width  = (DWORD)((vpMax.X - vpMin.X) * (float)rd.Width + 0.5f);
-	vp.Height = (DWORD)((vpMax.Y - vpMin.Y) * (float)rd.Height + 0.5f);
+	vp.X      = (DWORD)(vpMin.X * (float)frame.width + 0.5f);
+	vp.Y      = (DWORD)(vpMin.Y * (float)frame.height + 0.5f);
+	vp.Width  = (DWORD)((vpMax.X - vpMin.X) * (float)frame.width + 0.5f);
+	vp.Height = (DWORD)((vpMax.Y - vpMin.Y) * (float)frame.height + 0.5f);
 	vp.MinZ   = 0.0f;
 	vp.MaxZ   = 1.0f;
-	const Bool vpOK = (vp.Width > 0 && vp.Height > 0 && vp.X + vp.Width <= rd.Width && vp.Y + vp.Height <= rd.Height) ? TRUE : FALSE;
+	const Bool vpOK = (vp.Width > 0 && vp.Height > 0 && vp.X + vp.Width <= frame.width && vp.Y + vp.Height <= frame.height) ? TRUE : FALSE;
 	// Ronin @feature 19/10/2026 DX9: the frame as the scene left it, before the night look draws over it - as TAA's history.
 	if (store && vpOK && DX8Wrapper::Suspend_Scene_Depth())
 	{
-		storeLastFrame(dev, rt, DX8Wrapper::Peek_Scene_Depth_Texture(), &camera, vp);
+		storeLastFrame(NULL, DX8Wrapper::Peek_Scene_Depth_Texture(), &camera, vp);
 		DX8Wrapper::Resume_Scene_Depth();
 	}
-	rt->Release();
 	if (ready && vpOK)
 	{
 		// Ronin @feature 18/11/2026 DX9: the glow tests its art against the scene depth - readable only while suspended.
 		const Bool glowDepth = (glowWanted() && DX8Wrapper::Suspend_Scene_Depth()) ? TRUE : FALSE;
-		drawFinish(dev, s_finishCopy->Peek_D3D_Texture(), vp, rd.Width, rd.Height, FALSE,
+		drawFinish(s_finishCopy->Peek_D3D_Texture(), vp, frame.width, frame.height, FALSE,
 				   glowDepth ? DX8Wrapper::Peek_Scene_Depth_Texture() : NULL);
 		if (glowDepth)
 			DX8Wrapper::Resume_Scene_Depth();
@@ -3881,67 +3679,37 @@ void R3DTaa::postRender(void)
 		if (!s_curViewProjValid)
 			s_glowReady = FALSE;
 		else
-			buildGlow(dev, depthTex, (UnsignedInt)fbW, (UnsignedInt)fbH, svp, s_curViewProjClean, s_zNear, s_zFar);
-		// Ronin @feature 22/10/2026 DX9: local contrast's surroundings, from what this copy shows, before its constants are set.
-		buildSurround(dev, wroteHistory ? (IDirect3DBaseTexture9 *)s_history[s_historyIndex]->Peek_D3D_Texture() : (IDirect3DBaseTexture9 *)sceneTex,
-					  (UnsignedInt)fbW, (UnsignedInt)fbH, c5, (s_floatNow && !wroteHistory) ? TRUE : FALSE);
-		// RGB only for the screen copy. Alpha had to be writable for the history above, but the frame buffer's alpha
-		// belongs to the soft water edge (Windowednew §31) and nothing here should be writing it.
-		dev->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN |
-													D3DCOLORWRITEENABLE_BLUE);
-		const float c0[4] = { 0.0f, 1.0f / (float)fbW, 1.0f / (float)fbH, 0.0f };
-		dev->SetPixelShaderConstantF(0, c0, 1);
+			buildGlow(depthTex, (UnsignedInt)fbW, (UnsignedInt)fbH, svp, s_curViewProjClean, s_zNear, s_zFar);
+		// Ronin @feature 22/10/2026 DX9: local contrast's surroundings, from what this copy shows.
+		ScreenCopy c;
+		c.src = wroteHistory ? (IDirect3DBaseTexture9 *)s_history[s_historyIndex]->Peek_D3D_Texture() : (IDirect3DBaseTexture9 *)sceneTex;
+		c.texW = (UnsignedInt)fbW;
+		c.texH = (UnsignedInt)fbH;
+		c.vp = vp;
+		for (Int k = 0; k < 4; ++k)
+			c.view[k] = c5[k];
+		// Ronin @feature 12/10/2026 DX9: HDR stage 1b: stage 0 is the bent history here - or, without one, the raw float scene.
+		c.floatScene = (s_floatNow && !wroteHistory) ? TRUE : FALSE;
+		buildSurround(c.src, c.texW, c.texH, c5, c.floatScene);
 		// Debug 3 is the ONE view that must run in this pass: it reads back the motion memory the resolve stored in
 		// alpha. Running it in the resolve pass instead would write the debug colour into the history and corrupt the
 		// very signal being measured. Every other view stays off here.
-		const float dbg = (s_debugMode == 3) ? 3.0f : 0.0f;
-		const float c6off[4] = { dbg, 0.0f, 0.0f, 0.0f };
-		dev->SetPixelShaderConstantF(6, c6off, 1);
-		const float c7cas[4] = { s_sharpen, 0.0f, 0.0f, 0.0f };	// Ronin @feature 26/09/2026 DX9: CAS here, never in pass 1
-		dev->SetPixelShaderConstantF(7, c7cas, 1);
-		// Ronin @feature 12/10/2026 DX9: HDR stage 1b: stage 0 is the bent history here - or, without one, the raw float scene.
-		const float c9copy[4] = { s_white, (s_floatNow && !wroteHistory) ? 1.0f : 0.0f, s_spill, 0.0f };
-		dev->SetPixelShaderConstantF(9, c9copy, 1);
-		// Ronin @feature 15/10/2026 DX9: THE NIGHT LOOK (`night`): c17 = the dim's tint, w = on; c18 = lo, hi, floor.
-		// Ronin @feature 15/10/2026 DX9: the light mask at s8 too when it is this frame's: its alpha keeps a lamp-lit pixel's colour.
-		const Bool nightMask = (s_lightMaskTex != NULL && s_lightMaskStamp == s_moverFrame && s_lightMaskW == (UnsignedInt)fbW &&
-								s_lightMaskH == (UnsignedInt)fbH) ? TRUE : FALSE;
-		if (nightMask)
-		{
-			dev->SetTexture(8, s_lightMaskTex->Peek_D3D_Texture());
-			setResolveSampler(dev, 8);
-		}
-		float nightC[8], nightLevel[3];
-		nightConstants(nightC, nightLevel, nightMask);
-		dev->SetPixelShaderConstantF(17, nightC, 2);
-		// Ronin @feature 15/10/2026 DX9: the dark lift (`night lift`), c19: at night, with the look switched on.
-		const float nightLiftC[4] = { s_nightLift, (s_nightOn && R3DLocalLights::isEnabled() && TheGlobalData != NULL && TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT) ? 1.0f : 0.0f,
-									  0.0f, 0.0f };
-		dev->SetPixelShaderConstantF(19, nightLiftC, 1);
-		// Ronin @bugfix 09/10/2026 DX9: the selection flash, added here - after the resolve, never in the history. c8 = 1 / the map's light
-		// (frame -> surface colour, as the local lights use) and the strength; s10 = the mask the velocity pass drew.
-		const Bool useFlash = (s_flashTex != NULL && s_flashStamp == s_moverFrame && s_flashW == (UnsignedInt)fbW &&
-							   s_flashH == (UnsignedInt)fbH) ? TRUE : FALSE;
-		float c8[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
+		c.debug = (s_debugMode == 3) ? 3.0f : 0.0f;
+		c.sharpen = s_sharpen;		// Ronin @feature 26/09/2026 DX9: CAS here, never in pass 1
+		c.lightMask = (s_lightMaskTex != NULL && s_lightMaskStamp == s_moverFrame && s_lightMaskW == c.texW && s_lightMaskH == c.texH) ? TRUE : FALSE;
+		// Ronin @bugfix 09/10/2026 DX9: the selection flash, added here - after the resolve, never in the history: 1 / the map's light
+		// (frame -> surface colour, as the local lights use) and the strength; the mask is the velocity pass's.
+		const Bool useFlash = (s_flashTex != NULL && s_flashStamp == s_moverFrame && s_flashW == c.texW && s_flashH == c.texH) ? TRUE : FALSE;
+		c.flash[0] = c.flash[1] = c.flash[2] = 1.0f;
+		c.flash[3] = 0.0f;
+		c.flashMask = NULL;
 		if (useFlash)
 		{
-			getMapLightFactor(c8);
-			c8[3] = TAA_FLASH_GAIN;
-			dev->SetTexture(10, s_flashTex->Peek_D3D_Texture());
-			setResolveSampler(dev, 10);		// POINT - 1:1 with the frame
+			getMapLightFactor(c.flash);
+			c.flash[3] = TAA_FLASH_GAIN;
+			c.flashMask = s_flashTex->Peek_D3D_Texture();
 		}
-		dev->SetPixelShaderConstantF(8, c8, 1);
-		dev->SetTexture(0, wroteHistory ? s_history[s_historyIndex]->Peek_D3D_Texture()
-										: (IDirect3DBaseTexture9 *)sceneTex);
-		setResolveSampler(dev, 0);
-		bindGrade(dev);		// Ronin @feature 21/10/2026 DX9: the daytime grade, on the screen copy only - never the history
-		bindVivid(dev);
-		bindGlow(dev);		// Ronin @feature 18/11/2026 DX9: the glow round a lamp, likewise
-		dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(QuadVertex));
-		dev->SetTexture(13, NULL);
-		dev->SetTexture(11, NULL);
-		dev->SetTexture(10, NULL);
-		dev->SetTexture(8, NULL);	// Ronin @feature 15/10/2026 DX9: the night look's light mask
+		drawScreenCopy(c);
 	}
 
 	if (wroteHistory)

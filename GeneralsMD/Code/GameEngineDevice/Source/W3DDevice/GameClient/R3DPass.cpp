@@ -691,11 +691,22 @@ static void wholeTarget(IDirect3DSurface9 *surface)
 	D3DSURFACE_DESC d;
 	if (FAILED(surface->GetDesc(&d)))
 		return;
-	const D3DVIEWPORT9 vp = { 0, 0, d.Width, d.Height, 0.0f, 1.0f };
+	R3DPass::setView(0, 0, d.Width, d.Height);
+}
+
+void R3DPass::setView(UnsignedInt x, UnsignedInt y, UnsignedInt width, UnsignedInt height)
+{
+	const D3DVIEWPORT9 vp = { x, y, width, height, 0.0f, 1.0f };
 	device()->SetViewport(&vp);
 	device()->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
 	device()->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
 	s_viewChanged = TRUE;
+}
+
+// Ronin @feature 24/12/2026 DX9: D3D9's Clear stops at the viewport, so at setView's part.
+void R3DPass::clear(UnsignedInt argb)
+{
+	device()->Clear(0, NULL, D3DCLEAR_TARGET, (D3DCOLOR)argb, 1.0f, 0);
 }
 
 // Ronin @feature 24/12/2026 DX9: the frame's depth buffer (multisampled at times) and second target are the frame's size: both
@@ -761,11 +772,11 @@ Bool R3DPass::frameSize(UnsignedInt *width, UnsignedInt *height)
 	return TRUE;
 }
 
-Bool R3DPass::copyFrame(TextureClass *&copy)
+// Ronin @feature 24/12/2026 DX9: StretchRect resolves a multisampled frame.
+static Bool copySurface(IDirect3DSurface9 *source, TextureClass *&copy)
 {
-	IDirect3DSurface9 *frame = frameTarget();
 	D3DSURFACE_DESC fd;
-	if (frame == NULL || FAILED(frame->GetDesc(&fd)))
+	if (source == NULL || FAILED(source->GetDesc(&fd)))
 		return FALSE;
 	WW3DFormat format = D3DFormat_To_WW3DFormat(fd.Format);
 	if (format == WW3D_FORMAT_UNKNOWN)
@@ -784,9 +795,24 @@ Bool R3DPass::copyFrame(TextureClass *&copy)
 		}
 	}
 	IDirect3DSurface9 *dst = copy->Get_D3D_Surface_Level();
-	const Bool ok = (dst != NULL && SUCCEEDED(device()->StretchRect(frame, NULL, dst, NULL, D3DTEXF_NONE))) ? TRUE : FALSE;
+	const Bool ok = (dst != NULL && SUCCEEDED(device()->StretchRect(source, NULL, dst, NULL, D3DTEXF_NONE))) ? TRUE : FALSE;
 	if (dst != NULL)
 		dst->Release();
+	return ok;
+}
+
+Bool R3DPass::copyFrame(TextureClass *&copy)
+{
+	return copySurface(frameTarget(), copy);
+}
+
+Bool R3DPass::copyTexture(TextureClass *&copy, IDirect3DTexture9 *source)
+{
+	IDirect3DSurface9 *surface = NULL;
+	if (source == NULL || FAILED(source->GetSurfaceLevel(0, &surface)))
+		return FALSE;
+	const Bool ok = copySurface(surface, copy);
+	surface->Release();
 	return ok;
 }
 
@@ -946,6 +972,12 @@ void R3DPass::drawUP(Primitive prim, Int primitives, const void *vertices, Int s
 {
 	uploadUniforms();
 	device()->DrawPrimitiveUP(primitiveOf(prim), (UINT)primitives, vertices, (UINT)stride);
+}
+
+void R3DPass::drawIndexedUP(Primitive prim, Int vertexCount, Int primitives, const UnsignedShort *indices, const void *vertices, Int stride)
+{
+	uploadUniforms();
+	device()->DrawIndexedPrimitiveUP(primitiveOf(prim), 0, (UINT)vertexCount, (UINT)primitives, indices, D3DFMT_INDEX16, vertices, (UINT)stride);
 }
 
 void R3DPass::drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int startIndex, Int primitives)

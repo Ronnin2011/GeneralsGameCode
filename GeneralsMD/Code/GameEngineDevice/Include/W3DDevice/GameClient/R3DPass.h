@@ -145,13 +145,19 @@ namespace R3DPass
 	// no scissor or clip plane; another target has no depth buffer and no second target. FALSE = not bound: do not draw.
 	Bool	setTarget(TextureClass *target);
 	Bool	setTargetTexture(IDirect3DTexture9 *target);		// one of createTarget's
+	// Ronin @feature 24/12/2026 DX9: the draws cover this part of the bound target (pixels), until setTarget or end(); no
+	// scissor or clip plane. clear fills that part with one colour, ARGB.
+	void	setView(UnsignedInt x, UnsignedInt y, UnsignedInt width, UnsignedInt height);
+	void	clear(UnsignedInt argb);
 	// Ronin @feature 24/12/2026 DX9: what the program writes to COLOR1: a target beside the bound one, its size, written where
 	// colorWrite says, until setTarget, end() or NULL. Not for a frame that has a second target or is multisampled.
 	Bool	setSecondTarget(TextureClass *target, UnsignedInt colorWrite);
 	Bool	frameSize(UnsignedInt *width, UnsignedInt *height);
 	Bool	copyFrame(TextureClass *&copy);					// the frame as it stands; (re)made at its size and format
+	Bool	copyTexture(TextureClass *&copy, IDirect3DTexture9 *source);	// likewise, another render target
 	Bool	textureSize(IDirect3DTexture9 *texture, UnsignedInt *width, UnsignedInt *height);
 	void	drawUP(Primitive prim, Int primitives, const void *vertices, Int stride);	// vertices from memory
+	void	drawIndexedUP(Primitive prim, Int vertexCount, Int primitives, const UnsignedShort *indices, const void *vertices, Int stride);
 	void	drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int startIndex, Int primitives);
 	void	end(void);
 }
