@@ -13,6 +13,7 @@ struct IDirect3DBaseTexture9;
 struct IDirect3DTexture9;
 struct IDirect3DCubeTexture9;
 class TextureClass;
+class ZTextureClass;
 class DX8VertexBufferClass;
 class DX8IndexBufferClass;
 class DynamicVBAccessClass;
@@ -144,16 +145,21 @@ namespace R3DPass
 	// reset). NULL = the frame's own target; end() puts it and its viewport back. The draws then cover the whole target,
 	// no scissor or clip plane; another target has no depth buffer and no second target. FALSE = not bound: do not draw.
 	Bool	setTarget(TextureClass *target);
+	Bool	setTarget(TextureClass *target, ZTextureClass *depth);	// Ronin @feature 25/12/2026 DX9: with a depth buffer of its own
 	Bool	setTargetTexture(IDirect3DTexture9 *target);		// one of createTarget's
 	// Ronin @feature 24/12/2026 DX9: the draws cover this part of the bound target (pixels), until setTarget or end(); no
 	// scissor or clip plane. clear fills that part with one colour, ARGB.
 	void	setView(UnsignedInt x, UnsignedInt y, UnsignedInt width, UnsignedInt height);
 	void	clear(UnsignedInt argb);
+	void	clearDepth(void);								// the own depth buffer, to the far plane
 	// Ronin @feature 24/12/2026 DX9: what the program writes to COLOR1: a target beside the bound one, its size, written where
 	// colorWrite says, until setTarget, end() or NULL. Not for a frame that has a second target or is multisampled.
 	Bool	setSecondTarget(TextureClass *target, UnsignedInt colorWrite);
 	Bool	frameSize(UnsignedInt *width, UnsignedInt *height);
 	Bool	copyFrame(TextureClass *&copy);					// the frame as it stands; (re)made at its size and format
+	// Ronin @feature 25/12/2026 DX9: in a pass or not: the frame into a target of the pass's own, in the frame's exact format (HDR's
+	// float too). Its owner frees it before a reset, as createTarget's.
+	Bool	copyFrame(IDirect3DTexture9 *&copy);
 	Bool	copyTexture(TextureClass *&copy, IDirect3DTexture9 *source);	// likewise, another render target
 	Bool	textureSize(IDirect3DTexture9 *texture, UnsignedInt *width, UnsignedInt *height);
 	void	drawUP(Primitive prim, Int primitives, const void *vertices, Int stride);	// vertices from memory

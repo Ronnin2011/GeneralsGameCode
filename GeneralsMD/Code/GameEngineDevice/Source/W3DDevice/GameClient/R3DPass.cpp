@@ -71,6 +71,7 @@ static R3DPass::Program		*s_program = NULL;		// the program setProgram bound
 // Ronin @feature 24/12/2026 DX9: the frame's target as the pass found it, held while it draws elsewhere; its viewport.
 static IDirect3DSurface9	*s_frameTarget = NULL;
 static Bool					s_targetSwitched = FALSE;
+static Bool					s_ownDepth = FALSE;			// setTarget's own depth buffer is bound
 static D3DVIEWPORT9			s_frameViewport;
 static Bool					s_haveViewport = FALSE;
 static Bool					s_viewChanged = FALSE;		// setTarget set a viewport of its own
@@ -531,7 +532,8 @@ Bool R3DPass::fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, co
 	if (texture == NULL && FAILED(device()->CreateTexture((UINT)width, (UINT)height, 1, usage, D3DFMT_A8R8G8B8, pool, &texture, NULL)))
 		texture = NULL;
 	D3DLOCKED_RECT lock;
-	if (texture == NULL || FAILED(texture->LockRect(0, &lock, NULL, 0)))
+	// Ronin @feature 25/12/2026 DX9: every texel is written: a dynamic texture (9Ex) is discarded, so nothing waits for the GPU.
+	if (texture == NULL || FAILED(texture->LockRect(0, &lock, NULL, (usage & D3DUSAGE_DYNAMIC) ? D3DLOCK_DISCARD : 0)))
 		return FALSE;
 	copyRows(lock, width, height, argb);
 	texture->UnlockRect(0);
@@ -619,6 +621,7 @@ Bool R3DPass::begin(Bool keepConstants)
 	s_frameTarget1 = NULL;
 	s_ownTarget1 = FALSE;
 	s_targetSwitched = FALSE;
+	s_ownDepth = FALSE;
 	s_viewChanged = FALSE;
 	s_haveViewport = SUCCEEDED(dev->GetViewport(&s_frameViewport)) ? TRUE : FALSE;
 	s_constantsKept = (keepConstants && SUCCEEDED(dev->GetPixelShaderConstantF(0, &s_savedConstants[0][0], PS_CONSTANTS))) ? TRUE : FALSE;
@@ -683,6 +686,7 @@ static void frameTargetsBack(void)
 		s_frameDepth = NULL;
 	}
 	s_targetSwitched = FALSE;
+	s_ownDepth = FALSE;
 }
 
 // Ronin @feature 24/12/2026 DX9: the draws cover the whole of a target: its size as the viewport, no scissor or clip plane.
@@ -709,9 +713,14 @@ void R3DPass::clear(UnsignedInt argb)
 	device()->Clear(0, NULL, D3DCLEAR_TARGET, (D3DCOLOR)argb, 1.0f, 0);
 }
 
+void R3DPass::clearDepth(void)
+{
+	device()->Clear(0, NULL, D3DCLEAR_ZBUFFER, 0, 1.0f, 0);
+}
+
 // Ronin @feature 24/12/2026 DX9: the frame's depth buffer (multisampled at times) and second target are the frame's size: both
 // come off for another target.
-static Bool bindTarget(IDirect3DSurface9 *surface)
+static Bool bindTarget(IDirect3DSurface9 *surface, IDirect3DSurface9 *depth = NULL)
 {
 	IDirect3DDevice9 *dev = device();
 	if (surface == NULL || frameTarget() == NULL)
@@ -728,8 +737,17 @@ static Bool bindTarget(IDirect3DSurface9 *surface)
 			dev->SetRenderTarget(1, NULL);
 		s_targetSwitched = TRUE;
 	}
+	if (s_ownDepth)
+		dev->SetDepthStencilSurface(NULL);
+	s_ownDepth = FALSE;
 	if (FAILED(dev->SetRenderTarget(0, surface)))
 		return FALSE;
+	if (depth != NULL)
+	{
+		if (FAILED(dev->SetDepthStencilSurface(depth)))
+			return FALSE;
+		s_ownDepth = TRUE;
+	}
 	wholeTarget(surface);
 	return TRUE;
 }
@@ -748,6 +766,18 @@ Bool R3DPass::setTarget(TextureClass *target)
 	const Bool ok = bindTarget(surface);
 	if (surface != NULL)
 		surface->Release();
+	return ok;
+}
+
+Bool R3DPass::setTarget(TextureClass *target, ZTextureClass *depth)
+{
+	IDirect3DSurface9 *surface = (target != NULL) ? target->Get_D3D_Surface_Level() : NULL;
+	IDirect3DSurface9 *z = (depth != NULL) ? depth->Get_D3D_Surface_Level() : NULL;
+	const Bool ok = (surface != NULL && z != NULL) ? bindTarget(surface, z) : FALSE;
+	if (surface != NULL)
+		surface->Release();
+	if (z != NULL)
+		z->Release();
 	return ok;
 }
 
@@ -804,6 +834,27 @@ static Bool copySurface(IDirect3DSurface9 *source, TextureClass *&copy)
 Bool R3DPass::copyFrame(TextureClass *&copy)
 {
 	return copySurface(frameTarget(), copy);
+}
+
+// Ronin @feature 25/12/2026 DX9: asks the device itself, not frameTarget: that one is held until end().
+Bool R3DPass::copyFrame(IDirect3DTexture9 *&copy)
+{
+	IDirect3DSurface9 *frame = NULL, *dst = NULL;
+	D3DSURFACE_DESC fd, cd;
+	if (device() == NULL || FAILED(device()->GetRenderTarget(0, &frame)) || frame == NULL)
+		return FALSE;
+	Bool ok = SUCCEEDED(frame->GetDesc(&fd)) ? TRUE : FALSE;
+	if (ok && (copy == NULL || FAILED(copy->GetLevelDesc(0, &cd)) || cd.Width != fd.Width || cd.Height != fd.Height || cd.Format != fd.Format))
+	{
+		freeTexture(copy);
+		if (FAILED(device()->CreateTexture(fd.Width, fd.Height, 1, D3DUSAGE_RENDERTARGET, fd.Format, D3DPOOL_DEFAULT, &copy, NULL)))
+			copy = NULL;
+	}
+	ok = (ok && copy != NULL && SUCCEEDED(copy->GetSurfaceLevel(0, &dst)) && SUCCEEDED(device()->StretchRect(frame, NULL, dst, NULL, D3DTEXF_NONE))) ? TRUE : FALSE;
+	if (dst != NULL)
+		dst->Release();
+	frame->Release();
+	return ok;
 }
 
 Bool R3DPass::copyTexture(TextureClass *&copy, IDirect3DTexture9 *source)
