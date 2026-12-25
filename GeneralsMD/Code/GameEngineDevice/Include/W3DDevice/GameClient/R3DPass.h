@@ -115,7 +115,8 @@ namespace R3DPass
 
 	Bool	ready(void);					// a device to draw with
 	// Ronin @feature 24/12/2026 DX9: the frame as it is bound now, inside a pass or not. isFloat = HDR's 16-bit float.
-	struct FrameInfo { UnsignedInt width, height; Bool multisampled; Bool isFloat; };
+	// Ronin @feature 25/12/2026 DX9: target = which one it is: only to compare, the same value = the same target.
+	struct FrameInfo { UnsignedInt width, height; Bool multisampled; Bool isFloat; const void *target; };
 	Bool	frameInfo(FrameInfo &info);
 	Bool	secondTargetBound(void);		// TRUE inside another pass that binds two targets (TAA's masks)
 	Bool	twoTargets(void);				// Ronin @feature 25/12/2026 DX9: the GPU can draw into two targets at once, blending into both

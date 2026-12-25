@@ -350,6 +350,7 @@ Bool R3DPass::frameInfo(FrameInfo &info)
 	info.height = d.Height;
 	info.multisampled = (d.MultiSampleType != D3DMULTISAMPLE_NONE) ? TRUE : FALSE;
 	info.isFloat = (d.Format == D3DFMT_A16B16G16R16F) ? TRUE : FALSE;
+	info.target = rt;
 	return TRUE;
 }
 
