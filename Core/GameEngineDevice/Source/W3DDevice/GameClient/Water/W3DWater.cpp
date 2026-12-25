@@ -207,6 +207,34 @@ static void countLayerDraw(UnsignedInt &draws, UnsignedInt &psDraws)
 static const R3DPass::State WATER_STATE = { TRUE, R3DPass::BLEND_SRC_ALPHA, R3DPass::BLEND_INV_SRC_ALPHA, TRUE, FALSE,
 	R3DPass::CMP_LESS_EQUAL, 0.0f, 0.0f, R3DPass::CULL_NONE, R3DPass::WRITE_RGB };
 
+// Ronin @feature 25/12/2026 DX9: the wakes' through R3DPass: they add up in their own target, all four channels, no depth.
+static const R3DPass::State WAKE_STATE = { TRUE, R3DPass::BLEND_ONE, R3DPass::BLEND_ONE, FALSE, FALSE,
+	R3DPass::CMP_LESS_EQUAL, 0.0f, 0.0f, R3DPass::CULL_NONE, R3DPass::WRITE_RGBA };
+static const DWORD WAKE_FVF = D3DFVF_XYZ | D3DFVF_TEX2 | D3DFVF_TEXCOORDSIZE4(0) | D3DFVF_TEXCOORDSIZE4(1);	// renderWakes' WakeVertex
+
+struct WakeUniforms
+{
+	R3DPass::Uniform *map, *arm, *wash, *feather, *ring, *idle, *idleK, *shape;
+};
+
+static const WakeUniforms &wakeUniforms()
+{
+	static WakeUniforms u = { nullptr };
+	if (u.map == nullptr)
+	{
+		const R3DPass::UniformType V = R3DPass::UNIFORM_VEC4;
+		u.map     = R3DPass::createUniform("g_Map", V, 1);
+		u.arm     = R3DPass::createUniform("g_Arm", V, 1);
+		u.wash    = R3DPass::createUniform("g_Wash", V, 1);
+		u.feather = R3DPass::createUniform("g_Feather", V, 1);
+		u.ring    = R3DPass::createUniform("g_Ring", V, 1);
+		u.idle    = R3DPass::createUniform("g_Idle", V, 1);
+		u.idleK   = R3DPass::createUniform("g_IdleK", V, 1);
+		u.shape   = R3DPass::createUniform("g_Shape", V, 1);
+	}
+	return u;
+}
+
 static Int getRiverVertexDiffuse(W3DShroud *shroud, Real x, Real y, Real shadeR, Real shadeG, Real shadeB, Int diffuse)
 {
 	if (!shroud)
@@ -457,8 +485,7 @@ WaterRenderObjClass::WaterRenderObjClass()
 	m_swellCellSea=0.0f;			// Ronin @feature 03/10/2026 DX9: phase 5 - 0 = none drawn yet: the profile's `swellcell`
 	m_swellCellLake=0.0f;
 	m_wakeTexture=nullptr;			// Ronin @feature 03/10/2026 DX9: phase 5 - wakes
-	m_wakeVS=nullptr;
-	m_wakePS=nullptr;
+	m_wakeProg=nullptr;
 	m_wakeFormat=-1;				// not asked yet
 	m_wakeScale=0.0f;
 	m_wakeOffsetU=0.0f;
@@ -782,9 +809,8 @@ void WaterRenderObjClass::ReleaseResources()
 	m_refractionW = m_refractionH = 0;
 	m_refractionOK = FALSE;
 	// Ronin @feature 03/10/2026 DX9: phase 5 - the wake target (rebuilt by the next renderWakes) and its shaders
-	SAFE_RELEASE(m_wakeTexture);
-	SAFE_RELEASE(m_wakeVS);
-	SAFE_RELEASE(m_wakePS);
+	R3DPass::freeTexture(m_wakeTexture);
+	R3DPass::freeProgram(m_wakeProg);
 	m_wakeLive = FALSE;
 	SAFE_RELEASE(m_vertexBufferD3D);
 	SAFE_RELEASE(m_indexBufferD3D);
@@ -862,18 +888,6 @@ void WaterRenderObjClass::ReAcquireResources()
 		if (FAILED(hr=generateVertexBuffer(PATCH_SIZE,PATCH_SIZE,sizeof(SEA_PATCH_VERTEX),true)))
 			return;
 
-		//shader decleration
-		static const D3DVERTEXELEMENT9 Declaration[] =
-		{
-			{0, 0,  D3DDECLTYPE_FLOAT3,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
-			{0, 12, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR,    0},
-			{0, 16, D3DDECLTYPE_FLOAT2,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
-			// Ronin @feature 02/10/2026 DX9: phase 4 - WaterSea_vs reads NORMAL0 (a river's flow); the sea plane has none, so it
-			// aliases the uv. Read only for rivers (c8.w), never here.
-			{0, 16, D3DDECLTYPE_FLOAT2,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL,   0},
-			D3DDECL_END()
-		};
-
 		// Ronin @feature 28/09/2026 DX9: SM3 ports of wave.pso/.vso (WaterSea_ps/_vs.hlsl) - DX9 refuses the DX8 vs.1.1.
 		// A failure now skips only the sea: it used to return here and skip the rest of ReAcquireResources too.
 		// Ronin @feature 02/10/2026 DX9: phase 4 - the variants (WaterSea_ps.hlsl's header). Optional: a missing one leaves
@@ -888,22 +902,22 @@ void WaterRenderObjClass::ReAcquireResources()
 		m_waveProgRiver      = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSeaRiver.pso", dynamic_fvf_type);
 		m_waveProgRiverViews = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSeaRiverViews.pso", dynamic_fvf_type);
 		TheWaterStats.seaPrograms = (m_waveProg ? 1 : 0) + (m_waveProgViews ? 1 : 0) + (m_waveProgRiver ? 1 : 0) + (m_waveProgRiverViews ? 1 : 0);
-		// Ronin @feature 24/12/2026 DX9: the sea plane's layout: Declaration's, for the pass layer.
+		// Ronin @feature 24/12/2026 DX9: the sea plane's layout, for the pass layer.
 		static const R3DPass::LayoutElement SEA_LAYOUT[] =
 		{
 			{ 0, 0,  R3DPass::ELEMENT_FLOAT3, R3DPass::USAGE_POSITION, 0 },
 			{ 0, 12, R3DPass::ELEMENT_COLOR,  R3DPass::USAGE_COLOR,    0 },
 			{ 0, 16, R3DPass::ELEMENT_FLOAT2, R3DPass::USAGE_TEXCOORD, 0 },
+			// Ronin @feature 02/10/2026 DX9: phase 4 - WaterSea_vs reads NORMAL0 (a river's flow); the sea plane has none, so it
+			// aliases the uv. Read only for rivers (c8.w), never here.
 			{ 0, 16, R3DPass::ELEMENT_FLOAT2, R3DPass::USAGE_NORMAL,   0 },
 		};
 		m_seaLayout = R3DPass::createLayout(SEA_LAYOUT, 4);
 
 		// Ronin @feature 03/10/2026 DX9: phase 5 - wakes: the pair that draws a trail into the wake texture. Optional: without
 		// them no wake is drawn and the vanilla sprites stay ([WATER] wake=off).
-		if (FAILED(W3DShaderManager::LoadAndCreateD3DShader("shaders\\WaterWake.vso", Declaration, 0, true, (void**)&m_wakeVS)))
-			m_wakeVS = nullptr;
-		if (FAILED(W3DShaderManager::LoadAndCreateD3DShader("shaders\\WaterWake.pso", Declaration, 0, false, (void**)&m_wakePS)))
-			m_wakePS = nullptr;
+		R3DPass::freeProgram(m_wakeProg);
+		m_wakeProg = R3DPass::loadProgram("shaders\\WaterWake.vso", "shaders\\WaterWake.pso", WAKE_FVF);
 
 		// Create reflection texture
 		if (m_waveProg)
@@ -3708,7 +3722,7 @@ void WaterRenderObjClass::floatUnit(UnsignedInt drawableID, Matrix3D &mtx, Real 
 	Real level = 0.0f;
 	if (!standingWater(cx, cy, &kind, &level))
 		return;
-	if (wake && TheWaterSeaGlobal.wakes > 0.0f && m_wakeVS != nullptr && m_wakePS != nullptr && TheTerrainRenderObject != nullptr)
+	if (wake && TheWaterSeaGlobal.wakes > 0.0f && m_wakeProg != nullptr && TheTerrainRenderObject != nullptr)
 		noteWake(drawableID, mtx, halfLength, halfWidth, level - TheTerrainRenderObject->getHeightMapHeight(cx, cy, nullptr));
 	if (TheWaterSeaGlobal.ride > 0.0f && WaterSea_SwellActive(kind, m_heightVTF))
 		rideSwell(mtx, halfLength, halfWidth, kind, level);
@@ -3750,7 +3764,7 @@ void WaterRenderObjClass::clearWakes()
 Bool WaterRenderObjClass::ownsWake(UnsignedInt drawableID) const
 {
 	if (drawableID == 0 || TheWaterSeaGlobal.oldWakes || TheWaterSeaGlobal.wakes <= 0.0f || m_wakeFormat <= 0 ||
-		m_wakeVS == nullptr || m_wakePS == nullptr)
+		m_wakeProg == nullptr)
 		return FALSE;
 	const Real now = m_riverVOrigin / 0.06f;
 	for (Int k = 0; k < WAKE_TRAILS; k++)
@@ -4014,7 +4028,7 @@ static Bool waterCameraFootprint(Real level, Real fx[4], Real fy[4])
 
 //-------------------------------------------------------------------------------------------------
 // Ronin @feature 03/10/2026 DX9: phase 5 - wakes, the drawing. Once a frame, before the water: the trails as ribbons into
-// m_wakeTexture, over a square window on the view. Device state goes on raw and comes back raw.
+// m_wakeTexture, over a square window on the view. Ronin @feature 25/12/2026 DX9: through R3DPass.
 //-------------------------------------------------------------------------------------------------
 void WaterRenderObjClass::renderWakes()
 {
@@ -4024,36 +4038,18 @@ void WaterRenderObjClass::renderWakes()
 		float across[4];	// distance from the track, the V's half-width, age 0..1, strength (z above: the rim)
 		float along[4];		// the left normal xy, distance astern of the stern, the half beam
 	};
-	const DWORD WAKE_FVF = D3DFVF_XYZ | D3DFVF_TEX2 | D3DFVF_TEXCOORDSIZE4(0) | D3DFVF_TEXCOORDSIZE4(1);
 
 	m_wakeLive = FALSE;
 	TheWaterStats.wakeState = 0;
-	if (TheWaterSeaGlobal.wakes <= 0.0f || !useReflection() || m_wakeVS == nullptr || m_wakePS == nullptr)
-		return;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == nullptr)
+	if (TheWaterSeaGlobal.wakes <= 0.0f || !useReflection() || m_wakeProg == nullptr || !R3DPass::ready())
 		return;
 
 	// asked once: a half-float target the card can blend into and filter (1), and its vertex shader read (2)
 	if (m_wakeFormat < 0)
 	{
-		m_wakeFormat = 0;
-		IDirect3D9 *d3d = nullptr;
-		D3DDEVICE_CREATION_PARAMETERS cp;
-		D3DDISPLAYMODE mode;
-		if (SUCCEEDED(dev->GetDirect3D(&d3d)) && d3d != nullptr)
-		{
-			if (SUCCEEDED(dev->GetCreationParameters(&cp)) && SUCCEEDED(dev->GetDisplayMode(0, &mode)) &&
-				SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, mode.Format,
-					D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING, D3DRTYPE_TEXTURE, D3DFMT_A16B16G16R16F)) &&
-				SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, mode.Format,
-					D3DUSAGE_QUERY_FILTER, D3DRTYPE_TEXTURE, D3DFMT_A16B16G16R16F)))
-			{
-				m_wakeFormat = SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, mode.Format,
-					D3DUSAGE_QUERY_VERTEXTEXTURE, D3DRTYPE_TEXTURE, D3DFMT_A16B16G16R16F)) ? 2 : 1;
-			}
-			d3d->Release();
-		}
+		const UnsignedInt can = R3DPass::targetSupport(R3DPass::TARGET_RGBA16F);
+		const UnsignedInt need = R3DPass::CAN_BLEND | R3DPass::CAN_FILTER;
+		m_wakeFormat = ((can & need) != need) ? 0 : ((can & R3DPass::CAN_VERTEX_READ) != 0) ? 2 : 1;
 	}
 	TheWaterStats.wakeState = m_wakeFormat + 1;
 	if (m_wakeFormat <= 0)
@@ -4110,11 +4106,9 @@ void WaterRenderObjClass::renderWakes()
 	if (live == 0 && rings == 0)
 		return;
 
-	if (m_wakeTexture == nullptr && FAILED(dev->CreateTexture(WATERSEA_WAKE_SIZE, WATERSEA_WAKE_SIZE, 1, D3DUSAGE_RENDERTARGET,
-		D3DFMT_A16B16G16R16F, D3DPOOL_DEFAULT, &m_wakeTexture, nullptr)))
+	if (m_wakeTexture == nullptr && !R3DPass::createTarget(m_wakeTexture, WATERSEA_WAKE_SIZE, WATERSEA_WAKE_SIZE, R3DPass::TARGET_RGBA16F))
 	{
-		m_wakeTexture = nullptr;
-		m_wakeFormat  = 0;
+		m_wakeFormat = 0;
 		return;
 	}
 
@@ -4168,45 +4162,16 @@ void WaterRenderObjClass::renderWakes()
 	const Real originX = floorf((centreX - 0.5f * size) / texel) * texel;
 	const Real originY = floorf((centreY - 0.5f * size) / texel) * texel;
 
-	IDirect3DSurface9 *target = nullptr, *oldTarget = nullptr, *oldDepth = nullptr;
-	if (FAILED(m_wakeTexture->GetSurfaceLevel(0, &target)) || target == nullptr)
+	Renderer::Apply_Render_State_Changes();	// a camera still pending reaches the device: end() drops what the wrapper holds
+	if (!R3DPass::begin())
 		return;
-	if (FAILED(dev->GetRenderTarget(0, &oldTarget)) || oldTarget == nullptr)
+	if (R3DPass::setTargetTexture(m_wakeTexture))
 	{
-		target->Release();
-		return;
-	}
-	dev->GetDepthStencilSurface(&oldDepth);	// may be none
-	D3DVIEWPORT9 oldViewport;
-	dev->GetViewport(&oldViewport);
-	if (SUCCEEDED(dev->SetRenderTarget(0, target)))
-	{
-		dev->SetDepthStencilSurface(nullptr);	// the scene's may be multisampled; none is needed
-
 		// additive, no depth, and the outer texel left clear: a clamped lookup past the window then reads no wake
-		static const DWORD state[][2] =
-		{
-			{ D3DRS_ZENABLE, FALSE }, { D3DRS_ZWRITEENABLE, FALSE }, { D3DRS_ALPHATESTENABLE, FALSE },
-			{ D3DRS_ALPHABLENDENABLE, TRUE }, { D3DRS_SRCBLEND, D3DBLEND_ONE }, { D3DRS_DESTBLEND, D3DBLEND_ONE },
-			{ D3DRS_BLENDOP, D3DBLENDOP_ADD }, { D3DRS_SEPARATEALPHABLENDENABLE, FALSE }, { D3DRS_CULLMODE, D3DCULL_NONE },
-			{ D3DRS_FOGENABLE, FALSE }, { D3DRS_STENCILENABLE, FALSE }, { D3DRS_COLORWRITEENABLE, 0xF },
-			{ D3DRS_SRGBWRITEENABLE, FALSE }, { D3DRS_FILLMODE, D3DFILL_SOLID }, { D3DRS_CLIPPLANEENABLE, 0 },
-			{ D3DRS_SCISSORTESTENABLE, FALSE },
-		};
-		enum { STATE_COUNT = sizeof(state) / sizeof(state[0]) };
-		DWORD oldState[STATE_COUNT];
-		for (Int s = 0; s < STATE_COUNT; s++)
-		{
-			oldState[s] = state[s][1];
-			dev->GetRenderState((D3DRENDERSTATETYPE)state[s][0], &oldState[s]);
-			dev->SetRenderState((D3DRENDERSTATETYPE)state[s][0], state[s][1]);
-		}
-		dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);	// the whole target: the scissor is off
-		RECT oldScissor = { 0, 0, 0, 0 };
-		dev->GetScissorRect(&oldScissor);
-		const RECT inner = { 1, 1, WATERSEA_WAKE_SIZE - 1, WATERSEA_WAKE_SIZE - 1 };
-		dev->SetScissorRect(&inner);
-		dev->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);	// restored with the rest below
+		R3DPass::setProgram(m_wakeProg);
+		R3DPass::setState(WAKE_STATE);
+		R3DPass::clear(0);
+		R3DPass::setScissor(1, 1, WATERSEA_WAKE_SIZE - 2, WATERSEA_WAKE_SIZE - 2);
 
 		// world xy -> clip, half a texel in it (D3D9 pixel centres); the shape's constants - widths never under what the
 		// texels can hold
@@ -4220,16 +4185,14 @@ void WaterRenderObjClass::renderWakes()
 		const float wash[4]    = { WATERSEA_WAKE_WASH[0], WATERSEA_WAKE_WASH[1], WATERSEA_WAKE_WASH[2], 1.0f / WATERSEA_WAKE_WASH[3] };
 		const float feather[4] = { WATERSEA_WAKE_FEATHER[0], WATERSEA_WAKE_FEATHER[1], WATERSEA_WAKE_FEATHER[2], 1.0f / WATERSEA_WAKE_FINE_IN };
 		const float ringCfg[4] = { WATERSEA_SURGE_FOAM, WATERSEA_WAKE_APEX, 1.0f / WATERSEA_WAKE_ARM, WATERSEA_WAKE_HOLLOW };
-		DX8Wrapper::BindLayoutFVF(WAKE_FVF, "WaterRenderObjClass::renderWakes");
-		dev->SetVertexShader(m_wakeVS);		// after the layout bind: it clears the vertex shader
-		dev->SetPixelShader(m_wakePS);
-		dev->SetVertexShaderConstantF(25, map, 1);
-		dev->SetPixelShaderConstantF(56, arm, 1);
-		dev->SetPixelShaderConstantF(57, wash, 1);
-		dev->SetPixelShaderConstantF(58, feather, 1);
-		dev->SetPixelShaderConstantF(59, ringCfg, 1);
+		const WakeUniforms &u = wakeUniforms();
+		R3DPass::setUniform(u.map, map, 1);
+		R3DPass::setUniform(u.arm, arm, 1);
+		R3DPass::setUniform(u.wash, wash, 1);
+		R3DPass::setUniform(u.feather, feather, 1);
+		R3DPass::setUniform(u.ring, ringCfg, 1);
 		const float shape[4]   = { 2.0f - TheWaterSeaGlobal.wakeSharp, 0.0f, 0.0f, 0.0f };	// Ronin @feature 25/10/2026 DX9: `wakesharp`
-		dev->SetPixelShaderConstantF(63, shape, 1);
+		R3DPass::setUniform(u.shape, shape, 1);
 
 		// Ronin @bugfix 04/10/2026 DX9: turns. Two strips, left and right of the track; each stops short of where its cross-
 		// section meets a neighbour's, or the ribbon folds over itself inside a tight turn (Water_Work.md §6).
@@ -4366,7 +4329,7 @@ void WaterRenderObjClass::renderWakes()
 					e.across[0] = sign * limit;	e.across[1] = pArm[i];	e.across[2] = age;	e.across[3] = pStrength[i];
 					e.along[0]  = pnx[i];	e.along[1] = pny[i];	e.along[2] = astern;	e.along[3] = halfBeam;
 				}
-				dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, (UINT)(v - 2), verts, sizeof(WakeVertex));
+				R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_STRIP, v - 2, verts, sizeof(WakeVertex));
 				vertTotal += (UnsignedInt)v;
 			}
 			trails++;
@@ -4383,7 +4346,7 @@ void WaterRenderObjClass::renderWakes()
 		{
 			const Real fullTurn = 2.0f * PI;	// (TWO_PI is a macro here)
 			const float waveK[4] = { fullTurn / WATERSEA_RING_FINE[0], fullTurn / WATERSEA_RING_FINE[1], fullTurn / WATERSEA_RING_LONG, 0.0f };
-			dev->SetPixelShaderConstantF(61, waveK, 1);
+			R3DPass::setUniform(u.idleK, waveK, 1);
 			Real fine = (4.0f - texel) * 0.5f;
 			if (fine < 0.0f) fine = 0.0f;
 			if (fine > 1.0f) fine = 1.0f;
@@ -4401,7 +4364,7 @@ void WaterRenderObjClass::renderWakes()
 				const Real run = WATERSEA_RING_SPEED * now + 7.0f * (Real)(t.id % 16);
 				const float phase[4] = { fmodf(waveK[0] * run, fullTurn), fmodf(waveK[1] * run, fullTurn), fmodf(waveK[2] * run, fullTurn),
 				                         WATERSEA_RING_HEIGHT[1] * amount };
-				dev->SetPixelShaderConstantF(60, phase, 1);
+				R3DPass::setUniform(u.idle, phase, 1);
 				for (Int c = 0; c < 4; c++)
 				{
 					const Real lx = (c < 2) ? -halfX : halfX;	// along the heading
@@ -4413,7 +4376,7 @@ void WaterRenderObjClass::renderWakes()
 					o.across[0] = lx;	o.across[1] = ly;	o.across[2] = halfBeam;	o.across[3] = WATERSEA_RING_HEIGHT[0] * 0.625f * amount * fine;
 					o.along[0]  = t.dirX;	o.along[1] = t.dirY;	o.along[2] = 1.0f / WATERSEA_RING_REACH;	o.along[3] = halfSeg;
 				}
-				dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, verts, sizeof(WakeVertex));
+				R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_STRIP, 2, verts, sizeof(WakeVertex));
 				ripples++;
 				vertTotal += 4;
 			}
@@ -4441,19 +4404,10 @@ void WaterRenderObjClass::renderWakes()
 				o.across[0] = lx;	o.across[1] = ly;	o.across[2] = ringWidth;	o.across[3] = height;
 				o.along[0]  = r.dirX;	o.along[1] = r.dirY;	o.along[2] = reach;	o.along[3] = r.halfSeg;
 			}
-			dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, verts, sizeof(WakeVertex));
+			R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_STRIP, 2, verts, sizeof(WakeVertex));
 			ripples++;
 			vertTotal += 4;
 		}
-
-		dev->SetVertexShader(nullptr);
-		dev->SetPixelShader(nullptr);
-		dev->SetScissorRect(&oldScissor);
-		for (Int s = 0; s < STATE_COUNT; s++)
-			dev->SetRenderState((D3DRENDERSTATETYPE)state[s][0], oldState[s]);
-		dev->SetRenderTarget(0, oldTarget);
-		dev->SetDepthStencilSurface(oldDepth);
-		dev->SetViewport(&oldViewport);	// SetRenderTarget reset it to the whole target
 
 		TheWaterStats.wakeRipples = ripples;
 		if (trails > 0 || ripples > 0)
@@ -4467,10 +4421,7 @@ void WaterRenderObjClass::renderWakes()
 		TheWaterStats.wakeVerts  = vertTotal;
 		TheWaterStats.wakeTexel  = texel;
 	}
-	if (oldDepth != nullptr)
-		oldDepth->Release();
-	oldTarget->Release();
-	target->Release();
+	R3DPass::end();
 }
 
 //-------------------------------------------------------------------------------------------------

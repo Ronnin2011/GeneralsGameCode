@@ -110,6 +110,10 @@ namespace R3DPass
 	Bool	createTarget(IDirect3DTexture9 *&texture, UnsignedInt width, UnsignedInt height, TargetFormat format);
 	// Ronin @feature 25/12/2026 DX9: a whole render target in one colour, ARGB, in a pass or not; what is bound stays as it is.
 	Bool	fillTarget(TextureClass *target, UnsignedInt argb);
+	// Ronin @feature 25/12/2026 DX9: what the GPU does with a target of this format: blends into it, samples it smoothly, reads it in
+	// a vertex program. Asked of the driver each time: keep the answer.
+	enum	{ CAN_BLEND = 1, CAN_FILTER = 2, CAN_VERTEX_READ = 4 };
+	UnsignedInt	targetSupport(TargetFormat format);
 	void	freeTexture(IDirect3DTexture9 *&texture);
 	void	freeTexture(IDirect3DCubeTexture9 *&cube);
 

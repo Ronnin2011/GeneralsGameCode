@@ -148,6 +148,11 @@ static DWORD cullOf(R3DPass::Cull c)
 	return (c == R3DPass::CULL_CW) ? D3DCULL_CW : ((c == R3DPass::CULL_CCW) ? D3DCULL_CCW : D3DCULL_NONE);
 }
 
+static D3DFORMAT targetFormatOf(R3DPass::TargetFormat f)
+{
+	return (f == R3DPass::TARGET_RGBA16F) ? D3DFMT_A16B16G16R16F : D3DFMT_A8R8G8B8;
+}
+
 static D3DPRIMITIVETYPE primitiveOf(R3DPass::Primitive p)
 {
 	return (p == R3DPass::PRIM_TRIANGLE_STRIP) ? D3DPT_TRIANGLESTRIP : D3DPT_TRIANGLELIST;
@@ -657,10 +662,30 @@ Bool R3DPass::fillCube(IDirect3DCubeTexture9 *&cube, Int size, const UnsignedInt
 Bool R3DPass::createTarget(IDirect3DTexture9 *&texture, UnsignedInt width, UnsignedInt height, TargetFormat format)
 {
 	freeTexture(texture);
-	const D3DFORMAT f = (format == TARGET_RGBA16F) ? D3DFMT_A16B16G16R16F : D3DFMT_A8R8G8B8;
-	if (device() == NULL || FAILED(device()->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, f, D3DPOOL_DEFAULT, &texture, NULL)))
+	if (device() == NULL || FAILED(device()->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, targetFormatOf(format), D3DPOOL_DEFAULT, &texture, NULL)))
 		texture = NULL;
 	return (texture != NULL) ? TRUE : FALSE;
+}
+
+UnsignedInt R3DPass::targetSupport(TargetFormat format)
+{
+	static const struct { DWORD usage; UnsignedInt can; } ASK[] = {
+		{ D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING, CAN_BLEND },
+		{ D3DUSAGE_QUERY_FILTER, CAN_FILTER }, { D3DUSAGE_QUERY_VERTEXTEXTURE, CAN_VERTEX_READ } };
+	IDirect3D9 *d3d = NULL;
+	if (device() == NULL || FAILED(device()->GetDirect3D(&d3d)) || d3d == NULL)
+		return 0;
+	UnsignedInt can = 0;
+	D3DDEVICE_CREATION_PARAMETERS cp;
+	D3DDISPLAYMODE mode;
+	if (SUCCEEDED(device()->GetCreationParameters(&cp)) && SUCCEEDED(device()->GetDisplayMode(0, &mode)))
+	{
+		for (Int i = 0; i < (Int)(sizeof(ASK) / sizeof(ASK[0])); ++i)
+			if (SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, mode.Format, ASK[i].usage, D3DRTYPE_TEXTURE, targetFormatOf(format))))
+				can |= ASK[i].can;
+	}
+	d3d->Release();
+	return can;
 }
 
 void R3DPass::freeTexture(IDirect3DTexture9 *&texture)
@@ -796,10 +821,17 @@ void R3DPass::setView(UnsignedInt x, UnsignedInt y, UnsignedInt width, UnsignedI
 	s_viewChanged = TRUE;
 }
 
-void R3DPass::setScissor(UnsignedInt x, UnsignedInt y, UnsignedInt width, UnsignedInt height)
+// Ronin @bugfix 25/12/2026 DX9: the frame's scissor, for end(): read before a pass sets its own or binds another target
+// (D3D9 resets it then).
+static void keepScissor(void)
 {
 	if (!s_scissorChanged)
 		s_scissorChanged = SUCCEEDED(device()->GetScissorRect(&s_frameScissor)) ? TRUE : FALSE;
+}
+
+void R3DPass::setScissor(UnsignedInt x, UnsignedInt y, UnsignedInt width, UnsignedInt height)
+{
+	keepScissor();
 	const RECT part = { (LONG)x, (LONG)y, (LONG)(x + width), (LONG)(y + height) };
 	device()->SetScissorRect(&part);
 	device()->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);
@@ -831,6 +863,7 @@ static Bool bindTarget(IDirect3DSurface9 *surface, IDirect3DSurface9 *depth = NU
 	ownTarget1Off();
 	if (!s_targetSwitched)
 	{
+		keepScissor();
 		if (FAILED(dev->GetDepthStencilSurface(&s_frameDepth)))
 			s_frameDepth = NULL;
 		if (FAILED(dev->GetRenderTarget(1, &s_frameTarget1)))
