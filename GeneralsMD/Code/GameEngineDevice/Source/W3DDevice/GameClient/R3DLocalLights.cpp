@@ -65,10 +65,10 @@ static R3DPass::Uniform			*s_uGround, *s_uGroundMap, *s_uGroundTest, *s_uGroundA
 static R3DPass::Uniform			*s_uSunNear, *s_uSunFar, *s_uSunMap, *s_uSunMapFar, *s_uSunToLight, *s_uSunShadeCol;
 static R3DPass::Uniform			*s_uWorldZ, *s_uShaftSun, *s_uShaftGap, *s_uShaftCloud, *s_uCamX, *s_uCamY, *s_uCamZ;
 static R3DPass::Uniform			*s_uShaftTravel, *s_uShaftTexel, *s_uDrift;
-// Ronin @feature 11/10/2026 DX9: the lamp shadow maps' depth draw - the pair TAA's shadow mask ships: a mesh in, its depth out as
-// two bytes of colour.
-static IDirect3DVertexShader9	*s_lampVS        = NULL;
-static IDirect3DPixelShader9	*s_lampPS        = NULL;
+// Ronin @feature 25/12/2026 DX9: the lamp shadow maps' depth draw (LampMap_vs / _ps): a caster into its lamp's clip space, and
+// the depth nearer than which the lamp's own object casts nothing.
+static R3DPass::Program			*s_lampProg     = NULL;
+static R3DPass::Uniform			*s_uLampCaster, *s_uLampCut;
 
 static Bool						s_enabled       = TRUE;		// Ronin @feature 23/10/2026 DX9: the master (Options.ini DX9Lighting)
 static Bool						s_effects       = TRUE;		// ... the lamps under it (DX9LightEffects); off = the game's own lights
@@ -143,7 +143,7 @@ struct ViewMap
 	float vx0, vy0, vx1, vy1;					// the 3D viewport in target pixels
 };
 
-static void ensureShaders(IDirect3DDevice9 *dev)
+static void ensureShaders(void)
 {
 	if (s_shadersTried)
 		return;
@@ -191,20 +191,9 @@ static void ensureShaders(IDirect3DDevice9 *dev)
 	s_uShaftTravel = R3DPass::createUniform("g_ShaftTravel", V, 1);
 	s_uShaftTexel  = R3DPass::createUniform("g_ShaftTexel", V, 1);
 	s_uDrift       = R3DPass::createUniform("g_Drift", V, 1);
-	DWORD *blob = W3DShaderManager::readShaderFile("shaders\\TaaVelMesh.vso");
-	if (blob != NULL)
-	{
-		if (FAILED(dev->CreateVertexShader(blob, &s_lampVS)))
-			s_lampVS = NULL;
-		HeapFree(GetProcessHeap(), 0, blob);
-	}
-	blob = W3DShaderManager::readShaderFile("shaders\\TaaMoverLight.pso");
-	if (blob != NULL)
-	{
-		if (FAILED(dev->CreatePixelShader(blob, &s_lampPS)))
-			s_lampPS = NULL;
-		HeapFree(GetProcessHeap(), 0, blob);
-	}
+	s_lampProg     = R3DPass::loadProgram("shaders\\LampMap.vso", "shaders\\LampMap.pso", D3DFVF_XYZ);
+	s_uLampCaster  = R3DPass::createUniform("g_LampCaster", R3DPass::UNIFORM_MAT4, 1);
+	s_uLampCut     = R3DPass::createUniform("g_LampCut", V, 1);
 }
 
 // Ronin @feature 09/10/2026 DX9: 1 / the map's own light on open ground, per channel, so frame x this ~ the surface's colour.
@@ -1737,197 +1726,144 @@ static Bool ensureLampTargets(void)
 	return TRUE;
 }
 
-// Ronin @feature 11/10/2026 DX9: draws this frame's maps. Target, depth surface and every state it touches that the pass does not
-// set again are read raw and written back raw. Called with the pass's own states already saved.
+static const R3DPass::State	LAMP_MAP_STATE = { FALSE, R3DPass::BLEND_ONE, R3DPass::BLEND_ZERO, TRUE, TRUE, R3DPass::CMP_LESS_EQUAL, 0.0f, 0.0f,
+											   R3DPass::CULL_NONE, R3DPass::WRITE_RGBA };	// no bias: it goes on the receiver, as the sun's
+
+// Ronin @feature 25/12/2026 DX9: draws this frame's maps, inside the light pass's begin() / end(). It leaves the atlas bound: the
+// light pass binds the frame again right after.
 static void drawLampMaps(void)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 	s_lampDrawn = FALSE;
-	if (s_lampMapCount <= 0 || s_lampVS == NULL || s_lampPS == NULL || !ensureLampTargets())
+	if (s_lampMapCount <= 0 || s_lampProg == NULL || !ensureLampTargets())
 		return;
 	s_lampFlip ^= 1;		// last frame's atlas is left as it is
-	IDirect3DSurface9 *cSurf  = s_lampColour->Get_D3D_Surface_Level();
-	IDirect3DSurface9 *zSurf  = s_lampDepth[s_lampFlip]->Get_D3D_Surface_Level();
-	IDirect3DSurface9 *prevRT = NULL;
-	IDirect3DSurface9 *prevDS = NULL;
-	if (cSurf != NULL && zSurf != NULL && SUCCEEDED(dev->GetRenderTarget(0, &prevRT)) && prevRT != NULL)
+	if (!R3DPass::setTarget(s_lampColour, s_lampDepth[s_lampFlip]))
+		return;
+	R3DPass::setProgram(s_lampProg);
+	R3DPass::setState(LAMP_MAP_STATE);
+	for (Int i = 0; i < s_lampMapCount; ++i)
 	{
-		dev->GetDepthStencilSurface(&prevDS);		// none while the scene depth is suspended
-		DWORD zFunc, slopeBias, depthBias, scissor, clipOn;
-		float savedPlane[4];
-		dev->GetRenderState(D3DRS_CLIPPLANEENABLE,     &clipOn);
-		const Bool havePlane = SUCCEEDED(dev->GetClipPlane(0, savedPlane));
-		dev->GetRenderState(D3DRS_ZFUNC,               &zFunc);
-		dev->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &slopeBias);
-		dev->GetRenderState(D3DRS_DEPTHBIAS,           &depthBias);
-		dev->GetRenderState(D3DRS_SCISSORTESTENABLE,   &scissor);
-		float savedVS[8 * 4];
-		const Bool haveVS = SUCCEEDED(dev->GetVertexShaderConstantF(0, savedVS, 8));
-		if (SUCCEEDED(dev->SetRenderTarget(0, cSurf)) && SUCCEEDED(dev->SetDepthStencilSurface(zSurf)))
+		LampMap &lm = s_lampMaps[i];
+		// Ronin @feature 11/10/2026 DX9: only this lamp's tile is cleared. White = depth 1 = nothing in its light.
+		R3DPass::setView((UnsignedInt)((i % LAMP_TILES_ROW) * LAMP_TILE), (UnsignedInt)((i / LAMP_TILES_ROW) * LAMP_TILE), LAMP_TILE, LAMP_TILE);
+		R3DPass::clear(0xFFFFFFFF);
+		R3DPass::clearDepth();
+
+		const D3DXVECTOR3 eye(lm.lamp.X, lm.lamp.Y, lm.lamp.Z);
+		const D3DXVECTOR3 at(lm.lamp.X + lm.axis.X, lm.lamp.Y + lm.axis.Y, lm.lamp.Z + lm.axis.Z);
+		const D3DXVECTOR3 up((fabsf(lm.axis.Z) > 0.99f) ? 1.0f : 0.0f, 0.0f, (fabsf(lm.axis.Z) > 0.99f) ? 0.0f : 1.0f);
+		D3DXMATRIX view, proj;
+		D3DXMatrixLookAtLH(&view, &eye, &at, &up);
+		D3DXMatrixPerspectiveFovLH(&proj, 2.0f * atanf(lm.tanHalf), 1.0f, lm.nearPlane, lm.farPlane);
+		D3DXMatrixMultiply(&lm.viewProj, &view, &proj);
+
+		// Ronin @feature 11/10/2026 DX9: the cone round the map's square view - its corners are sqrt 2 further out than its sides.
+		const float coneCos = 1.0f / sqrtf(1.0f + 2.0f * lm.tanHalf * lm.tanHalf);
+		const float coneSin = sqrtf(1.0f - coneCos * coneCos);
+		const float centre[3] = { lm.boundCentre.X, lm.boundCentre.Y, lm.boundCentre.Z };
+		Int draws = 0;
+		for (Int ci = 0; ci < s_casterCount; ++ci)
 		{
-			dev->SetRenderState(D3DRS_ZENABLE,             D3DZB_TRUE);
-			dev->SetRenderState(D3DRS_ZWRITEENABLE,        TRUE);
-			dev->SetRenderState(D3DRS_ZFUNC,               D3DCMP_LESSEQUAL);
-			dev->SetRenderState(D3DRS_CULLMODE,            D3DCULL_NONE);
-			dev->SetRenderState(D3DRS_ALPHABLENDENABLE,    FALSE);
-			dev->SetRenderState(D3DRS_ALPHATESTENABLE,     FALSE);
-			dev->SetRenderState(D3DRS_STENCILENABLE,       FALSE);
-			dev->SetRenderState(D3DRS_SCISSORTESTENABLE,   FALSE);
-			// Ronin @feature 11/10/2026 DX9: no rasteriser bias: the bias goes on the receiver when the lights read the maps (B2), as the sun's.
-			dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, 0);
-			dev->SetRenderState(D3DRS_DEPTHBIAS,           0);
-			dev->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN |
-														D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA);
-			DX8Wrapper::BindLayoutFVF(D3DFVF_XYZ, "R3DLocalLights::lampMaps");
-			dev->SetVertexShader(s_lampVS);		// AFTER the layout bind - it clears the VS
-			dev->SetPixelShader(s_lampPS);
-			for (Int i = 0; i < s_lampMapCount; ++i)
+			LampCaster &lc = s_casters[ci];
+			float d2 = 0.0f;		// its box against the light's sphere
+			for (Int ax = 0; ax < 3; ++ax)
 			{
-				LampMap &lm = s_lampMaps[i];
-				// Ronin @feature 11/10/2026 DX9: Clear is held to the viewport: only this lamp's tile. White = depth 1 = nothing in its light.
-				D3DVIEWPORT9 tile;
-				tile.X = (DWORD)((i % LAMP_TILES_ROW) * LAMP_TILE);
-				tile.Y = (DWORD)((i / LAMP_TILES_ROW) * LAMP_TILE);
-				tile.Width = LAMP_TILE; tile.Height = LAMP_TILE; tile.MinZ = 0.0f; tile.MaxZ = 1.0f;
-				dev->SetViewport(&tile);
-				dev->Clear(0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, D3DCOLOR_ARGB(255, 255, 255, 255), 1.0f, 0);
-
-				const D3DXVECTOR3 eye(lm.lamp.X, lm.lamp.Y, lm.lamp.Z);
-				const D3DXVECTOR3 at(lm.lamp.X + lm.axis.X, lm.lamp.Y + lm.axis.Y, lm.lamp.Z + lm.axis.Z);
-				const D3DXVECTOR3 up((fabsf(lm.axis.Z) > 0.99f) ? 1.0f : 0.0f, 0.0f, (fabsf(lm.axis.Z) > 0.99f) ? 0.0f : 1.0f);
-				D3DXMATRIX view, proj;
-				D3DXMatrixLookAtLH(&view, &eye, &at, &up);
-				D3DXMatrixPerspectiveFovLH(&proj, 2.0f * atanf(lm.tanHalf), 1.0f, lm.nearPlane, lm.farPlane);
-				D3DXMatrixMultiply(&lm.viewProj, &view, &proj);
-				// Ronin @feature 11/10/2026 DX9: the lamp's own object is cut off nearer than selfNear. With a vertex shader the plane is in
-				// clip space, where depth is w and z = w * _33 + _43: this is w - selfNear >= 0.
-				const float ownPlane[4] = { 0.0f, 0.0f, -lm.selfNear / proj._43, 1.0f + lm.selfNear * proj._33 / proj._43 };
-				dev->SetClipPlane(0, ownPlane);
-
-				// Ronin @feature 11/10/2026 DX9: the cone round the map's square view - its corners are sqrt 2 further out than its sides.
-				const float coneCos = 1.0f / sqrtf(1.0f + 2.0f * lm.tanHalf * lm.tanHalf);
-				const float coneSin = sqrtf(1.0f - coneCos * coneCos);
-				const float centre[3] = { lm.boundCentre.X, lm.boundCentre.Y, lm.boundCentre.Z };
-				Int draws = 0;
-				for (Int ci = 0; ci < s_casterCount; ++ci)
+				const float gap = fabsf(centre[ax] - lc.boxC[ax]) - lc.boxE[ax];
+				if (gap > 0.0f)
+					d2 += gap * gap;
+			}
+			if (d2 > lm.boundRadius * lm.boundRadius)
+				continue;
+			// Ronin @feature 11/10/2026 DX9: then the sphere round its box against the cone: behind the lamp, or wholly off to a side.
+			const Vector3 d(lc.boxC[0] - lm.lamp.X, lc.boxC[1] - lm.lamp.Y, lc.boxC[2] - lm.lamp.Z);
+			const float r     = sqrtf(lc.boxE[0] * lc.boxE[0] + lc.boxE[1] * lc.boxE[1] + lc.boxE[2] * lc.boxE[2]);
+			const float along = Vector3::Dot_Product(d, lm.axis);
+			const float off2  = Vector3::Dot_Product(d, d) - along * along;
+			const float off   = (off2 > 0.0f) ? sqrtf(off2) : 0.0f;
+			if (along + r < lm.nearPlane || off * coneCos - along * coneSin > r)
+				continue;
+			const Bool own = (lc.root == lm.owner) ? TRUE : FALSE;
+			if (own && !s_lampSelf)
+			{
+				++s_stats.lampOwn;
+				continue;
+			}
+			MeshModelClass *mdl = lc.mesh->Peek_Model();
+			if (mdl == NULL)
+				continue;
+			const Int vcount = mdl->Get_Vertex_Count();
+			const Int pcount = mdl->Get_Polygon_Count();
+			const TriIndex *polys = mdl->Get_Polygon_Array();
+			if (vcount <= 0 || pcount <= 0 || vcount > 65535 || polys == NULL)	// 16-bit indices
+				continue;
+			const Vector3 *verts = NULL;
+			D3DXMATRIX m, mT;
+			if (lc.skin)
+			{
+				// Ronin @feature 11/10/2026 DX9: stage C: a skin's vertices as its bones leave them this frame - in world space.
+				if (lc.skinAt == -1)
 				{
-					LampCaster &lc = s_casters[ci];
-					float d2 = 0.0f;		// its box against the light's sphere
-					for (Int ax = 0; ax < 3; ++ax)
+					lc.skinAt = -2;
+					if (s_skinUsed + vcount <= LAMP_SKIN_VERTS)
 					{
-						const float gap = fabsf(centre[ax] - lc.boxC[ax]) - lc.boxE[ax];
-						if (gap > 0.0f)
-							d2 += gap * gap;
-					}
-					if (d2 > lm.boundRadius * lm.boundRadius)
-						continue;
-					// Ronin @feature 11/10/2026 DX9: then the sphere round its box against the cone: behind the lamp, or wholly off to a side.
-					const Vector3 d(lc.boxC[0] - lm.lamp.X, lc.boxC[1] - lm.lamp.Y, lc.boxC[2] - lm.lamp.Z);
-					const float r     = sqrtf(lc.boxE[0] * lc.boxE[0] + lc.boxE[1] * lc.boxE[1] + lc.boxE[2] * lc.boxE[2]);
-					const float along = Vector3::Dot_Product(d, lm.axis);
-					const float off2  = Vector3::Dot_Product(d, d) - along * along;
-					const float off   = (off2 > 0.0f) ? sqrtf(off2) : 0.0f;
-					if (along + r < lm.nearPlane || off * coneCos - along * coneSin > r)
-						continue;
-					const Bool own = (lc.root == lm.owner) ? TRUE : FALSE;
-					if (own && !s_lampSelf)
-					{
-						++s_stats.lampOwn;
-						continue;
-					}
-					MeshModelClass *mdl = lc.mesh->Peek_Model();
-					if (mdl == NULL)
-						continue;
-					const Int vcount = mdl->Get_Vertex_Count();
-					const Int pcount = mdl->Get_Polygon_Count();
-					const TriIndex *polys = mdl->Get_Polygon_Array();
-					if (vcount <= 0 || pcount <= 0 || vcount > 65535 || polys == NULL)	// 16-bit indices
-						continue;
-					const Vector3 *verts = NULL;
-					D3DXMATRIX m, mT;
-					if (lc.skin)
-					{
-						// Ronin @feature 11/10/2026 DX9: stage C: a skin's vertices as its bones leave them this frame - in world space.
-						if (lc.skinAt == -1)
-						{
-							lc.skinAt = -2;
-							if (s_skinUsed + vcount <= LAMP_SKIN_VERTS)
-							{
-								lc.mesh->Get_Deformed_Vertices(s_skinVerts + s_skinUsed);
-								lc.skinAt = s_skinUsed;
-								s_skinUsed += vcount;
-							}
-						}
-						if (lc.skinAt < 0)
-						{
-							++s_stats.lampSkins;
-							continue;
-						}
-						verts = s_skinVerts + lc.skinAt;
-						m     = lm.viewProj;
-					}
-					else
-					{
-						verts = mdl->Get_Vertex_Array();
-						if (verts == NULL)
-							continue;
-						D3DXMATRIX w(To_D3DMATRIX(lc.mesh->Get_Transform()));
-						D3DXMatrixMultiply(&m, &w, &lm.viewProj);
-					}
-					D3DXMatrixTranspose(&mT, &m);
-					dev->SetVertexShaderConstantF(0, (const float *)&mT, 4);
-					dev->SetVertexShaderConstantF(4, (const float *)&mT, 4);	// TaaVelMesh.vso's second output, unused
-					dev->SetRenderState(D3DRS_CLIPPLANEENABLE, own ? D3DCLIPPLANE0 : 0);
-					if (!lc.perPoly)
-					{
-						dev->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, (UINT)vcount, (UINT)pcount,
-													polys, D3DFMT_INDEX16, verts, sizeof(Vector3));
-						s_stats.lampTris += pcount;
-						++draws;
-						continue;
-					}
-					// Ronin @feature 11/10/2026 DX9: a shader per polygon: the solid ones, in runs.
-					Int start = -1;
-					for (Int p = 0; p <= pcount; ++p)
-					{
-						const Bool solid = (p < pcount && castsLampShadow(mdl->Get_Shader(p, 0))) ? TRUE : FALSE;
-						if (solid && start < 0)
-							start = p;
-						else if (!solid && start >= 0)
-						{
-							dev->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, (UINT)vcount, (UINT)(p - start),
-														polys + start, D3DFMT_INDEX16, verts, sizeof(Vector3));
-							s_stats.lampTris += p - start;
-							++draws;
-							start = -1;
-						}
+						lc.mesh->Get_Deformed_Vertices(s_skinVerts + s_skinUsed);
+						lc.skinAt = s_skinUsed;
+						s_skinUsed += vcount;
 					}
 				}
-				s_stats.lampDraws += draws;
-				if (lm.point)
-					++s_stats.lampPoints;
-				if (draws > s_stats.lampMost)
-					s_stats.lampMost = draws;
+				if (lc.skinAt < 0)
+				{
+					++s_stats.lampSkins;
+					continue;
+				}
+				verts = s_skinVerts + lc.skinAt;
+				m     = lm.viewProj;
 			}
-			s_stats.lampMaps = s_lampMapCount;
-			s_lampDrawn = TRUE;
+			else
+			{
+				verts = mdl->Get_Vertex_Array();
+				if (verts == NULL)
+					continue;
+				D3DXMATRIX w(To_D3DMATRIX(lc.mesh->Get_Transform()));
+				D3DXMatrixMultiply(&m, &w, &lm.viewProj);
+			}
+			D3DXMatrixTranspose(&mT, &m);
+			R3DPass::setUniform(s_uLampCaster, (const float *)&mT, 1);
+			// Ronin @feature 11/10/2026 DX9: the lamp's own object is cut off nearer than selfNear.
+			const float cut[4] = { own ? lm.selfNear : 0.0f, 0.0f, 0.0f, 0.0f };
+			R3DPass::setUniform(s_uLampCut, cut, 1);
+			if (!lc.perPoly)
+			{
+				R3DPass::drawIndexedUP(R3DPass::PRIM_TRIANGLE_LIST, vcount, pcount, (const UnsignedShort *)polys, verts, sizeof(Vector3));
+				s_stats.lampTris += pcount;
+				++draws;
+				continue;
+			}
+			// Ronin @feature 11/10/2026 DX9: a shader per polygon: the solid ones, in runs.
+			Int start = -1;
+			for (Int p = 0; p <= pcount; ++p)
+			{
+				const Bool solid = (p < pcount && castsLampShadow(mdl->Get_Shader(p, 0))) ? TRUE : FALSE;
+				if (solid && start < 0)
+					start = p;
+				else if (!solid && start >= 0)
+				{
+					R3DPass::drawIndexedUP(R3DPass::PRIM_TRIANGLE_LIST, vcount, p - start, (const UnsignedShort *)(polys + start),
+										   verts, sizeof(Vector3));
+					s_stats.lampTris += p - start;
+					++draws;
+					start = -1;
+				}
+			}
 		}
-		dev->SetRenderTarget(0, prevRT);
-		dev->SetDepthStencilSurface(prevDS);
-		dev->SetRenderState(D3DRS_ZFUNC,               zFunc);
-		dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, slopeBias);
-		dev->SetRenderState(D3DRS_DEPTHBIAS,           depthBias);
-		dev->SetRenderState(D3DRS_SCISSORTESTENABLE,   scissor);
-		dev->SetRenderState(D3DRS_CLIPPLANEENABLE,     clipOn);
-		if (havePlane)
-			dev->SetClipPlane(0, savedPlane);
-		if (haveVS)
-			dev->SetVertexShaderConstantF(0, savedVS, 8);
+		s_stats.lampDraws += draws;
+		if (lm.point)
+			++s_stats.lampPoints;
+		if (draws > s_stats.lampMost)
+			s_stats.lampMost = draws;
 	}
-	if (prevRT != NULL) prevRT->Release();
-	if (prevDS != NULL) prevDS->Release();
-	if (cSurf  != NULL) cSurf->Release();
-	if (zSurf  != NULL) zSurf->Release();
+	s_stats.lampMaps = s_lampMapCount;
+	s_lampDrawn = TRUE;
 }
 
 // Ronin @feature 11/10/2026 DX9: view space to a lamp's tile, as atlas uv x w, depth, w - transposed for upload - and the tile in uv.
@@ -2735,7 +2671,7 @@ void R3DLocalLights::beginFrame(void)
 	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 	if (s_enabled && dev != NULL)
 	{
-		ensureShaders(dev);
+		ensureShaders();
 		if (s_lightProg != NULL)
 		{
 			// Ronin @feature 09/10/2026 DX9: SSAO and TAA begin the scene depth before this; begin it here only when neither did.
@@ -4389,14 +4325,14 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 		return;
 	}
 
-	// Ronin @feature 11/10/2026 DX9: lamp shadow maps, stage B1: into their own target, before the pass sets anything of its own (their
-	// draws are the device's still; end() puts the states they change back).
+	// Ronin @feature 11/10/2026 DX9: the lamp shadow maps: into their own target, before the pass sets anything of its own.
 	drawLampMaps();
 
+	// Ronin @feature 09/10/2026 DX9: the quads are in whole-target pixels: the viewport is the whole target for the pass. Before
+	// the mask: it takes its size from the bound target.
+	R3DPass::setTarget(NULL);
 	// Ronin @bugfix 09/10/2026 DX9: TAA's change mask as render target 1 while the lights draw (it blends as target 0 does: summed).
 	TextureClass *mask = R3DTaa::lightMask();
-	// Ronin @feature 09/10/2026 DX9: the quads are in whole-target pixels: the viewport is the whole target for the pass.
-	R3DPass::setTarget(NULL);
 	const Bool masked = (mask != NULL && R3DPass::setSecondTarget(mask, LIGHT_MASK_WRITE)) ? TRUE : FALSE;
 	s_stats.masked = masked;
 	R3DPass::setProgram(s_lightProg);
@@ -4695,16 +4631,7 @@ void R3DLocalLights::shutdown(void)
 	s_lampFailed   = FALSE;
 	s_lampDrawn    = FALSE;
 	s_lampMapCount = 0;
-	if (s_lampVS != NULL)
-	{
-		s_lampVS->Release();
-		s_lampVS = NULL;
-	}
-	if (s_lampPS != NULL)
-	{
-		s_lampPS->Release();
-		s_lampPS = NULL;
-	}
+	R3DPass::freeProgram(s_lampProg);
 	R3DPass::freeProgram(s_lightProg);
 	s_shadersTried = FALSE;
 	s_active = FALSE;
