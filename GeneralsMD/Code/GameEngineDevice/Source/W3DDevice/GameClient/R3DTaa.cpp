@@ -87,8 +87,6 @@ static const float TAA_REFLMARK_LEAST = 0.02f;
 static const float TAA_REFLMARK_GAIN  = 20.0f;
 static DWORD       s_reflMarkWrite  = 0;		// target 1's write mask before beginReflectMask
 static Bool        s_reflMarkBound  = FALSE;
-static DWORD       s_lightMaskWrite = 0;		// Ronin @bugfix 19/10/2026 DX9: target 1's write mask before beginLightMask
-static Bool        s_lightMaskSet   = FALSE;
 // Ronin @feature 19/10/2026 DX9: screen-space reflections WITHOUT TAA - last frame kept by the frame itself (storeLastFrame): its
 // picture, its linear depth packed as TaaDepthStore_ps packs it, the s_frameNo it was kept in (0 = none), its camera and 3D view.
 static Bool         s_lastFrameWanted = FALSE;	// R3DLocalLights, every frame: the screen-space reflections are on
@@ -213,7 +211,7 @@ static Bool                   s_waterMaskReady = FALSE;	// this frame's target i
 static Bool                   s_waterMaskDrawn = FALSE;	// a water draw bound it this frame
 static Bool                   s_waterMaskLast  = FALSE;	// the frame before's, for the panel
 static Int                    s_waterMaskCaps  = -1;		// -1 not asked yet; 1 = two render targets, blended
-// Ronin @bugfix 09/10/2026 DX9: the local lights' change mask (beginLightMask). A still pixel under a light that changed had no
+// Ronin @bugfix 09/10/2026 DX9: the local lights' change mask (lightMask). A still pixel under a light that changed had no
 // evidence of change, so its history lagged while every mover's shadow footprint, clamped, showed the light as it is.
 static TextureClass          *s_lightMaskTex   = NULL;
 static UnsignedInt            s_lightMaskW = 0, s_lightMaskH = 0;
@@ -1684,39 +1682,20 @@ static IDirect3DSurface9 *lightMaskSurface(IDirect3DDevice9 *dev, Bool sceneOnly
 	return surf;
 }
 
-// Ronin @bugfix 09/10/2026 DX9: around R3DLocalLights' draws. TRUE = render target 1 is this frame's light-change mask, cleared;
-// call endLightMask after the draws. Only inside the TAA redirect - there is no MSAA then, so two targets can pair.
-Bool R3DTaa::beginLightMask(void)
+// Ronin @bugfix 09/10/2026 DX9: R3DLocalLights' second target: this frame's light-change mask, cleared. Only inside the TAA
+// redirect - there is no MSAA then, so two targets can pair.
+// Ronin @feature 19/10/2026 DX9: the lights' change goes in its green, lamp light in alpha: red is the reflections'.
+TextureClass *R3DTaa::lightMask(void)
 {
 	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 	// Ronin @feature 17/10/2026 DX9: or for the finish pass - it keeps a lamp-lit pixel's colour by it. Not under MSAA (lightMaskSurface).
 	if ((!s_redirected && !finishWanted()) || dev == NULL)
-		return FALSE;
+		return NULL;
 	IDirect3DSurface9 *surf = lightMaskSurface(dev, FALSE);
 	if (surf == NULL)
-		return FALSE;
-	const Bool ok = SUCCEEDED(dev->SetRenderTarget(1, surf)) ? TRUE : FALSE;
+		return NULL;
 	surf->Release();
-	if (ok)		// Ronin @feature 19/10/2026 DX9: the lights' change in green, lamp light in alpha: red is the reflections'
-	{
-		dev->GetRenderState(D3DRS_COLORWRITEENABLE1, &s_lightMaskWrite);
-		dev->SetRenderState(D3DRS_COLORWRITEENABLE1, D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_ALPHA);
-	}
-	s_lightMaskSet = ok;
-	return ok;
-}
-
-void R3DTaa::endLightMask(void)
-{
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == NULL)
-		return;
-	dev->SetRenderTarget(1, NULL);
-	// Ronin @bugfix 19/10/2026 DX9: the write mask back: the sun's and the trees' shade records bind target 1 and keep whatever it is
-	// (green + alpha left their red and blue unwritten - magenta meshes at night without TAA).
-	if (s_lightMaskSet)
-		dev->SetRenderState(D3DRS_COLORWRITEENABLE1, s_lightMaskWrite);
-	s_lightMaskSet = FALSE;
+	return s_lightMaskTex;
 }
 
 // Ronin @feature 18/10/2026 DX9: the reflections' change mask - the light mask's red for ReflectiveRigid_ps COLOR1, where a pane's

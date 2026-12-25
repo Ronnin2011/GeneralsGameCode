@@ -100,6 +100,7 @@ namespace R3DPass
 	// rows from the top. fill makes the texture when it is NULL; FALSE = not filled.
 	UnsignedInt	*readPixels(TextureClass *texture, Int *width, Int *height);	// a stock texture's top level, delete [] it; NULL = missing
 	Bool	fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, const UnsignedInt *argb);	// one level
+	Bool	updateTexture(IDirect3DTexture9 *texture, Int x, Int y, Int width, Int height, const UnsignedInt *argb);	// part of one fillTexture made
 	Bool	fillCube(IDirect3DCubeTexture9 *&cube, Int size, const UnsignedInt *argb);	// +x -x +y -y +z -z in a row; makes the smaller levels
 	// Ronin @feature 24/12/2026 DX9: a pass's own render target. Not rebuilt over a reset: its owner frees it before one.
 	Bool	createTarget(IDirect3DTexture9 *&texture, UnsignedInt width, UnsignedInt height, TargetFormat format);
@@ -107,6 +108,9 @@ namespace R3DPass
 	void	freeTexture(IDirect3DCubeTexture9 *&cube);
 
 	Bool	ready(void);					// a device to draw with
+	// Ronin @feature 24/12/2026 DX9: the frame as it is bound now, inside a pass or not. isFloat = HDR's 16-bit float.
+	struct FrameInfo { UnsignedInt width, height; Bool multisampled; Bool isFloat; };
+	Bool	frameInfo(FrameInfo &info);
 	Bool	secondTargetBound(void);		// TRUE inside another pass that binds two targets (TAA's masks)
 
 	// Ronin @feature 23/12/2026 DX9: the scene's camera, TAA's jitter in it, transposed for the shader's rows: view x
@@ -141,6 +145,9 @@ namespace R3DPass
 	// no scissor or clip plane; another target has no depth buffer and no second target. FALSE = not bound: do not draw.
 	Bool	setTarget(TextureClass *target);
 	Bool	setTargetTexture(IDirect3DTexture9 *target);		// one of createTarget's
+	// Ronin @feature 24/12/2026 DX9: what the program writes to COLOR1: a target beside the bound one, its size, written where
+	// colorWrite says, until setTarget, end() or NULL. Not for a frame that has a second target or is multisampled.
+	Bool	setSecondTarget(TextureClass *target, UnsignedInt colorWrite);
 	Bool	frameSize(UnsignedInt *width, UnsignedInt *height);
 	Bool	copyFrame(TextureClass *&copy);					// the frame as it stands; (re)made at its size and format
 	Bool	textureSize(IDirect3DTexture9 *texture, UnsignedInt *width, UnsignedInt *height);

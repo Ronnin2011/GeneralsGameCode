@@ -221,9 +221,8 @@ public:
 	static void  endWaterMask(void);
 	static Bool  getWaterMaskDrawn(void);	// last frame: the water marked itself (else the flat polygons)
 	// Ronin @bugfix 09/10/2026 DX9: the local lights mark where a light CHANGED a pixel since last frame (LocalLight_ps COLOR1); the
-	// resolve clamps there. Around R3DLocalLights' draws, as the water's pair.
-	static Bool  beginLightMask(void);
-	static void  endLightMask(void);
+	// resolve clamps there. Their second target, cleared once a frame; NULL = no mask wanted (or MSAA).
+	static TextureClass *lightMask(void);
 	// Ronin @bugfix 09/10/2026 DX9: the selection flash is drawn after the resolve, not through the history. The scene asks
 	// ownsSelectionFlash before adding a drawable's flash to its lights; TRUE = leave it out.
 	static Bool  ownsSelectionFlash(void);
