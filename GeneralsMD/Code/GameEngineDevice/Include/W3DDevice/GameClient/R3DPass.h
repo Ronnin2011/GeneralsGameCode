@@ -108,6 +108,8 @@ namespace R3DPass
 	Bool	fillCube(IDirect3DCubeTexture9 *&cube, Int size, const UnsignedInt *argb);	// +x -x +y -y +z -z in a row; makes the smaller levels
 	// Ronin @feature 24/12/2026 DX9: a pass's own render target. Not rebuilt over a reset: its owner frees it before one.
 	Bool	createTarget(IDirect3DTexture9 *&texture, UnsignedInt width, UnsignedInt height, TargetFormat format);
+	// Ronin @feature 25/12/2026 DX9: a whole render target in one colour, ARGB, in a pass or not; what is bound stays as it is.
+	Bool	fillTarget(TextureClass *target, UnsignedInt argb);
 	void	freeTexture(IDirect3DTexture9 *&texture);
 	void	freeTexture(IDirect3DCubeTexture9 *&cube);
 
@@ -116,6 +118,7 @@ namespace R3DPass
 	struct FrameInfo { UnsignedInt width, height; Bool multisampled; Bool isFloat; };
 	Bool	frameInfo(FrameInfo &info);
 	Bool	secondTargetBound(void);		// TRUE inside another pass that binds two targets (TAA's masks)
+	Bool	twoTargets(void);				// Ronin @feature 25/12/2026 DX9: the GPU can draw into two targets at once, blending into both
 
 	// Ronin @feature 23/12/2026 DX9: the scene's camera, TAA's jitter in it, transposed for the shader's rows: view x
 	// projection, or world x view x projection.
@@ -161,6 +164,7 @@ namespace R3DPass
 	void	clearDepth(void);								// the own depth buffer, to the far plane
 	// Ronin @feature 24/12/2026 DX9: what the program writes to COLOR1: a target beside the bound one, its size, written where
 	// colorWrite says, until setTarget, end() or NULL. Not for a frame that has a second target or is multisampled.
+	// Ronin @feature 25/12/2026 DX9: outside a pass too, round the stock renderer's own draws: NULL after them, no pass between.
 	Bool	setSecondTarget(TextureClass *target, UnsignedInt colorWrite);
 	Bool	frameSize(UnsignedInt *width, UnsignedInt *height);
 	Bool	copyFrame(TextureClass *&copy);					// the frame as it stands; (re)made at its size and format

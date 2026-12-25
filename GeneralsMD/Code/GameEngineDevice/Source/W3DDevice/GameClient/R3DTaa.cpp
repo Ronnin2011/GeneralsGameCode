@@ -26,6 +26,7 @@
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/shader.h"
 #include "WW3D2/texture.h"
+#include "WW3D2/dx8instancing.h"	// Ronin @feature 25/12/2026 DX9: ReflectMarkInputs
 #include "WW3D2/formconv.h"		// Ronin @feature 17/10/2026 DX9: the finish pass copies the frame in its own format
 #include "WW3D2/camera.h"
 #include "WW3D2/mesh.h"		// Ronin @feature 24/09/2026 DX9: mesh motion vectors (§14)
@@ -85,7 +86,6 @@ static float       s_histView[2][4] = { { 0.0f } };
 static Int         s_reflMark       = 2;		// 0 off, 1 clamp there, 2 and restart the pixel where a unit moved
 static const float TAA_REFLMARK_LEAST = 0.02f;
 static const float TAA_REFLMARK_GAIN  = 20.0f;
-static DWORD       s_reflMarkWrite  = 0;		// target 1's write mask before beginReflectMask
 static Bool        s_reflMarkBound  = FALSE;
 // Ronin @feature 19/10/2026 DX9: screen-space reflections WITHOUT TAA - last frame kept by the frame itself (storeLastFrame): its
 // picture, its linear depth packed as TaaDepthStore_ps packs it, the s_frameNo it was kept in (0 = none), its camera and 3D view.
@@ -204,13 +204,11 @@ static R3DPass::Program      *s_waterMaskProgram = NULL;	// TaaWaterMask.pso
 static Bool                   s_waterMaskReady = FALSE;	// this frame's target is cleared and may be bound
 static Bool                   s_waterMaskDrawn = FALSE;	// a water draw bound it this frame
 static Bool                   s_waterMaskLast  = FALSE;	// the frame before's, for the panel
-static Int                    s_waterMaskCaps  = -1;		// -1 not asked yet; 1 = two render targets, blended
 // Ronin @bugfix 09/10/2026 DX9: the local lights' change mask (lightMask). A still pixel under a light that changed had no
 // evidence of change, so its history lagged while every mover's shadow footprint, clamped, showed the light as it is.
 static TextureClass          *s_lightMaskTex   = NULL;
 static UnsignedInt            s_lightMaskW = 0, s_lightMaskH = 0;
 static UnsignedInt            s_lightMaskStamp = 0;		// s_moverFrame it was drawn in
-static Int                    s_lightMaskCaps  = -1;		// -1 not asked yet; 1 = two render targets, blended
 // Ronin @bugfix 09/10/2026 DX9: the selection flash is drawn AFTER the resolve. In the history a few-frame tint lagged,
 // and every way of hurrying the history cost its anti-aliasing (AntiAliasing_Work.md 22b). See ownsSelectionFlash.
 static UnsignedInt            s_flashAsked     = 0;		// s_moverFrame the scene last asked - proof it skips the flash itself
@@ -1428,86 +1426,39 @@ static Bool ensureVelocity(UnsignedInt width, UnsignedInt height)
 }
 
 // Ronin @bugfix 03/10/2026 DX9: the water's own mask. preRender: make the target the frame buffer's size and clear it.
-static void prepareWaterMask(IDirect3DDevice9 *dev)
+static void prepareWaterMask(void)
 {
-	if (!s_waterMask || s_waterMaskProgram == NULL)
+	R3DPass::FrameInfo frame;
+	if (!s_waterMask || s_waterMaskProgram == NULL || !R3DPass::twoTargets() || !R3DPass::frameInfo(frame))
 		return;
-	if (s_waterMaskCaps < 0)
+	if (s_waterMaskTex == NULL || s_waterMaskW != frame.width || s_waterMaskH != frame.height)
 	{
-		D3DCAPS9 caps;
-		s_waterMaskCaps = (SUCCEEDED(dev->GetDeviceCaps(&caps)) && caps.NumSimultaneousRTs >= 2 &&
-						   (caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING) != 0) ? 1 : 0;
-	}
-	if (s_waterMaskCaps != 1)
-		return;
-	IDirect3DSurface9 *rt0 = NULL;
-	if (FAILED(dev->GetRenderTarget(0, &rt0)) || rt0 == NULL)
-		return;
-	D3DSURFACE_DESC desc;
-	if (SUCCEEDED(rt0->GetDesc(&desc)))
-	{
-		if (s_waterMaskTex == NULL || s_waterMaskW != desc.Width || s_waterMaskH != desc.Height)
-		{
+		REF_PTR_RELEASE(s_waterMaskTex);
+		s_waterMaskTex = NEW_REF(TextureClass, (frame.width, frame.height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1,
+												TextureClass::POOL_DEFAULT, true));
+		if (s_waterMaskTex->Peek_D3D_Base_Texture() == NULL)
 			REF_PTR_RELEASE(s_waterMaskTex);
-			s_waterMaskTex = NEW_REF(TextureClass, (desc.Width, desc.Height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1,
-													TextureClass::POOL_DEFAULT, true));
-			if (s_waterMaskTex->Peek_D3D_Base_Texture() == NULL)
-				REF_PTR_RELEASE(s_waterMaskTex);
-			s_waterMaskW = desc.Width;
-			s_waterMaskH = desc.Height;
-		}
-		IDirect3DSurface9 *surf = (s_waterMaskTex != NULL) ? s_waterMaskTex->Get_D3D_Surface_Level() : NULL;
-		if (surf != NULL)
-		{
-			if (SUCCEEDED(dev->SetRenderTarget(0, surf)))
-			{
-				dev->Clear(0, NULL, D3DCLEAR_TARGET, D3DCOLOR_ARGB(0, 0, 0, 0), 1.0f, 0);
-				s_waterMaskReady = TRUE;
-			}
-			dev->SetRenderTarget(0, rt0);
-			if (s_viewportOK)
-				dev->SetViewport(&s_viewport);	// SetRenderTarget reset it to the whole target
-			surf->Release();
-		}
+		s_waterMaskW = frame.width;
+		s_waterMaskH = frame.height;
 	}
-	rt0->Release();
+	s_waterMaskReady = R3DPass::fillTarget(s_waterMaskTex, 0);
 }
 
 // Around a water draw (W3DWater.cpp). TRUE = render target 1 is the mask; call endWaterMask after the draw. Only inside
 // the TAA redirect and over a target the mask's size.
 Bool R3DTaa::beginWaterMask(void)
 {
-	if (!s_redirected || !s_waterMaskReady || s_waterMaskTex == NULL)
+	R3DPass::FrameInfo frame;
+	if (!s_redirected || !s_waterMaskReady || s_waterMaskTex == NULL || !R3DPass::frameInfo(frame) || frame.multisampled ||
+		frame.width != s_waterMaskW || frame.height != s_waterMaskH || !R3DPass::setSecondTarget(s_waterMaskTex, R3DPass::WRITE_RGBA))
 		return FALSE;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	IDirect3DSurface9 *rt0 = NULL;
-	if (dev == NULL || FAILED(dev->GetRenderTarget(0, &rt0)) || rt0 == NULL)
-		return FALSE;
-	D3DSURFACE_DESC desc;
-	const Bool same = (SUCCEEDED(rt0->GetDesc(&desc)) && desc.Width == s_waterMaskW && desc.Height == s_waterMaskH &&
-					   desc.MultiSampleType == D3DMULTISAMPLE_NONE) ? TRUE : FALSE;
-	rt0->Release();
-	if (!same)
-		return FALSE;
-	IDirect3DSurface9 *surf = s_waterMaskTex->Get_D3D_Surface_Level();
-	if (surf == NULL)
-		return FALSE;
-	const Bool ok = SUCCEEDED(dev->SetRenderTarget(1, surf)) ? TRUE : FALSE;
-	surf->Release();
-	if (ok)
-	{
-		dev->SetRenderState(D3DRS_COLORWRITEENABLE1, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN |
-													 D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA);
-		s_waterMaskDrawn = TRUE;
-	}
-	return ok;
+	s_waterMaskDrawn = TRUE;
+	return TRUE;
 }
 
 void R3DTaa::endWaterMask(void)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev != NULL)
-		dev->SetRenderTarget(1, NULL);
+	R3DPass::setSecondTarget(NULL, 0);
 }
 
 Bool R3DTaa::getWaterMaskDrawn(void) { return s_waterMaskLast; }
@@ -1578,54 +1529,36 @@ Bool R3DTaa::getLastFrame(IDirect3DTexture9 **colour, IDirect3DTexture9 **depth,
 
 // Ronin @feature 18/10/2026 DX9: the light-change mask at target 0's size, cleared once a frame: the reflective meshes mark it in the
 // scene, the lights after them. NULL when it cannot pair with target 0 (MSAA); sceneOnly: nor off the TAA frame's size.
-static IDirect3DSurface9 *lightMaskSurface(IDirect3DDevice9 *dev, Bool sceneOnly)
+static TextureClass *lightMaskTarget(Bool sceneOnly)
 {
-	if (s_lightMaskCaps < 0)
-	{
-		D3DCAPS9 caps;
-		s_lightMaskCaps = (SUCCEEDED(dev->GetDeviceCaps(&caps)) && caps.NumSimultaneousRTs >= 2 &&
-						   (caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING) != 0) ? 1 : 0;
-	}
-	if (s_lightMaskCaps != 1)
+	R3DPass::FrameInfo frame;
+	if (!R3DPass::twoTargets() || !R3DPass::frameInfo(frame) || frame.multisampled ||
+		(sceneOnly && (frame.width != s_historyW || frame.height != s_historyH)))
 		return NULL;
-	IDirect3DSurface9 *rt0 = NULL;
-	if (FAILED(dev->GetRenderTarget(0, &rt0)) || rt0 == NULL)
-		return NULL;
-	D3DSURFACE_DESC desc;
-	const Bool plain = (SUCCEEDED(rt0->GetDesc(&desc)) && desc.MultiSampleType == D3DMULTISAMPLE_NONE) ? TRUE : FALSE;
-	rt0->Release();
-	if (!plain || (sceneOnly && (desc.Width != s_historyW || desc.Height != s_historyH)))
-		return NULL;
-	if (s_lightMaskTex == NULL || s_lightMaskW != desc.Width || s_lightMaskH != desc.Height)
+	if (s_lightMaskTex == NULL || s_lightMaskW != frame.width || s_lightMaskH != frame.height)
 	{
 		REF_PTR_RELEASE(s_lightMaskTex);
 		s_lightMaskW = 0;
 		s_lightMaskH = 0;
 		s_lightMaskFrame = 0;		// a new one is cleared below
-		s_lightMaskTex = NEW_REF(TextureClass, (desc.Width, desc.Height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1,
+		s_lightMaskTex = NEW_REF(TextureClass, (frame.width, frame.height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1,
 												 TextureClass::POOL_DEFAULT, true));
 		if (s_lightMaskTex->Peek_D3D_Base_Texture() == NULL)
 		{
 			REF_PTR_RELEASE(s_lightMaskTex);	// a macro with its own if - keep the braces
 			return NULL;
 		}
-		s_lightMaskW = desc.Width;
-		s_lightMaskH = desc.Height;
+		s_lightMaskW = frame.width;
+		s_lightMaskH = frame.height;
 	}
-	IDirect3DSurface9 *surf = s_lightMaskTex->Get_D3D_Surface_Level();
-	if (surf == NULL)
-		return NULL;
 	if (s_lightMaskFrame != s_frameNo || s_lightMaskStamp != s_moverFrame)
 	{
-		if (FAILED(dev->ColorFill(surf, NULL, D3DCOLOR_ARGB(0, 0, 0, 0))))	// not Clear: that wipes every bound target
-		{
-			surf->Release();
+		if (!R3DPass::fillTarget(s_lightMaskTex, 0))
 			return NULL;
-		}
 		s_lightMaskStamp = s_moverFrame;
 		s_lightMaskFrame = s_frameNo;
 	}
-	return surf;
+	return s_lightMaskTex;
 }
 
 // Ronin @bugfix 09/10/2026 DX9: R3DLocalLights' second target: this frame's light-change mask, cleared. Only inside the TAA
@@ -1633,58 +1566,32 @@ static IDirect3DSurface9 *lightMaskSurface(IDirect3DDevice9 *dev, Bool sceneOnly
 // Ronin @feature 19/10/2026 DX9: the lights' change goes in its green, lamp light in alpha: red is the reflections'.
 TextureClass *R3DTaa::lightMask(void)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	// Ronin @feature 17/10/2026 DX9: or for the finish pass - it keeps a lamp-lit pixel's colour by it. Not under MSAA (lightMaskSurface).
-	if ((!s_redirected && !finishWanted()) || dev == NULL)
-		return NULL;
-	IDirect3DSurface9 *surf = lightMaskSurface(dev, FALSE);
-	if (surf == NULL)
-		return NULL;
-	surf->Release();
-	return s_lightMaskTex;
+	// Ronin @feature 17/10/2026 DX9: or for the finish pass - it keeps a lamp-lit pixel's colour by it. Not under MSAA (lightMaskTarget).
+	return (s_redirected || finishWanted()) ? lightMaskTarget(FALSE) : NULL;
 }
 
 // Ronin @feature 18/10/2026 DX9: the reflections' change mask - the light mask's red for ReflectiveRigid_ps COLOR1, where a pane's
 // reflection changed: the resolve clamps it as a light's change. Only over the TAA frame, never over another pass's target 1.
-Bool R3DTaa::beginReflectMask(void)
+Bool R3DTaa::beginReflectMask(ReflectMarkInputs &in)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!s_redirected || s_reflMark <= 0 || s_reflMarkBound || dev == NULL)
+	if (!s_redirected || s_reflMark <= 0 || s_reflMarkBound || R3DPass::secondTargetBound())
 		return FALSE;
-	IDirect3DSurface9 *other = NULL;
-	if (SUCCEEDED(dev->GetRenderTarget(1, &other)) && other != NULL)
-	{
-		other->Release();
+	TextureClass *mask = lightMaskTarget(TRUE);
+	// Ronin @feature 19/10/2026 DX9: red = the reflection changed, blue = a unit was at its hit (green and alpha: the lights')
+	if (mask == NULL || !R3DPass::setSecondTarget(mask, R3DPass::WRITE_R | R3DPass::WRITE_B))
 		return FALSE;
-	}
-	IDirect3DSurface9 *surf = lightMaskSurface(dev, TRUE);
-	if (surf == NULL)
-		return FALSE;
-	s_reflMarkBound = SUCCEEDED(dev->SetRenderTarget(1, surf)) ? TRUE : FALSE;
-	surf->Release();
-	if (s_reflMarkBound)
-	{
-		dev->GetRenderState(D3DRS_COLORWRITEENABLE1, &s_reflMarkWrite);
-		// Ronin @feature 19/10/2026 DX9: red = the reflection changed, blue = a unit was at its hit (green and alpha: the lights')
-		dev->SetRenderState(D3DRS_COLORWRITEENABLE1, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_BLUE);
-		// Ronin @feature 19/10/2026 DX9: the mover mark's inputs - last frame's velocity and the frame before's, as the history pair
-		// (alpha = what drew there), on s11 / s12; c75 = (both there, one texel in uv).
-		const Bool vel = (s_prevVelOK && s_olderVelOK && s_velPrevTex != NULL && s_velTex != NULL && s_velW == s_historyW &&
-						  s_velH == s_historyH) ? TRUE : FALSE;
-		dev->SetTexture(11, vel ? s_velPrevTex->Peek_D3D_Texture() : NULL);
-		dev->SetTexture(12, vel ? s_velTex->Peek_D3D_Texture() : NULL);
-		for (DWORD st = 11; st <= 12; ++st)
-		{
-			dev->SetSamplerState(st, D3DSAMP_MINFILTER, D3DTEXF_POINT);		// packed: never blended
-			dev->SetSamplerState(st, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-			dev->SetSamplerState(st, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-			dev->SetSamplerState(st, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-			dev->SetSamplerState(st, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-		}
-		const float c75[4] = { vel ? 1.0f : 0.0f, 1.0f / (float)((s_velW > 0) ? s_velW : 1), 1.0f / (float)((s_velH > 0) ? s_velH : 1), 0.0f };
-		dev->SetPixelShaderConstantF(75, c75, 1);
-	}
-	return s_reflMarkBound;
+	s_reflMarkBound = TRUE;
+	// Ronin @feature 19/10/2026 DX9: the mover mark's inputs - last frame's velocity and the frame before's, as the history pair
+	// (alpha = what drew there), on s11 / s12; c75 = (both there, one texel in uv).
+	const Bool vel = (s_prevVelOK && s_olderVelOK && s_velPrevTex != NULL && s_velTex != NULL && s_velW == s_historyW &&
+					  s_velH == s_historyH) ? TRUE : FALSE;
+	in.velocity       = vel ? s_velPrevTex->Peek_D3D_Texture() : NULL;
+	in.velocityBefore = vel ? s_velTex->Peek_D3D_Texture() : NULL;
+	in.c75[0] = vel ? 1.0f : 0.0f;
+	in.c75[1] = 1.0f / (float)((s_velW > 0) ? s_velW : 1);
+	in.c75[2] = 1.0f / (float)((s_velH > 0) ? s_velH : 1);
+	in.c75[3] = 0.0f;
+	return TRUE;
 }
 
 void R3DTaa::endReflectMask(void)
@@ -1692,13 +1599,7 @@ void R3DTaa::endReflectMask(void)
 	if (!s_reflMarkBound)
 		return;
 	s_reflMarkBound = FALSE;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == NULL)
-		return;
-	dev->SetRenderTarget(1, NULL);
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE1, s_reflMarkWrite);
-	dev->SetTexture(11, NULL);		// Ronin @feature 19/10/2026 DX9: the velocity pair goes back to postRender
-	dev->SetTexture(12, NULL);
+	R3DPass::setSecondTarget(NULL, 0);
 }
 
 void R3DTaa::setReflMark(Int mode)	{ s_reflMark = (mode < 0) ? 0 : ((mode > 2) ? 2 : mode); }
@@ -2720,7 +2621,7 @@ Bool R3DTaa::preRender(const CameraClass &camera)
 	if (!W3DShaderManager::canRenderToTexture() || W3DShaderManager::isRenderingToTexture())
 		return FALSE;
 
-	prepareWaterMask(dev);	// Ronin @bugfix 03/10/2026 DX9: before the redirect - the target under it is still the frame buffer
+	prepareWaterMask();	// Ronin @bugfix 03/10/2026 DX9: before the redirect - the target under it is still the frame buffer
 
 	W3DShaderManager::startRenderToTexture();
 	if (!W3DShaderManager::isRenderingToTexture())

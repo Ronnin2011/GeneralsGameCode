@@ -362,6 +362,19 @@ Bool R3DPass::secondTargetBound(void)
 	return TRUE;
 }
 
+// Ronin @feature 25/12/2026 DX9: two render targets, with blending after the pixel shader into both.
+Bool R3DPass::twoTargets(void)
+{
+	static Int s_can = -1;		// -1 = not asked yet
+	if (s_can < 0 && device() != NULL)
+	{
+		D3DCAPS9 caps;
+		s_can = (SUCCEEDED(device()->GetDeviceCaps(&caps)) && caps.NumSimultaneousRTs >= 2 &&
+				 (caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING) != 0) ? 1 : 0;
+	}
+	return (s_can == 1) ? TRUE : FALSE;
+}
+
 void R3DPass::viewProjection(float out[16])
 {
 	DX8Wrapper::Apply_Render_State_Changes();	// the wrapper's pending camera reaches the device first
@@ -661,6 +674,17 @@ void R3DPass::freeTexture(IDirect3DCubeTexture9 *&cube)
 	if (cube != NULL)
 		cube->Release();
 	cube = NULL;
+}
+
+// Ronin @feature 25/12/2026 DX9: ColorFill, not Clear: that one fills every bound target.
+Bool R3DPass::fillTarget(TextureClass *target, UnsignedInt argb)
+{
+	IDirect3DSurface9 *surface = (target != NULL && device() != NULL) ? target->Get_D3D_Surface_Level() : NULL;
+	if (surface == NULL)
+		return FALSE;
+	const Bool ok = SUCCEEDED(device()->ColorFill(surface, NULL, (D3DCOLOR)argb)) ? TRUE : FALSE;
+	surface->Release();
+	return ok;
 }
 
 // Ronin @feature 23/12/2026 DX9: the states from the device, not the wrapper's cache (that holds a sentinel).
