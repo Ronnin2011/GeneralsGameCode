@@ -274,6 +274,12 @@ void RmlUiManager::init(int width, int height)
 		OptionPreferences prefs;
 		OptionPreferences::const_iterator it = prefs.find("ModernUI");
 		m_modernUI = it != prefs.end() && (stricmp(it->second.str(), "yes") == 0 || atoi(it->second.str()) != 0);
+		// Ronin @feature 25/12/2026 DX9: without its shaders the interface draws nothing: the 2003 screens then.
+		if (m_modernUI && !m_renderInterface.available())
+		{
+			RmlUiPrint("RmlUi: shaders/RmlUi.vso or .pso is missing - the 2003 interface is used", true);
+			m_modernUI = false;
+		}
 	}
 
 	m_context = Rml::CreateContext("main", Rml::Vector2i(width, height));

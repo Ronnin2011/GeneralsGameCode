@@ -60,6 +60,7 @@ struct R3DPass::Layout
 struct R3DPass::Buffer
 {
 	IDirect3DVertexBuffer9	*vb;
+	IDirect3DIndexBuffer9	*ib;		// Ronin @feature 25/12/2026 DX9: one of the two
 	Int						bytes;
 	DWORD					usage;
 };
@@ -75,6 +76,8 @@ static Bool					s_ownDepth = FALSE;			// setTarget's own depth buffer is bound
 static D3DVIEWPORT9			s_frameViewport;
 static Bool					s_haveViewport = FALSE;
 static Bool					s_viewChanged = FALSE;		// setTarget set a viewport of its own
+static RECT					s_frameScissor;				// Ronin @feature 25/12/2026 DX9: the frame's, once a pass sets its own
+static Bool					s_scissorChanged = FALSE;
 // Ronin @feature 24/12/2026 DX9: the frame's depth buffer and second target, off while a pass draws elsewhere.
 static IDirect3DSurface9	*s_frameDepth = NULL;
 static IDirect3DSurface9	*s_frameTarget1 = NULL;
@@ -457,14 +460,71 @@ R3DPass::Buffer *R3DPass::createVertexBuffer(Int bytes)
 		return NULL;
 	Buffer *buffer = new Buffer;
 	buffer->vb = vb;
+	buffer->ib = NULL;
 	buffer->bytes = bytes;
 	buffer->usage = usage;
 	return buffer;
 }
 
+// Ronin @feature 25/12/2026 DX9: not dynamic on 9Ex either: written once, then only drawn.
+R3DPass::Buffer *R3DPass::createVertexBuffer(const void *vertices, Int bytes)
+{
+	if (device() == NULL || vertices == NULL || bytes <= 0)
+		return NULL;
+	IDirect3DVertexBuffer9 *vb = NULL;
+	void *p = NULL;
+	if (FAILED(device()->CreateVertexBuffer((UINT)bytes, D3DUSAGE_WRITEONLY, 0, DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, NULL), &vb, NULL)) || vb == NULL)
+		return NULL;
+	if (FAILED(vb->Lock(0, 0, &p, 0)) || p == NULL)
+	{
+		vb->Release();
+		return NULL;
+	}
+	memcpy(p, vertices, (size_t)bytes);
+	vb->Unlock();
+	Buffer *buffer = new Buffer;
+	buffer->vb = vb;
+	buffer->ib = NULL;
+	buffer->bytes = bytes;
+	buffer->usage = D3DUSAGE_WRITEONLY;
+	return buffer;
+}
+
+R3DPass::Buffer *R3DPass::createIndexBuffer(const Int *indices, Int count)
+{
+	if (device() == NULL || indices == NULL || count <= 0)
+		return NULL;
+	Bool wide = FALSE;
+	for (Int i = 0; i < count && !wide; ++i)
+		wide = (indices[i] > 0xFFFF) ? TRUE : FALSE;
+	const Int bytes = count * (Int)(wide ? sizeof(DWORD) : sizeof(WORD));
+	IDirect3DIndexBuffer9 *ib = NULL;
+	void *p = NULL;
+	if (FAILED(device()->CreateIndexBuffer((UINT)bytes, D3DUSAGE_WRITEONLY, wide ? D3DFMT_INDEX32 : D3DFMT_INDEX16,
+			DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, NULL), &ib, NULL)) || ib == NULL)
+		return NULL;
+	if (FAILED(ib->Lock(0, 0, &p, 0)) || p == NULL)
+	{
+		ib->Release();
+		return NULL;
+	}
+	if (wide)
+		memcpy(p, indices, (size_t)bytes);
+	else
+		for (Int i = 0; i < count; ++i)
+			((WORD *)p)[i] = (WORD)indices[i];
+	ib->Unlock();
+	Buffer *buffer = new Buffer;
+	buffer->vb = NULL;
+	buffer->ib = ib;
+	buffer->bytes = bytes;
+	buffer->usage = D3DUSAGE_WRITEONLY;
+	return buffer;
+}
+
 Bool R3DPass::updateBuffer(Buffer *buffer, const void *data, Int bytes)
 {
-	if (buffer == NULL || data == NULL || bytes <= 0 || bytes > buffer->bytes)
+	if (buffer == NULL || buffer->vb == NULL || data == NULL || bytes <= 0 || bytes > buffer->bytes)
 		return FALSE;
 	void *p = NULL;
 	if (FAILED(buffer->vb->Lock(0, (UINT)bytes, &p, (buffer->usage & D3DUSAGE_DYNAMIC) ? D3DLOCK_DISCARD : 0)) || p == NULL)
@@ -478,7 +538,10 @@ void R3DPass::freeBuffer(Buffer *&buffer)
 {
 	if (buffer == NULL)
 		return;
-	buffer->vb->Release();
+	if (buffer->vb != NULL)
+		buffer->vb->Release();
+	if (buffer->ib != NULL)
+		buffer->ib->Release();
 	delete buffer;
 	buffer = NULL;
 }
@@ -623,6 +686,7 @@ Bool R3DPass::begin(Bool keepConstants)
 	s_targetSwitched = FALSE;
 	s_ownDepth = FALSE;
 	s_viewChanged = FALSE;
+	s_scissorChanged = FALSE;
 	s_haveViewport = SUCCEEDED(dev->GetViewport(&s_frameViewport)) ? TRUE : FALSE;
 	s_constantsKept = (keepConstants && SUCCEEDED(dev->GetPixelShaderConstantF(0, &s_savedConstants[0][0], PS_CONSTANTS))) ? TRUE : FALSE;
 	return TRUE;
@@ -705,6 +769,20 @@ void R3DPass::setView(UnsignedInt x, UnsignedInt y, UnsignedInt width, UnsignedI
 	device()->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
 	device()->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
 	s_viewChanged = TRUE;
+}
+
+void R3DPass::setScissor(UnsignedInt x, UnsignedInt y, UnsignedInt width, UnsignedInt height)
+{
+	if (!s_scissorChanged)
+		s_scissorChanged = SUCCEEDED(device()->GetScissorRect(&s_frameScissor)) ? TRUE : FALSE;
+	const RECT part = { (LONG)x, (LONG)y, (LONG)(x + width), (LONG)(y + height) };
+	device()->SetScissorRect(&part);
+	device()->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);
+}
+
+void R3DPass::clearScissor(void)
+{
+	device()->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
 }
 
 // Ronin @feature 24/12/2026 DX9: D3D9's Clear stops at the viewport, so at setView's part.
@@ -998,6 +1076,13 @@ void R3DPass::setBuffers(const DynamicVBAccessClass &vertices, const DynamicIBAc
 	s_indexOffset = (Int)indices.Get_IB_Offset();
 }
 
+void R3DPass::setBuffers(const Buffer *vertices, Int stride, const Buffer *indices)
+{
+	device()->SetStreamSource(0, vertices->vb, 0, (UINT)stride);
+	device()->SetIndices(indices->ib);
+	s_indexOffset = 0;
+}
+
 // Ronin @feature 24/12/2026 DX9: the layout bind clears the vertex shader: the bound program's goes back on.
 void R3DPass::setLayout(const Layout *layout)
 {
@@ -1073,6 +1158,9 @@ void R3DPass::end(void)
 	if (s_viewChanged && s_haveViewport)
 		dev->SetViewport(&s_frameViewport);
 	s_viewChanged = FALSE;
+	if (s_scissorChanged)		// after the targets: binding one resets it
+		dev->SetScissorRect(&s_frameScissor);
+	s_scissorChanged = FALSE;
 	if (s_constantsKept)
 		dev->SetPixelShaderConstantF(0, &s_savedConstants[0][0], PS_CONSTANTS);
 	s_constantsKept = FALSE;

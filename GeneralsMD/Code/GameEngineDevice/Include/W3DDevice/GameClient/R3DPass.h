@@ -84,6 +84,9 @@ namespace R3DPass
 	Layout	*createLayout(const LayoutElement *elements, Int count);
 	void	freeLayout(Layout *&layout);
 	Buffer	*createVertexBuffer(Int bytes);
+	// Ronin @feature 25/12/2026 DX9: made once from the CPU and never filled again; indices go 16-bit where they fit. In a pass or not.
+	Buffer	*createVertexBuffer(const void *vertices, Int bytes);
+	Buffer	*createIndexBuffer(const Int *indices, Int count);
 	Bool	updateBuffer(Buffer *buffer, const void *data, Int bytes);
 	void	freeBuffer(Buffer *&buffer);
 
@@ -138,6 +141,7 @@ namespace R3DPass
 	void	setBuffers(DX8VertexBufferClass *vertices, Int stride, DX8IndexBufferClass *indices);
 	// Ronin @feature 24/12/2026 DX9: the stock renderer's per-draw buffers; drawIndexed counts from their start.
 	void	setBuffers(const DynamicVBAccessClass &vertices, const DynamicIBAccessClass &indices);
+	void	setBuffers(const Buffer *vertices, Int stride, const Buffer *indices);	// Ronin @feature 25/12/2026 DX9: a pass's own two
 	void	setLayout(const Layout *layout);									// after setProgram; NULL = the program's own
 	void	setStream(Int stream, const Buffer *buffer, Int stride);			// streams 1 and up; 0 is setBuffers'
 
@@ -150,6 +154,9 @@ namespace R3DPass
 	// Ronin @feature 24/12/2026 DX9: the draws cover this part of the bound target (pixels), until setTarget or end(); no
 	// scissor or clip plane. clear fills that part with one colour, ARGB.
 	void	setView(UnsignedInt x, UnsignedInt y, UnsignedInt width, UnsignedInt height);
+	// Ronin @feature 25/12/2026 DX9: after setTarget / setView, which take it off: draws stop at these pixels of the target.
+	void	setScissor(UnsignedInt x, UnsignedInt y, UnsignedInt width, UnsignedInt height);
+	void	clearScissor(void);
 	void	clear(UnsignedInt argb);
 	void	clearDepth(void);								// the own depth buffer, to the far plane
 	// Ronin @feature 24/12/2026 DX9: what the program writes to COLOR1: a target beside the bound one, its size, written where

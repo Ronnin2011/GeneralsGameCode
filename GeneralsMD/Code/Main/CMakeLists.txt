@@ -195,6 +195,13 @@ if(MSVC)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/WaypointRibbon.pso"
             "${ZEROHOUR_INSTALL_PATH}/shaders/WaypointRibbon.pso"
+        # Ronin @build 25/12/2026 The RmlUi interface (RmlUiRenderInterface). Missing = the 2003 screens.
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/RmlUi.vso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/RmlUi.vso"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/RmlUi.pso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/RmlUi.pso"
         # Ronin @build 26/09/2026 TAA — skinned-mesh velocity (infantry), §14 stage 2.
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/TaaVelSkin.vso"
