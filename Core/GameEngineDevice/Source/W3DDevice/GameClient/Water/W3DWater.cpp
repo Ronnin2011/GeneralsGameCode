@@ -102,34 +102,17 @@
 
 #define SEA_BUMP_SCALE		(0.06f)		//scales the du/dv offsets stored in bump map (~ amount to perturb)
 #define BUMP_SIZE (50.f)
-#define REFLECTION_FACTOR 0.1f
 
 #define PATCH_WIDTH (PATCH_SIZE-1)	//internal defines
 #define PATCH_UV_SCALE	((Real)PATCH_UV_TILES/(Real)PATCH_WIDTH)
 
 //3D Grid Mesh Water defines.
-#define WATER_MESH_OPACITY		0.5f
 #define WATER_MESH_X_VERTICES	128
 #define WATER_MESH_Y_VERTICES	128
 #define WATER_MESH_SPACING	MAP_XY_FACTOR	//same as terrain
 
-#ifdef USE_MESH_NORMALS
-#define WATER_MESH_FVF	DX8_FVF_XYZNDUV2
-typedef VertexFormatXYZNDUV2 MaterMeshVertexFormat;
-#else
-#define WATER_MESH_FVF	DX8_FVF_XYZDUV2
-typedef VertexFormatXYZDUV2 MaterMeshVertexFormat;
-#endif
-
 #define DRAW_WATER_WAKES
 /// @todo: Fix clipping of objects that intersect the mirror surface
-
-// Alpha blended with vertex alpha modulation
-#define SC_ZFILL_BLEND3 ( SHADE_CNST(ShaderClass::PASS_LEQUAL, ShaderClass::DEPTH_WRITE_ENABLE, ShaderClass::COLOR_WRITE_ENABLE,\
-	ShaderClass::SRCBLEND_SRC_ALPHA, ShaderClass::DSTBLEND_ONE_MINUS_SRC_ALPHA, ShaderClass::FOG_DISABLE, ShaderClass::GRADIENT_MODULATE, ShaderClass::SECONDARY_GRADIENT_DISABLE, \
-	ShaderClass::TEXTURING_ENABLE, ShaderClass::ALPHATEST_DISABLE, ShaderClass::CULL_MODE_DISABLE, ShaderClass::DETAILCOLOR_DISABLE, ShaderClass::DETAILALPHA_DISABLE) )
-
-static ShaderClass zFillAlphaShader(SC_ZFILL_BLEND3);
 
 WaterRenderObjClass *TheWaterRenderObj=nullptr; ///<global water rendering object
 // Ronin @feature 15/09/2026 DX9: water on/off switches for the debug panel (W3DWater.h).
@@ -137,25 +120,6 @@ WaterRenderObjClass *TheWaterRenderObj=nullptr; ///<global water rendering objec
 WaterDebugFlags TheWaterDebug = { FALSE, FALSE, FALSE, FALSE };
 // Ronin @diagnostic 28/09/2026 DX9: [WATER] panel row (W3DWater.h).
 WaterDebugStats TheWaterStats = {};
-
-// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - count a water draw and whether `expected` was bound:
-// the shaders go on with raw device calls, so loaded is not proof of use.
-static void countWaterDraw(UnsignedInt &draws, UnsignedInt &psDraws, IDirect3DPixelShader9 *expected)
-{
-	if (!TheWaterStats.enabled)
-		return;
-	++draws;
-	if (expected == nullptr)
-		return;
-	IDirect3DPixelShader9 *bound = nullptr;
-	if (FAILED(DX8Wrapper::_Get_D3D_Device8()->GetPixelShader(&bound)))
-		return;
-	if (bound != nullptr)
-		bound->Release();	// GetPixelShader adds a reference
-	if (bound != expected)
-		return;
-	++psDraws;
-}
 
 // Ronin @diagnostic 24/12/2026 DX9: [WATER] row - a draw through R3DPass, which bound its program itself.
 static void countLayerDraw(UnsignedInt &draws, UnsignedInt &psDraws)
@@ -171,10 +135,46 @@ static void countLayerDraw(UnsignedInt &draws, UnsignedInt &psDraws)
 static const R3DPass::State WATER_STATE = { TRUE, R3DPass::BLEND_SRC_ALPHA, R3DPass::BLEND_INV_SRC_ALPHA, TRUE, FALSE,
 	R3DPass::CMP_LESS_EQUAL, 0.0f, 0.0f, R3DPass::CULL_NONE, R3DPass::WRITE_RGB };
 
+// Ronin @feature 25/12/2026 DX9: its blend by the map's settings, for both looks: a river's additive takes the source alpha,
+// the standing water's soft edge the destination alpha.
+static R3DPass::State waterState(Bool river, Bool softEdge)
+{
+	const Bool additive = TheWaterTransparency->m_additiveBlend;
+	R3DPass::State state = WATER_STATE;
+	if (river)
+	{
+		if (additive)
+			state.dst = R3DPass::BLEND_ONE;
+	}
+	else if (softEdge)
+	{
+		state.src = R3DPass::BLEND_DEST_ALPHA;
+		state.dst = additive ? R3DPass::BLEND_ONE : R3DPass::BLEND_INV_DEST_ALPHA;
+	}
+	else if (additive)
+	{
+		state.src = R3DPass::BLEND_ONE;
+		state.dst = R3DPass::BLEND_ONE;
+	}
+	return state;
+}
+
 // Ronin @feature 25/12/2026 DX9: the wakes' through R3DPass: they add up in their own target, all four channels, no depth.
 static const R3DPass::State WAKE_STATE = { TRUE, R3DPass::BLEND_ONE, R3DPass::BLEND_ONE, FALSE, FALSE,
 	R3DPass::CMP_LESS_EQUAL, 0.0f, 0.0f, R3DPass::CULL_NONE, R3DPass::WRITE_RGBA };
 static const DWORD WAKE_FVF = D3DFVF_XYZ | D3DFVF_TEX2 | D3DFVF_TEXCOORDSIZE4(0) | D3DFVF_TEXCOORDSIZE4(1);	// renderWakes' WakeVertex
+
+// Its one texel: the white texture has no file.
+static void fillWhite(TextureClass *texture)
+{
+	SurfaceClass *surface = texture->Get_Surface_Level();
+	int pitch;
+	void *pBits = surface->Lock(&pitch);
+	const unsigned int bytesPerPixel = surface->Get_Bytes_Per_Pixel();
+	surface->Draw_Pixel(0, 0, 0xffffffff, bytesPerPixel, pBits, pitch);
+	surface->Unlock();
+	REF_PTR_RELEASE(surface);
+}
 
 struct WakeUniforms
 {
@@ -228,87 +228,70 @@ void doSkyBoxSet(Bool startDraw)
 #define NOISE_REPEAT_FACTOR ((float)(1.0f/(16.0f)))
 
 
-static Bool wireframeForDebug = 0;
+struct FlatUniforms { R3DPass::Uniform *wvp, *map; };
 
-void WaterRenderObjClass::setupJbaWaterShader()
+static const FlatUniforms &flatUniforms()
 {
-	if (!TheWaterTransparency->m_additiveBlend)
-		Renderer::Set_Shader(ShaderClass::_PresetAlphaShader);
-	else
-		Renderer::Set_Shader(ShaderClass::_PresetAdditiveShader);
-
-	VertexMaterialClass *vmat=VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
-	Renderer::Set_Material(vmat);
-	REF_PTR_RELEASE(vmat);
-	m_riverTexture->Get_Filter().Set_Mag_Filter(TextureFilterClass::FILTER_TYPE_BEST);
-	m_riverTexture->Get_Filter().Set_Min_Filter(TextureFilterClass::FILTER_TYPE_BEST);
-	m_riverTexture->Get_Filter().Set_Mip_Mapping(TextureFilterClass::FILTER_TYPE_BEST);
-
-	Renderer::Apply_Render_State_Changes();	//force update of view and projection matrices
-	DX8Wrapper::Set_DX8_Texture_Stage_State( 0, D3DTSS_ALPHAOP,   D3DTOP_ADD );
-	if (!m_riverAlphaEdge->Is_Initialized())
-		m_riverAlphaEdge->Init();
-	DX8Wrapper::Set_DX8_Texture(3,m_riverAlphaEdge->Peek_D3D_Texture());
-	DX8Wrapper::Set_DX8_Sampler_State(3, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-	DX8Wrapper::Set_DX8_Sampler_State(3, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0,  D3DTSS_TEXCOORDINDEX, 0);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1,  D3DTSS_TEXCOORDINDEX, 0);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(3,  D3DTSS_TEXCOORDINDEX, 1);
-
-	Bool doSparkles = true;
-
-	if (m_riverWaterPixelShader && doSparkles) {
-		if (!m_waterSparklesTexture->Is_Initialized())
-			m_waterSparklesTexture->Init();
-		DX8Wrapper::Set_DX8_Texture(1,m_waterSparklesTexture->Peek_D3D_Texture());
-
-		if (!m_waterNoiseTexture->Is_Initialized())
-			m_waterNoiseTexture->Init();
-		DX8Wrapper::Set_DX8_Texture(2,m_waterNoiseTexture->Peek_D3D_Texture());
-
-		DX8Wrapper::Set_DX8_Sampler_State(1, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-		DX8Wrapper::Set_DX8_Sampler_State(1, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-
-		DX8Wrapper::Set_DX8_Texture_Stage_State(2,  D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION);
-		// Two output coordinates are used.
-		DX8Wrapper::Set_DX8_Texture_Stage_State(2,  D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
-		DX8Wrapper::Set_DX8_Sampler_State(2, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-		DX8Wrapper::Set_DX8_Sampler_State(2, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-
-		D3DXMATRIX curView;
-		DX8Wrapper::_Get_DX8_Transform(D3DTS_VIEW, curView);
-		D3DXMATRIX inv;
-		float det;
-		D3DXMatrixInverse(&inv, &det, &curView);
-		D3DXMATRIX scale;
-		D3DXMatrixScaling(&scale, NOISE_REPEAT_FACTOR, NOISE_REPEAT_FACTOR,1);
-		D3DXMATRIX destMatrix = inv * scale;
-		D3DXMatrixTranslation(&scale, m_riverVOrigin, m_riverVOrigin,0);
-		destMatrix = destMatrix*scale;
-		DX8Wrapper::_Set_DX8_Transform(D3DTS_TEXTURE2, destMatrix);
-
+	static FlatUniforms u = { nullptr };
+	if (u.wvp == nullptr)
+	{
+		u.wvp = R3DPass::createUniform("g_FlatWVP", R3DPass::UNIFORM_MAT4, 1);
+		u.map = R3DPass::createUniform("g_FlatMap", R3DPass::UNIFORM_VEC4, 4);
 	}
-
-	// Ronin @bugfix 10/03/2026 DX9: Route water sampler writes through wrapper so sampler cache stays coherent.
-	DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(2, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(2, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(3, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(3, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-
-
-	if (m_riverWaterPixelShader){
-		//DX8Wrapper::_Get_D3D_Device8()->SetPixelShaderConstantF(0,
-		//	D3DXVECTOR4(REFLECTION_FACTOR, REFLECTION_FACTOR, REFLECTION_FACTOR, 1.0f), 1);
-
-		DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(m_riverWaterPixelShader);
-	}
+	return u;
 }
 
+// Ronin @feature 25/12/2026 DX9: WaterFlat_vs / _ps: the map's water texture under the vertex colour, sparkles broken up by noise
+// drifting over the world, and the shroud - or a river's edge fade, its shroud being in the vertex colour.
+Bool WaterRenderObjClass::beginFlat(const Matrix3D &world, Bool river, const R3DPass::State &state)
+{
+	const R3DPass::Program *prog = river ? m_flatProgRiver : m_flatProg;
+	float offX, offY, scaleX, scaleY;
+	TextureClass *last = river ? m_riverAlphaEdge : W3DShaderManager::getShroudTexture();
+	if (!W3DShaderManager::getShroudMapState(&offX, &offY, &scaleX, &scaleY) || last == nullptr)
+	{
+		if (!river)
+			last = m_whiteTexture;	// no shroud
+	}
+	TextureClass *const maps[4] = { m_riverTexture, m_waterSparklesTexture, m_waterNoiseTexture, last };
+	for (Int i = 0; i < 4; i++)
+	{
+		if (maps[i]->Is_Initialized())
+			continue;
+		maps[i]->Init();
+		if (maps[i] == m_whiteTexture)
+			fillWhite(m_whiteTexture);
+	}
+	if (prog == nullptr || !R3DPass::begin())
+		return FALSE;
 
+	float wvp[16];
+	R3DPass::worldViewProjection(world, wvp);	// first: it applies the stock state
+	float map[4][4];
+	for (Int c = 0; c < 4; c++)
+	{
+		const float one = (c == 3) ? 1.0f : 0.0f;	// the row's offset
+		map[0][c] = world[0][c] * NOISE_REPEAT_FACTOR + one * m_riverVOrigin;
+		map[1][c] = world[1][c] * NOISE_REPEAT_FACTOR + one * m_riverVOrigin;
+		map[2][c] = (world[0][c] + one * offX) * scaleX;
+		map[3][c] = (world[1][c] + one * offY) * scaleY;
+	}
+	R3DPass::setProgram(prog);
+	R3DPass::setUniform(flatUniforms().wvp, wvp, 1);
+	R3DPass::setUniform(flatUniforms().map, &map[0][0], 4);
+	R3DPass::setState(state);
+	const R3DPass::Sampler tile  = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_LINEAR, R3DPass::ADDRESS_WRAP };
+	const R3DPass::Sampler sharp = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_NONE, R3DPass::ADDRESS_WRAP };
+	for (Int i = 0; i < 4; i++)
+	{
+		R3DPass::setTexture(i, maps[i]->Peek_D3D_Base_Texture());
+		if (i < 3 || river)
+			R3DPass::setSampler(i, (i & 1) ? sharp : tile);	// the highlights and the river's edge: the full size, never a mip
+		else
+			R3DPass::setSampler(i, last->Get_Filter());	// the shroud clamps
+	}
+	return TRUE;
+}
 
 
 //-------------------------------------------------------------------------------------------------
@@ -316,7 +299,6 @@ void WaterRenderObjClass::setupJbaWaterShader()
 //-------------------------------------------------------------------------------------------------
 WaterRenderObjClass::~WaterRenderObjClass()
 {
-	REF_PTR_RELEASE(m_meshVertexMaterialClass);
 	REF_PTR_RELEASE(m_vertexMaterialClass);
 	REF_PTR_RELEASE(m_alphaClippingTexture);
 	REF_PTR_RELEASE (m_skyBox);
@@ -368,7 +350,6 @@ WaterRenderObjClass::WaterRenderObjClass()
 	m_indexBuffer=nullptr;
 	m_waterTrackSystem = nullptr;
 	m_doWaterGrid = FALSE;
-	m_meshVertexMaterialClass=nullptr;
 	m_vertexMaterialClass=nullptr;
 	m_alphaClippingTexture=nullptr;
 	m_useCloudLayer=true;
@@ -377,9 +358,9 @@ WaterRenderObjClass::WaterRenderObjClass()
 	m_pReflectionTexture=nullptr;
 	m_pReflectionDepth=nullptr;
 	m_skyBox=nullptr;
-	m_vertexBufferD3D=nullptr;
-	m_indexBufferD3D=nullptr;
-	m_vertexBufferD3DOffset=0;
+	m_flatProg=m_flatProgRiver=nullptr;	// Ronin @feature 25/12/2026 DX9: the old look and the dam's mesh
+	m_gridVertices=m_gridIndices=nullptr;
+	m_gridIndexCount=0;
 
 	m_waveProg=m_waveProgViews=m_waveProgRiver=m_waveProgRiverViews=nullptr;	// Ronin @feature 24/12/2026 DX9: the pass layer's
 	m_seaLayout=nullptr;
@@ -407,9 +388,6 @@ WaterRenderObjClass::WaterRenderObjClass()
 	m_whiteTexture=nullptr;
 	m_waterNoiseTexture=nullptr;
 	m_riverAlphaEdge=nullptr;
-	m_waterPixelShader=0;		///<D3D handle to pixel shader.
-	m_riverWaterPixelShader=0;		///<D3D handle to pixel shader.
-	m_trapezoidWaterPixelShader=0;		///<D3D handle to pixel shader.
 	m_waterSparklesTexture=nullptr;
 	m_waterNormalTexture=nullptr;	// Ronin @feature 28/09/2026 DX9: WaterSea surface normals
 	m_waterNormalLake=nullptr;		// Ronin @feature 02/10/2026 DX9: phase 4 - the lake's
@@ -594,103 +572,13 @@ void WaterRenderObjClass::buildSeaPatch()
 		m_seaIndices = createGridStrip(PATCH_SIZE, PATCH_SIZE, &m_seaIndexCount);
 }
 
-//-------------------------------------------------------------------------------------------------
-/** Create a D3D vertex buffer for the water mesh's vertices */
-//-------------------------------------------------------------------------------------------------
-HRESULT WaterRenderObjClass::generateVertexBuffer( Int sizeX, Int sizeY, Int vertexSize)
+// Ronin @feature 25/12/2026 DX9: the dam's mesh in buffers of its own, not the sea plane's.
+void WaterRenderObjClass::buildGridBuffers()
 {
-	m_numVertices=sizeX*sizeY;
-	//Assuming dynamic vertex buffer, allocate maximum multiple of required size to allow rendering from
-	//different parts of the buffer. 5-15-03: Disabled this since we use DISCARD mode instead to avoid Nvidia Runtime bug. -MW
-	//m_numVertices=(65536 / (sizeX*sizeY))*sizeX*sizeY;
-
-	HRESULT hr;
-
-	//default setting for a dynamic vertex buffer
-	D3DPOOL pool = D3DPOOL_DEFAULT;
-	DWORD usage = D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC;
-	DWORD fvf = WATER_MESH_FVF;
-
-	if (m_vertexBufferD3D == nullptr)
-	{
-		// Create vertex buffer
-
-		if (FAILED(hr=m_pDev->CreateVertexBuffer
-		(
-			m_numVertices*vertexSize,
-			usage,
-			fvf,
-			pool,
-			&m_vertexBufferD3D,
-			NULL
-		)))
-			return hr;
-	}
-
-	m_vertexBufferD3DOffset=0;
-
-	return S_OK;	//only create the buffer, other code will fill it.
-}
-
-//-------------------------------------------------------------------------------------------------
-/** Create and fill a D3D index buffer with water surface strip indices */
-//-------------------------------------------------------------------------------------------------
-HRESULT WaterRenderObjClass::generateIndexBuffer(Int sizeX, Int sizeY)
-{
-	HRESULT hr;
-
-	//Will need SizeY-1 strips, each of length SizeX*2 (2 indices per strip segment).
-	//Will also need 2 extra indices to connect each strip to next one (except last strip)
-	//Total index buffer size = (SizeY-1)*(SizeX*2+2) - 2 (drop the extra 2 indices from last strip)
-
-	m_numIndices=(sizeY-1)*(sizeX*2+2) - 2;
-
-	// Create index buffer
-	WORD* pIndices;
-
-	if (FAILED(hr=m_pDev->CreateIndexBuffer
-	(
-		(m_numIndices+2)*sizeof(WORD),
-		D3DUSAGE_WRITEONLY,
-		D3DFMT_INDEX16,
-		DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, nullptr),	// Ronin @feature 08/11/2026 DX9Ex: default pool on 9Ex
-		&m_indexBufferD3D,
-		NULL
-	)))
-		return hr;
-
-	if (FAILED(hr=m_indexBufferD3D->Lock
-	(
-		0,
-		m_numIndices*sizeof(WORD),
-		(void**)&pIndices,
-		0
-	)))
-		return hr;
-
-	Int i,j,k;
-
-	for (i=0,j=0,k=0; i<m_numIndices; j++)
-	{
-		for (;k<(sizeX*(j+1)); k++,i+=2)
-		{
-			pIndices[i]=(UnsignedShort) k+sizeX;
-			pIndices[i+1]=(UnsignedShort) k;
-		}
-		//Generate 4 degenerate triangle to connect current strip to next strip/row of map
-		//To do this, we just repeat the last index of first strip and first index of new strip.
-		//Any triangles with repeated vertices will be skipped during rendering.
-		if (i<m_numIndices) //check if there is at least 1 more strip to go
-		{
-			pIndices[i]=k-1;
-			pIndices[i+1]=k+sizeX;
-			i+=2;
-		}
-	}
-
-	if (FAILED(hr=m_indexBufferD3D->Unlock())) return hr;
-
-	return S_OK;
+	R3DPass::freeBuffer(m_gridVertices);
+	R3DPass::freeBuffer(m_gridIndices);
+	m_gridVertices = R3DPass::createVertexBuffer((m_gridCellsX + 1) * (m_gridCellsY + 1) * (Int)sizeof(VertexFormatXYZNDUV2));
+	m_gridIndices = createGridStrip(m_gridCellsX + 1, m_gridCellsY + 1, &m_gridIndexCount);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -710,10 +598,10 @@ void WaterRenderObjClass::ReleaseResources()
 	R3DPass::freeTexture(m_wakeTexture);
 	R3DPass::freeProgram(m_wakeProg);
 	m_wakeLive = FALSE;
-	SAFE_RELEASE(m_vertexBufferD3D);
-	SAFE_RELEASE(m_indexBufferD3D);
-	R3DPass::freeBuffer(m_seaVertices);	// Ronin @feature 25/12/2026 DX9: the sea plane's patch
+	R3DPass::freeBuffer(m_seaVertices);	// Ronin @feature 25/12/2026 DX9: the sea plane's patch, the dam's mesh
 	R3DPass::freeBuffer(m_seaIndices);
+	R3DPass::freeBuffer(m_gridVertices);
+	R3DPass::freeBuffer(m_gridIndices);
 
 	if (m_waterTrackSystem)
 		m_waterTrackSystem->ReleaseResources();
@@ -725,18 +613,10 @@ void WaterRenderObjClass::ReleaseResources()
 	R3DPass::freeProgram(m_waveProgRiverViews);
 	R3DPass::freeLayout(m_seaLayout);
 
-	if (m_waterPixelShader) { m_waterPixelShader->Release(); m_waterPixelShader = nullptr; }
-
-	if (m_trapezoidWaterPixelShader) { m_trapezoidWaterPixelShader->Release(); m_trapezoidWaterPixelShader = nullptr; }
-
-	if (m_riverWaterPixelShader) { m_riverWaterPixelShader->Release(); m_riverWaterPixelShader = nullptr; }
-
-	m_waterPixelShader = 0;
-	m_trapezoidWaterPixelShader=0;
-	m_riverWaterPixelShader=0;
-	// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - "not-tried" until ReAcquireResources reaches the shaders again.
-	TheWaterStats.flatPSStage  = WaterDebugStats::PS_NOT_TRIED;
-	TheWaterStats.riverPSStage = WaterDebugStats::PS_NOT_TRIED;
+	R3DPass::freeProgram(m_flatProg);	// Ronin @feature 25/12/2026 DX9: the old look's
+	R3DPass::freeProgram(m_flatProgRiver);
+	// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - none until ReAcquireResources reaches the shaders again.
+	TheWaterStats.flatPrograms = 0;
 	TheWaterStats.seaPrograms  = 0;
 }
 
@@ -745,8 +625,6 @@ void WaterRenderObjClass::ReleaseResources()
 //-------------------------------------------------------------------------------------------------
 void WaterRenderObjClass::ReAcquireResources()
 {
-	HRESULT hr;
-
 	m_indexBuffer=NEW_REF(DX8IndexBufferClass,(6));
 	// Fill up the IB
 	{
@@ -766,16 +644,8 @@ void WaterRenderObjClass::ReAcquireResources()
 		ib[5]=1;
 	}
 
-	m_pDev=DX8Wrapper::_Get_D3D_Device8();
-
 	if (m_meshData)
-	{
-		//Create new grid data
-		if (FAILED(generateIndexBuffer(m_gridCellsX+1,m_gridCellsY+1)))
-			return;
-		if (FAILED(generateVertexBuffer(m_gridCellsX+1,m_gridCellsY+1,sizeof(MaterMeshVertexFormat))))
-			return;
-	}
+		buildGridBuffers();
 	// Ronin @bugfix 25/12/2026 DX9: not "else" - once a map had used the dam's grid, a device reset never loaded these again.
 	if (m_waterType == WATER_TYPE_2_PVSHADER)
 	{
@@ -821,59 +691,12 @@ void WaterRenderObjClass::ReAcquireResources()
 	if (m_waterTrackSystem)
 		m_waterTrackSystem->ReAcquireResources();
 
-	if (W3DShaderManager::getChipset() >= DC_GENERIC_PIXEL_SHADER_1_1)
-	{
-		static const DWORD riverWaterShader[] =
-		{
-			D3DPS_VERSION(1, 1),
-			0x00000042, 0xb00f0000,                         // tex t0
-			0x00000042, 0xb00f0001,                         // tex t1
-			0x00000042, 0xb00f0002,                         // tex t2
-			0x00000042, 0xb00f0003,                         // tex t3
-			0x00000005, 0x80070000, 0x90e40000, 0xb0e40000, // mul r0.rgb, v0, t0 ; blend vertex color into t0.
-			0x00000001, 0x80080000, 0xb0e40000,             // mov r0.a, t0 ; keep vertex alpha from fading the base water.
-			0x00000005, 0x800f0001, 0xb0e40001, 0xb0e40002, // mul r1, t1, t2
-			0x00000002, 0x80070001, 0x80e40001, 0xb0e40003, // add r1.rgb, r1, t3
-			0x00000005, 0x80070001, 0x80e40001, 0x90ff0000, // mul r1.rgb, r1, v0.a
-			0x40000005, 0x80080000, 0x80e40000, 0xb0e40003, // +mul r0.a, r0, t3
-			0x00000002, 0x80070000, 0x80e40000, 0x80e40001, // add r0.rgb, r0, r1
-			D3DPS_END(),
-		};
-		hr = DX8Wrapper::_Get_D3D_Device8()->CreatePixelShader(riverWaterShader, &m_riverWaterPixelShader);
-		// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - whether the shader was created.
-		TheWaterStats.riverPSStage = SUCCEEDED(hr) ? WaterDebugStats::PS_OK : WaterDebugStats::PS_CREATE_FAILED;
-		TheWaterStats.riverPSHr = hr;
-
-		static const DWORD waterShader[] =
-		{
-			D3DPS_VERSION(1, 1),
-			0x00000042, 0xb00f0000,                         // tex t0
-			0x00000042, 0xb00f0001,                         // tex t1
-			0x00000043, 0xb00f0002, 0xb0e40001,             // texbem t2, t1 ; use t1 as env map adjustment on t2.
-			0x00000005, 0x800f0000, 0x90e40000, 0xb0e40000, // mul r0, v0, t0 ; blend vertex color into t0.
-			0x00000005, 0x80070001, 0xb0e40002, 0xa0e40000, // mul r1.rgb, t2, c0 ; reduce t2 (environment mapped reflection) by constant
-			0x00000002, 0x80070000, 0x80e40000, 0x80e40001, // add r0.rgb, r0, r1
-			D3DPS_END(),
-		};
-		hr = DX8Wrapper::_Get_D3D_Device8()->CreatePixelShader(waterShader, &m_waterPixelShader);
-
-		static const DWORD trapezoidWaterShader[] =
-		{
-			D3DPS_VERSION(1, 1),
-			0x00000042, 0xb00f0000,                                     // tex t0 ; get water texture
-			0x00000042, 0xb00f0001,                                     // tex t1 ; get white highlights on black background
-			0x00000042, 0xb00f0002,                                     // tex t2 ; get white highlights with more tiling
-			0x00000042, 0xb00f0003,                                     // tex t3 ; get black shroud
-			0x00000005, 0x800f0000, 0x90e40000, 0xb0e40000,             // mul r0, v0, t0 ; blend vertex color and alpha into base texture.
-			0x00000004, 0x80070000, 0xb0e40001, 0xb0e40002, 0x80e40000, // mad r0.rgb, t1, t2, r0 ; blend sparkles and noise
-			0x00000005, 0x80070000, 0x80e40000, 0xb0e40003,             // mul r0.rgb, r0, t3 ; blend in black shroud
-			D3DPS_END(),
-		};
-		hr = DX8Wrapper::_Get_D3D_Device8()->CreatePixelShader(trapezoidWaterShader, &m_trapezoidWaterPixelShader);
-		// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - whether the shader was created.
-		TheWaterStats.flatPSStage = SUCCEEDED(hr) ? WaterDebugStats::PS_OK : WaterDebugStats::PS_CREATE_FAILED;
-		TheWaterStats.flatPSHr = hr;
-	}
+	// Ronin @feature 25/12/2026 DX9: the old look, whatever the water type: the dam's mesh draws in it too.
+	R3DPass::freeProgram(m_flatProg);
+	R3DPass::freeProgram(m_flatProgRiver);
+	m_flatProg      = R3DPass::loadProgram("shaders\\WaterFlat.vso", "shaders\\WaterFlat.pso", dynamic_fvf_type);
+	m_flatProgRiver = R3DPass::loadProgram("shaders\\WaterFlat.vso", "shaders\\WaterFlatRiver.pso", dynamic_fvf_type);
+	TheWaterStats.flatPrograms = (m_flatProg ? 1 : 0) + (m_flatProgRiver ? 1 : 0);
 
 	//W3D Invalidate textures after losing the device and since we peek at the textures directly, it won't
 	//know to reinit them for us.  Do it here manually:
@@ -887,13 +710,7 @@ void WaterRenderObjClass::ReAcquireResources()
 		m_waterSparklesTexture->Init();
 	if (m_whiteTexture && !m_whiteTexture->Is_Initialized())
 	{	m_whiteTexture->Init();
-		SurfaceClass *surface=m_whiteTexture->Get_Surface_Level();
-		int pitch;
-		void *pBits = surface->Lock(&pitch);
-		const unsigned int bytesPerPixel = surface->Get_Bytes_Per_Pixel();
-		surface->Draw_Pixel(0, 0, 0xffffffff, bytesPerPixel, pBits, pitch);
-		surface->Unlock();
-		REF_PTR_RELEASE(surface);
+		fillWhite(m_whiteTexture);
 	}
 }
 
@@ -1070,15 +887,6 @@ Int WaterRenderObjClass::init(Real waterLevel, Real dx, Real dy, SceneClass *par
 	m_planeDistance=m_level;	//water plane distance(always at zero for now)
 
 
-	//Setup material for 3D Mesh water.
-	m_meshVertexMaterialClass=NEW_REF(VertexMaterialClass,());
-	m_meshVertexMaterialClass->Set_Shininess(20.0);
-	m_meshVertexMaterialClass->Set_Ambient(1.0f,1.0f,1.0f);
-	m_meshVertexMaterialClass->Set_Diffuse(1.0f,1.0f,1.0f);
-	m_meshVertexMaterialClass->Set_Specular(0.5,0.5,0.5);
-	m_meshVertexMaterialClass->Set_Opacity(WATER_MESH_OPACITY);
-	m_meshVertexMaterialClass->Set_Lighting(true);
-
 	//
 	// assign the data from the WaterSettings[] global to the data for this
 	// render object (we at present only have one water plane)
@@ -1098,10 +906,6 @@ Int WaterRenderObjClass::init(Real waterLevel, Real dx, Real dy, SceneClass *par
 	//Setup material for regular water
 	m_vertexMaterialClass=VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
 
-
-
-	m_shaderClass = zFillAlphaShader;//ShaderClass::_PresetAlphaShader;ShaderClass::_PresetOpaqueShader;//detailOpaqueShader;
-	m_shaderClass.Set_Cull_Mode(ShaderClass::CULL_MODE_DISABLE);	//water should be visible from both sides
 
 	//Assets used for all types of water
 	m_alphaClippingTexture=WW3DAssetManager::Get_Instance()->Get_Texture(SKYBODY_TEXTURE);
@@ -1130,13 +934,7 @@ Int WaterRenderObjClass::init(Real waterLevel, Real dx, Real dy, SceneClass *par
 
 	//For some reason setting a null texture does not result in 0xffffffff for pixel shaders so using explicit "white" texture.
 	m_whiteTexture=MSGNEW("TextureClass") TextureClass(1,1,WW3D_FORMAT_A4R4G4B4,MIP_LEVELS_1);
-	SurfaceClass *surface=m_whiteTexture->Get_Surface_Level();
-	int pitch;
-	void *pBits = surface->Lock(&pitch);
-	const unsigned int bytesPerPixel = surface->Get_Bytes_Per_Pixel();
-	surface->Draw_Pixel(0, 0, 0xffffffff, bytesPerPixel, pBits, pitch);
-	surface->Unlock();
-	REF_PTR_RELEASE(surface);
+	fillWhite(m_whiteTexture);
 
 	m_waterNoiseTexture=WW3DAssetManager::Get_Instance()->Get_Texture("Noise0000.tga");
 	m_riverAlphaEdge=WW3DAssetManager::Get_Instance()->Get_Texture("TWAlphaEdge.tga");
@@ -1218,15 +1016,7 @@ void WaterRenderObjClass::enableWaterGrid(Bool state)
 		memset(m_meshData,0,sizeof(WaterMeshData)*(m_gridCellsX+1+2)*(m_gridCellsY+1+2));
 		reset();
 
-		//Release existing grid data
-		SAFE_RELEASE(m_vertexBufferD3D);
-		SAFE_RELEASE(m_indexBufferD3D);
-
-		//Create new grid data
-		if (FAILED(generateIndexBuffer(m_gridCellsX+1,m_gridCellsY+1)))
-			return;
-		if (FAILED(generateVertexBuffer(m_gridCellsX+1,m_gridCellsY+1,sizeof(MaterMeshVertexFormat))))
-			return;
+		buildGridBuffers();
 	}
 }
 
@@ -1731,7 +1521,7 @@ void WaterRenderObjClass::Render(RenderInfoClass & rinfo)
 					renderWater();
 				}
 				if ((!m_drawingRiver || m_disableRiver) && !TheWaterDebug.skipMesh)
-					renderWaterMesh();	// the dam grid keeps its ps_1_1 look for now
+					renderWaterMesh();	// the dam grid keeps the old look
 			}
 			break;
 
@@ -2112,12 +1902,8 @@ void WaterRenderObjClass::renderSkyBody(Matrix3D *mat)
 void WaterRenderObjClass::renderWaterMesh()
 {
 
-	if (!m_doWaterGrid)
+	if (!m_doWaterGrid || !m_gridVertices || !m_gridIndices)
 		return;	//the water grid is disabled.
-
-	//According to Nvidia there's a D3D bug that happens if you don't start with a
-	//new dynamic VB each frame - so we force a DISCARD by overflowing the counter.
-	m_vertexBufferD3DOffset = 0xffff;
 
 	Setting *setting=&m_settings[m_tod];
 
@@ -2135,10 +1921,6 @@ void WaterRenderObjClass::renderWaterMesh()
 	//Scale values to correct size.
 	Real	uScale=setting->waterRepeatCount/(128.0f)*cellSizeX/10.0f*0.2f;
 	Real	vScale=setting->waterRepeatCount/(128.0f)*cellSizeY/10.0f*0.2f;
-
-	Vector3	nx(cellSizeX*2.0f,0,0);
-	Vector3 ny(0,cellSizeY*2.0f,0);
-	Vector3 C;
 
 #ifdef DO_WATER_SIMULATION		//Debug code used to create a dummy water animation
 	//
@@ -2166,24 +1948,9 @@ void WaterRenderObjClass::renderWaterMesh()
 	PhasePerFrameY -= 0.1f;
 #endif
 
-	MaterMeshVertexFormat *vb;
-	if (m_vertexBufferD3DOffset < m_numVertices)
-	{
-		//we have room in current VB, append new verts
-		if (m_vertexBufferD3D->Lock(
-			m_vertexBufferD3DOffset * sizeof(MaterMeshVertexFormat),
-			mx * my * sizeof(MaterMeshVertexFormat),
-			(void**)&vb,
-			D3DLOCK_NOOVERWRITE) != D3D_OK)
-			return;
-	}
-	else
-	{
-		//ran out of room in last VB, request a substitute VB.
-		if(m_vertexBufferD3D->Lock(0,mx*my*sizeof(MaterMeshVertexFormat), (void**)&vb,D3DLOCK_DISCARD) != D3D_OK)
-			return;
-		m_vertexBufferD3DOffset=0;	//reset start of page to first vertex
-	}
+	static std::vector<VertexFormatXYZNDUV2> vertices;	// kept: a mission's grid is some 20,000 of them, every frame
+	vertices.resize(mx * my);
+	VertexFormatXYZNDUV2 *vb = &vertices[0];
 	Int diffuse;
 	diffuse = setting->waterDiffuse&0x00ffffff;
 	Int alpha = (setting->waterDiffuse & 0xff000000)>>24;
@@ -2207,23 +1974,14 @@ void WaterRenderObjClass::renderWaterMesh()
 
 		for (i=0; i<mx; i++)
 		{
-			//compute normal by looking at 4 vertex neightbors
-#ifdef USE_MESH_NORMALS
-			nx.Z=(pData+1)->height - (pData-1)->height;
-			ny.Z=(pData+mx+2)->height - (pData-mx-2)->height;
-//			nx.Z=*(pData+1)-*(pData-1);
-//			ny.Z=*(pData+mx+2)-*(pData-mx-2);
-			Vector3::Cross_Product(nx,ny,&C);
-			C.Normalize();
-			vb->nx = C.X;
-			vb->ny = C.X;
-			vb->nz = C.X;
-#endif
 			Real x = (float)i*cellSizeX;
 			vb->x=	x;
 			vb->y=	y;
 			vb->z=  pData->height;//WATER_OFFSET+WATER_AMP*(sin((float)i*WATER_FREQ+PhasePerFrame)+cos((float)j*WATER_FREQ+PhasePerFrame));
 
+			vb->nx = 0.0f;	// not read: the water is not lit
+			vb->ny = 0.0f;
+			vb->nz = 1.0f;
 			vb->diffuse = diffuse;
 #ifdef SCROLL_UV
 //			vb->diffuse=0x80ffffff;
@@ -2248,85 +2006,20 @@ void WaterRenderObjClass::renderWaterMesh()
 		}
 	}
 
-	m_vertexBufferD3D->Unlock();
+	R3DPass::updateBuffer(m_gridVertices, vb - mx * my, mx * my * (Int)sizeof(VertexFormatXYZNDUV2));
 
-	Renderer::Set_Transform(RenderTransform_World,Transform);	//position the water surface
-	Renderer::Set_Material(m_meshVertexMaterialClass);
+	// Ronin @feature 25/12/2026 DX9: the standing water's old look, seen from above only.
+	R3DPass::State state = waterState(FALSE, FALSE);
+	state.cull = R3DPass::CULL_CW;
+	if (!beginFlat(Transform, FALSE, state))
+		return;
+	R3DPass::setBuffers(m_gridVertices, sizeof(VertexFormatXYZNDUV2), m_gridIndices);
+	R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_STRIP, 0, mx * my, 0, m_gridIndexCount - 2);
+	R3DPass::end();
+	// Ronin @diagnostic 28/09/2026 DX9: [WATER] row
+	countLayerDraw(TheWaterStats.meshDraws, TheWaterStats.meshPSDraws);
 
-	ShaderClass::CullModeType oldCullMode=m_shaderClass.Get_Cull_Mode();
-
-	ShaderClass::DepthMaskType oldDepthMask=m_shaderClass.Get_Depth_Mask();
-	m_shaderClass.Set_Depth_Mask(ShaderClass::DEPTH_WRITE_DISABLE);	//disable writing to z-buffer to prevent particle clipping.
-
-	m_shaderClass.Set_Cull_Mode(ShaderClass::CULL_MODE_ENABLE);	//water should be visible from both sides
-
-	Renderer::Set_Shader(m_shaderClass);
-	setupFlatWaterShader();
-
-
-//	m_pDev->SetRenderState(D3DRS_ZFUNC,D3DCMP_ALWAYS);	//used to display grid under map.
-
-	m_pDev->SetIndices(m_indexBufferD3D);
-	m_pDev->SetStreamSource(0,m_vertexBufferD3D, m_vertexBufferD3DOffset * sizeof(MaterMeshVertexFormat), sizeof(MaterMeshVertexFormat));
-
-	m_pDev->SetIndices(m_indexBufferD3D);
-	m_pDev->SetStreamSource(0, m_vertexBufferD3D, m_vertexBufferD3DOffset * sizeof(MaterMeshVertexFormat), sizeof(MaterMeshVertexFormat));
-
-	// @bugfix Ronin 13/01/2026 Water: use explicit declaration for water mesh inputs (prevents stale FVF/decl ambiguity)
-	// WATER_MESH_FVF is either DX8_FVF_XYZNDUV2 (USE_MESH_NORMALS) or DX8_FVF_XYZDUV2.
-	if (DX8Wrapper::DeclCache) {
-		DX8Wrapper::DeclCache->BindDecl(WATER_MESH_FVF, "WaterRenderObjClass::renderWaterMesh");
-	}
-	else {
-		// Fallback if decl cache isn't available for some reason.
-		DX8Wrapper::BindLayoutFVF(WATER_MESH_FVF, "WaterRenderObjClass::renderWaterMesh(fallback-FVF)");
-		DX8Wrapper::Apply_Render_State_Changes();
-	}
-
-	if (TheTerrainRenderObject->getShroud() && !m_trapezoidWaterPixelShader)
-	{
-		//we have a shroud to apply and can't do it inside the pixel shader.
-		//so do it in stage1
-		W3DShaderManager::setTexture(0,TheTerrainRenderObject->getShroud()->getShroudTexture());
-		W3DShaderManager::setShader(W3DShaderManager::ST_SHROUD_TEXTURE, 1);
-
-		//modulate with shroud texture
-		DX8Wrapper::Set_DX8_Texture_Stage_State( 1, D3DTSS_COLORARG1, D3DTA_TEXTURE );	//stage 1 texture
-		DX8Wrapper::Set_DX8_Texture_Stage_State( 1, D3DTSS_COLORARG2, D3DTA_CURRENT );	//previous stage texture
-		DX8Wrapper::Set_DX8_Texture_Stage_State( 1, D3DTSS_COLOROP,   D3DTOP_MODULATE );
-		DX8Wrapper::Set_DX8_Texture_Stage_State( 1, D3DTSS_ALPHAOP,   D3DTOP_MODULATE );
-
-		//Shroud shader uses z-compare of EQUAL which wouldn't work on water because it doesn't
-		//write to the zbuffer.  Change to LESSEQUAL.
-		// @refactor Ronin 23/03/2026 DX9: Route water ZFUNC writes through wrapper for cache coherence.
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
-		m_pDev->DrawIndexedPrimitive(D3DPT_TRIANGLESTRIP, 0, 0, mx* my, 0, m_numIndices - 2);
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC, D3DCMP_EQUAL);
-		W3DShaderManager::resetShader(W3DShaderManager::ST_SHROUD_TEXTURE);
-	}
-	else
-		m_pDev->DrawIndexedPrimitive(D3DPT_TRIANGLESTRIP,0,0,mx*my,0,m_numIndices-2);
-	// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - both branches above; the grid uses the flat-water shader.
-	countWaterDraw(TheWaterStats.meshDraws, TheWaterStats.meshPSDraws, m_trapezoidWaterPixelShader);
-
-	Debug_Statistics::Record_DX8_Polys_And_Vertices(m_numIndices-2,mx*my,ShaderClass::_PresetOpaqueShader);
-
-//	m_pDev->SetRenderState(D3DRS_FILLMODE,D3DFILL_SOLID);
-
-	if (m_trapezoidWaterPixelShader) DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(0);
-
-	m_vertexBufferD3DOffset += mx*my;	//advance past vertices already in buffer
-
-	Renderer::Set_Texture(0,nullptr);
-	Renderer::Set_Texture(1,nullptr);
-	ShaderClass::Invalidate();
-	m_shaderClass.Set_Cull_Mode(oldCullMode);	//water should be visible from both sides
-
-	// restore shader to old mask
-	m_shaderClass.Set_Depth_Mask(oldDepthMask);
-
-	//W3DShaderManager::resetShader(W3DShaderManager::ST_SHROUD_TEXTURE);
-
+	Debug_Statistics::Record_DX8_Polys_And_Vertices(m_gridIndexCount-2,mx*my,ShaderClass::_PresetOpaqueShader);
 }
 
 inline void WaterRenderObjClass::setGridVertexHeight(Int x, Int y, Real value)
@@ -2838,178 +2531,16 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 	Renderer::Set_Transform(RenderTransform_World,tm);	//position the water surface
 	DX8Wrapper::Set_Index_Buffer(ib_access, 0, "1st bind of WaterRenderObjClass::drawRiverWater");
 	Renderer::Set_Vertex_Buffer(vb_access);
-
-	// Ronin @feature 24/12/2026 DX9: the reflective draw sets itself up in drawReflective (R3DPass).
-	if (!reflect)
-	{
-		DX8Wrapper::Set_Texture(0,m_riverTexture);	//set to blue
-		setupJbaWaterShader();
-	}
-
-	//In additive blending we need to use the alpha at the edges of river to darken
-	//rgb instead.
-	// TheSuperHackers @info bobtista 11/12/2026 Destination factor One matches _PresetAdditiveShader set in setupJbaWaterShader.
-	if (TheWaterTransparency->m_additiveBlend)
-		Renderer::Set_Blend_Factors(RenderBlend_SrcAlpha, RenderBlend_One);
-
-	if (m_riverWaterPixelShader && !reflect) DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(m_riverWaterPixelShader);
- 	DWORD cull;
-	DX8Wrapper::_Get_D3D_Device8()->GetRenderState(D3DRS_CULLMODE, &cull);
-
-	// @refactor Ronin 23/03/2026 DX9: Route river fixed-function render-state writes through wrapper for cache coherence.
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_CULLMODE, D3DCULL_NONE);
-
-	if (wireframeForDebug) {
-		Renderer::Set_Fill_Mode(RenderFillMode_Wireframe);
-	}
-	// Ronin @feature 24/12/2026 DX9: the reflective draw through R3DPass (drawReflective): its own layout, buffers and mask.
+	// Ronin @feature 24/12/2026 DX9: both looks draw through R3DPass: their own layout, buffers and states, nothing left bound.
 	if (reflect)
 		drawReflective(vb_access, ib_access, rectangleCount * 2, (rectangleCount + 1) * 2, TRUE, FALSE,
 			TheWaterStats.riverDraws, TheWaterStats.riverPSDraws);
-	else
+	else if (beginFlat(tm, TRUE, waterState(TRUE, FALSE)))
 	{
-		// Ronin @bugfix 15/09/2026 DX9: same stale-layout bug as drawTrapezoidWater — rivers use the same dynamic VB path.
-		DX8Wrapper::BindLayoutFVF(vb_access.FVF_Info().Get_FVF(), "WaterRenderObjClass::drawRiverWater");
-		DX8Wrapper::Draw_Triangles(0, rectangleCount * 2, 0, (rectangleCount + 1) * 2);
-		// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - count this draw and whether the water shader was bound for it.
-		countWaterDraw(TheWaterStats.riverDraws, TheWaterStats.riverPSDraws, m_riverWaterPixelShader);
-	}
-
-
-	/*
-	DX8Wrapper::Set_DX8_Texture(1, nullptr);
-	DX8Wrapper::Set_DX8_Texture(2, nullptr);
-	DX8Wrapper::Set_DX8_Texture(3, nullptr);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_TEXCOORDINDEX, 0);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(2, D3DTSS_TEXCOORDINDEX, 0);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(3, D3DTSS_TEXCOORDINDEX, 0);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(2, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
-	*/
-	if (wireframeForDebug) {
-		Renderer::Set_Fill_Mode(RenderFillMode_Solid);
-	}
-
-	// Ronin @feature 24/12/2026 DX9: the reflective draw left nothing bound (R3DPass::end).
-	if (!reflect && m_riverWaterPixelShader) DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(0);
-
-	//restore blend mode to what W3D expects.
-	if (TheWaterTransparency->m_additiveBlend)
-		Renderer::Set_Blend_Factors(RenderBlend_One, RenderBlend_One);
-
-	DX8Wrapper::_Get_D3D_Device8()->SetRenderState(D3DRS_CULLMODE, cull);
-
-
-}
-
-void WaterRenderObjClass::setupFlatWaterShader()
-{
-
-	Renderer::Set_Texture(0,m_riverTexture);
-	// Ronin @bugfix 20/09/2026 DX9: force a re-apply, or the water draws with blending OFF and the soft shore edge's
-	// destination-alpha feather dies (hard waterline). FlatTerrainShaderPixelShader::set kills ALPHABLENDENABLE with a raw
-	// write (W3DShaderManager.cpp:4295); an alpha decal before us (ability radius = SHADOW_ALPHA_DECAL) then leaves
-	// _PresetAlphaShader cached, we ask for that same preset and Set_Shader early-outs (dx8wrapper.h:1787).
-	// MUST be here, not at the raw writer: ShaderDirty is a global ONE-SHOT, cleared by the next Apply (shader.cpp:417-430).
-	ShaderClass::Invalidate();
-	if (!TheWaterTransparency->m_additiveBlend)
-
-		Renderer::Set_Shader(ShaderClass::_PresetAlphaShader);
-	else
-		Renderer::Set_Shader(ShaderClass::_PresetAdditiveShader);
-
-	VertexMaterialClass *vmat=VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
-	Renderer::Set_Material(vmat);
-	REF_PTR_RELEASE(vmat);
-	m_riverTexture->Get_Filter().Set_Mag_Filter(TextureFilterClass::FILTER_TYPE_BEST);
-	m_riverTexture->Get_Filter().Set_Min_Filter(TextureFilterClass::FILTER_TYPE_BEST);
-	m_riverTexture->Get_Filter().Set_Mip_Mapping(TextureFilterClass::FILTER_TYPE_BEST);
-
-	Renderer::Apply_Render_State_Changes();	//force update of view and projection matrices
-
-	//Setup shroud to render in same pass as water
-	if (m_trapezoidWaterPixelShader)
-	{	if (TheTerrainRenderObject->getShroud())
-		{
-			W3DShaderManager::setTexture(0,TheTerrainRenderObject->getShroud()->getShroudTexture());
-			//Use stage 3 to apply the shroud
-			W3DShaderManager::setShader(W3DShaderManager::ST_SHROUD_TEXTURE, 3);
-			//Shroud shader uses z-compare of EQUAL which wouldn't work on water because it doesn't
-			//write to the zbuffer.  Change to LESSEQUAL.
-			DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
-	}
-		else
-		{
-			//Assume no shroud, so stage 3 will be null texture but using actual white because
-			//pixel shader on GF4 generates random colors with SetTexture(3,nullptr).
-			if (!m_whiteTexture->Is_Initialized())
-			{	m_whiteTexture->Init();
-				SurfaceClass *surface=m_whiteTexture->Get_Surface_Level();
-				int pitch;
-				void *pBits = surface->Lock(&pitch);
-				const unsigned int bytesPerPixel = surface->Get_Bytes_Per_Pixel();
-				surface->Draw_Pixel(0, 0, 0xffffffff, bytesPerPixel, pBits, pitch);
-				surface->Unlock();
-				REF_PTR_RELEASE(surface);
-			}
-			DX8Wrapper::Set_DX8_Texture(3,m_whiteTexture->Peek_D3D_Texture());
-		}
-	}
-
-	DX8Wrapper::Set_DX8_Texture_Stage_State( 0, D3DTSS_ALPHAOP,   D3DTOP_ADD );
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0,  D3DTSS_TEXCOORDINDEX, 0);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1,  D3DTSS_TEXCOORDINDEX, 0);
-
-	Bool doSparkles = true;
-
-	if (m_trapezoidWaterPixelShader && doSparkles) {
-
-		if (!m_waterSparklesTexture->Is_Initialized())
-			m_waterSparklesTexture->Init();
-
-		DX8Wrapper::Set_DX8_Texture(1,m_waterSparklesTexture->Peek_D3D_Texture());
-
-		if (!m_waterNoiseTexture->Is_Initialized())
-			m_waterNoiseTexture->Init();
-
-		DX8Wrapper::Set_DX8_Texture(2,m_waterNoiseTexture->Peek_D3D_Texture());
-
-		DX8Wrapper::Set_DX8_Sampler_State(1, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-		DX8Wrapper::Set_DX8_Sampler_State(1, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-
-		DX8Wrapper::Set_DX8_Texture_Stage_State(2,  D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION);
-		// Two output coordinates are used.
-		DX8Wrapper::Set_DX8_Texture_Stage_State(2,  D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
-		DX8Wrapper::Set_DX8_Sampler_State(2, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-		DX8Wrapper::Set_DX8_Sampler_State(2, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-		
-		D3DXMATRIX curView;
-		DX8Wrapper::_Get_DX8_Transform(D3DTS_VIEW, curView);
-		D3DXMATRIX inv;
-		float det;
-		D3DXMatrixInverse(&inv, &det, &curView);
-		D3DXMATRIX scale;
-		D3DXMatrixScaling(&scale, NOISE_REPEAT_FACTOR, NOISE_REPEAT_FACTOR,1);
-		D3DXMATRIX destMatrix = inv * scale;
-		D3DXMatrixTranslation(&scale, m_riverVOrigin, m_riverVOrigin,0);
-		destMatrix = destMatrix*scale;
-		DX8Wrapper::_Set_DX8_Transform(D3DTS_TEXTURE2, destMatrix);
-
-	}
-
-	// Ronin @bugfix 10/03/2026 DX9: Route water sampler writes through wrapper so sampler cache stays coherent.
-	DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(2, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(2, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-
-
-	if (m_trapezoidWaterPixelShader){
-		//DX8Wrapper::_Get_D3D_Device8()->SetPixelShaderConstantF(0,
-		//D3DXVECTOR4(REFLECTION_FACTOR, REFLECTION_FACTOR, REFLECTION_FACTOR, 1.0f), 1);
-
-		DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(m_trapezoidWaterPixelShader);
+		R3DPass::setBuffers(vb_access, ib_access);
+		R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, 0, (rectangleCount + 1) * 2, 0, rectangleCount * 2);
+		R3DPass::end();
+		countLayerDraw(TheWaterStats.riverDraws, TheWaterStats.riverPSDraws);
 	}
 }
 
@@ -3209,26 +2740,9 @@ void WaterRenderObjClass::drawReflective(const DynamicVBAccessClass &vb, const D
 	const R3DPass::Program *prog = pickWaveProgram(in.kind);
 	if (prog != nullptr)
 	{
-		const Bool additive = TheWaterTransparency->m_additiveBlend;
-		R3DPass::State state = WATER_STATE;
-		if (river)
-		{
-			if (additive)
-				state.dst = R3DPass::BLEND_ONE;
-		}
-		else if (softEdge)
-		{
-			state.src = R3DPass::BLEND_DEST_ALPHA;
-			state.dst = additive ? R3DPass::BLEND_ONE : R3DPass::BLEND_INV_DEST_ALPHA;
-		}
-		else if (additive)
-		{
-			state.src = R3DPass::BLEND_ONE;
-			state.dst = R3DPass::BLEND_ONE;
-		}
 		WaterSea_Set(in);	// first: its camera read applies the stock state
 		R3DPass::setProgram(prog);
-		R3DPass::setState(state);
+		R3DPass::setState(waterState(river, softEdge));
 		R3DPass::setBuffers(vb, ib);
 		// Ronin @bugfix 03/10/2026 DX9: the WaterSea PS marks these pixels for TAA's water mask (render target 1 while TAA runs).
 		// Not under the DESTALPHA blend (`depth` 0): it would scale the mark by the mask's own empty alpha.
@@ -4377,110 +3891,21 @@ void WaterRenderObjClass::drawTrapezoidWater(Vector3 points[4])
 
 	// Ronin @feature 28/09/2026 DX9: WaterType 2 draws the map's water polygons with the reflective WaterSea shaders.
 	const Bool reflect = useReflection();
-	if (!reflect)	// Ronin @feature 24/12/2026 DX9: the reflective draw sets itself up in drawReflective (R3DPass)
-		setupFlatWaterShader();// lorenzen sez use the alpha shader
-
 	//If video card supports it and it's enabled, feather the water edge using destination alpha
 	// Ronin @feature 29/09/2026 DX9: phase 1 - not when the WaterSea shader has depth: its own alpha is the soft shore.
-	if (!(reflect && WaterSea_DepthActive(m_heightTexture != nullptr)) &&
-		Renderer::Get_Back_Buffer_Format() == WW3D_FORMAT_A8R8G8B8 && TheGlobalData->m_showSoftWaterEdge && TheWaterTransparency->m_transparentWaterDepth !=0)
+	const Bool softEdge = (!(reflect && WaterSea_DepthActive(m_heightTexture != nullptr)) && Renderer::Get_Back_Buffer_Format() == WW3D_FORMAT_A8R8G8B8 &&
+		TheGlobalData->m_showSoftWaterEdge && TheWaterTransparency->m_transparentWaterDepth != 0) ? TRUE : FALSE;
+	// Ronin @feature 24/12/2026 DX9: both looks draw through R3DPass, as drawRiverWater's.
+	if (reflect)
+		drawReflective(vb_access, ib_access, rectangleCount * 2, uCount * vCount, FALSE, softEdge,
+			TheWaterStats.flatDraws, TheWaterStats.flatPSDraws);
+	else if (beginFlat(tm, FALSE, waterState(FALSE, softEdge)))
 	{
-			if (!TheWaterTransparency->m_additiveBlend)
-			{
-				Renderer::Set_Blend_Factors(RenderBlend_DestAlpha, RenderBlend_InvDestAlpha);
-			}
-			else
-			{
-				// TheSuperHackers @info bobtista 11/12/2026 Destination factor One matches _PresetAdditiveShader set in setupFlatWaterShader.
-				Renderer::Set_Blend_Factors(RenderBlend_DestAlpha, RenderBlend_One);
-			}
+		R3DPass::setBuffers(vb_access, ib_access);
+		R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, 0, uCount * vCount, 0, rectangleCount * 2);
+		R3DPass::end();
+		countLayerDraw(TheWaterStats.flatDraws, TheWaterStats.flatPSDraws);
 	}
-
-
- 	DWORD cull;
-	DX8Wrapper::_Get_D3D_Device8()->GetRenderState(D3DRS_CULLMODE, &cull);
-
-	// @refactor Ronin 23/03/2026 DX9: Route trapezoid fixed-function render-state writes through wrapper for cache coherence.
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_CULLMODE, D3DCULL_NONE);
-
-
-
-
-	{
-		// Ronin @feature 24/12/2026 DX9: the reflective draw through R3DPass (drawReflective): its own layout, buffers and mask.
-		// The destination-alpha soft edge only without the shader's depth (above).
-		if (reflect)
-		{
-			const Bool softEdge = (!WaterSea_DepthActive(m_heightTexture != nullptr) && Renderer::Get_Back_Buffer_Format() == WW3D_FORMAT_A8R8G8B8 &&
-				TheGlobalData->m_showSoftWaterEdge && TheWaterTransparency->m_transparentWaterDepth != 0) ? TRUE : FALSE;
-			drawReflective(vb_access, ib_access, rectangleCount * 2, uCount * vCount, FALSE, softEdge,
-				TheWaterStats.flatDraws, TheWaterStats.flatPSDraws);
-		}
-		else
-		{
-			// Ronin @bugfix 15/09/2026 DX9: bind the layout explicitly again — Apply_Render_State_Changes re-uses the PREVIOUS draw's
-			// FVF/decl on a VB change (dx8wrapper.cpp:3473-3516), which streaked the ocean. Found through the new debug panel.
-			DX8Wrapper::BindLayoutFVF(vb_access.FVF_Info().Get_FVF(), "WaterRenderObjClass::drawTrapezoidWater");
-			DX8Wrapper::Draw_Triangles(0, rectangleCount * 2, 0, uCount* vCount);//lorenzen thinks this is where to itereate the soft shoreline effect
-			// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - count this draw and whether the water shader was bound for it.
-			countWaterDraw(TheWaterStats.flatDraws, TheWaterStats.flatPSDraws, m_trapezoidWaterPixelShader);
-		}
-	}
-
-
-
-
-	if (false) {
-		Renderer::Set_Fill_Mode(RenderFillMode_Wireframe);
-		m_pDev->SetRenderState(D3DRS_ALPHABLENDENABLE , false);
-		Renderer::Draw_Triangles(	0,rectangleCount*2, 0,	(rectangleCount+1)*2);
-		m_pDev->SetRenderState(D3DRS_ALPHABLENDENABLE , true);
-		Renderer::Set_Fill_Mode(RenderFillMode_Solid);
-	}
-
-	// Ronin @feature 24/12/2026 DX9: the reflective draw left nothing bound (R3DPass::end).
-	if (!reflect && m_riverWaterPixelShader) DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(0);
-	//Restore alpha blend to default values since we may have changed them to feather edges.
-	if (!TheWaterTransparency->m_additiveBlend)
-	{	DX8Wrapper::Set_DX8_Render_State(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA );
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA );
-	}
-	else
-	{
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_SRCBLEND, D3DBLEND_ONE );
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_DESTBLEND, D3DBLEND_ONE );
-	}
-
-	if (TheTerrainRenderObject->getShroud())
-	{
-		// Ronin @bugfix 03/10/2026 DX9: the reflective draw takes no second pass: the WaterSea PS samples the shroud itself, at
-		// the displaced surface (WaterSea_Set, s9).
-		if (reflect)
-		{
-		}
-		else if (m_trapezoidWaterPixelShader)
-		{	
-			//shroud was applied in stage3 of main pass so just need to restore state here.
-			W3DShaderManager::resetShader(W3DShaderManager::ST_SHROUD_TEXTURE);
-			DX8Wrapper::Set_DX8_Texture(3, nullptr);	//free possible reference to shroud texture
-			DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC, D3DCMP_EQUAL);
-		}
-		else
-		{
-			//do second pass to apply the shroud on water plane for cards that can't do it in main pass.
-			W3DShaderManager::setTexture(0,TheTerrainRenderObject->getShroud()->getShroudTexture());
-			W3DShaderManager::setShader(W3DShaderManager::ST_SHROUD_TEXTURE, 0);
-			DX8Wrapper::Set_DX8_Render_State(D3DRS_CULLMODE, D3DCULL_NONE);
-			//Shroud shader uses z-compare of EQUAL which wouldn't work on water because it doesn't
-			//write to the zbuffer.  Change to LESSEQUAL.
-			DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
-			// Ronin @bugfix 28/09/2026 DX9: this grid has uCount*vCount vertices; (rectangleCount+1)*2 is the river's count.
-			DX8Wrapper::Draw_Triangles(	0,rectangleCount*2, 0,	uCount*vCount);
-			DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC, D3DCMP_EQUAL);
-			W3DShaderManager::resetShader(W3DShaderManager::ST_SHROUD_TEXTURE);
-		}
-	}
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_CULLMODE, cull);
 }
 
 
