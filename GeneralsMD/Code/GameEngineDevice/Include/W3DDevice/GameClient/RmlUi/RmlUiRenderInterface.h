@@ -16,15 +16,15 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// Ronin @feature 28/10/2026 DX9: RmlUi's renderer on the D3D9 device, fixed function. Ported from tintinhamans'
-// GeneralsGameCode fork (arctic/go/feat/rmlui); every state it sets is read first and put back after, so the wrapper's cache holds.
+// Ronin @feature 28/10/2026 DX9: RmlUi's renderer. Ported from tintinhamans' GeneralsGameCode fork (arctic/go/feat/rmlui).
+// Ronin @feature 25/12/2026 DX9: it draws through the pass layer with one program of its own, no fixed function and no device call.
 #pragma once
 
+#include "Lib/BaseType.h"
+#include "W3DDevice/GameClient/R3DPass.h"
 #include <RmlUi/Core/RenderInterface.h>
 #include <map>
 
-struct IDirect3DVertexBuffer9;
-struct IDirect3DIndexBuffer9;
 struct IDirect3DTexture9;
 class TextureClass;
 
@@ -57,10 +57,12 @@ public:
 	RmlUiRenderInterface();
 	virtual ~RmlUiRenderInterface() override;
 
-	void releaseAll();	// every buffer and texture, while the device exists
+	void releaseAll();	// every buffer and texture and the program, while the device exists
 
-	// Bracket the context's Render(): beginFrame reads each state it changes and sets up premultiplied-alpha 2D drawing
-	// over the whole target; endFrame puts every one back.
+	// Ronin @feature 25/12/2026 DX9: FALSE = its shaders are missing: nothing draws, so the manager leaves the UI to the 2003 screens.
+	bool available();
+
+	// Bracket the context's Render(): one pass, premultiplied-alpha 2D drawing over the whole target.
 	void beginFrame(int width, int height);
 	void endFrame();
 
@@ -84,14 +86,14 @@ public:
 	virtual void EnableScissorRegion(bool enable) override;
 	virtual void SetScissorRegion(Rml::Rectanglei region) override;
 
-	// An element's CSS transform rides on the world matrix. A transformed element's clipping is not done (no clip mask).
+	// An element's CSS transform rides on the draw's matrix. A transformed element's clipping is not done (no clip mask).
 	virtual void SetTransform(const Rml::Matrix4f *transform) override;
 
 private:
 	struct CompiledGeometry
 	{
-		IDirect3DVertexBuffer9 *vb;
-		IDirect3DIndexBuffer9 *ib;
+		R3DPass::Buffer *vertices;
+		R3DPass::Buffer *indices;
 		int numVertices;
 		int numIndices;
 	};
@@ -115,10 +117,18 @@ private:
 	Rml::CompiledGeometryHandle m_nextGeometry;
 	Rml::TextureHandle m_nextTexture;
 
+	bool startPass();						// the pass open, its program, state and view set
+	void applyScissor();
+
+	R3DPass::Program *m_program;
+	bool m_programTried;
 	bool m_inFrame;
 	int m_width;
 	int m_height;
 	bool m_scissorEmpty;		// the scissor region has nothing on screen: draws are skipped
+	bool m_scissorOn;
+	int m_scissor[4];			// left, top, width, height
+	int m_textureKind;			// what the program was last told: 0 none, 1 premultiplied, 2 straight alpha; -1 nothing yet
 	bool m_hasTransform;
 	float m_transform[4][4];	// the element's transform, rows for D3D's row vectors
 };

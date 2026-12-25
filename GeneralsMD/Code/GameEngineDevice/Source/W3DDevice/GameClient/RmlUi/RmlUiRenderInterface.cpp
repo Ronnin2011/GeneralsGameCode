@@ -16,16 +16,17 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// Ronin @feature 28/10/2026 DX9: RmlUi's renderer on the D3D9 device. Ported from tintinhamans' GeneralsGameCode fork
-// (arctic/go/feat/rmlui): DX8's viewport scissor became D3D9's scissor rect, and the projection takes D3D9's half pixel.
+// Ronin @feature 28/10/2026 DX9: RmlUi's renderer. Ported from tintinhamans' GeneralsGameCode fork (arctic/go/feat/rmlui): DX8's
+// viewport scissor became a scissor rect, and the projection takes D3D9's half pixel. 25/12: through the pass layer.
 #include "W3DDevice/GameClient/RmlUi/RmlUiRenderInterface.h"
 
 #include "Common/FileSystem.h"
 #include "Common/file.h"
 #include "GameClient/Display.h"
 #include "GameClient/Image.h"
-#include "WW3D2/dx8wrapper.h"
+#include "WW3D2/dx8todx9.h"		// its D3D9 texture names, for texture.h
 #include "WW3D2/texture.h"
+#include "W3DDevice/GameClient/R3DPass.h"
 #include "WW3D2/assetmgr.h"
 
 #include <ctype.h>
@@ -46,76 +47,28 @@
 
 namespace
 {
-	struct RmlDxVertex
+	struct RmlVertex
 	{
 		float x, y, z;
-		DWORD color;
+		UnsignedInt color;		// ARGB
 		float u, v;
 	};
-	const DWORD kRmlFvf = D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1;
+	const UnsignedInt kRmlFvf = D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1;	// the program's vertex layout
 
-	// Each state the UI draws set, with its value; beginFrame reads them first and endFrame puts them back.
-	const D3DRENDERSTATETYPE kRenderStates[] = {
-		D3DRS_LIGHTING, D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_CULLMODE, D3DRS_FILLMODE, D3DRS_SHADEMODE,
-		D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND, D3DRS_DESTBLEND, D3DRS_BLENDOP, D3DRS_SEPARATEALPHABLENDENABLE,
-		D3DRS_ALPHATESTENABLE, D3DRS_FOGENABLE, D3DRS_STENCILENABLE, D3DRS_SPECULARENABLE, D3DRS_SCISSORTESTENABLE,
-		D3DRS_COLORWRITEENABLE, D3DRS_SRGBWRITEENABLE, D3DRS_CLIPPLANEENABLE, D3DRS_COLORVERTEX };
-	const DWORD kRenderValues[] = {
-		FALSE, D3DZB_FALSE, FALSE, D3DCULL_NONE, D3DFILL_SOLID, D3DSHADE_GOURAUD,
-		TRUE, D3DBLEND_ONE, D3DBLEND_INVSRCALPHA, D3DBLENDOP_ADD, FALSE,	// premultiplied: src + dst x (1 - src alpha)
-		FALSE, FALSE, FALSE, FALSE, FALSE,
-		D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA, FALSE, 0, TRUE };
-	const int kRenderCount = sizeof(kRenderStates) / sizeof(kRenderStates[0]);
-	static_assert(sizeof(kRenderValues) / sizeof(kRenderValues[0]) == sizeof(kRenderStates) / sizeof(kRenderStates[0]), "one value per state");
+	// Premultiplied: src + dst x (1 - src alpha). Neither depth nor culling.
+	const R3DPass::State kUiState = { TRUE, R3DPass::BLEND_ONE, R3DPass::BLEND_INV_SRC_ALPHA, FALSE, FALSE, R3DPass::CMP_ALWAYS, 0.0f, 0.0f,
+		R3DPass::CULL_NONE, R3DPass::WRITE_RGBA };
+	const R3DPass::Sampler kUiSampler = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_NONE, R3DPass::ADDRESS_CLAMP };
 
-	const D3DTEXTURESTAGESTATETYPE kStageStates[] = {
-		D3DTSS_COLOROP, D3DTSS_COLORARG1, D3DTSS_COLORARG2, D3DTSS_ALPHAOP, D3DTSS_ALPHAARG1, D3DTSS_ALPHAARG2,
-		D3DTSS_TEXCOORDINDEX, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTSS_RESULTARG };
-	const int kStageCount = sizeof(kStageStates) / sizeof(kStageStates[0]);
-	const int kStages = 3;
-
-	const D3DSAMPLERSTATETYPE kSamplerStates[] = {
-		D3DSAMP_MAGFILTER, D3DSAMP_MINFILTER, D3DSAMP_MIPFILTER, D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_SRGBTEXTURE };
-	const DWORD kSamplerValues[] = { D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTEXF_NONE, D3DTADDRESS_CLAMP, D3DTADDRESS_CLAMP, FALSE };
-	const int kSamplerCount = sizeof(kSamplerStates) / sizeof(kSamplerStates[0]);
-	const int kSamplers = 2;
-
-	struct SavedState
-	{
-		D3DVIEWPORT9 viewport;
-		RECT scissor;
-		DWORD render[kRenderCount];
-		DWORD stage[kStages][kStageCount];
-		DWORD sampler[kSamplers][kSamplerCount];
-		IDirect3DBaseTexture9 *texture[kSamplers];
-		D3DMATRIX world, view, projection;
-		IDirect3DVertexBuffer9 *stream;
-		UINT streamOffset, streamStride;
-		IDirect3DIndexBuffer9 *indices;
-		IDirect3DVertexDeclaration9 *declaration;
-		DWORD fvf;
-		IDirect3DVertexShader9 *vertexShader;
-		IDirect3DPixelShader9 *pixelShader;
-	};
-	SavedState s_saved;
-
-	void identity(D3DMATRIX &m)
-	{
-		ZeroMemory(&m, sizeof(m));
-		m._11 = m._22 = m._33 = m._44 = 1.0f;
-	}
-
-	template <class T> void releaseRef(T *&p)
-	{
-		if (p)
-			p->Release();
-		p = nullptr;
-	}
+	R3DPass::Uniform *s_uTransform = nullptr;
+	R3DPass::Uniform *s_uTexture = nullptr;
 }
 
 RmlUiRenderInterface::RmlUiRenderInterface()
-	: m_nextGeometry(1), m_nextTexture(1), m_inFrame(false), m_width(0), m_height(0), m_scissorEmpty(false), m_hasTransform(false)
+	: m_nextGeometry(1), m_nextTexture(1), m_program(nullptr), m_programTried(false), m_inFrame(false), m_width(0), m_height(0),
+	m_scissorEmpty(false), m_scissorOn(false), m_textureKind(-1), m_hasTransform(false)
 {
+	ZeroMemory(m_scissor, sizeof(m_scissor));
 	ZeroMemory(m_transform, sizeof(m_transform));
 }
 
@@ -128,66 +81,58 @@ void RmlUiRenderInterface::releaseAll()
 {
 	for (std::map<Rml::CompiledGeometryHandle, CompiledGeometry>::iterator it = m_geometry.begin(); it != m_geometry.end(); ++it)
 	{
-		releaseRef(it->second.vb);
-		releaseRef(it->second.ib);
+		R3DPass::freeBuffer(it->second.vertices);
+		R3DPass::freeBuffer(it->second.indices);
 	}
 	m_geometry.clear();
 	for (std::map<Rml::TextureHandle, LoadedTexture>::iterator it = m_textures.begin(); it != m_textures.end(); ++it)
 	{
-		releaseRef(it->second.texture);
+		R3DPass::freeTexture(it->second.texture);
 		REF_PTR_RELEASE(it->second.engine);	// Ronin @feature 08/11/2026 DX9Ex
 	}
 	m_textures.clear();
+	R3DPass::freeProgram(m_program);
+	m_programTried = false;
+}
+
+bool RmlUiRenderInterface::available()
+{
+	if (!m_programTried && R3DPass::ready())
+	{
+		m_programTried = true;
+		m_program = R3DPass::loadProgram("shaders\\RmlUi.vso", "shaders\\RmlUi.pso", kRmlFvf);
+		s_uTransform = R3DPass::createUniform("g_UiTransform", R3DPass::UNIFORM_MAT4, 1);
+		s_uTexture = R3DPass::createUniform("g_UiTexture", R3DPass::UNIFORM_VEC4, 1);
+	}
+	return m_program != nullptr;
 }
 
 //-------------------------------------------------------------------------------------------------
 Rml::CompiledGeometryHandle RmlUiRenderInterface::CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!dev || vertices.empty() || indices.empty())
+	if (vertices.empty() || indices.empty())
 		return 0;
+	std::vector<RmlVertex> converted(vertices.size());
+	for (size_t i = 0; i < vertices.size(); ++i)
+	{
+		const Rml::Vertex &v = vertices[i];
+		RmlVertex &dst = converted[i];
+		dst.x = v.position.x;
+		dst.y = v.position.y;
+		dst.z = 0.0f;
+		dst.color = ((UnsignedInt)v.colour.alpha << 24) | ((UnsignedInt)v.colour.red << 16) | ((UnsignedInt)v.colour.green << 8) | v.colour.blue;	// premultiplied
+		dst.u = v.tex_coord.x;
+		dst.v = v.tex_coord.y;
+	}
 
 	CompiledGeometry geom = { nullptr, nullptr, (int)vertices.size(), (int)indices.size() };
-	const bool wide = geom.numVertices > 0xFFFF;
-
-	// Ronin @feature 08/11/2026 DX9Ex: these buffers and textures take the default pool on 9Ex (no managed pool there).
-	if (FAILED(dev->CreateVertexBuffer(geom.numVertices * sizeof(RmlDxVertex), D3DUSAGE_WRITEONLY, kRmlFvf,
-			DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, nullptr), &geom.vb, nullptr)))
+	geom.vertices = R3DPass::createVertexBuffer(&converted[0], (Int)(converted.size() * sizeof(RmlVertex)));
+	geom.indices = R3DPass::createIndexBuffer(indices.data(), geom.numIndices);
+	if (!geom.vertices || !geom.indices)
+	{
+		R3DPass::freeBuffer(geom.vertices);
+		R3DPass::freeBuffer(geom.indices);
 		return 0;
-	RmlDxVertex *dst = nullptr;
-	if (SUCCEEDED(geom.vb->Lock(0, 0, (void **)&dst, 0)))
-	{
-		for (int i = 0; i < geom.numVertices; ++i)
-		{
-			const Rml::Vertex &v = vertices[i];
-			dst[i].x = v.position.x;
-			dst[i].y = v.position.y;
-			dst[i].z = 0.0f;
-			dst[i].color = D3DCOLOR_ARGB(v.colour.alpha, v.colour.red, v.colour.green, v.colour.blue);	// premultiplied
-			dst[i].u = v.tex_coord.x;
-			dst[i].v = v.tex_coord.y;
-		}
-		geom.vb->Unlock();
-	}
-
-	const UINT indexSize = wide ? sizeof(DWORD) : sizeof(WORD);
-	if (FAILED(dev->CreateIndexBuffer(geom.numIndices * indexSize, D3DUSAGE_WRITEONLY, wide ? D3DFMT_INDEX32 : D3DFMT_INDEX16,
-			DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, nullptr), &geom.ib, nullptr)))
-	{
-		releaseRef(geom.vb);
-		return 0;
-	}
-	void *idst = nullptr;
-	if (SUCCEEDED(geom.ib->Lock(0, 0, &idst, 0)))
-	{
-		for (int i = 0; i < geom.numIndices; ++i)
-		{
-			if (wide)
-				((DWORD *)idst)[i] = (DWORD)indices[i];
-			else
-				((WORD *)idst)[i] = (WORD)indices[i];
-		}
-		geom.ib->Unlock();
 	}
 
 	const Rml::CompiledGeometryHandle handle = m_nextGeometry++;
@@ -200,83 +145,34 @@ void RmlUiRenderInterface::ReleaseGeometry(Rml::CompiledGeometryHandle geometry)
 	std::map<Rml::CompiledGeometryHandle, CompiledGeometry>::iterator it = m_geometry.find(geometry);
 	if (it == m_geometry.end())
 		return;
-	releaseRef(it->second.vb);
-	releaseRef(it->second.ib);
+	R3DPass::freeBuffer(it->second.vertices);
+	R3DPass::freeBuffer(it->second.indices);
 	m_geometry.erase(it);
 }
 
 //-------------------------------------------------------------------------------------------------
 void RmlUiRenderInterface::beginFrame(int width, int height)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	m_inFrame = dev != nullptr && width > 0 && height > 0;
-	if (!m_inFrame)
-		return;
 	m_width = width;
 	m_height = height;
 	m_scissorEmpty = false;
+	m_scissorOn = false;
 	m_hasTransform = false;
+	m_inFrame = width > 0 && height > 0 && startPass();
+}
 
-	dev->GetViewport(&s_saved.viewport);
-	dev->GetScissorRect(&s_saved.scissor);
-	for (int i = 0; i < kRenderCount; ++i)
-		dev->GetRenderState(kRenderStates[i], &s_saved.render[i]);
-	for (int s = 0; s < kStages; ++s)
-		for (int i = 0; i < kStageCount; ++i)
-			dev->GetTextureStageState(s, kStageStates[i], &s_saved.stage[s][i]);
-	for (int s = 0; s < kSamplers; ++s)
-	{
-		for (int i = 0; i < kSamplerCount; ++i)
-			dev->GetSamplerState(s, kSamplerStates[i], &s_saved.sampler[s][i]);
-		dev->GetTexture(s, &s_saved.texture[s]);	// AddRef'd
-	}
-	dev->GetTransform(D3DTS_WORLD, &s_saved.world);
-	dev->GetTransform(D3DTS_VIEW, &s_saved.view);
-	dev->GetTransform(D3DTS_PROJECTION, &s_saved.projection);
-	dev->GetStreamSource(0, &s_saved.stream, &s_saved.streamOffset, &s_saved.streamStride);	// AddRef'd
-	dev->GetIndices(&s_saved.indices);								// AddRef'd
-	dev->GetVertexDeclaration(&s_saved.declaration);				// AddRef'd
-	dev->GetFVF(&s_saved.fvf);
-	dev->GetVertexShader(&s_saved.vertexShader);					// AddRef'd
-	dev->GetPixelShader(&s_saved.pixelShader);						// AddRef'd
-
-	dev->SetVertexShader(nullptr);
-	dev->SetPixelShader(nullptr);
-	dev->SetFVF(kRmlFvf);
-	for (int i = 0; i < kRenderCount; ++i)
-		dev->SetRenderState(kRenderStates[i], kRenderValues[i]);
-	for (int s = 0; s < kStages; ++s)
-	{
-		dev->SetTextureStageState(s, D3DTSS_COLOROP, D3DTOP_DISABLE);
-		dev->SetTextureStageState(s, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-		dev->SetTextureStageState(s, D3DTSS_TEXCOORDINDEX, 0);
-		dev->SetTextureStageState(s, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
-		dev->SetTextureStageState(s, D3DTSS_RESULTARG, D3DTA_CURRENT);
-	}
-	for (int s = 0; s < kSamplers; ++s)
-	{
-		for (int i = 0; i < kSamplerCount; ++i)
-			dev->SetSamplerState(s, kSamplerStates[i], kSamplerValues[i]);
-		dev->SetTexture(s, nullptr);
-	}
-
-	// Pixels to clip space, half a pixel up and left: D3D9 samples at pixel centres, so texels land on pixels and text stays sharp.
-	D3DMATRIX m;
-	identity(m);
-	dev->SetTransform(D3DTS_WORLD, &m);
-	dev->SetTransform(D3DTS_VIEW, &m);
-	ZeroMemory(&m, sizeof(m));
-	m._11 = 2.0f / width;
-	m._22 = -2.0f / height;
-	m._33 = 1.0f / 20000.0f;	// z = 0 lands mid range; a 3D transform keeps within +-10000
-	m._41 = -1.0f - 1.0f / width;
-	m._42 = 1.0f + 1.0f / height;
-	m._43 = 0.5f;
-	m._44 = 1.0f;
-	dev->SetTransform(D3DTS_PROJECTION, &m);
-
-	D3DVIEWPORT9 vp = { 0, 0, (DWORD)width, (DWORD)height, 0.0f, 1.0f };
-	dev->SetViewport(&vp);
+// The whole target as the view, then the scissor again: setView takes it off.
+bool RmlUiRenderInterface::startPass()
+{
+	if (!available() || !R3DPass::begin())
+		return false;
+	R3DPass::setProgram(m_program);
+	R3DPass::setState(kUiState);
+	R3DPass::setSampler(0, kUiSampler);
+	R3DPass::setTexture(0, nullptr);
+	R3DPass::setView(0, 0, (UnsignedInt)m_width, (UnsignedInt)m_height);
+	m_textureKind = -1;
+	return true;
 }
 
 void RmlUiRenderInterface::endFrame()
@@ -284,70 +180,23 @@ void RmlUiRenderInterface::endFrame()
 	if (!m_inFrame)
 		return;
 	m_inFrame = false;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!dev)
-		return;
-
-	dev->SetViewport(&s_saved.viewport);
-	dev->SetScissorRect(&s_saved.scissor);
-	for (int i = 0; i < kRenderCount; ++i)
-		dev->SetRenderState(kRenderStates[i], s_saved.render[i]);
-	for (int s = 0; s < kStages; ++s)
-		for (int i = 0; i < kStageCount; ++i)
-			dev->SetTextureStageState(s, kStageStates[i], s_saved.stage[s][i]);
-	for (int s = 0; s < kSamplers; ++s)
-	{
-		for (int i = 0; i < kSamplerCount; ++i)
-			dev->SetSamplerState(s, kSamplerStates[i], s_saved.sampler[s][i]);
-		dev->SetTexture(s, s_saved.texture[s]);
-		releaseRef(s_saved.texture[s]);
-	}
-	dev->SetTransform(D3DTS_WORLD, &s_saved.world);
-	dev->SetTransform(D3DTS_VIEW, &s_saved.view);
-	dev->SetTransform(D3DTS_PROJECTION, &s_saved.projection);
-	dev->SetStreamSource(0, s_saved.stream, s_saved.streamOffset, s_saved.streamStride);
-	releaseRef(s_saved.stream);
-	dev->SetIndices(s_saved.indices);
-	releaseRef(s_saved.indices);
-	// An FVF layout goes back as its FVF, anything else as the declaration itself.
-	if (s_saved.fvf != 0)
-		dev->SetFVF(s_saved.fvf);
-	else
-		dev->SetVertexDeclaration(s_saved.declaration);
-	releaseRef(s_saved.declaration);
-	dev->SetVertexShader(s_saved.vertexShader);
-	releaseRef(s_saved.vertexShader);
-	dev->SetPixelShader(s_saved.pixelShader);
-	releaseRef(s_saved.pixelShader);
+	R3DPass::end();
 }
 
+// The scissor and the element's transform are members: they outlive the pass the engine's drawing interrupts.
 void RmlUiRenderInterface::drawEngine(void (*draw)(void *), void *context)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!m_inFrame || !dev || !draw)
+	if (!m_inFrame || !draw)
 		return;
-	DWORD scissorOn = FALSE;
-	RECT scissor;
-	dev->GetRenderState(D3DRS_SCISSORTESTENABLE, &scissorOn);
-	dev->GetScissorRect(&scissor);
-	const bool scissorEmpty = m_scissorEmpty;
-	const bool hasTransform = m_hasTransform;
-	float transform[4][4];
-	memcpy(transform, m_transform, sizeof(transform));
-
 	endFrame();
 	draw(context);
 	// Ronin @bugfix 22/11/2026 DX9: RmlUi renders inside the display's 2D batch; the draw's last lines (the radar's camera box)
 	// stayed queued and painted over every later document. Flush them here, in the document's order.
 	if (TheDisplay)
 		TheDisplay->flush();
-	beginFrame(m_width, m_height);
-
-	m_scissorEmpty = scissorEmpty;
-	m_hasTransform = hasTransform;
-	memcpy(m_transform, transform, sizeof(m_transform));
-	dev->SetRenderState(D3DRS_SCISSORTESTENABLE, scissorOn);
-	dev->SetScissorRect(&scissor);
+	m_inFrame = startPass();
+	if (m_inFrame)
+		applyScissor();
 }
 
 void RmlUiRenderInterface::RenderGeometry(Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation, Rml::TextureHandle texture)
@@ -355,24 +204,30 @@ void RmlUiRenderInterface::RenderGeometry(Rml::CompiledGeometryHandle geometry, 
 	std::map<Rml::CompiledGeometryHandle, CompiledGeometry>::iterator git = m_geometry.find(geometry);
 	if (!m_inFrame || git == m_geometry.end() || m_scissorEmpty)
 		return;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 
 	// The translation, then the element's transform (row vectors: v x translate(t) x M).
-	D3DMATRIX world;
+	float world[4][4] = { { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { translation.x, translation.y, 0.0f, 1.0f } };
 	if (m_hasTransform)
 	{
-		memcpy(world.m, m_transform, sizeof(world.m));
+		memcpy(world, m_transform, sizeof(world));
 		for (int c = 0; c < 4; ++c)
-			world.m[3][c] = translation.x * m_transform[0][c] + translation.y * m_transform[1][c] + m_transform[3][c];
+			world[3][c] = translation.x * m_transform[0][c] + translation.y * m_transform[1][c] + m_transform[3][c];
 	}
-	else
+	// Pixels to clip space, half a pixel up and left: D3D9 samples at pixel centres, so texels land on pixels and text stays sharp.
+	// z = 0 lands mid range; a 3D transform keeps within +-10000. Transposed for the shader's rows.
+	const float sx = 2.0f / m_width, sy = -2.0f / m_height, sz = 1.0f / 20000.0f;
+	const float ox = -1.0f - 1.0f / m_width, oy = 1.0f + 1.0f / m_height, oz = 0.5f;
+	float clip[4][4];
+	for (int r = 0; r < 4; ++r)
 	{
-		identity(world);
-		world._41 = translation.x;
-		world._42 = translation.y;
+		clip[0][r] = world[r][0] * sx + world[r][3] * ox;
+		clip[1][r] = world[r][1] * sy + world[r][3] * oy;
+		clip[2][r] = world[r][2] * sz + world[r][3] * oz;
+		clip[3][r] = world[r][3];
 	}
-	dev->SetTransform(D3DTS_WORLD, &world);
+	R3DPass::setUniform(s_uTransform, &clip[0][0], 1);
 
+	int kind = 0;
 	std::map<Rml::TextureHandle, LoadedTexture>::iterator tit = m_textures.find(texture);
 	if (texture != 0 && tit != m_textures.end())
 	{
@@ -383,46 +238,19 @@ void RmlUiRenderInterface::RenderGeometry(Rml::CompiledGeometryHandle geometry, 
 				tit->second.engine->Init();
 			tex = tit->second.engine->Peek_D3D_Texture();
 		}
-		dev->SetTexture(0, tex);
-		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
-		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-		dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-		dev->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-		if (tit->second.premultiplied)
-		{
-			dev->SetTexture(1, nullptr);
-			dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
-			dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-		}
-		else
-		{
-			// A straight-alpha page: the second stage multiplies the colour by the texture's own alpha.
-			dev->SetTexture(1, tex);
-			dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_MODULATE);
-			dev->SetTextureStageState(1, D3DTSS_COLORARG1, D3DTA_CURRENT);
-			dev->SetTextureStageState(1, D3DTSS_COLORARG2, D3DTA_TEXTURE | D3DTA_ALPHAREPLICATE);
-			dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-			dev->SetTextureStageState(1, D3DTSS_ALPHAARG1, D3DTA_CURRENT);
-		}
+		R3DPass::setTexture(0, tex);
+		kind = tit->second.premultiplied ? 1 : 2;	// a straight-alpha page: the program premultiplies it
 	}
-	else
+	if (kind != m_textureKind)
 	{
-		dev->SetTexture(0, nullptr);
-		dev->SetTexture(1, nullptr);
-		dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
-		dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
-		dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-		dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
-		dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
-		dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+		const float how[4] = { kind != 0 ? 1.0f : 0.0f, kind == 2 ? 1.0f : 0.0f, 0.0f, 0.0f };
+		R3DPass::setUniform(s_uTexture, how, 1);
+		m_textureKind = kind;
 	}
 
 	const CompiledGeometry &geom = git->second;
-	dev->SetStreamSource(0, geom.vb, 0, sizeof(RmlDxVertex));
-	dev->SetIndices(geom.ib);
-	dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, geom.numVertices, 0, geom.numIndices / 3);
+	R3DPass::setBuffers(geom.vertices, sizeof(RmlVertex), geom.indices);
+	R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, 0, geom.numVertices, 0, geom.numIndices / 3);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -460,7 +288,7 @@ void RmlUiRenderInterface::ReleaseTexture(Rml::TextureHandle texture)
 	std::map<Rml::TextureHandle, LoadedTexture>::iterator it = m_textures.find(texture);
 	if (it == m_textures.end())
 		return;
-	releaseRef(it->second.texture);
+	R3DPass::freeTexture(it->second.texture);
 	REF_PTR_RELEASE(it->second.engine);	// Ronin @feature 08/11/2026 DX9Ex
 	m_textures.erase(it);
 }
@@ -534,31 +362,20 @@ Rml::TextureHandle RmlUiRenderInterface::loadImageFile(Rml::Vector2i &dimensions
 	return handle;
 }
 
-// RmlUi's own textures (font glyphs, PNGs): premultiplied RGBA into a managed A8R8G8B8, which outlives a device reset.
+// RmlUi's own textures (font glyphs, PNGs): premultiplied RGBA into a texture of the layer's, which outlives a device reset.
 Rml::TextureHandle RmlUiRenderInterface::GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i source_dimensions)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!dev || source.empty() || source_dimensions.x <= 0 || source_dimensions.y <= 0)
+	if (source.empty() || source_dimensions.x <= 0 || source_dimensions.y <= 0)
 		return 0;
+	std::vector<UnsignedInt> argb((size_t)source_dimensions.x * source_dimensions.y);
+	const unsigned char *src = (const unsigned char *)source.data();
+	for (size_t i = 0; i < argb.size(); ++i)
+		argb[i] = ((UnsignedInt)src[i * 4 + 3] << 24) | ((UnsignedInt)src[i * 4] << 16) | ((UnsignedInt)src[i * 4 + 1] << 8) | src[i * 4 + 2];
 	IDirect3DTexture9 *tex = nullptr;
-	DWORD texUsage = 0;
-	const D3DPOOL texPool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &texUsage);	// Ronin @feature 08/11/2026 DX9Ex
-	if (FAILED(dev->CreateTexture(source_dimensions.x, source_dimensions.y, 1, texUsage, D3DFMT_A8R8G8B8, texPool, &tex, nullptr)))
-		return 0;
-	D3DLOCKED_RECT rect;
-	if (SUCCEEDED(tex->LockRect(0, &rect, nullptr, 0)))
+	if (!R3DPass::fillTexture(tex, source_dimensions.x, source_dimensions.y, &argb[0]))
 	{
-		const unsigned char *src = (const unsigned char *)source.data();
-		for (int y = 0; y < source_dimensions.y; ++y)
-		{
-			DWORD *row = (DWORD *)((unsigned char *)rect.pBits + y * rect.Pitch);
-			for (int x = 0; x < source_dimensions.x; ++x)
-			{
-				const unsigned char *p = src + (y * source_dimensions.x + x) * 4;
-				row[x] = D3DCOLOR_ARGB(p[3], p[0], p[1], p[2]);
-			}
-		}
-		tex->UnlockRect(0);
+		R3DPass::freeTexture(tex);
+		return 0;
 	}
 	return registerTexture(tex, true);
 }
@@ -567,25 +384,36 @@ Rml::TextureHandle RmlUiRenderInterface::GenerateTexture(Rml::Span<const Rml::by
 void RmlUiRenderInterface::EnableScissorRegion(bool enable)
 {
 	m_scissorEmpty = false;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (m_inFrame && dev)
-		dev->SetRenderState(D3DRS_SCISSORTESTENABLE, enable ? TRUE : FALSE);
+	m_scissorOn = enable;
+	if (m_inFrame)
+		applyScissor();
 }
 
-// Clamped to the target: a region with nothing on screen skips its draws instead of handing D3D an empty rect.
+// Clamped to the target: a region with nothing on screen skips its draws instead of handing the device an empty rect.
 void RmlUiRenderInterface::SetScissorRegion(Rml::Rectanglei region)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!m_inFrame || !dev)
+	if (!m_inFrame)
 		return;
-	RECT r;
-	r.left = region.Left() < 0 ? 0 : region.Left();
-	r.top = region.Top() < 0 ? 0 : region.Top();
-	r.right = region.Right() > m_width ? m_width : region.Right();
-	r.bottom = region.Bottom() > m_height ? m_height : region.Bottom();
-	m_scissorEmpty = r.right <= r.left || r.bottom <= r.top;
-	if (!m_scissorEmpty)
-		dev->SetScissorRect(&r);
+	const int left = region.Left() < 0 ? 0 : region.Left();
+	const int top = region.Top() < 0 ? 0 : region.Top();
+	const int right = region.Right() > m_width ? m_width : region.Right();
+	const int bottom = region.Bottom() > m_height ? m_height : region.Bottom();
+	m_scissorEmpty = right <= left || bottom <= top;
+	if (m_scissorEmpty)
+		return;
+	m_scissor[0] = left;
+	m_scissor[1] = top;
+	m_scissor[2] = right - left;
+	m_scissor[3] = bottom - top;
+	applyScissor();
+}
+
+void RmlUiRenderInterface::applyScissor()
+{
+	if (m_scissorOn && m_scissor[2] > 0 && m_scissor[3] > 0)
+		R3DPass::setScissor((UnsignedInt)m_scissor[0], (UnsignedInt)m_scissor[1], (UnsignedInt)m_scissor[2], (UnsignedInt)m_scissor[3]);
+	else
+		R3DPass::clearScissor();
 }
 
 // RmlUi's matrices act on column vectors and D3D's on row vectors: D3D's row i is RmlUi's column i.
