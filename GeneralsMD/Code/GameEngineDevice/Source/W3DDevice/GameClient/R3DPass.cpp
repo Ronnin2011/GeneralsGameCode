@@ -153,6 +153,11 @@ static D3DFORMAT targetFormatOf(R3DPass::TargetFormat f)
 	return (f == R3DPass::TARGET_RGBA16F) ? D3DFMT_A16B16G16R16F : D3DFMT_A8R8G8B8;
 }
 
+static D3DFORMAT pixelFormatOf(R3DPass::PixelFormat f)
+{
+	return (f == R3DPass::PIXEL_R32F) ? D3DFMT_R32F : ((f == R3DPass::PIXEL_R8) ? D3DFMT_L8 : D3DFMT_V8U8);
+}
+
 static D3DPRIMITIVETYPE primitiveOf(R3DPass::Primitive p)
 {
 	return (p == R3DPass::PRIM_TRIANGLE_STRIP) ? D3DPT_TRIANGLESTRIP : D3DPT_TRIANGLELIST;
@@ -622,6 +627,33 @@ Bool R3DPass::fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, co
 	return TRUE;
 }
 
+// Ronin @feature 25/12/2026 DX9: no discard: that is for a dynamic texture's top level alone.
+Bool R3DPass::fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, PixelFormat format, const void *pixels, Int levels)
+{
+	if (device() == NULL || pixels == NULL || width <= 0 || height <= 0 || levels <= 0)
+		return FALSE;
+	DWORD usage = 0;
+	const D3DPOOL pool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &usage);
+	if (texture == NULL && FAILED(device()->CreateTexture((UINT)width, (UINT)height, (UINT)levels, usage, pixelFormatOf(format), pool, &texture, NULL)))
+		texture = NULL;
+	if (texture == NULL)
+		return FALSE;
+	const size_t pixelBytes = (format == PIXEL_R32F) ? 4 : ((format == PIXEL_R8) ? 1 : 2);
+	const char *from = (const char *)pixels;
+	for (Int level = 0; level < levels; ++level)
+	{
+		D3DLOCKED_RECT lock;
+		if (FAILED(texture->LockRect((UINT)level, &lock, NULL, 0)))
+			return FALSE;
+		for (Int y = 0; y < height; ++y, from += (size_t)width * pixelBytes)
+			memcpy((char *)lock.pBits + y * lock.Pitch, from, (size_t)width * pixelBytes);
+		texture->UnlockRect((UINT)level);
+		width = (width > 1) ? width / 2 : 1;
+		height = (height > 1) ? height / 2 : 1;
+	}
+	return TRUE;
+}
+
 Bool R3DPass::updateTexture(IDirect3DTexture9 *texture, Int x, Int y, Int width, Int height, const UnsignedInt *argb)
 {
 	const RECT part = { x, y, x + width, y + height };
@@ -667,11 +699,11 @@ Bool R3DPass::createTarget(IDirect3DTexture9 *&texture, UnsignedInt width, Unsig
 	return (texture != NULL) ? TRUE : FALSE;
 }
 
-UnsignedInt R3DPass::targetSupport(TargetFormat format)
+static UnsignedInt formatSupport(D3DFORMAT format)
 {
 	static const struct { DWORD usage; UnsignedInt can; } ASK[] = {
-		{ D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING, CAN_BLEND },
-		{ D3DUSAGE_QUERY_FILTER, CAN_FILTER }, { D3DUSAGE_QUERY_VERTEXTEXTURE, CAN_VERTEX_READ } };
+		{ D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING, R3DPass::CAN_BLEND },
+		{ D3DUSAGE_QUERY_FILTER, R3DPass::CAN_FILTER }, { D3DUSAGE_QUERY_VERTEXTEXTURE, R3DPass::CAN_VERTEX_READ } };
 	IDirect3D9 *d3d = NULL;
 	if (device() == NULL || FAILED(device()->GetDirect3D(&d3d)) || d3d == NULL)
 		return 0;
@@ -681,11 +713,21 @@ UnsignedInt R3DPass::targetSupport(TargetFormat format)
 	if (SUCCEEDED(device()->GetCreationParameters(&cp)) && SUCCEEDED(device()->GetDisplayMode(0, &mode)))
 	{
 		for (Int i = 0; i < (Int)(sizeof(ASK) / sizeof(ASK[0])); ++i)
-			if (SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, mode.Format, ASK[i].usage, D3DRTYPE_TEXTURE, targetFormatOf(format))))
+			if (SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, mode.Format, ASK[i].usage, D3DRTYPE_TEXTURE, format)))
 				can |= ASK[i].can;
 	}
 	d3d->Release();
 	return can;
+}
+
+UnsignedInt R3DPass::targetSupport(TargetFormat format)
+{
+	return formatSupport(targetFormatOf(format));
+}
+
+UnsignedInt R3DPass::textureSupport(PixelFormat format)
+{
+	return formatSupport(pixelFormatOf(format)) & (CAN_FILTER | CAN_VERTEX_READ);
 }
 
 void R3DPass::freeTexture(IDirect3DTexture9 *&texture)

@@ -329,7 +329,7 @@ WaterRenderObjClass::~WaterRenderObjClass()
 	REF_PTR_RELEASE (m_waterNormalTexture);	// Ronin @feature 28/09/2026 DX9: WaterSea surface normals
 	REF_PTR_RELEASE (m_waterNormalLake);	// Ronin @feature 02/10/2026 DX9: phase 4 - the lake's
 	REF_PTR_RELEASE (m_waterNormalRiver);	// Ronin @feature 02/10/2026 DX9: phase 4 - the river's
-	SAFE_RELEASE(m_heightTexture);			// Ronin @feature 29/09/2026 DX9: phase 1 - terrain heights
+	R3DPass::freeTexture(m_heightTexture);	// Ronin @feature 29/09/2026 DX9: phase 1 - terrain heights
 	Int i;
 
 	for(i=0; i<TIME_OF_DAY_COUNT; i++)
@@ -339,9 +339,7 @@ WaterRenderObjClass::~WaterRenderObjClass()
 
 	i=NUM_BUMP_FRAMES;
 	while (i--)
-	{	SAFE_RELEASE( m_pBumpTexture[i]);
-		SAFE_RELEASE( m_pBumpTexture2[i]);
-	}
+		R3DPass::freeTexture(m_pBumpTexture[i]);
 
 	delete [] m_meshData;
 	m_meshData = nullptr;
@@ -385,6 +383,8 @@ WaterRenderObjClass::WaterRenderObjClass()
 
 	m_waveProg=m_waveProgViews=m_waveProgRiver=m_waveProgRiverViews=nullptr;	// Ronin @feature 24/12/2026 DX9: the pass layer's
 	m_seaLayout=nullptr;
+	m_seaVertices=m_seaIndices=nullptr;	// Ronin @feature 25/12/2026 DX9: the sea plane's patch
+	m_seaIndexCount=0;
 	m_meshData=nullptr;
 	m_meshDataSize = 0;
 	m_meshInMotion = FALSE;
@@ -487,127 +487,122 @@ RenderObjClass *	 WaterRenderObjClass::Clone() const
 /** Copies raw bits from pBumpSrc (a regular grayscale texture) into a D3D
 	*   bump-map format. */
 //-------------------------------------------------------------------------------------------------
-HRESULT WaterRenderObjClass::initBumpMap(LPDIRECT3DTEXTURE8 *pTex, TextureClass *pBumpSource)
+// Ronin @feature 25/12/2026 DX9: the slopes through R3DPass::fillTexture, every level the source has.
+void WaterRenderObjClass::initBumpMap(IDirect3DTexture9 *&bump, TextureClass *pBumpSource)
 {
-    SurfaceClass::SurfaceDescription    d3dsd;
-	SurfaceClass * surf;
-    D3DLOCKED_RECT     d3dlr;
-	DWORD dwSrcPitch;
-	BYTE* pSrc;
-	Int numLevels;
-
-	pBumpSource->Get_Level_Description(d3dsd);
-
-	if (Get_Bytes_Per_Pixel(d3dsd.Format) != 4)
+	SurfaceClass::SurfaceDescription desc;
+	pBumpSource->Get_Level_Description(desc);
+	if (Get_Bytes_Per_Pixel(desc.Format) != 4)
 	{
 		// LORENZEN WAS BUGGED BY THIS,
 		//		DEBUG_CRASH(("WaterRenderObjClass::Invalid BumpMap format - Was it compressed?") );
-		return S_OK;
+		return;
 	}
+	if (pBumpSource->Peek_D3D_Texture() == nullptr)
+		return;
+	const Int width = (Int)desc.Width;
+	const Int height = (Int)desc.Height;
+	const Int numLevels = (Int)pBumpSource->Peek_D3D_Texture()->GetLevelCount();
 
-	if (pBumpSource->Peek_D3D_Texture())
+	std::vector<signed char> slopes;	// du, dv a pixel, one level after the other
+	for (Int level = 0; level < numLevels; level++)
 	{
-		numLevels=pBumpSource->Peek_D3D_Texture()->GetLevelCount();
-	}
-	else
-		return S_OK;
+		SurfaceClass *surf = pBumpSource->Get_Surface_Level(level);
+		surf->Get_Description(desc);
+		int pitch = 0;
+		const UnsignedByte *row = (const UnsignedByte *)surf->Lock(&pitch);
 
-	pTex[0]=DX8Wrapper::_Create_DX8_Texture(d3dsd.Width,d3dsd.Height,WW3D_FORMAT_U8V8,MIP_LEVELS_ALL,D3DPOOL_MANAGED,false);
-
-	for (Int level=0; level < numLevels; level++)
-	{
-		surf=pBumpSource->Get_Surface_Level(level);
-		surf->Get_Description(d3dsd);
-		pSrc=(unsigned char *)surf->Lock((int *)&dwSrcPitch);
-
-		pTex[0]->LockRect( level, &d3dlr, nullptr, 0 );
-		DWORD dwDstPitch = (DWORD)d3dlr.Pitch;
-		BYTE* pDst       = (BYTE*)d3dlr.pBits;
-
-		for( DWORD y=0; y<d3dsd.Height; y++ )
+		for (UnsignedInt y = 0; y < desc.Height; y++, row += pitch)
 		{
-			BYTE* pDstT  = pDst;
-			BYTE* pSrcB0 = (BYTE*)pSrc;
-			BYTE* pSrcB1 = ( pSrcB0 + dwSrcPitch );
-			BYTE* pSrcB2 = ( pSrcB0 - dwSrcPitch );
+			const UnsignedByte *here  = row;
+			const UnsignedByte *below = (y == desc.Height - 1) ? row : row + pitch;	// Don't go past the last line
+			const UnsignedByte *above = (y == 0) ? row : row - pitch;				// Don't go before first line
 
-			if( y == d3dsd.Height-1 )  // Don't go past the last line
-				pSrcB1 = pSrcB0;
-			if( y == 0 )               // Don't go before first line
-				pSrcB2 = pSrcB0;
-
-			for( DWORD x=0; x<d3dsd.Width; x++ )
+			for (UnsignedInt x = 0; x < desc.Width; x++, here += 4, below += 4, above += 4)
 			{
-				LONG v00 = 256-*(pSrcB0+0); // Get the current pixel
-				LONG v01 = 256-*(pSrcB0+4); // and the pixel to the right
-				LONG vM1 = 256-*(pSrcB0-4); // and the pixel to the left
-				LONG v10 = 256-*(pSrcB1+0); // and the pixel one line below.
-				LONG v1M = 256-*(pSrcB2+0); // and the pixel one line above.
+				const Int v00 = 256 - here[0];		// Get the current pixel
+				// Ronin @bugfix 25/12/2026 DX9: the first pixel has nothing to its left, the last nothing to its right: both read
+				// outside the picture. They take the other end of their row, as the frame tiles.
+				const UnsignedByte left  = (x == 0 && y == 0) ? row[(desc.Width - 1) * 4] : here[-4];
+				const UnsignedByte right = (x == desc.Width - 1 && y == desc.Height - 1) ? row[0] : here[4];
+				const Int v01 = 256 - right;		// and the pixel to the right
+				const Int vM1 = 256 - left;			// and the pixel to the left
+				const Int v10 = 256 - below[0];		// and the pixel one line below.
+				const Int v1M = 256 - above[0];		// and the pixel one line above.
 
-				LONG iDu = (vM1-v01); // The delta-u bump value
-				LONG iDv = (v1M-v10); // The delta-v bump value
+				Int du = vM1 - v01;		// The delta-u bump value
+				const Int dv = v1M - v10;	// The delta-v bump value
 
-				if( (v00 < vM1) && (v00 < v01) )  // If we are at valley
+				if (v00 < vM1 && v00 < v01)	// If we are at valley
 				{
-					iDu = vM1-v00;                 // Choose greater of 1st order diffs
-					if( iDu < v00-v01 )
-						iDu = v00-v01;
+					du = vM1 - v00;			// Choose greater of 1st order diffs
+					if (du < v00 - v01)
+						du = v00 - v01;
 				}
-
-				// The luminance bump value (land masses are less shiny)
-				WORD uL = ( v00>1 ) ? 63 : 127;
-
-				switch( D3DFMT_V8U8)//m_BumpMapFormat )
-				{
-					case D3DFMT_V8U8:
-						*pDstT++ = (BYTE)iDu;
-						*pDstT++ = (BYTE)iDv;
-						break;
-
-					case D3DFMT_L6V5U5:
-						*(WORD*)pDstT  = (WORD)( ( (iDu>>3) & 0x1f ) <<  0 );
-						*(WORD*)pDstT |= (WORD)( ( (iDv>>3) & 0x1f ) <<  5 );
-						*(WORD*)pDstT |= (WORD)( ( ( uL>>2) & 0x3f ) << 10 );
-						pDstT += 2;
-						break;
-
-					case D3DFMT_X8L8V8U8:
-						*pDstT++ = (BYTE)iDu;
-						*pDstT++ = (BYTE)iDv;
-						*pDstT++ = (BYTE)uL;
-						*pDstT++ = (BYTE)0L;
-						break;
-				}
-
-				// Move one pixel to the left (src is 32-bpp)
-				pSrcB0+=4;   pSrcB1+=4;   pSrcB2+=4;
+				slopes.push_back((signed char)du);
+				slopes.push_back((signed char)dv);
 			}
-
-			// Move to the next line
-			pSrc += dwSrcPitch;    pDst += dwDstPitch;
 		}
-
-		pTex[0]->UnlockRect(level);
 		surf->Unlock();
-		REF_PTR_RELEASE (surf);
+		REF_PTR_RELEASE(surf);
 	}
+	R3DPass::fillTexture(bump, width, height, R3DPass::PIXEL_RG8S, &slopes[0], numLevels);
+}
 
-    return S_OK;
+// Ronin @feature 25/12/2026 DX9: a grid of sizeX x sizeY vertices as one triangle strip, its rows joined by empty triangles.
+static R3DPass::Buffer *createGridStrip(Int sizeX, Int sizeY, Int *count)
+{
+	std::vector<Int> index;
+	for (Int row = 0; row < sizeY - 1; row++)
+	{
+		if (row > 0)	// the last vertex of the strip before, the first of this one
+		{
+			index.push_back(row * sizeX - 1);
+			index.push_back((row + 1) * sizeX);
+		}
+		for (Int x = 0; x < sizeX; x++)
+		{
+			index.push_back((row + 1) * sizeX + x);
+			index.push_back(row * sizeX + x);
+		}
+	}
+	*count = (Int)index.size();
+	return index.empty() ? nullptr : R3DPass::createIndexBuffer(&index[0], *count);
+}
+
+void WaterRenderObjClass::buildSeaPatch()
+{
+	const UnsignedInt color = m_settings[m_tod].transparentWaterDiffuse;	//vertex alpha/color
+	SEA_PATCH_VERTEX patch[PATCH_SIZE * PATCH_SIZE];
+	SEA_PATCH_VERTEX *v = patch;
+	for (Int z = 0; z < PATCH_SIZE; z++)
+	{
+		for (Int x = 0; x < PATCH_SIZE; x++, v++)
+		{
+			v->x  = (float)x;
+			v->y  = m_level;
+			v->z  = (float)z;
+			v->c  = color;
+			v->tu = (float)x * PATCH_UV_SCALE;
+			v->tv = (float)z * PATCH_UV_SCALE;
+		}
+	}
+	if (m_seaVertices == nullptr)
+		m_seaVertices = R3DPass::createVertexBuffer(sizeof(patch));
+	R3DPass::updateBuffer(m_seaVertices, patch, sizeof(patch));
+	if (m_seaIndices == nullptr)
+		m_seaIndices = createGridStrip(PATCH_SIZE, PATCH_SIZE, &m_seaIndexCount);
 }
 
 //-------------------------------------------------------------------------------------------------
-/** Create and fill a D3D vertex buffer with water surface vertices */
+/** Create a D3D vertex buffer for the water mesh's vertices */
 //-------------------------------------------------------------------------------------------------
-HRESULT WaterRenderObjClass::generateVertexBuffer( Int sizeX, Int sizeY, Int vertexSize, Bool doStatic)
+HRESULT WaterRenderObjClass::generateVertexBuffer( Int sizeX, Int sizeY, Int vertexSize)
 {
 	m_numVertices=sizeX*sizeY;
 	//Assuming dynamic vertex buffer, allocate maximum multiple of required size to allow rendering from
 	//different parts of the buffer. 5-15-03: Disabled this since we use DISCARD mode instead to avoid Nvidia Runtime bug. -MW
 	//m_numVertices=(65536 / (sizeX*sizeY))*sizeX*sizeY;
-
-	SEA_PATCH_VERTEX* pVertices;
-
-	Setting *setting=&m_settings[m_tod];
 
 	HRESULT hr;
 
@@ -615,15 +610,6 @@ HRESULT WaterRenderObjClass::generateVertexBuffer( Int sizeX, Int sizeY, Int ver
 	D3DPOOL pool = D3DPOOL_DEFAULT;
 	DWORD usage = D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC;
 	DWORD fvf = WATER_MESH_FVF;
-
-	if (doStatic)
-	{
-		//change settings for a static vertex buffer
-		pool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, nullptr);	// Ronin @feature 08/11/2026 DX9Ex: default pool on 9Ex
-		usage = D3DUSAGE_WRITEONLY;
-		fvf=0;// DX8 Docs confusing on this. Say no FVF for vertex shaders. Else DX8_FVF_XYZDUV1;
-		m_numVertices=sizeX*sizeY;
-	}
 
 	if (m_vertexBufferD3D == nullptr)
 	{
@@ -643,38 +629,7 @@ HRESULT WaterRenderObjClass::generateVertexBuffer( Int sizeX, Int sizeY, Int ver
 
 	m_vertexBufferD3DOffset=0;
 
-	if (!doStatic)
-		return S_OK;	//only create the buffer, other code will fill it.
-
-	// load results into buffer
-	if (FAILED(hr=m_vertexBufferD3D->Lock
-	(
-		0,
-		m_numVertices*sizeof(SEA_PATCH_VERTEX),
-		(void**)&pVertices,
-		0//D3DLOCK_DISCARD
-	)))
-		return hr;
-
-	Int x,z;
-	for (z=0; z<sizeY; z++)
-	{
-		for (x=0; x<sizeX; x++)
-		{
-			pVertices->x=(float)x;
-			pVertices->y=m_level;
-			pVertices->z=(float)z;
-
-			pVertices->tu=(float)x*PATCH_UV_SCALE;
-			pVertices->tv=(float)z*PATCH_UV_SCALE;
-			pVertices->c=setting->transparentWaterDiffuse;	//vertex alpha/color
-			pVertices++;
-		}
-	}
-
-	if (FAILED(hr=m_vertexBufferD3D->Unlock())) return hr;
-
-	return S_OK;
+	return S_OK;	//only create the buffer, other code will fill it.
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -748,7 +703,7 @@ void WaterRenderObjClass::ReleaseResources()
 
 	REF_PTR_RELEASE(m_pReflectionTexture);
 	REF_PTR_RELEASE(m_pReflectionDepth);	// Ronin @bugfix 07/10/2026 DX9: rebuilt by the next mirror
-	REF_PTR_RELEASE(m_refractionTexture);	// Ronin @feature 29/09/2026 DX9: phase 3 - rebuilt on the next copy
+	R3DPass::freeTexture(m_refractionTexture);	// Ronin @feature 29/09/2026 DX9: phase 3 - rebuilt on the next copy
 	m_refractionW = m_refractionH = 0;
 	m_refractionOK = FALSE;
 	// Ronin @feature 03/10/2026 DX9: phase 5 - the wake target (rebuilt by the next renderWakes) and its shaders
@@ -757,6 +712,8 @@ void WaterRenderObjClass::ReleaseResources()
 	m_wakeLive = FALSE;
 	SAFE_RELEASE(m_vertexBufferD3D);
 	SAFE_RELEASE(m_indexBufferD3D);
+	R3DPass::freeBuffer(m_seaVertices);	// Ronin @feature 25/12/2026 DX9: the sea plane's patch
+	R3DPass::freeBuffer(m_seaIndices);
 
 	if (m_waterTrackSystem)
 		m_waterTrackSystem->ReleaseResources();
@@ -811,25 +768,19 @@ void WaterRenderObjClass::ReAcquireResources()
 
 	m_pDev=DX8Wrapper::_Get_D3D_Device8();
 
-	//We're using the same grid for either 3D Water Mesh or Pixel/Vertex shader.  Just
-	//allocate the right size depending on usage
 	if (m_meshData)
 	{
 		//Create new grid data
 		if (FAILED(generateIndexBuffer(m_gridCellsX+1,m_gridCellsY+1)))
 			return;
-		if (FAILED(generateVertexBuffer(m_gridCellsX+1,m_gridCellsY+1,sizeof(MaterMeshVertexFormat),false)))
+		if (FAILED(generateVertexBuffer(m_gridCellsX+1,m_gridCellsY+1,sizeof(MaterMeshVertexFormat))))
 			return;
 	}
-	else
+	// Ronin @bugfix 25/12/2026 DX9: not "else" - once a map had used the dam's grid, a device reset never loaded these again.
 	if (m_waterType == WATER_TYPE_2_PVSHADER)
 	{
 		//pixel/vertex shader based water assets.
-		if (FAILED(hr=generateIndexBuffer(PATCH_SIZE,PATCH_SIZE)))
-			return;
-
-		if (FAILED(hr=generateVertexBuffer(PATCH_SIZE,PATCH_SIZE,sizeof(SEA_PATCH_VERTEX),true)))
-			return;
+		buildSeaPatch();
 
 		// Ronin @feature 28/09/2026 DX9: SM3 ports of wave.pso/.vso (WaterSea_ps/_vs.hlsl) - DX9 refuses the DX8 vs.1.1.
 		// A failure now skips only the sea: it used to return here and skip the rest of ReAcquireResources too.
@@ -972,18 +923,17 @@ void WaterRenderObjClass::setWaterType(WaterType type)
 	else
 	{
 		m_level = m_planeDistance = TheGlobalData->m_waterPositionZ;
-		SAFE_RELEASE(m_heightTexture);
+		R3DPass::freeTexture(m_heightTexture);
 		m_heightTexW = m_heightTexH = m_heightBorder = 0;
 		m_heightVTF = FALSE;
 	}
 }
 
 // Ronin @feature 28/09/2026 DX9: WaterType 2 port. The caust frames ship in the base Generals Textures.big; the causts set
-// (m_pBumpTexture2) was never sampled, so it is not built. Each piece loads once (setWaterType can call this again).
+// was never sampled, so it is not built. Each piece loads once (setWaterType can call this again).
 void WaterRenderObjClass::loadSeaTextures()
 {
-	//geforce3 specific water requires some extra D3D assets
-	m_pDev=DX8Wrapper::_Get_D3D_Device8();
+	//geforce3 specific water requires some extra assets
 	//save previous thumbnail mode
 	bool thumbnails_enabled = WW3D::Get_Thumbnail_Enabled();
 	WW3D::Set_Thumbnail_Enabled(false);
@@ -1006,7 +956,7 @@ void WaterRenderObjClass::loadSeaTextures()
 			continue;
 		if (!pBumpSource->Is_Initialized())
 			pBumpSource->Init();	// textures load lazily; initBumpMap reads the D3D texture now
-		initBumpMap(m_pBumpTexture+i, pBumpSource);
+		initBumpMap(m_pBumpTexture[i], pBumpSource);
 		WW3DAssetManager::Get_Instance()->Release_Texture(pBumpSource);
 		REF_PTR_RELEASE(pBumpSource);
 	}
@@ -1074,7 +1024,7 @@ void WaterRenderObjClass::loadSeaMap()
 
 	m_level = level;
 	m_planeDistance = level;
-	generateVertexBuffer(PATCH_SIZE, PATCH_SIZE, sizeof(SEA_PATCH_VERTEX), true);	// the patch vertices carry the height
+	buildSeaPatch();	// the patch vertices carry the height
 	// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - the level used and where it came from.
 	TheWaterStats.seaLevel = level;
 	TheWaterStats.seaLevelFromMap = fromMap;
@@ -1275,7 +1225,7 @@ void WaterRenderObjClass::enableWaterGrid(Bool state)
 		//Create new grid data
 		if (FAILED(generateIndexBuffer(m_gridCellsX+1,m_gridCellsY+1)))
 			return;
-		if (FAILED(generateVertexBuffer(m_gridCellsX+1,m_gridCellsY+1,sizeof(MaterMeshVertexFormat),false)))
+		if (FAILED(generateVertexBuffer(m_gridCellsX+1,m_gridCellsY+1,sizeof(MaterMeshVertexFormat))))
 			return;
 	}
 }
@@ -1417,7 +1367,7 @@ void WaterRenderObjClass::setTimeOfDay(TimeOfDay tod)
 {
 	m_tod=tod;
 	if (m_waterType == WATER_TYPE_2_PVSHADER)
-		generateVertexBuffer(PATCH_SIZE,PATCH_SIZE,sizeof(SEA_PATCH_VERTEX),true);	//update the water mesh with new lighting/alpha
+		buildSeaPatch();	//update the water mesh with new lighting/alpha
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1861,206 +1811,48 @@ void WaterRenderObjClass::drawSea(RenderInfoClass& rinfo)
 	AABoxClass	seaBox;
 
 	// Ronin @bugfix 28/09/2026 DX9: a sea shader or the reflection target failed to load - draw nothing rather than crash.
-	if (!m_waveProg || !m_pReflectionTexture)
+	if (!m_waveProg || !m_pReflectionTexture || !m_seaLayout || !m_seaVertices || !m_seaIndices)
 		return;
 
 	if (!getClippedWaterPlane(&rinfo.Camera, &seaBox))
 		return;	//the sea is not visible
 
-	D3DXMATRIX matProj, matView, matWW3D;
+	// Ronin @feature 24/12/2026 DX9: the sea plane through R3DPass; each patch's world matrix is g_World.
+	if (!R3DPass::begin())
+		return;
+	// Ronin @feature 29/09/2026 DX9: the WaterSea inputs the polygons use too (R3DWaterSea.h). The sea has no water texture
+	// and no river edge, so both take the white texture.
+	WaterSeaInputs in;
+	fillWaterSea(in, m_whiteTexture->Peek_D3D_Texture(), m_whiteTexture->Peek_D3D_Texture(), 0.0f, FALSE, FALSE);	// no swell on the sea plane's patches
+	WaterSea_Set(in);	// first: its camera read applies the stock state
+	// Ronin @feature 02/10/2026 DX9: phase 4 - the views variant under `water view`
+	R3DPass::setProgram(pickWaveProgram(in.kind));
+	R3DPass::setLayout(m_seaLayout);
+	R3DPass::setState(WATER_STATE);
+	R3DPass::setBuffers(m_seaVertices, sizeof(SEA_PATCH_VERTEX), m_seaIndices);
 
-	//create a transform which will flip the y and z coordinates to fit our system
-	memset(&matWW3D, 0, sizeof(D3DMATRIX));
-	matWW3D._11 = 1.0f;
-	matWW3D._32 = 1.0f;
-	matWW3D._23 = 1.0f;
-	matWW3D._44 = 1.0f;
-
-	DX8Wrapper::Set_Transform(D3DTS_WORLD, Transform);	//position the water surface
-	DX8Wrapper::Set_Texture(0, nullptr);	//we'll be setting our own textures, so reset W3D
-	DX8Wrapper::Set_Texture(1, nullptr);	//we'll be setting our own textures, so reset W3D
-
-	Renderer::Apply_Render_State_Changes();	//force update of view and projection matrices
-
-	Vector3 camTran;
-
-	rinfo.Camera.Get_Transform().Get_Translation(&camTran);
-
-	DX8Wrapper::_Get_DX8_Transform(D3DTS_VIEW, matView);
-	DX8Wrapper::_Get_DX8_Transform(D3DTS_PROJECTION, matProj);
-
-	// @refactor Ronin 23/03/2026 DX9: Route safe fixed-function water state writes through DX8Wrapper.
-	//default setup from Kenny's demo
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0, D3DTSS_TEXCOORDINDEX, 0);
-
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_COLORARG2, D3DTA_CURRENT);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_COLOROP, D3DTOP_MODULATE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_TEXCOORDINDEX, 1);
-
-	DX8Wrapper::Set_DX8_Texture_Stage_State(2, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(2, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_PASSTHRU | 2);
-
-	DX8Wrapper::Set_DX8_Texture_Stage_State(3, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(3, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_PASSTHRU | 3);
-
-//	m_pDev->SetTextureStageState( 0, D3DTSS_MINFILTER, D3DTEXF_LINEAR );
-//	m_pDev->SetTextureStageState( 0, D3DTSS_MAGFILTER, D3DTEXF_LINEAR );
-//	m_pDev->SetTextureStageState( 0, D3DTSS_MIPFILTER, D3DTEXF_POINT );
-
-//	m_pDev->SetTextureStageState( 1, D3DTSS_MINFILTER, D3DTEXF_POINT );
-//	m_pDev->SetTextureStageState( 1, D3DTSS_MAGFILTER, D3DTEXF_POINT );
-//	m_pDev->SetTextureStageState( 1, D3DTSS_MIPFILTER, D3DTEXF_NONE );
-//end of default setup
-
-	DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-	DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-	// Ronin @bugfix 28/09/2026 DX9: no D3DRS_WRAP0. It interpolates texcoord 0 the short way round, and the bump uv steps
-	// exactly 3.0 per vertex (PATCH_UV_SCALE), which it reads as no step at all. The sampler above does the tiling.
-
-	DX8Wrapper::Set_DX8_Sampler_State(1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-	DX8Wrapper::Set_DX8_Sampler_State(1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-
-	DX8Wrapper::Set_DX8_Texture(0, m_pBumpTexture[(Int)m_fBumpFrame]);
-#ifdef MIPMAP_BUMP_TEXTURE
-	DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_MIPFILTER, D3DTEXF_POINT);
-	DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	DX8Wrapper::Set_DX8_Sampler_State(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-#endif
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_BUMPENVMAT00, F2DW(m_fBumpScale));
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_BUMPENVMAT01, F2DW(0.0f));
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_BUMPENVMAT10, F2DW(0.0f));
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_BUMPENVMAT11, F2DW(m_fBumpScale));
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_BUMPENVLSCALE, F2DW(1.0f));
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_BUMPENVLOFFSET, F2DW(0.0f));
-
-	DX8Wrapper::Set_DX8_Texture_Stage_State(2, D3DTSS_COLOROP, D3DTOP_DISABLE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(2, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZWRITEENABLE, FALSE);
-
-//	Make reflection brighter to compensate for darker coloring on sea floor
-//	m_pDev->SetRenderState( D3DRS_SRCBLEND, D3DBLEND_ONE );
-//	m_pDev->SetRenderState( D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR );
-
-//	m_pDev->SetRenderState(D3DRS_FILLMODE,D3DFILL_WIREFRAME);//LORENZEN
-
-	Int patchX, patchY, startX, startY;
-
-	D3DXMATRIX patchMatrix;
-	memset(&patchMatrix, 0, sizeof(D3DXMATRIX));
-	patchMatrix._11 = PATCH_SCALE;
-	patchMatrix._22 = 1.0f;
-	patchMatrix._33 = PATCH_SCALE;
-	patchMatrix._44 = 1.0f;
-
-	// Ronin @feature 24/12/2026 DX9: the sea plane through R3DPass. Its patch buffers are W3DWater's own (the dam mesh's too),
-	// bound here; each patch's world matrix is g_World.
-	if (R3DPass::begin())
+	const Real span   = PATCH_WIDTH * PATCH_SCALE;	// a patch's width in the world
+	const Real right  = seaBox.Center.X + seaBox.Extent.X;
+	const Real bottom = seaBox.Center.Y + seaBox.Extent.Y;
+	for (Int patchY = (Int)((seaBox.Center.Y - seaBox.Extent.Y) / span); patchY * span < bottom; patchY++)
 	{
-		// Ronin @feature 29/09/2026 DX9: the WaterSea inputs the polygons use too (R3DWaterSea.h). The sea has no water texture
-		// and no river edge, so both take the white texture.
-		WaterSeaInputs in;
-		fillWaterSea(in, m_whiteTexture->Peek_D3D_Texture(), m_whiteTexture->Peek_D3D_Texture(), 0.0f, FALSE, FALSE);	// no swell on the sea plane's patches
-		// Ronin @feature 02/10/2026 DX9: phase 4 - the views variant under `water view`
-		const R3DPass::Program *prog = pickWaveProgram(in.kind);
-		if (prog != nullptr && m_seaLayout != nullptr)
+		for (Int patchX = (Int)((seaBox.Center.X - seaBox.Extent.X) / span); patchX * span < right; patchX++)
 		{
-			WaterSea_Set(in);	// first: its camera read applies the stock state
-			R3DPass::setProgram(prog);
-			R3DPass::setLayout(m_seaLayout);
-			R3DPass::setState(WATER_STATE);
-			m_pDev->SetStreamSource(0, m_vertexBufferD3D, 0, sizeof(WaterRenderObjClass::SEA_PATCH_VERTEX));
-			m_pDev->SetIndices(m_indexBufferD3D);
-
-			for (startY = patchY = (seaBox.Center.Y - seaBox.Extent.Y) / (PATCH_WIDTH * PATCH_SCALE); (patchY * PATCH_WIDTH * PATCH_SCALE) < (seaBox.Center.Y + seaBox.Extent.Y); patchY++)
-			{
-				for (startX = patchX = (seaBox.Center.X - seaBox.Extent.X) / (PATCH_WIDTH * PATCH_SCALE); (patchX * PATCH_WIDTH * PATCH_SCALE) < (seaBox.Center.X + seaBox.Extent.X); patchX++)
-				{
-					D3DXMATRIX matTempWorld;
-					patchMatrix._41 = (float)(patchX * PATCH_WIDTH * PATCH_SCALE);
-					patchMatrix._43 = (float)(patchY * PATCH_WIDTH * PATCH_SCALE);
-					//convert the default D3D coordinate system into ours
-					D3DXMatrixMultiply(&matTempWorld, &patchMatrix, &matWW3D);
-
-					// Ronin @feature 28/09/2026 DX9: WaterSea_vs takes the patch's world matrix (g_World) apart from the
-					// view-projection, so the bump tiles in world space. Transposed: one dp4 per component.
-					D3DXMatrixTranspose(&matTempWorld, &matTempWorld);
-					R3DPass::setUniform(WaterSea_Uniforms().world, (const float *)&matTempWorld, 1);
-
-					// Ronin @bugfix 28/09/2026 DX9: a strip of n indices is n-2 triangles; m_numIndices read two past the buffer.
-					R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_STRIP, 0, m_numVertices, 0, m_numIndices - 2);
-					// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - sea patch draws.
-					countLayerDraw(TheWaterStats.seaDraws, TheWaterStats.seaPSDraws);
-				}
-			}
+			// Ronin @feature 28/09/2026 DX9: WaterSea_vs takes the patch's world matrix apart from the view-projection, so the bump
+			// tiles in world space. The patch lies in its x and z, its height in y: one row per world component.
+			const float world[16] = {
+				PATCH_SCALE, 0.0f, 0.0f,        patchX * span,
+				0.0f,        0.0f, PATCH_SCALE, patchY * span,
+				0.0f,        1.0f, 0.0f,        0.0f,
+				0.0f,        0.0f, 0.0f,        1.0f };
+			R3DPass::setUniform(WaterSea_Uniforms().world, world, 1);
+			// Ronin @bugfix 28/09/2026 DX9: a strip of n indices is n-2 triangles; n read two past the buffer.
+			R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_STRIP, 0, PATCH_SIZE * PATCH_SIZE, 0, m_seaIndexCount - 2);
+			// Ronin @diagnostic 28/09/2026 DX9: [WATER] row - sea patch draws.
+			countLayerDraw(TheWaterStats.seaDraws, TheWaterStats.seaPSDraws);
 		}
-		R3DPass::end();
 	}
-//	m_pDev->SetRenderState(D3DRS_FILLMODE,D3DFILL_SOLID);
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHABLENDENABLE, FALSE);
-	DX8Wrapper::Set_DX8_Texture(0, nullptr); //release reference to bump texture
-	DX8Wrapper::Set_DX8_Texture(1, nullptr); //release reference to reflection texture
-	DX8Wrapper::Set_DX8_Texture(2, nullptr); //release reference to reflection texture
-
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_PASSTHRU | 0);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_PASSTHRU | 1);
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZWRITEENABLE, TRUE);
-
-	DX8Wrapper::Set_DX8_Sampler_State(1, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-	DX8Wrapper::Set_DX8_Sampler_State(1, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_WRAP0, 0);  //turn off texture wrapping
-
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0, D3DTSS_COLOROP, D3DTOP_DISABLE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(2, D3DTSS_COLOROP, D3DTOP_DISABLE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(2, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-
-	//Restore old transforms
-	DX8Wrapper::_Set_DX8_Transform(D3DTS_VIEW, matView);
-	DX8Wrapper::_Set_DX8_Transform(D3DTS_PROJECTION, matProj);
-
-	m_pDev->SetPixelShader(0);	//turn off pixel shader
-
-	DX8Wrapper::BindLayoutFVF(DX8_FVF_XYZDUV1, "WaterRenderObjClass::drawSea");
-
-	Renderer::Invalidate_Cached_Render_States();
-
-	if (TheTerrainRenderObject->getShroud())
-	{
-		W3DShaderManager::setTexture(0, TheTerrainRenderObject->getShroud()->getShroudTexture());
-		W3DShaderManager::setShader(W3DShaderManager::ST_SHROUD_TEXTURE, 0);
-		m_pDev->SetStreamSource(0, m_vertexBufferD3D, 0, sizeof(WaterRenderObjClass::SEA_PATCH_VERTEX));
-		m_pDev->SetIndices(m_indexBufferD3D);
-		for (startY = patchY = (seaBox.Center.Y - seaBox.Extent.Y) / (PATCH_WIDTH * PATCH_SCALE); (patchY * PATCH_WIDTH * PATCH_SCALE) < (seaBox.Center.Y + seaBox.Extent.Y); patchY++)
-		{
-			for (startX = patchX = (seaBox.Center.X - seaBox.Extent.X) / (PATCH_WIDTH * PATCH_SCALE); (patchX * PATCH_WIDTH * PATCH_SCALE) < (seaBox.Center.X + seaBox.Extent.X); patchX++)
-			{
-				D3DXMATRIX matTemp;
-				patchMatrix._41 = (float)(patchX * PATCH_WIDTH * PATCH_SCALE);
-				patchMatrix._43 = (float)(patchY * PATCH_WIDTH * PATCH_SCALE);
-
-				D3DXMatrixMultiply(&matTemp, &patchMatrix, &matWW3D);
-
-				DX8Wrapper::_Set_DX8_Transform(D3DTS_WORLD, matTemp);
-
-				// Ronin @bugfix 28/09/2026 DX9: a strip of n indices is n-2 triangles; m_numIndices read two past the buffer.
-				m_pDev->DrawIndexedPrimitive(D3DPT_TRIANGLESTRIP, 0, 0, m_numVertices, 0, m_numIndices - 2);
-			}
-
-		}
-		W3DShaderManager::resetShader(W3DShaderManager::ST_SHROUD_TEXTURE);
-	}
+	R3DPass::end();
 }
 
 
@@ -3260,19 +3052,16 @@ void WaterRenderObjClass::fillWaterSea(WaterSeaInputs &in, IDirect3DBaseTexture9
 	in.swell            = standing;
 	in.swellCell        = standing ? m_swellCellNow : 0.0f;	// Ronin @bugfix 03/10/2026 DX9: this polygon's real grid cell
 	// Ronin @bugfix 03/10/2026 DX9: the standing polygons take the shroud in the PS (drawTrapezoidWater skips their second
-	// pass), and since 11/10 the rivers. The sea plane keeps its own pass: none for it.
+	// pass), and since 11/10 the rivers. Ronin @feature 25/12/2026 DX9: the sea plane too: one pass.
 	in.shroud           = nullptr;
 	in.shroudOffsetX    = 0.0f;	in.shroudOffsetY = 0.0f;
 	in.shroudScaleX     = 0.0f;	in.shroudScaleY  = 0.0f;
-	if (standing || riverShroud)
+	TextureClass *shroudTex = W3DShaderManager::getShroudTexture();
+	if (shroudTex != nullptr && W3DShaderManager::getShroudMapState(&in.shroudOffsetX, &in.shroudOffsetY, &in.shroudScaleX, &in.shroudScaleY))
+		in.shroud = shroudTex->Peek_D3D_Texture();
+	if (in.shroud == nullptr)
 	{
-		TextureClass *shroudTex = W3DShaderManager::getShroudTexture();
-		if (shroudTex != nullptr && W3DShaderManager::getShroudMapState(&in.shroudOffsetX, &in.shroudOffsetY, &in.shroudScaleX, &in.shroudScaleY))
-			in.shroud = shroudTex->Peek_D3D_Texture();
-		if (in.shroud == nullptr)
-		{
-			in.shroudScaleX = 0.0f;	in.shroudScaleY = 0.0f;	// the PS reads a zero scale as no shroud
-		}
+		in.shroudScaleX = 0.0f;	in.shroudScaleY = 0.0f;	// the PS reads a zero scale as no shroud
 	}
 	// Ronin @feature 02/10/2026 DX9: phase 4 - standing: sea or lake (renderWater); a river; or the sea plane, which is sea.
 	in.kind             = standing ? (m_standingIsSea ? WATER_KIND_SEA : WATER_KIND_LAKE)
@@ -3288,7 +3077,7 @@ void WaterRenderObjClass::fillWaterSea(WaterSeaInputs &in, IDirect3DBaseTexture9
 	}
 	// Ronin @feature 29/09/2026 DX9: phase 3 - this frame's copy, when copyRefraction made one.
 	const Bool refract  = (standing && m_refractionOK && m_refractionTexture != nullptr) ? TRUE : FALSE;
-	in.scene            = refract ? m_refractionTexture->Peek_D3D_Base_Texture() : nullptr;
+	in.scene            = refract ? m_refractionTexture : nullptr;
 	in.sceneInvW        = (refract && m_refractionW > 0) ? 1.0f / (Real)m_refractionW : 0.0f;
 	in.sceneInvH        = (refract && m_refractionH > 0) ? 1.0f / (Real)m_refractionH : 0.0f;
 	float jx = 0.0f, jy = 0.0f;
@@ -3313,43 +3102,9 @@ void WaterRenderObjClass::copyRefraction()
 		TheWaterTransparency->m_additiveBlend)
 		return;
 
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	IDirect3DSurface9 *rt = nullptr;
-	if (dev == nullptr || FAILED(dev->GetRenderTarget(0, &rt)) || rt == nullptr)
-		return;
-	TheWaterStats.refraction = 1;
-	D3DSURFACE_DESC desc;
-	if (SUCCEEDED(rt->GetDesc(&desc)))
-	{
-		if (m_refractionTexture == nullptr || m_refractionW != desc.Width || m_refractionH != desc.Height)
-		{
-			REF_PTR_RELEASE(m_refractionTexture);
-			m_refractionW = m_refractionH = 0;
-			m_refractionTexture = NEW_REF(TextureClass, (desc.Width, desc.Height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1,
-				TextureClass::POOL_DEFAULT, true));
-			if (m_refractionTexture->Peek_D3D_Base_Texture() == nullptr)
-			{
-				REF_PTR_RELEASE(m_refractionTexture);	// a macro with its own if - keep the braces
-			}
-			else
-			{
-				m_refractionW = desc.Width;
-				m_refractionH = desc.Height;
-			}
-		}
-		if (m_refractionTexture != nullptr)
-		{
-			IDirect3DSurface9 *dst = m_refractionTexture->Get_D3D_Surface_Level();
-			if (dst != nullptr)
-			{
-				m_refractionOK = SUCCEEDED(dev->StretchRect(rt, nullptr, dst, nullptr, D3DTEXF_NONE)) ? TRUE : FALSE;
-				dst->Release();
-			}
-		}
-	}
-	rt->Release();
-	if (m_refractionOK)
-		TheWaterStats.refraction = 2;
+	// Ronin @feature 25/12/2026 DX9: the pass layer's copy, in the frame's own format: under HDR the float, not 8 bits of it.
+	m_refractionOK = R3DPass::copyFrame(m_refractionTexture) && R3DPass::textureSize(m_refractionTexture, &m_refractionW, &m_refractionH);
+	TheWaterStats.refraction = m_refractionOK ? 2 : 1;
 }
 
 // Ronin @bugfix 01/10/2026 DX9: a standing polygon with a point within 4 cells of the playable area's edge (or past it) is
@@ -3370,65 +3125,45 @@ Bool WaterRenderObjClass::isSeaPolygon(PolygonTrigger *pTrig) const
 	return FALSE;
 }
 
-// Ronin @feature 29/09/2026 DX9: phase 1 - the map's terrain heights as a MANAGED texture (R32F or L8), a texel per
+// Ronin @feature 29/09/2026 DX9: phase 1 - the map's terrain heights as a texture (32-bit float or a byte), a texel per
 // terrain vertex, rebuilt per map. A terrain change after load (a crater) is not followed.
 void WaterRenderObjClass::buildHeightTexture()
 {
-	SAFE_RELEASE(m_heightTexture);
+	R3DPass::freeTexture(m_heightTexture);
 	m_heightTexW = m_heightTexH = m_heightBorder = 0;
 	m_heightVTF = FALSE;
 	TheWaterStats.heightW = TheWaterStats.heightH = 0;
 	TheWaterStats.heightVTF = FALSE;
 
 	WorldHeightMap *map = (TheTerrainRenderObject != nullptr) ? TheTerrainRenderObject->getMap() : nullptr;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (map == nullptr || map->getDataPtr() == nullptr || dev == nullptr)
+	if (map == nullptr || map->getDataPtr() == nullptr)
 		return;
 	const Int w = map->getXExtent();
 	const Int h = map->getYExtent();
 	if (w <= 0 || h <= 0)
 		return;
 
-	// Ronin @feature 29/09/2026 DX9: phase 2 - R32F when the vertex shader can sample it and the pixel shader filter it (the
-	// swell reads the depth per vertex); else L8, as phase 1 had it. Both hold 0..1, so the pixel shader is the same.
-	Bool vtf = FALSE;
-	IDirect3D9 *d3d = nullptr;
-	D3DDEVICE_CREATION_PARAMETERS cp;
-	D3DDISPLAYMODE mode;
-	if (SUCCEEDED(dev->GetDirect3D(&d3d)) && d3d != nullptr)
-	{
-		if (SUCCEEDED(dev->GetCreationParameters(&cp)) && SUCCEEDED(dev->GetDisplayMode(0, &mode)))
-			vtf = SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, mode.Format, D3DUSAGE_QUERY_VERTEXTEXTURE, D3DRTYPE_TEXTURE, D3DFMT_R32F)) &&
-				SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, mode.Format, D3DUSAGE_QUERY_FILTER, D3DRTYPE_TEXTURE, D3DFMT_R32F));
-		d3d->Release();
-	}
-
-	IDirect3DTexture9 *tex = nullptr;
-	DWORD heightUsage = 0;	// Ronin @feature 08/11/2026 DX9Ex: a lockable default-pool texture on 9Ex
-	const D3DPOOL heightPool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &heightUsage);
-	if (FAILED(dev->CreateTexture(w, h, 1, heightUsage, vtf ? D3DFMT_R32F : D3DFMT_L8, heightPool, &tex, nullptr)) || tex == nullptr)
-		return;
-	D3DLOCKED_RECT lr;
-	if (FAILED(tex->LockRect(0, &lr, nullptr, 0)))
-	{
-		tex->Release();
-		return;
-	}
+	// Ronin @feature 29/09/2026 DX9: phase 2 - floats when the vertex shader can sample them and the pixel shader filter them (the
+	// swell reads the depth per vertex); else bytes, as phase 1 had it. Both hold 0..1, so the pixel shader is the same.
+	const UnsignedInt needs = R3DPass::CAN_FILTER | R3DPass::CAN_VERTEX_READ;
+	const Bool vtf = (R3DPass::textureSupport(R3DPass::PIXEL_R32F) & needs) == needs;
 	const UnsignedByte *src = map->getDataPtr();	// row-major, m_data[y * width + x]
-	for (Int y = 0; y < h; y++)
+	Bool filled;
+	if (vtf)
 	{
-		if (vtf)
-		{
-			float *row = (float *)((UnsignedByte *)lr.pBits + y * lr.Pitch);
-			for (Int x = 0; x < w; x++)
-				row[x] = (float)src[y * w + x] * (1.0f / 255.0f);
-		}
-		else
-			memcpy((UnsignedByte *)lr.pBits + y * lr.Pitch, src + y * w, w);
+		std::vector<float> heights(w * h);
+		for (Int i = 0; i < w * h; i++)
+			heights[i] = (float)src[i] * (1.0f / 255.0f);
+		filled = R3DPass::fillTexture(m_heightTexture, w, h, R3DPass::PIXEL_R32F, &heights[0]);
 	}
-	tex->UnlockRect(0);
+	else
+		filled = R3DPass::fillTexture(m_heightTexture, w, h, R3DPass::PIXEL_R8, src);
+	if (!filled)
+	{
+		R3DPass::freeTexture(m_heightTexture);
+		return;
+	}
 
-	m_heightTexture = tex;
 	m_heightTexW    = w;
 	m_heightTexH    = h;
 	m_heightBorder  = map->getBorderSizeInline();

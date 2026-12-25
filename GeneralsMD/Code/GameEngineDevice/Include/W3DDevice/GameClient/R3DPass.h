@@ -34,6 +34,7 @@ namespace R3DPass
 	enum Address	{ ADDRESS_WRAP, ADDRESS_CLAMP };
 	enum UniformType	{ UNIFORM_VEC4, UNIFORM_MAT4 };
 	enum TargetFormat	{ TARGET_RGBA8, TARGET_RGBA16F };
+	enum PixelFormat	{ PIXEL_R32F, PIXEL_R8, PIXEL_RG8S };	// Ronin @feature 25/12/2026 DX9: a float; a byte; two signed bytes
 	enum ElementType	{ ELEMENT_FLOAT2, ELEMENT_FLOAT3, ELEMENT_COLOR };
 	enum ElementUsage	{ USAGE_POSITION, USAGE_COLOR, USAGE_TEXCOORD, USAGE_NORMAL };
 	enum			{ WRITE_R = 1, WRITE_G = 2, WRITE_B = 4, WRITE_A = 8, WRITE_RGB = 7, WRITE_RGBA = 15 };
@@ -105,6 +106,8 @@ namespace R3DPass
 	UnsignedInt	*readPixels(TextureClass *texture, Int *width, Int *height);	// a stock texture's top level, delete [] it; NULL = missing
 	Bool	fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, const UnsignedInt *argb);	// one level
 	Bool	updateTexture(IDirect3DTexture9 *texture, Int x, Int y, Int width, Int height, const UnsignedInt *argb);	// part of one fillTexture made
+	// Ronin @feature 25/12/2026 DX9: pixels of another kind; `levels` sizes one after the other, each half the one before.
+	Bool	fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, PixelFormat format, const void *pixels, Int levels = 1);
 	Bool	fillCube(IDirect3DCubeTexture9 *&cube, Int size, const UnsignedInt *argb);	// +x -x +y -y +z -z in a row; makes the smaller levels
 	// Ronin @feature 24/12/2026 DX9: a pass's own render target. Not rebuilt over a reset: its owner frees it before one.
 	Bool	createTarget(IDirect3DTexture9 *&texture, UnsignedInt width, UnsignedInt height, TargetFormat format);
@@ -114,6 +117,7 @@ namespace R3DPass
 	// a vertex program. Asked of the driver each time: keep the answer.
 	enum	{ CAN_BLEND = 1, CAN_FILTER = 2, CAN_VERTEX_READ = 4 };
 	UnsignedInt	targetSupport(TargetFormat format);
+	UnsignedInt	textureSupport(PixelFormat format);		// likewise a filled texture: CAN_FILTER, CAN_VERTEX_READ
 	void	freeTexture(IDirect3DTexture9 *&texture);
 	void	freeTexture(IDirect3DCubeTexture9 *&cube);
 

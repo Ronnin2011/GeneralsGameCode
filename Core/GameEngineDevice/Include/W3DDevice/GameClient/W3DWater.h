@@ -81,7 +81,7 @@ class WaterTracksRenderSystem;
 class ZTextureClass;
 class Xfer;
 struct WaterSeaInputs;	// Ronin @feature 24/12/2026 DX9: R3DWaterSea.h, and the pass layer's handles
-namespace R3DPass { struct Program; struct Layout; }
+namespace R3DPass { struct Program; struct Layout; struct Buffer; }
 /// Custom render object that draws mirrors, water, and skies.
 /**
 This render object handles drawing reflected W3D scenes.  It will only work
@@ -211,11 +211,13 @@ protected:
 	// layout (its patches read the uv as NORMAL0 too). Any variant may be missing; pickWaveProgram falls back.
 	R3DPass::Program		*m_waveProg, *m_waveProgViews, *m_waveProgRiver, *m_waveProgRiverViews;
 	R3DPass::Layout			*m_seaLayout;
+	R3DPass::Buffer			*m_seaVertices, *m_seaIndices;	// Ronin @feature 25/12/2026 DX9: the sea plane's patch
+	Int						m_seaIndexCount;
+	void					buildSeaPatch();	///< the map's water level and the time of day's colour are in its vertices
 	const R3DPass::Program	*pickWaveProgram(Int kind) const;
 	Int	m_numVertices;				///<number of vertices in D3D vertex buffer
 	Int m_numIndices;				///<number of indices in D3D index buffer
-	LPDIRECT3DTEXTURE8 m_pBumpTexture[NUM_BUMP_FRAMES]; ///<animation frames
-	LPDIRECT3DTEXTURE8 m_pBumpTexture2[NUM_BUMP_FRAMES]; ///<animation frames
+	IDirect3DTexture9	*m_pBumpTexture[NUM_BUMP_FRAMES]; ///<animation frames
 	Real				m_fBumpFrame;	///<current animation frame
 	Real				m_fBumpScale;	///<scales bump map uv perturbation
 	TextureClass * m_pReflectionTexture;	///<render target for reflection
@@ -273,7 +275,7 @@ protected:
 	TextureClass *m_waterNormalTexture;	///< Ronin @feature 28/09/2026 DX9: WaterSea surface normals, WaterNormal.tga
 	TextureClass *m_waterNormalLake;	///< Ronin @feature 02/10/2026 DX9: phase 4 - the lake's calm ripples, WaterNormalLake.tga
 	TextureClass *m_waterNormalRiver;	///< Ronin @feature 02/10/2026 DX9: phase 4 - the river's ripples, WaterNormalRiver.tga
-	// Ronin @feature 29/09/2026 DX9: phase 1 - the terrain heights as a texture (D3DPOOL_MANAGED), built per map in load().
+	// Ronin @feature 29/09/2026 DX9: phase 1 - the terrain heights as a texture, built per map in load().
 	IDirect3DTexture9 *m_heightTexture;
 	Int m_heightTexW, m_heightTexH, m_heightBorder;
 	Bool m_heightVTF;			///< Ronin @feature 29/09/2026 DX9: phase 2 - R32F the vertex shader can read (else L8, no swell)
@@ -281,10 +283,10 @@ protected:
 	void loadSeaTextures();		///< Ronin @feature 30/10/2026 DX9: WaterType 2's caust frames and normal maps; skips what is loaded
 	void loadSeaMap();			///< Ronin @feature 30/10/2026 DX9: WaterType 2's per-map part: the map's water level and depths
 	// Ronin @feature 29/09/2026 DX9: phase 3 - the frame just before the flat water draws, for its refraction.
-	TextureClass *m_refractionTexture;	///< POOL_DEFAULT render target, the size of the current target
+	IDirect3DTexture9 *m_refractionTexture;	///< R3DPass::copyFrame's: the frame's size and format
 	UnsignedInt m_refractionW, m_refractionH;
 	Bool m_refractionOK;		///< this frame's copy succeeded
-	void copyRefraction();		///< copy render target 0 into it, when the WaterSea shader will read it
+	void copyRefraction();		///< copy the frame into it, when the WaterSea shader will read it
 	void ensureReflectionTarget();	///< Ronin @diagnostic 29/09/2026 DX9: the mirror at `mirrorres` size
 	void ensureReflectionDepth();	///< Ronin @bugfix 07/10/2026 DX9: its depth, at the colour target's size
 	// Ronin @bugfix 01/10/2026 DX9: sea (a standing polygon reaching the map's edge) or lake, for the WaterSea opacity.
@@ -378,7 +380,7 @@ protected:
 	void testCurvedWater();	///<draw the sky layer (clouds, stars, etc.)
 	void renderSkyBody(Matrix3D *mat);	///<draw the sky body (sun, moon, etc.)
 	void renderWaterMesh();			///<draw the water surface mesh (deformed 3d mesh).
-	HRESULT initBumpMap(LPDIRECT3DTEXTURE8 *pTex, TextureClass *pBumpSource);	///<copies data into bump-map format.
+	void initBumpMap(IDirect3DTexture9 *&bump, TextureClass *pBumpSource);	///<copies data into bump-map format.
 	void renderMirror(CameraClass *cam);	///< Draw reflected scene into texture
 	void drawSea(RenderInfoClass & rinfo);	///< Draw the surface of the water
 	///bounding box of frustum clipped polygon plane
@@ -396,7 +398,7 @@ protected:
 
 	//Methods used for GeForce3 specific water
 	HRESULT generateIndexBuffer(int sizeX, int sizeY);	///<Generate static index buufer
-	HRESULT generateVertexBuffer( Int sizeX, Int sizeY, Int vertexSize, Bool doFill);///<Generate static vertex buffer
+	HRESULT generateVertexBuffer( Int sizeX, Int sizeY, Int vertexSize);///<Create the water mesh's vertex buffer
 
 	// snapshot methods for save/load
 	virtual void crc( Xfer *xfer ) override;
