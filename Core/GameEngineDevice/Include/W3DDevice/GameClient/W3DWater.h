@@ -339,8 +339,7 @@ protected:
 	Int m_rippleNext;			///< the next to write: the oldest goes
 	void addRipple(Real x, Real y, Real dirX, Real dirY, Real halfLength, Real halfWidth, Real now, Real life, Real speed, Real height, Real ahead);
 	IDirect3DTexture9 *m_wakeTexture;		///< POOL_DEFAULT render target, A16B16G16R16F: xy slope, z foam, w height
-	IDirect3DVertexShader9 *m_wakeVS;		///< WaterWake.vso / .pso: one trail's ribbon into it
-	IDirect3DPixelShader9  *m_wakePS;
+	R3DPass::Program *m_wakeProg;			///< WaterWake.vso / .pso: one trail's ribbon into it
 	Int  m_wakeFormat;			///< -1 not asked; 0 the card cannot; 1 the PS reads it; 2 the VS too (the mesh moves)
 	Bool m_wakeLive;			///< this frame's texture holds a wake: fillWaterSea hands it to the standing water
 	Real m_wakeScale, m_wakeOffsetU, m_wakeOffsetV;	///< world xy -> its uv
