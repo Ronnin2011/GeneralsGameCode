@@ -59,7 +59,6 @@ struct TerrainShadowPassState
 	// draw after the terrain composite. APPENDED — rebuild GeneralsMD and Core. Doc §8.4.
 	IDirect3DBaseTexture9 *treeAccumPrev;
 	IDirect3DBaseTexture9 *treeAccumCur;
-	IDirect3DSurface9     *treeAccumSurf;
 	// Ronin @feature 09/09/2026 DX9: §29i.3 step 2. FAR cascade. APPENDED — rebuild GeneralsMD and Core.
 	// cascadeCount is 1 or 2; at 1 the receiver ignores everything below and behaves exactly as before.
 	IDirect3DBaseTexture9 *shadowTexFar;

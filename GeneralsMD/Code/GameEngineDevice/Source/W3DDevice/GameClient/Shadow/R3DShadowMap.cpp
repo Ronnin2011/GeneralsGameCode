@@ -63,7 +63,6 @@ ZTextureClass	*R3DShadowMap::m_depthTarget[R3DShadowMap::MAX_SHADOW_SPLITS] = { 
 IDirect3DTexture9	*R3DShadowMap::m_accumTex[2]  = { NULL, NULL };
 IDirect3DSurface9	*R3DShadowMap::m_accumSurf[2] = { NULL, NULL };
 IDirect3DTexture9	*R3DShadowMap::m_treeAccumTex[2]  = { NULL, NULL };
-IDirect3DSurface9	*R3DShadowMap::m_treeAccumSurf[2] = { NULL, NULL };
 IDirect3DTexture9	*R3DShadowMap::m_movingMaskTex[R3DShadowMap::MAX_SHADOW_SPLITS] = { NULL };
 unsigned char		R3DShadowMap::m_movingMaskGrid[R3DShadowMap::MOVING_MASK_RES * R3DShadowMap::MOVING_MASK_RES] = { 0 };
 Int					R3DShadowMap::m_movingMaskSplit = -1;
@@ -78,7 +77,6 @@ void R3DShadowMap::releaseAccumTargets(void)
 	{
 		if (m_accumSurf[i] != NULL) { m_accumSurf[i]->Release(); m_accumSurf[i] = NULL; }
 		if (m_accumTex[i]  != NULL) { m_accumTex[i]->Release();  m_accumTex[i]  = NULL; }
-		if (m_treeAccumSurf[i] != NULL) { m_treeAccumSurf[i]->Release(); m_treeAccumSurf[i] = NULL; }
 		if (m_treeAccumTex[i]  != NULL) { m_treeAccumTex[i]->Release();  m_treeAccumTex[i]  = NULL; }
 	}
 	m_accumW = 0;
@@ -147,8 +145,7 @@ void R3DShadowMap::ensureAccumTargets(void)
 										   D3DPOOL_DEFAULT, &m_accumTex[i], NULL)) ||
 			FAILED(m_accumTex[i]->GetSurfaceLevel(0, &m_accumSurf[i])) ||
 			FAILED(accumDev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, accumFmt,
-										   D3DPOOL_DEFAULT, &m_treeAccumTex[i], NULL)) ||
-			FAILED(m_treeAccumTex[i]->GetSurfaceLevel(0, &m_treeAccumSurf[i])))
+										   D3DPOOL_DEFAULT, &m_treeAccumTex[i], NULL)))
 		{
 #ifdef DEBUG_LOGGING
 			WWDEBUG_SAY(("[SHADOWACCUM] %dx%d fmt=%d creation FAILED — no temporal accumulation",
@@ -1573,7 +1570,6 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 	// §29j.13n — tree pair, same ping-pong phase so both receivers agree on which frame is "previous".
 	TheTerrainShadowPass.treeAccumPrev = m_treeAccumTex[1 - m_accumIndex];
 	TheTerrainShadowPass.treeAccumCur  = m_treeAccumTex[m_accumIndex];
-	TheTerrainShadowPass.treeAccumSurf = m_treeAccumSurf[m_accumIndex];
 	// Ronin @feature 06/09/2026 DX9: §29j.13l. Reprojection makes the weight camera-independent; the
 	// shader zeroes it per pixel where no history exists.
 	TheTerrainShadowPass.accumWeight = (m_accumTex[0] != NULL) ? 0.94f : 0.0f;

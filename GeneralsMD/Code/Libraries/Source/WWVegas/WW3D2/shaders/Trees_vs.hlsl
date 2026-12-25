@@ -32,11 +32,12 @@
 //   NOTE: vs_1_1 is REJECTED by CreateVertexShader on this hardware (D3DERR_INVALIDCALL),
 //   which is why the original Trees.vso never loaded and trees never swayed.
 
-float4 g_WVP[4]      : register(c4);   // c4..c7, TRANSPOSED on upload (m4x4 semantics)
-float4 g_Sway[11]    : register(c8);   // c8 = noSway, c9..c18 = MAX_SWAY_TYPES (10) entries
-float4 g_ShroudOfs   : register(c32);  // (xoffset, yoffset, 0, 0)
-float4 g_ShroudScale : register(c33);  // (1/(cellW*texW), 1/(cellH*texH), 1, 1)
-float4 g_CloudParams : register(c34);  // y = scale, zw = offset. Same layout as rigid's c14.
+// Ronin @feature 25/12/2026 DX9: the constants are named for the trees: the pass layer (R3DTrees) sets them by name.
+float4 g_TreeWVP[4]        : register(c4);    // c4..c7, TRANSPOSED on upload (m4x4 semantics)
+float4 g_TreeSway[11]      : register(c8);    // c8 = noSway, c9..c18 = MAX_SWAY_TYPES (10) entries
+float4 g_TreeShroudOfs     : register(c32);   // (xoffset, yoffset, 0, 0)
+float4 g_TreeShroudScale   : register(c33);   // (1/(cellW*texW), 1/(cellH*texH), 1, 1)
+float4 g_TreeCloudUV       : register(c34);   // y = scale, zw = offset. Same layout as rigid's c14.
 
 struct VS_INPUT
 {
@@ -65,7 +66,7 @@ VS_OUTPUT main(VS_INPUT input)
     // r2.z, then the mad. r2.w is 0, so the swayed w stays v0.w == 1.
     float  height = input.pos.z - input.packed.z;
     int    idx    = (int)(input.packed.x + 0.5f);   // mova rounds to nearest
-    float4 sway   = g_Sway[idx];
+    float4 sway   = g_TreeSway[idx];
     // Ronin @feature 25/10/2026 DX9: the sway index's fraction carries the tree's burn byte (R3DTreeFire::swaySlot): 128 = charred,
     // the low 7 bits the canopy's share gone.
     float code    = floor((input.packed.x - (float)idx) * 1020.0f + 0.5f);
@@ -79,18 +80,17 @@ VS_OUTPUT main(VS_INPUT input)
 
     // m4x4 oPos, r1, c4 — four dp4s against consecutive registers. Written out rather
     // than declared float4x4 so no assumption about HLSL matrix packing is involved.
-    o.pos.x = dot(swayed, g_WVP[0]);
-    o.pos.y = dot(swayed, g_WVP[1]);
-    o.pos.z = dot(swayed, g_WVP[2]);
-    o.pos.w = dot(swayed, g_WVP[3]);
+    o.pos.x = dot(swayed, g_TreeWVP[0]);
+    o.pos.y = dot(swayed, g_TreeWVP[1]);
+    o.pos.z = dot(swayed, g_TreeWVP[2]);
+    o.pos.w = dot(swayed, g_TreeWVP[3]);
 
     // mul oD0, v2, v1.yyyw — rgb scaled by the darkening term, alpha passed through.
-    // The alpha matters: the FFP modulates it against the texture and the result feeds
-    // the alpha test at ref 0x60 GREATEREQUAL.
+    // The alpha matters: the pixel shader multiplies it with the texture's and cuts the result at 96/255.
     o.diffuse = float4(input.diffuse.rgb * input.packed.y, input.diffuse.a);
 
     o.uv0 = input.uv0;
-    o.uv1 = (input.pos.xy + g_ShroudOfs.xy) * g_ShroudScale.xy;
+    o.uv1 = (input.pos.xy + g_TreeShroudOfs.xy) * g_TreeShroudScale.xy;
 
     // Tree vertices are already WORLD space — proven by the shroud UV above, which is built
     // from world-space offsets (c32/c33) and lands correctly.
@@ -98,7 +98,7 @@ VS_OUTPUT main(VS_INPUT input)
 
     // Same formula as RigidInstance.hlsl:132, so trees and rigid palms agree. UNSWAYED on
     // purpose — the cloud is a large soft field and sway would only add shimmer to it.
-    o.uv2 = input.pos.xy * g_CloudParams.y + g_CloudParams.zw;
+    o.uv2 = input.pos.xy * g_TreeCloudUV.y + g_TreeCloudUV.zw;
 
     return o;
 }

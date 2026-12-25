@@ -71,6 +71,7 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/R3DTaa.h
     Include/W3DDevice/GameClient/R3DTreadMarks.h
     Include/W3DDevice/GameClient/R3DTreeFire.h
+    Include/W3DDevice/GameClient/R3DTrees.h
     Include/W3DDevice/GameClient/R3DWaypointLines.h
     # Ronin @feature 28/10/2026 DX9: the RmlUi layer (docs/UI_Work.md)
     Include/W3DDevice/GameClient/RmlUi/RmlUiFileInterface.h
@@ -219,6 +220,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/R3DTaa.cpp
     Source/W3DDevice/GameClient/R3DTreadMarks.cpp
     Source/W3DDevice/GameClient/R3DTreeFire.cpp
+    Source/W3DDevice/GameClient/R3DTrees.cpp
     Source/W3DDevice/GameClient/R3DWaypointLines.cpp
     # Ronin @feature 28/10/2026 DX9: the RmlUi layer 
     Source/W3DDevice/GameClient/RmlUi/RmlUiFileInterface.cpp
