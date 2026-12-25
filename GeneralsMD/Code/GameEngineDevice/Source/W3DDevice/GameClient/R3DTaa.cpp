@@ -1899,7 +1899,8 @@ static void updateFogMask(void)
 {
 	s_fogReady  = FALSE;
 	TextureClass *shroud = W3DShaderManager::getShroudTexture();
-	IDirect3DTexture9 *st = (shroud != NULL) ? shroud->Peek_D3D_Texture() : NULL;
+	// Ronin @bugfix 25/12/2026 DX9: the copy the CPU may lock: under 9Ex the shroud's own texture refused, and no change was marked.
+	IDirect3DTexture9 *st = (shroud != NULL) ? shroud->Peek_Lockable_Texture(false) : NULL;
 	float ox = 0.0f, oy = 0.0f, sx = 0.0f, sy = 0.0f;
 	D3DSURFACE_DESC desc;
 	if (st == NULL || !W3DShaderManager::getShroudMapState(&ox, &oy, &sx, &sy) || FAILED(st->GetLevelDesc(0, &desc)))
