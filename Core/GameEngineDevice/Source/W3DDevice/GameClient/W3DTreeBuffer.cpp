@@ -87,8 +87,8 @@ enum
 #include "W3DDevice/GameClient/W3DProjectedShadow.h"
 #include "W3DDevice/GameClient/R3DShadowMapState.h"
 #include "W3DDevice/GameClient/R3DWaterMirror.h"	// Ronin @bugfix 01/10/2026 DX9: the mirror plane, for cull()
-#include "W3DDevice/GameClient/R3DLocalLights.h"	// Ronin @feature 12/10/2026 DX9: HDR: noteTreeShade
 #include "W3DDevice/GameClient/R3DTreeFire.h"	// Ronin @feature 25/10/2026 DX9: the trees on fire
+#include "W3DDevice/GameClient/R3DTrees.h"	// Ronin @feature 25/12/2026 DX9: the trees' draw
 #include "WW3D2/camera.h"
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/Renderer.h"
@@ -1180,8 +1180,6 @@ W3DTreeBuffer::W3DTreeBuffer()
 		m_curNumTreeIndices[i]=0;
 	}
 	m_treeTexture = nullptr;
-	m_dwTreeVertexShader = 0;
-	m_dwTreePixelShader = 0;
 	clearAllTrees();
 	allocateTreeBuffers();
 	m_initialized = true;
@@ -1207,14 +1205,7 @@ void W3DTreeBuffer::freeTreeBuffers()
 		REF_PTR_RELEASE(m_vertexTree[i]);
 		REF_PTR_RELEASE(m_indexTree[i]);
 	}
-
-	if (m_dwTreePixelShader) { m_dwTreePixelShader->Release(); m_dwTreePixelShader = nullptr; }
-	m_dwTreePixelShader = 0;
-
-	//if (m_dwTreeVertexShader)
-	//	DX8Wrapper::_Get_D3D_Device8()->DeleteVertexShader(m_dwTreeVertexShader);
-	if (m_dwTreeVertexShader) { m_dwTreeVertexShader->Release(); m_dwTreeVertexShader = nullptr; }
-	m_dwTreeVertexShader = 0;
+	R3DTrees::shutdown();	// Ronin @feature 25/12/2026 DX9: its shaders, loaded again at the next draw
 }
 
 //=============================================================================
@@ -1336,26 +1327,6 @@ void W3DTreeBuffer::allocateTreeBuffers()
 	}
 	// TheSuperHackers @bugfix arcticdolphin 09/10/2026 Refill the new buffers after a device reset.
 	m_anythingChanged = true;
-
-
-	// DX8_FVF_XYZNDUV1
-	//shader declaration - Ronin @build 28/10/2025 DX9: Use D3DVERTEXELEMENT9 instead of D3DVSD_* macros
-	D3DVERTEXELEMENT9 Declaration[] = {
-		{0, 0,  D3DDECLTYPE_FLOAT3,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
-		{0, 12, D3DDECLTYPE_FLOAT3,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL,   0},
-		{0, 24, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR,    0},
-		{0, 28, D3DDECLTYPE_FLOAT2,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
-		D3DDECL_END()
-	};
-
-	HRESULT hr;
-	hr = W3DShaderManager::LoadAndCreateD3DShader("shaders\\Trees.vso", &Declaration[0], 0, true, (void**)&m_dwTreeVertexShader);
-	if (FAILED(hr))
-		return;
-
-	hr = W3DShaderManager::LoadAndCreateD3DShader("shaders\\Trees.pso", &Declaration[0], 0, false, (void**)&m_dwTreePixelShader);
-	if (FAILED(hr))
-		return;
 }
 
 //=============================================================================
@@ -1889,268 +1860,9 @@ void W3DTreeBuffer::drawTrees(CameraClass * camera, RefRenderObjListIterator *pD
 #endif
 
 
-	if (m_curNumTreeIndices[0] == 0) {
-		return;
-	}
-	Renderer::Set_Shader(detailAlphaShader);
-
-	Renderer::Set_Texture(0,m_treeTexture);
-	Renderer::Set_Texture(1,nullptr);
-	Renderer::Set_Texture_Coord_Source(0, RenderTexcoordSource_MeshUV, 0);
-	Renderer::Set_Texture_Coord_Source(1, RenderTexcoordSource_MeshUV, 1);
-	// Draw all the trees.
-	Renderer::Apply_Render_State_Changes();
-	// Ronin @feature 25/08/2026 DX9: §29i.4 stage 2. FALSE when there is no shroud; s1 stays NULL.
-	const Bool shroudBound = (W3DShaderManager::setShroudTex(1) != FALSE);
-	Renderer::Apply_Render_State_Changes();
-
-	if (m_dwTreeVertexShader) {
-		Matrix4x4 worldTransform, viewTransform, projTransform;
-		Renderer::Get_Transform(RenderTransform_World, worldTransform);
-		Renderer::Get_Transform(RenderTransform_View, viewTransform);
-		Renderer::Get_Transform(RenderTransform_Projection, projTransform);
-		D3DXMATRIX matProj = To_D3DMATRIX(projTransform);
-		D3DXMATRIX matView = To_D3DMATRIX(viewTransform);
-		D3DXMATRIX matWorld = To_D3DMATRIX(worldTransform);
-		D3DXMATRIX mat;
-		D3DXMatrixMultiply( &mat, &matView, &matProj );
-		D3DXMatrixMultiply( &mat, &matWorld, &mat );
-		D3DXMatrixTranspose( &mat, &mat );
-
-		// c4  - Composite World-View-Projection Matrix
-		Renderer::Set_Vertex_Shader_Constant(  4, &mat,  4 );
-		Vector4 noSway(0,0,0,0);
-		Renderer::Set_Vertex_Shader_Constant(  8, &noSway,  1 );
-
-		// c8 - c8+MAX_SWAY_TYPES - the sway amount.
-		for	(i=0; i<MAX_SWAY_TYPES; i++) {
-			Vector4 sway4(swayFactor[i].X, swayFactor[i].Y, swayFactor[i].Z, 0);
-			Renderer::Set_Vertex_Shader_Constant(  9+i, &sway4,  1 );
-		}
-
-		W3DShroud *shroud;
-		if ((shroud=TheTerrainRenderObject->getShroud()) != nullptr) {
-			// Setup shroud texture info [6/6/2003]
-			float xoffset = 0;
-			float yoffset = 0;
-			Real width=shroud->getCellWidth();
-			Real height=shroud->getCellHeight();
-
-			xoffset = -(float)shroud->getDrawOriginX() + width;
-			yoffset = -(float)shroud->getDrawOriginY() + height;
-			Vector4 offset(xoffset, yoffset, 0, 0);
-			Renderer::Set_Vertex_Shader_Constant(  32, &offset,  1 );
-			width = 1.0f/(width*shroud->getTextureWidth());
-			height = 1.0f/(height*shroud->getTextureHeight());
-			offset.Set(width, height, 1, 1);
-			Renderer::Set_Vertex_Shader_Constant(  33, &offset,  1 );
-
-		}
-		else {
-			Vector4 offset(0,0,0,0);
-			DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstantF(  32, (const float*)&offset,  1 );
-			DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstantF(  33, (const float*)&offset,  1 );
-		}
-
-		// Ronin @feature 25/08/2026 DX9: Stage 4. Cloud projection, c34. Same layout as
-		// rigid's c14 so trees and rigid palms sample the same field.
-		Real cloudScale = 0.0f, cloudOfsX = 0.0f, cloudOfsY = 0.0f;
-		if (cloudTexture) {
-			W3DShaderManager::getCloudMapState(&cloudScale, &cloudOfsX, &cloudOfsY);
-		}
-		Vector4 cloudC34(0.0f, cloudScale, cloudOfsX, cloudOfsY);
-		DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstantF( 34, (const float*)&cloudC34, 1 );
-
-		// Ronin @bugfix 25/08/2026 DX9: Bind the shader's own decl; VS branch never set a layout.
-		IDirect3DVertexDeclaration9 *treeDecl =
-			W3DShaderManager::GetShaderDeclaration(m_dwTreeVertexShader);
-		if (treeDecl) {
-			DX8Wrapper::BindLayoutDecl(treeDecl, "W3DTreeBuffer::drawTrees");
-		}
-		DX8Wrapper::_Get_D3D_Device8()->SetVertexShader(m_dwTreeVertexShader);
-
-		// Ronin @feature 25/08/2026 DX9: Stage 2. PS reproduces the FFP combine exactly.
-		// c0.x gates the s1 sample — no shroud means s1 is NULL and an ungated sample renders black.
-		// Cast: Set_Pixel_Shader takes a DWORD handle. Go through the wrapper, not the device —
-		// its cache is what makes Set_Pixel_Shader(0) at teardown actually unbind.
-		if (m_dwTreePixelShader) {
-			LPDIRECT3DDEVICE8 psDev = DX8Wrapper::_Get_D3D_Device8();
-			DX8Wrapper::Set_Pixel_Shader((DWORD)(DWORD_PTR)m_dwTreePixelShader);
-			const float psC0[4] = { shroudBound ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
-			psDev->SetPixelShaderConstantF(0, psC0, 1);
-
-			// Ronin @feature 25/08/2026 DX9: Stage 4. Cloud on s2, gated by c1.x.
-			const float psC1[4] = { cloudTexture ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
-			psDev->SetPixelShaderConstantF(1, psC1, 1);
-			psDev->SetTexture(2, cloudTexture ? cloudTexture->Peek_D3D_Texture() : NULL);
-			if (cloudTexture) {
-				psDev->SetSamplerState(2, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-				psDev->SetSamplerState(2, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-				psDev->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-				psDev->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-				psDev->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-			}
-
-			psDev->SetPixelShaderConstantF(0, psC0, 1);
-
-			// Ronin @feature 25/08/2026 DX9: §29i.4 stage 3. Shadow receiver.
-			// OFF in the depth pass — the map IS the render target there (§29i.5).
-			const Bool shadowOn = (TheTerrainShadowPass.shadowTex != NULL &&
-								   !TheTerrainShadowPass.inDepthPass);
-			if (shadowOn) {
-				psDev->SetPixelShaderConstantF(12, TheTerrainShadowPass.lightViewProjT, 4);
-				const float psC16[4] = { 1.0f, TheTerrainShadowPass.depthBias,
-										 TheTerrainShadowPass.texelOffset,
-										 TheTerrainShadowPass.texelOffset };
-				psDev->SetPixelShaderConstantF(16, psC16, 1);
-				const float psC17[4] = { TheTerrainShadowPass.lightTravelDir[0],
-										 TheTerrainShadowPass.lightTravelDir[1],
-										 TheTerrainShadowPass.lightTravelDir[2],
-										 TheTerrainShadowPass.texelWorldSize };
-				psDev->SetPixelShaderConstantF(17, psC17, 1);
-				psDev->SetTexture(3, TheTerrainShadowPass.shadowTex);
-				// LINEAR is what triggers hardware PCF on a depth texture (§29h-6).
-				psDev->SetSamplerState(3, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-				psDev->SetSamplerState(3, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-				psDev->SetSamplerState(3, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-				psDev->SetSamplerState(3, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-				psDev->SetSamplerState(3, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-				// Ronin @feature 09/09/2026 DX9: §29i.3 step 2. c24..c27 far matrix, c28 its bias,
-				// texel size and cascade count. s5 gets the near map as a stand-in at count 1 —
-				// fxc cannot branch around tex2Dproj, so it is sampled either way.
-				psDev->SetPixelShaderConstantF(24, TheTerrainShadowPass.lightViewProjFarT, 4);
-				const float psC28[4] = { TheTerrainShadowPass.depthBiasFar,
-										 TheTerrainShadowPass.texelWorldSizeFar,
-										 TheTerrainShadowPass.cascadeCount, 0.0f };
-				psDev->SetPixelShaderConstantF(28, psC28, 1);
-				// Ronin @feature 11/10/2026 DX9: c29 - what a sun shadow leaves on this map; the trees kept a flat 0.45 when terrain and
-				// meshes began to follow it.
-				psDev->SetPixelShaderConstantF(29, TheTerrainShadowPass.shadeColour, 1);
-				psDev->SetTexture(5, TheTerrainShadowPass.shadowTexFar ?
-									 TheTerrainShadowPass.shadowTexFar : TheTerrainShadowPass.shadowTex);
-				psDev->SetSamplerState(5, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-				psDev->SetSamplerState(5, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-				psDev->SetSamplerState(5, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-				psDev->SetSamplerState(5, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-				psDev->SetSamplerState(5, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-			} else {
-				const float psC16[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-				psDev->SetPixelShaderConstantF(16, psC16, 1);
-				psDev->SetTexture(3, NULL);
-				psDev->SetTexture(5, NULL);
-			}
-
-			// Ronin @bugfix 07/10/2026 DX9: no accumulation on a multisampled frame. A single-sampled second target beside it
-			// makes every tree draw invalid: the trees vanished under MSAA. The terrain detects the same (HeightMap, 20/09).
-			Bool msaaFrame = FALSE;
-			IDirect3DSurface9 *frameRT = NULL;
-			D3DSURFACE_DESC frameDesc;
-			if (shadowOn && SUCCEEDED(psDev->GetRenderTarget(0, &frameRT)) && frameRT != NULL) {
-				msaaFrame = (SUCCEEDED(frameRT->GetDesc(&frameDesc)) && frameDesc.MultiSampleType != D3DMULTISAMPLE_NONE);
-				frameRT->Release();
-			}
-
-			// Ronin @feature 07/09/2026 DX9: §29j.13n. Tree receiver accumulation, MRT. Main pass only:
-			// the depth pass has no colour writes, and the reflection pass is a mirrored camera whose
-			// history belongs to the main view (§29j.13l).
-			const Bool treeAccumOn = shadowOn && !msaaFrame && TheTerrainShadowPass.treeAccumSurf != NULL &&
-									 !ShaderClass::Is_Backface_Culling_Inverted();
-			if (treeAccumOn) {
-				IDirect3DSurface9 *oldRT = NULL;
-				D3DVIEWPORT9 savedVP;
-				D3DSURFACE_DESC rtd;
-				if (SUCCEEDED(psDev->GetViewport(&savedVP)) &&
-					SUCCEEDED(psDev->GetRenderTarget(0, &oldRT)) && oldRT != NULL &&
-					SUCCEEDED(oldRT->GetDesc(&rtd)) && rtd.Width > 0 && rtd.Height > 0) {
-					// D3D9 Clear hits EVERY bound target, so RT1 is cleared while it is the only one
-					// attached. Alpha 0 is the validity mask: "no canopy wrote here".
-					if (SUCCEEDED(psDev->SetRenderTarget(0, TheTerrainShadowPass.treeAccumSurf))) {
-						psDev->Clear(0, NULL, D3DCLEAR_TARGET, 0x00FFFFFF, 1.0f, 0);
-						psDev->SetRenderTarget(0, oldRT);
-						psDev->SetViewport(&savedVP);	// SetRenderTarget resets it (§29j.13h)
-						psDev->SetRenderTarget(1, TheTerrainShadowPass.treeAccumSurf);
-						R3DLocalLights::noteTreeShade();	// Ronin @feature 12/10/2026 DX9: HDR: the record is this frame's
-					}
-
-					// §29g: VIEW is cached by the wrapper and only reaches the device on a flush.
-					DX8Wrapper::Apply_Render_State_Changes();
-					D3DMATRIX viewM, projM;
-					psDev->GetTransform(D3DTS_VIEW, &viewM);
-					psDev->GetTransform(D3DTS_PROJECTION, &projM);
-					D3DXMATRIX dxV(viewM), dxP(projM), dxVP, prevT;
-					D3DXMatrixMultiply(&dxVP, &dxV, &dxP);
-					static D3DXMATRIX s_treePrevVP;
-					static Bool s_treePrevVPValid = FALSE;
-					D3DXMatrixTranspose(&prevT, s_treePrevVPValid ? &s_treePrevVP : &dxVP);
-					psDev->SetPixelShaderConstantF(18, (const float *)&prevT, 4);
-					s_treePrevVP = dxVP;
-					s_treePrevVPValid = TRUE;
-
-					const float psC22[4] = { 1.0f / (float)rtd.Width, 1.0f / (float)rtd.Height,
-											 TheTerrainShadowPass.accumWeight, 0.0f };
-					psDev->SetPixelShaderConstantF(22, psC22, 1);
-					const float psC23[4] = { (float)savedVP.X, (float)savedVP.Y,
-											 (float)savedVP.Width, (float)savedVP.Height };
-					psDev->SetPixelShaderConstantF(23, psC23, 1);
-
-					psDev->SetTexture(4, TheTerrainShadowPass.treeAccumPrev);
-					psDev->SetSamplerState(4, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-					psDev->SetSamplerState(4, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-					psDev->SetSamplerState(4, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-					psDev->SetSamplerState(4, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-					psDev->SetSamplerState(4, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-				}
-				if (oldRT != NULL)
-					oldRT->Release();
-			} else if (shadowOn) {
-				// Ronin @bugfix 01/10/2026 DX9: no accumulation (the water mirror) - zero the history weight, as the terrain
-				// receiver does in reflections: c22 is device state, and the mirror's leaves popped while zooming.
-				const float psC22NoHist[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-				psDev->SetPixelShaderConstantF(22, psC22NoHist, 1);
-			}
-		}
-
-
-	} else {
-		// Use fixed-function pipeline with FVF
-		DX8Wrapper::_Get_D3D_Device8()->SetVertexShader(NULL);  // Disable programmable shaders
-		//DX8Wrapper::_Get_D3D_Device8()->SetFVF(DX8_FVF_XYZNDUV1);  // Set Fixed-Function Vertex Format
-		DX8Wrapper::BindLayoutFVF(DX8_FVF_XYZNDUV1, "DX8RigidFVFCategoryContainer::Render");
-	}
-
-
-	Int bNdx;
-	for (bNdx=0;bNdx<MAX_BUFFERS; bNdx++) {
-		if (m_curNumTreeIndices[bNdx]==0) {
-			break;
-		}
-		Renderer::Set_Index_Buffer(m_indexTree[bNdx],0);
-		Renderer::Set_Vertex_Buffer(m_vertexTree[bNdx]);
-		// Render the waving grass
-		Renderer::Apply_Render_State_Changes();
-		if (m_dwTreeVertexShader) {
-			DX8Wrapper::_Get_D3D_Device8()->SetVertexShader(m_dwTreeVertexShader);	// Ronin @build 14/12/2026 DX9: a COM pointer, not an FVF handle
-#if defined(GGC_RENDER_BACKEND_BGFX)
-			Renderer::Set_Texture_Coord_Source(0, RenderTexcoordSource_MeshUV, 0);
-			Renderer::Set_Texture_Coord_Source(1, RenderTexcoordSource_MeshUV, 1);
-			Renderer::Set_Texture_Transform_Count(1, 0);
-#else
-			DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(0,  D3DTSS_TEXCOORDINDEX, 0);
-			DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(1,  D3DTSS_TEXCOORDINDEX, 1);
-			DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(1,  D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
-#endif
-		}
-		Renderer::Draw_Triangles(	0, m_curNumTreeIndices[bNdx]/3, 0,	m_curNumTreeVertices[bNdx]);
-	}
-
-	// Ronin @feature 07/09/2026 DX9: §29j.13n. Release RT1 and the history sampler.
-	DX8Wrapper::_Get_D3D_Device8()->SetRenderTarget(1, NULL);
-	DX8Wrapper::_Get_D3D_Device8()->SetTexture(4, NULL);
-	DX8Wrapper::_Get_D3D_Device8()->SetTexture(5, NULL);	// §29i.3 step 2 — far cascade
-	DX8Wrapper::BindLayoutFVF(DX8_FVF_XYZNDUV1, "W3DTreeBuffer::drawTrees cleanup");
-	DX8Wrapper::Set_Pixel_Shader(0);
-	Renderer::Invalidate_Cached_Render_States();	//code above mucks around with W3D states so make sure we reset
-
+	// Ronin @feature 25/12/2026 DX9: drawn by the trees' own pass: in the main view, the sun's shadow maps and the water mirror.
+	R3DTrees::draw(m_treeTexture, cloudTexture, swayFactor, MAX_SWAY_TYPES, m_vertexTree, m_indexTree,
+		m_curNumTreeVertices, m_curNumTreeIndices, MAX_BUFFERS);
 }
 
 //-------------------------------------------------------------------------------------------------

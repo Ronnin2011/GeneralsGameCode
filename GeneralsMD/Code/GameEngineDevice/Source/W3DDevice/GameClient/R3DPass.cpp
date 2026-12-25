@@ -361,6 +361,12 @@ Bool R3DPass::frameInfo(FrameInfo &info)
 	info.multisampled = (d.MultiSampleType != D3DMULTISAMPLE_NONE) ? TRUE : FALSE;
 	info.isFloat = (d.Format == D3DFMT_A16B16G16R16F) ? TRUE : FALSE;
 	info.target = rt;
+	D3DVIEWPORT9 view = { 0, 0, d.Width, d.Height, 0.0f, 1.0f };
+	device()->GetViewport(&view);
+	info.viewX = view.X;
+	info.viewY = view.Y;
+	info.viewWidth = view.Width;
+	info.viewHeight = view.Height;
 	return TRUE;
 }
 
@@ -744,15 +750,27 @@ void R3DPass::freeTexture(IDirect3DCubeTexture9 *&cube)
 	cube = NULL;
 }
 
-// Ronin @feature 25/12/2026 DX9: ColorFill, not Clear: that one fills every bound target.
-Bool R3DPass::fillTarget(TextureClass *target, UnsignedInt argb)
+// Ronin @feature 25/12/2026 DX9: ColorFill, not Clear: that one fills every bound target. The surface is let go.
+static Bool fillSurface(IDirect3DSurface9 *surface, UnsignedInt argb)
 {
-	IDirect3DSurface9 *surface = (target != NULL && device() != NULL) ? target->Get_D3D_Surface_Level() : NULL;
 	if (surface == NULL)
 		return FALSE;
 	const Bool ok = SUCCEEDED(device()->ColorFill(surface, NULL, (D3DCOLOR)argb)) ? TRUE : FALSE;
 	surface->Release();
 	return ok;
+}
+
+Bool R3DPass::fillTarget(TextureClass *target, UnsignedInt argb)
+{
+	return fillSurface((target != NULL && device() != NULL) ? target->Get_D3D_Surface_Level() : NULL, argb);
+}
+
+Bool R3DPass::fillTargetTexture(IDirect3DTexture9 *target, UnsignedInt argb)
+{
+	IDirect3DSurface9 *surface = NULL;
+	if (target == NULL || device() == NULL || FAILED(target->GetSurfaceLevel(0, &surface)))
+		return FALSE;
+	return fillSurface(surface, argb);
 }
 
 // Ronin @feature 23/12/2026 DX9: the states from the device, not the wrapper's cache (that holds a sentinel).
@@ -801,14 +819,9 @@ static void ownTarget1Off(void)
 	s_ownTarget1 = FALSE;
 }
 
-Bool R3DPass::setSecondTarget(TextureClass *target, UnsignedInt colorWrite)
+// Ronin @feature 25/12/2026 DX9: bound as target 1; the surface is let go.
+static Bool bindTarget1(IDirect3DSurface9 *surface, UnsignedInt colorWrite)
 {
-	if (target == NULL)
-	{
-		ownTarget1Off();
-		return TRUE;
-	}
-	IDirect3DSurface9 *surface = target->Get_D3D_Surface_Level();
 	const Bool ok = (surface != NULL && SUCCEEDED(device()->SetRenderTarget(1, surface))) ? TRUE : FALSE;
 	if (surface != NULL)
 		surface->Release();
@@ -819,6 +832,29 @@ Bool R3DPass::setSecondTarget(TextureClass *target, UnsignedInt colorWrite)
 	s_ownTarget1 = TRUE;
 	device()->SetRenderState(D3DRS_COLORWRITEENABLE1, (DWORD)colorWrite);	// WRITE_* = D3DCOLORWRITEENABLE_* bits
 	return TRUE;
+}
+
+Bool R3DPass::setSecondTarget(TextureClass *target, UnsignedInt colorWrite)
+{
+	if (target == NULL)
+	{
+		ownTarget1Off();
+		return TRUE;
+	}
+	return bindTarget1(target->Get_D3D_Surface_Level(), colorWrite);
+}
+
+Bool R3DPass::setSecondTargetTexture(IDirect3DTexture9 *target, UnsignedInt colorWrite)
+{
+	if (target == NULL)
+	{
+		ownTarget1Off();
+		return TRUE;
+	}
+	IDirect3DSurface9 *surface = NULL;
+	if (FAILED(target->GetSurfaceLevel(0, &surface)))
+		return FALSE;
+	return bindTarget1(surface, colorWrite);
 }
 
 // Ronin @feature 24/12/2026 DX9: the frame's own targets and depth back, as the pass found them.

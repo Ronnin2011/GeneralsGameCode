@@ -192,7 +192,6 @@ private:
 	static void					releaseAccumTargets(void);
 
 	static IDirect3DTexture9	*m_treeAccumTex[2];
-	static IDirect3DSurface9	*m_treeAccumSurf[2];
 	// Ronin @feature 13/09/2026 DX9: §29i.3. MOVING-caster mask per split: a CPU grid filled during that split's depth
 	// render and uploaded right after. MANAGED pool, so a device reset needs none of the accum path's recreate logic.
 	enum { MOVING_MASK_RES = 128 };

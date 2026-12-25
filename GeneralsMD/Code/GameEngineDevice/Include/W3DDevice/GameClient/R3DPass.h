@@ -113,6 +113,7 @@ namespace R3DPass
 	Bool	createTarget(IDirect3DTexture9 *&texture, UnsignedInt width, UnsignedInt height, TargetFormat format);
 	// Ronin @feature 25/12/2026 DX9: a whole render target in one colour, ARGB, in a pass or not; what is bound stays as it is.
 	Bool	fillTarget(TextureClass *target, UnsignedInt argb);
+	Bool	fillTargetTexture(IDirect3DTexture9 *target, UnsignedInt argb);	// one of createTarget's
 	// Ronin @feature 25/12/2026 DX9: what the GPU does with a target of this format: blends into it, samples it smoothly, reads it in
 	// a vertex program. Asked of the driver each time: keep the answer.
 	enum	{ CAN_BLEND = 1, CAN_FILTER = 2, CAN_VERTEX_READ = 4 };
@@ -124,7 +125,8 @@ namespace R3DPass
 	Bool	ready(void);					// a device to draw with
 	// Ronin @feature 24/12/2026 DX9: the frame as it is bound now, inside a pass or not. isFloat = HDR's 16-bit float.
 	// Ronin @feature 25/12/2026 DX9: target = which one it is: only to compare, the same value = the same target.
-	struct FrameInfo { UnsignedInt width, height; Bool multisampled; Bool isFloat; const void *target; };
+	// Ronin @feature 25/12/2026 DX9: view* = the part of it the draws cover, in pixels.
+	struct FrameInfo { UnsignedInt width, height; Bool multisampled; Bool isFloat; const void *target; UnsignedInt viewX, viewY, viewWidth, viewHeight; };
 	Bool	frameInfo(FrameInfo &info);
 	Bool	secondTargetBound(void);		// TRUE inside another pass that binds two targets (TAA's masks)
 	Bool	twoTargets(void);				// Ronin @feature 25/12/2026 DX9: the GPU can draw into two targets at once, blending into both
@@ -175,6 +177,7 @@ namespace R3DPass
 	// colorWrite says, until setTarget, end() or NULL. Not for a frame that has a second target or is multisampled.
 	// Ronin @feature 25/12/2026 DX9: outside a pass too, round the stock renderer's own draws: NULL after them, no pass between.
 	Bool	setSecondTarget(TextureClass *target, UnsignedInt colorWrite);
+	Bool	setSecondTargetTexture(IDirect3DTexture9 *target, UnsignedInt colorWrite);	// one of createTarget's
 	Bool	frameSize(UnsignedInt *width, UnsignedInt *height);
 	Bool	copyFrame(TextureClass *&copy);					// the frame as it stands; (re)made at its size and format
 	// Ronin @feature 25/12/2026 DX9: in a pass or not: the frame into a target of the pass's own, in the frame's exact format (HDR's
