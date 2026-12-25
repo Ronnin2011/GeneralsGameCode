@@ -2110,6 +2110,26 @@ static Bool shadeSized(const R3DPass::FrameInfo &frame)
 {
 	return (s_shadeTex != NULL && s_shadeW == frame.width && s_shadeH == frame.height) ? TRUE : FALSE;
 }
+
+// Ronin @feature 25/12/2026 DX9: the record at the frame's size, made again when that changes.
+static Bool ensureShade(const R3DPass::FrameInfo &frame)
+{
+	if (shadeSized(frame))
+		return TRUE;
+	REF_PTR_RELEASE(s_shadeTex);
+	s_shadeW = 0;
+	s_shadeH = 0;
+	s_shadeTex = NEW_REF(TextureClass, (frame.width, frame.height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
+	if (s_shadeTex->Peek_D3D_Base_Texture() == NULL)
+	{
+		REF_PTR_RELEASE(s_shadeTex);	// a macro with its own if - keep the braces
+		return FALSE;
+	}
+	s_shadeW = frame.width;
+	s_shadeH = frame.height;
+	return TRUE;
+}
+
 static Bool					s_shadeOpen     = FALSE;	// between beginFrame and the light pass
 static Bool					s_shadeBound    = FALSE;
 static Bool					s_shadeWritten  = FALSE;	// bound at least once this frame
@@ -2153,49 +2173,19 @@ void R3DLocalLights::beginSunShade(void)
 	if (!s_shadeOpen || s_shadeBound || (s_sunFill <= 0.0f && s_aoSun <= 0.0f) || ShaderClass::Is_Backface_Culling_Inverted() ||
 		TheTerrainShadowPass.inDepthPass || TheTerrainShadowPass.viewDepthPass)
 		return;		// not the main pass (the mirror draws with culling inverted), or not wanted
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	IDirect3DSurface9 *rt = NULL;
-	if (dev == NULL || FAILED(dev->GetRenderTarget(0, &rt)) || rt == NULL)
-		return;
-	D3DSURFACE_DESC rd;
 	// Ronin @feature 10/10/2026 DX9: a second target must match the first: never under MSAA, and only beside the frame's own target.
-	const Bool usable = (SUCCEEDED(rt->GetDesc(&rd)) && rd.MultiSampleType == D3DMULTISAMPLE_NONE &&
-						 (s_shadeBeside == NULL || s_shadeBeside == rt)) ? TRUE : FALSE;
-	const void *beside = rt;
-	rt->Release();
-	if (!usable)
-		return;
-	if (s_shadeTex == NULL || s_shadeW != rd.Width || s_shadeH != rd.Height)
-	{
-		REF_PTR_RELEASE(s_shadeTex);
-		s_shadeW = 0;
-		s_shadeH = 0;
-		s_shadeTex = NEW_REF(TextureClass, (rd.Width, rd.Height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
-		if (s_shadeTex->Peek_D3D_Base_Texture() == NULL)
-		{
-			REF_PTR_RELEASE(s_shadeTex);	// a macro with its own if - keep the braces
-			return;
-		}
-		s_shadeW = rd.Width;
-		s_shadeH = rd.Height;
-	}
-	IDirect3DSurface9 *surf = s_shadeTex->Get_D3D_Surface_Level();
-	if (surf == NULL)
+	R3DPass::FrameInfo frame;
+	if (!R3DPass::frameInfo(frame) || frame.multisampled || (s_shadeBeside != NULL && s_shadeBeside != frame.target) || !ensureShade(frame))
 		return;
 	if (s_shadeBeside == NULL)
 	{
-		dev->ColorFill(surf, NULL, 0);		// 0 = no mesh wrote here: the light pass leaves such a pixel as it was
-		s_shadeBeside  = beside;
+		if (!R3DPass::fillTarget(s_shadeTex, 0))	// 0 = no mesh wrote here: the light pass leaves such a pixel as it was
+			return;
+		s_shadeBeside  = frame.target;
 		s_shadeWritten = TRUE;
 	}
-	if (SUCCEEDED(dev->SetRenderTarget(1, surf)))
-	{
-		s_shadeBound = TRUE;
-		// Ronin @bugfix 19/10/2026 DX9: all four channels - target 1 keeps the last pass's write mask, and the lights' is green + alpha.
-		dev->SetRenderState(D3DRS_COLORWRITEENABLE1, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE |
-												 D3DCOLORWRITEENABLE_ALPHA);
-	}
-	surf->Release();
+	// Ronin @bugfix 19/10/2026 DX9: all four channels - target 1 keeps the last pass's write mask, and the lights' is green + alpha.
+	s_shadeBound = R3DPass::setSecondTarget(s_shadeTex, R3DPass::WRITE_RGBA);
 }
 
 void R3DLocalLights::endSunShade(void)
@@ -2203,9 +2193,7 @@ void R3DLocalLights::endSunShade(void)
 	if (!s_shadeBound)
 		return;
 	s_shadeBound = FALSE;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev != NULL)
-		dev->SetRenderTarget(1, NULL);
+	R3DPass::setSecondTarget(NULL, 0);
 }
 
 void  R3DLocalLights::setSunFill(float v)	{ s_sunFill = (v < 0.0f) ? 0.0f : ((v > 1.0f) ? 1.0f : v); }
@@ -3059,20 +3047,8 @@ static Bool shadeFromSunMap(IDirect3DTexture9 *depthTex, const R3DPass::FrameInf
 	const TerrainShadowPassState &sp = TheTerrainShadowPass;
 	if (!sp.active || sp.shadowTex == NULL || depthTex == NULL || s_lightProg == NULL)
 		return FALSE;
-	if (s_shadeTex == NULL || s_shadeW != frame.width || s_shadeH != frame.height)
-	{
-		REF_PTR_RELEASE(s_shadeTex);
-		s_shadeW = 0;
-		s_shadeH = 0;
-		s_shadeTex = NEW_REF(TextureClass, (frame.width, frame.height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
-		if (s_shadeTex->Peek_D3D_Base_Texture() == NULL)
-		{
-			REF_PTR_RELEASE(s_shadeTex);	// a macro with its own if - keep the braces
-			return FALSE;
-		}
-		s_shadeW = frame.width;
-		s_shadeH = frame.height;
-	}
+	if (!ensureShade(frame))
+		return FALSE;
 	float c84[12 * 4];
 	const Bool twoMaps = sunMapConstants(camera, c84);
 
