@@ -36,6 +36,7 @@ class Matrix3D;
 class Matrix4x4;
 class Vector3;
 class TextureClass;
+struct ReflectMarkInputs;		// dx8instancing.h
 
 class R3DTaa
 {
@@ -237,7 +238,7 @@ public:
 	static void  setLastFrameWanted(Bool on);
 	// Ronin @feature 18/10/2026 DX9: the reflections' change mask. Round a reflective draw (Set_Reflect_Mask_Hooks) begin binds the
 	// light mask's red as target 1 and returns TRUE, then end after the draw. `taa reflmark 0..2`.
-	static Bool  beginReflectMask(void);
+	static Bool  beginReflectMask(ReflectMarkInputs &in);
 	static void  endReflectMask(void);
 	static void  setReflMark(Int mode);
 	static Int   getReflMark(void);

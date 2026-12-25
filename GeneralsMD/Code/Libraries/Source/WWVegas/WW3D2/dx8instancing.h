@@ -44,6 +44,15 @@ struct RigidTexGen
 	float row1[4];    // Matrix4x4 row 1
 };
 
+// Ronin @feature 25/12/2026 DX9: what the reflections' mover mark reads (ReflectiveRigid_ps): last frame's velocity and the frame before's
+// (s11, s12; NULL = not there) and c75. Borrowed for the draw.
+struct ReflectMarkInputs
+{
+	IDirect3DBaseTexture9*	velocity;
+	IDirect3DBaseTexture9*	velocityBefore;
+	float					c75[4];
+};
+
 /**
 ** DX8InstanceManagerClass
 **
@@ -113,7 +122,8 @@ public:
 	                                  IDirect3DTexture9* olderColour, const float* c69to74);
 	// Ronin @feature 18/10/2026 DX9: the reflections' change mask. Round each draw with screen-space reflections R3DTaa binds it as
 	// target 1 (begin returns true when it did); ReflectiveRigid_ps marks there where the reflection changed (COLOR1).
-	typedef bool (*ReflectMaskBeginFunc)(void);
+	// Ronin @feature 25/12/2026 DX9: begin gives what the mover mark reads too, bound here with the shader's other inputs.
+	typedef bool (*ReflectMaskBeginFunc)(ReflectMarkInputs& in);
 	static void Set_Reflect_Mask_Hooks(ReflectMaskBeginFunc begin, SunShadeHookFunc end) { s_ReflectMaskBegin = begin; s_ReflectMaskEnd = end; }
 	static ReflectMaskBeginFunc s_ReflectMaskBegin;
 	static SunShadeHookFunc     s_ReflectMaskEnd;

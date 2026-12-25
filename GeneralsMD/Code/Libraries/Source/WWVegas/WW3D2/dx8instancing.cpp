@@ -775,8 +775,12 @@ static bool Bind_Reflective_Frame_State(IDirect3DDevice9* dev, const D3DXMATRIX&
 }
 
 // Ronin @perf 13/11/2026 DX9: the change mask's constants (c69..c74; c74.x = 1 while it is bound) and the frame before last on s10.
-static void Bind_Reflect_Mark_State(IDirect3DDevice9* dev, bool bound)
+// Ronin @feature 25/12/2026 DX9: with the mask on target 1 where wanted (R3DTaa's hook) and its mover mark's inputs; TRUE = bound.
+static bool Begin_Reflect_Mark(IDirect3DDevice9* dev, bool wanted)
 {
+	ReflectMarkInputs in = { nullptr, nullptr, { 0.0f, 0.0f, 0.0f, 0.0f } };
+	const bool bound = wanted && DX8InstanceManagerClass::s_ReflectMaskBegin != nullptr &&
+		DX8InstanceManagerClass::s_ReflectMaskEnd != nullptr && DX8InstanceManagerClass::s_ReflectMaskBegin(in);
 	float markC[24];
 	memcpy(markC, s_ssrOlderC, sizeof(markC));
 	markC[20] = bound ? 1.0f : 0.0f;
@@ -788,7 +792,27 @@ static void Bind_Reflect_Mark_State(IDirect3DDevice9* dev, bool bound)
 		dev->SetSamplerState(10, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
 		dev->SetSamplerState(10, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
 		dev->SetSamplerState(10, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+		// Ronin @feature 19/10/2026 DX9: the mover mark's inputs - last frame's velocity and the frame before's, on s11 / s12
+		dev->SetTexture(11, in.velocity);
+		dev->SetTexture(12, in.velocityBefore);
+		for (DWORD st = 11; st <= 12; ++st) {
+			dev->SetSamplerState(st, D3DSAMP_MINFILTER, D3DTEXF_POINT);		// packed: never blended
+			dev->SetSamplerState(st, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+			dev->SetSamplerState(st, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+			dev->SetSamplerState(st, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+			dev->SetSamplerState(st, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+		}
+		dev->SetPixelShaderConstantF(75, in.c75, 1);
 	}
+	return bound;
+}
+
+// Ronin @feature 25/12/2026 DX9: after the marked draws: the mask off target 1, the velocity pair back to TAA.
+static void End_Reflect_Mark(IDirect3DDevice9* dev)
+{
+	DX8InstanceManagerClass::s_ReflectMaskEnd();
+	dev->SetTexture(11, nullptr);
+	dev->SetTexture(12, nullptr);
 }
 
 // Ronin @perf 13/11/2026 DX9: a faded panel's body - its texture on s13 (none: c30.x = 0, a faded reflection alone) and its light, the
@@ -1099,10 +1123,9 @@ bool DX8InstanceManagerClass::Draw_Reflective_Rigid(
 	}
 
 	// Ronin @perf 13/11/2026 DX9: the frame's reflection state as the batch binds it (Bind_Reflective_Frame_State); the change mask round this
-	// draw (s_ReflectMaskBegin), not for a faded panel - blended at its opacity, the mark would be blended too.
+	// draw (Begin_Reflect_Mark), not for a faded panel - blended at its opacity, the mark would be blended too.
 	const bool reflSsrOn = Bind_Reflective_Frame_State(dev, dxView);
-	const bool reflMark = !reflFaded && reflSsrOn && s_ReflectMaskBegin != nullptr && s_ReflectMaskEnd != nullptr && s_ReflectMaskBegin();
-	Bind_Reflect_Mark_State(dev, reflMark);
+	const bool reflMark = Begin_Reflect_Mark(dev, !reflFaded && reflSsrOn);
 
 	// Ronin @feature 12/11/2026 DX9: a faded panel - its body (Bind_Reflective_Body), the sun's shadow and lights on RigidInstance_ps's
 	// registers as the batch binds them (c12..c24, c3..c11, c26..c28), its normal map on s2 (c2). The opacity rides the instance.
@@ -1176,7 +1199,7 @@ bool DX8InstanceManagerClass::Draw_Reflective_Rigid(
 
 	renderer->Render_Instanced(0);
 	if (reflMark)
-		s_ReflectMaskEnd();		// Ronin @feature 18/10/2026 DX9: the change mask comes off target 1 before anything else draws
+		End_Reflect_Mark(dev);	// Ronin @feature 18/10/2026 DX9: the change mask comes off target 1 before anything else draws
 	++m_reflectiveDraws; // Ronin @diagnostic §16: [INST] refl= — draws actually issued, not attempts
 	Debug_Statistics::Record_Instanced_Draw(                 // see the note in Flush_Single_Rigid
 		(int)(renderer->Get_Index_Count() / 3),
@@ -1950,7 +1973,7 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 		// where they mean the same, so nothing is restored; target 1 holds the sun-shade record for rigid meshes, the change mask for reflections.
 		if (rec.kind != curKind) {
 			if (reflMarkOn) {
-				s_ReflectMaskEnd();
+				End_Reflect_Mark(dev);
 				reflMarkOn = false;
 			}
 			if (curKind == 0 && s_SunShadeEnd != nullptr) {
@@ -1960,11 +1983,8 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 				reflSsrOn = Bind_Reflective_Frame_State(dev, dxView);
 				reflFrameBound = true;
 			}
-			if (rec.kind == 1) {
-				reflMarkOn = reflSsrOn && s_ReflectMaskBegin != nullptr && s_ReflectMaskEnd != nullptr && s_ReflectMaskBegin();
-			}
 			if (rec.kind != 0) {
-				Bind_Reflect_Mark_State(dev, reflMarkOn);
+				reflMarkOn = Begin_Reflect_Mark(dev, rec.kind == 1 && reflSsrOn);
 			} else if (s_SunShadeBegin != nullptr) {
 				s_SunShadeBegin();
 			}
@@ -2207,7 +2227,7 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 
 	// Ronin @perf 13/11/2026 DX9: after reflective panels - the change mask off target 1, their stages cleared (6 and 7 are the wrapper's).
 	if (reflMarkOn) {
-		s_ReflectMaskEnd();
+		End_Reflect_Mark(dev);
 	}
 	if (reflFrameBound) {
 		dev->SetTexture(6, nullptr);
