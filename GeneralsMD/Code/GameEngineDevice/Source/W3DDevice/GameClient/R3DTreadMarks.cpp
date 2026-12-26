@@ -189,9 +189,7 @@ void R3DTreadMarks::drawRelief(TextureClass *trackTexture, Int baseVertex, Int e
 	TextureClass *relief = reliefFor(trackTexture);
 	if (relief == NULL)
 		return;
-	if (!relief->Is_Initialized())
-		relief->Init();		// a device reset invalidates the asset manager's textures; Init loads it again
-	IDirect3DTexture9 *tex = relief->Peek_D3D_Texture();
+	IDirect3DTexture9 *tex = R3DPass::stockTexture(relief);
 	if (tex == NULL)
 		return;
 	R3DPass::setTexture(0, tex);

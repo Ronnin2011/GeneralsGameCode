@@ -576,6 +576,15 @@ void R3DPass::freeBuffer(Buffer *&buffer)
 	buffer = NULL;
 }
 
+IDirect3DTexture9 *R3DPass::stockTexture(TextureClass *texture)
+{
+	if (texture == NULL)
+		return NULL;
+	if (!texture->Is_Initialized())
+		texture->Init();
+	return texture->Peek_D3D_Texture();
+}
+
 // Ronin @feature 24/12/2026 DX9: read through the lockable copy (9Ex: a default-pool texture cannot be read). The archives
 // hold DXT; D3DX unpacks it.
 UnsignedInt *R3DPass::readPixels(TextureClass *texture, Int *width, Int *height)

@@ -103,6 +103,8 @@ namespace R3DPass
 
 	// Ronin @feature 24/12/2026 DX9: textures a pass makes on the CPU, outside begin() / end(). Pixels are ARGB, 8 bits each,
 	// rows from the top. fill makes the texture when it is NULL; FALSE = not filled.
+	// Ronin @bugfix 25/12/2026 DX9: a stock texture's own, loaded again when a device reset has let it go. NULL = none.
+	IDirect3DTexture9	*stockTexture(TextureClass *texture);
 	UnsignedInt	*readPixels(TextureClass *texture, Int *width, Int *height);	// a stock texture's top level, delete [] it; NULL = missing
 	Bool	fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, const UnsignedInt *argb);	// one level
 	Bool	updateTexture(IDirect3DTexture9 *texture, Int x, Int y, Int width, Int height, const UnsignedInt *argb);	// part of one fillTexture made
