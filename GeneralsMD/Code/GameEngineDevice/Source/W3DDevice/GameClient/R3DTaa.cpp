@@ -189,6 +189,12 @@ static TaaDecalMark s_decalMarks[TAA_DECAL_MARKS];
 static Int          s_decalMarkCount = 0;
 static inline Bool  decalMarkMoving(const TaaDecalMark &m) { return m.movedFrame != 0 && (s_moverFrame - m.movedFrame) <= 3; }
 static inline Bool  decalMarkDrawn(const TaaDecalMark &m)  { return m.seenFrame == s_moverFrame && (!m.attached || decalMarkMoving(m)); }
+// Ronin @bugfix 26/12/2026 DX9: the bullets' streaks of this frame (noteStreak): drawn before the copy the auto-reactive marks
+// compare with, and no mesh, so nothing told the history of them.
+enum { TAA_MAX_STREAKS = 256 };
+struct TaaStreak { Vector3 from; Vector3 to; Real width; };
+static TaaStreak s_streaks[TAA_MAX_STREAKS];
+static Int       s_streakCount = 0;
 // Ronin @bugfix 29/09/2026 DX9: the water. It animates every frame but the mesh velocity pass never sees it, so it kept
 // full history and smeared: its polygons are flagged reactive in the velocity pass. `taa water`.
 enum { TAA_WATER_MAX_VERTS = 3 * 4096 };
@@ -971,6 +977,16 @@ Bool R3DTaa::ownsSelectionFlash(void)
 		return FALSE;
 	s_flashAsked = s_moverFrame;
 	return TRUE;
+}
+// Ronin @bugfix 26/12/2026 DX9: see drawStreakMarks.
+void R3DTaa::noteStreak(const Matrix3D &place, Real length, Real width)
+{
+	if (!s_active || !s_velocityOn || s_streakCount >= TAA_MAX_STREAKS)
+		return;
+	TaaStreak &s = s_streaks[s_streakCount++];
+	s.from  = place.Get_Translation();
+	s.to    = s.from + place.Get_X_Vector() * length;
+	s.width = width;
 }
 Bool R3DTaa::getWaterMask(void)      { return s_waterMask; }
 Int  R3DTaa::getWaterMaskTris(void)  { return s_waterVertCount / 3; }
@@ -2681,6 +2697,50 @@ void R3DTaa::finishScene(const CameraClass &camera)
 	}
 }
 
+// Ronin @bugfix 26/12/2026 DX9: the bullets' streaks as GHOSTS (0.3), one-sided, zero velocity: this frame shows them whole and the
+// history starts again behind them. Flat strips facing the camera, a pixel wider all round: the scene's jitter reaches that far.
+static void drawStreakMarks(const D3DVIEWPORT9 &vvp)
+{
+	static Vector3 verts[TAA_MAX_STREAKS * 6];
+	Int n = 0;
+	const Vector3 eye = (s_camera != NULL) ? s_camera->Get_Position() : Vector3(0.0f, 0.0f, 0.0f);
+	const D3DXMATRIX &m = s_curViewProjClean;		// its y column's length = the projection's y scale
+	const float scale = sqrtf(m._12 * m._12 + m._22 * m._22 + m._32 * m._32) * (float)vvp.Height;
+	const float perPixel = (scale > 0.0f) ? 2.0f / scale : 0.0f;	// a pixel in world units, one unit away
+	for (Int i = 0; i < s_streakCount && s_camera != NULL; ++i)
+	{
+		const TaaStreak &s = s_streaks[i];
+		Vector3 along = s.to - s.from;
+		const Vector3 toEye = eye - (s.from + s.to) * 0.5f;
+		const float length = along.Length();
+		if (length < 0.001f)
+			continue;
+		along *= 1.0f / length;
+		Vector3 side;
+		Vector3::Cross_Product(along, toEye, &side);
+		if (side.Length() < 0.001f)
+			continue;		// end on
+		side.Normalize();
+		const float pixel = perPixel * toEye.Length();
+		side *= s.width * 0.5f + pixel;
+		const Vector3 a = s.from - along * pixel, b = s.to + along * pixel;
+		verts[n++] = a - side;	verts[n++] = b - side;	verts[n++] = b + side;
+		verts[n++] = a - side;	verts[n++] = b + side;	verts[n++] = a + side;
+	}
+	if (n == 0)
+		return;
+	static const float kind[4] = { 0.3f, 1.0f, 1.0f, 0.0f }, noFlash[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	D3DXMATRIX curT, prevT;
+	D3DXMatrixTranspose(&curT, &s_curViewProjClean);
+	D3DXMatrixTranspose(&prevT, &s_prevViewProj);
+	R3DPass::setProgram(s_velMeshProgram);
+	R3DPass::setUniform(s_uMeshFlash, noFlash, 1);
+	R3DPass::setUniform(s_uKind, kind, 1);
+	R3DPass::setUniform(s_uCurWVP, (const float *)&curT, 1);
+	R3DPass::setUniform(s_uPrevWVP, (const float *)&prevT, 1);
+	R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_LIST, n / 3, verts, sizeof(Vector3));
+}
+
 // Ronin @feature 25/12/2026 DX9: the velocity target of this frame (texW x texH), over `vvp`. Ronin @bugfix 24/09/2026 DX9: the viewport
 // the SCENE drew with, so each velocity texel lines up with the scene and depth texels it describes.
 static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, UnsignedInt texH, const D3DVIEWPORT9 &vvp)
@@ -2980,6 +3040,7 @@ static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, Unsigned
 			R3DPass::drawIndexedUP(R3DPass::PRIM_TRIANGLE_LIST, vcount, pcount, (const UnsignedShort *)polys, s_skinScratch, sizeof(float) * 6);
 		}
 	}
+	drawStreakMarks(vvp);	// Ronin @bugfix 26/12/2026 DX9: last: a streak is seen over whatever moves behind it
 	R3DPass::end();
 }
 
@@ -3291,11 +3352,12 @@ void R3DTaa::postRender(void)
 	for (Int d = 0; d < s_decalMarkCount && !anyDecalMark; ++d)
 		anyDecalMark = decalMarkDrawn(s_decalMarks[d]);
 	if (s_velocityOn && (s_meshDrawCount > 0 || cursorBibLive() || s_waterVertCount > 0 || s_waterMaskDrawn || s_vanishCount > 0 || anyDecalMark ||
-		R3DTreadMarks::hasTaaMarks()) && s_velMeshProgram != NULL &&
+		s_streakCount > 0 || R3DTreadMarks::hasTaaMarks()) && s_velMeshProgram != NULL &&
 		depthTex != NULL && s_curViewProjValid && s_prevViewProjValid && ensureVelocity((UnsignedInt)fbW, (UnsignedInt)fbH))
 	{
 		drawVelocity(depthTex, (UnsignedInt)fbW, (UnsignedInt)fbH, svp);
 	}
+	s_streakCount = 0;	// Ronin @bugfix 26/12/2026 DX9: the next frame's are noted before it draws
 
 	// Ronin @bugfix 27/09/2026 DX9: the moving-shadow mask - after the velocity pass (it reads the same mover list), before
 	// the resolve reads it. Timed on its own.
