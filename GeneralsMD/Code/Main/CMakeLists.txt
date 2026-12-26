@@ -85,6 +85,10 @@ if(MSVC)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/RigidInstance.pso"
             "${ZEROHOUR_INSTALL_PATH}/shaders/RigidInstance.pso"
+        # Ronin @build 26/12/2026 Deploy its cut-out compile (RigidInstance_ps.hlsl, CUTOUT) to shaders subfolder.
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/RigidInstanceCutout.pso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/RigidInstanceCutout.pso"
         # Ronin @build 03/03/2026 Deploy distortion pixel shader to shaders subfolder
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/distortion.pso"
