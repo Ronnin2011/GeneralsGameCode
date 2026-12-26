@@ -157,6 +157,9 @@ public:
 	static float getSunErase(void);
 	static void  setMapShadow(float v);		// 1 = a sun shadow leaves what this map's light is without its sun; 0 = 0.45 on every map
 	static float getMapShadow(void);
+	static void  setShadowMin(float v);		// Ronin @feature 26/12/2026 DX9: the least a sun shadow leaves of the light, on any map; 0 = no limit
+	static float getShadowMin(void);
+	static void  getShadowLeft(float &shown, float &own);	// what a sun shadow leaves on this map, and what it would without the limit
 	// Ronin @feature 24/12/2026 DX9: for SsaoShow (SSAO shades the ambient, not the sun): s1 mesh, s2 ground, c[0..3] the floor
 	// (w = `lights aosun`), c[4..7] which exist; runs the shade pass when due. afterTrees TRUE = the light pass comes next.
 	struct SunShadeAO { IDirect3DBaseTexture9 *mesh; IDirect3DBaseTexture9 *ground; float c[8]; };
