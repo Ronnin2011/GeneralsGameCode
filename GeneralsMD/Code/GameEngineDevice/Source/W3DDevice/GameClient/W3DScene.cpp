@@ -515,7 +515,21 @@ void RTS3DScene::Visibility_Check(CameraClass * camera)
 						// Object standing on terrain: its shadow reaches roughly its own size along the
 						// light. 2x is a deliberate over-estimate — RAISE IT if shadows start popping at
 						// the screen edge, that is the only knob here.
-						const float sweep = 2.0f * bs.Radius / lz;
+						float sweep = 2.0f * bs.Radius / lz;
+						// Ronin @bugfix 26/12/2026 DX9: something that flies: down to the ground, the lower of under it and where its shadow
+						// lands. An aircraft just outside the view lost the shadow it casts inside it.
+						if (TheTerrainRenderObject != nullptr)
+						{
+							float low = TheTerrainRenderObject->getHeightMapHeight(bs.Center.X, bs.Center.Y, nullptr);
+							if (bs.Center.Z - low > 2.0f * bs.Radius)
+							{
+								const Vector3 lands = bs.Center + travel * ((bs.Center.Z - low) / lz);
+								const float there = TheTerrainRenderObject->getHeightMapHeight(lands.X, lands.Y, nullptr);
+								if (there < low)
+									low = there;
+								sweep = (bs.Center.Z - low + bs.Radius) / lz;
+							}
+						}
 						// One sphere CONTAINING the whole swept capsule: centre at the midpoint, radius
 						// grown by half the sweep. Conservative on purpose — over-keeping costs one draw,
 						// under-keeping costs a missing shadow.
