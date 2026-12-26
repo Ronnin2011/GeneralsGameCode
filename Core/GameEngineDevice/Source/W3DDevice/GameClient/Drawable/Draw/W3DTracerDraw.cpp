@@ -40,6 +40,7 @@
 #include "W3DDevice/GameClient/Module/W3DTracerDraw.h"
 #include "WW3D2/line3d.h"
 #include "W3DDevice/GameClient/W3DScene.h"
+#include "W3DDevice/GameClient/R3DTaa.h"	// Ronin @bugfix 26/12/2026 DX9: noteStreak
 
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -136,7 +137,10 @@ void W3DTracerDraw::doDrawModule(const Matrix3D* transformMtx)
 #if defined(GENONLINE)
 	// GenOnline @bugfix arcticdolphin 09/12/2026 The fade and the travel are per logic frame, so the tracer advances once per logic frame.
 	if (WW3D::Get_Sync_Frame_Time() == 0)
+	{
+		R3DTaa::noteStreak(m_theTracer->Get_Transform(), m_length, m_width);	// Ronin @bugfix 26/12/2026 DX9: shown again where it was
 		return;
+	}
 #endif
 	UnsignedInt expDate = getDrawable()->getExpirationDate();
 	if (expDate != 0)
@@ -153,6 +157,9 @@ void W3DTracerDraw::doDrawModule(const Matrix3D* transformMtx)
 		pos.Translate( Vector3( m_speedInDistPerFrame, 0.0f, 0.0 ) );
 		m_theTracer->Set_Transform( pos );
 	}
+
+	// Ronin @bugfix 26/12/2026 DX9: TAA takes a streak that is gone the next frame for noise: its place is marked.
+	R3DTaa::noteStreak(m_theTracer->Get_Transform(), m_length, m_width);
 
 }
 

@@ -211,6 +211,9 @@ public:
 	// ability rings on the cursor, a unit's decal): centre, 4 corner offsets, texture, and whether it rides a unit.
 	static void  noteMovingDecal(const void *key, const Vector3 &centre, const Vector3 *corners, TextureClass *texture, Bool additive,
 								 Bool attached);
+	// Ronin @bugfix 26/12/2026 DX9: W3DTracerDraw hands over every bullet's streak it shows: along +X of `place`, in world units.
+	// The history starts again under it, else TAA keeps a tenth of a line that is gone the next frame.
+	static void  noteStreak(const Matrix3D &place, Real length, Real width);
 	// Ronin @bugfix 29/09/2026 DX9: the map's water polygons are flagged reactive in the velocity pass - animated every frame,
 	// drawn by a custom render object neither the mesh pass nor the auto-reactive copy sees. `taa water 0|1`.
 	static void  setWaterMask(Bool on);
