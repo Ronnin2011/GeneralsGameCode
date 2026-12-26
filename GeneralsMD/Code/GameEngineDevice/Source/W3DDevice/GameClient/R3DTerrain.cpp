@@ -197,7 +197,7 @@ void R3DTerrain::drawSplat(WorldHeightMap *map, const Textures &textures, const 
 	const float count[4] = { (float)materials, 0.0f, 0.0f, 0.0f };
 
 	// Ronin @perf 25/12/2026 DX9: a depth-only render: no colour, no materials, no further pages; the depth is the same.
-	if (TheTerrainShadowPass.inDepthPass && (TheTerrainShadowPass.viewDepthPass || !TheShowShadowMapDebug))
+	if (TheTerrainShadowPass.inDepthPass)
 	{
 		const float none[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		state.colorWrite = 0;
