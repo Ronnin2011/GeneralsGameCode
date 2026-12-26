@@ -46,7 +46,6 @@
 #include "GameClient/GameClient.h"		// Ronin @bugfix 13/09/2026 DX9: §29j.7 — TheGameClient->findDrawableByID
 
 Bool TheUseShadowMaps = TRUE;
-Bool TheShowShadowMapDebug = FALSE;
 // Set TRUE to run stencil volumes alongside the map — for comparison only; objects get shadowed twice.
 Bool TheKeepShadowVolumesWithMaps = FALSE;
 
@@ -1366,10 +1365,10 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 		return;
 	}
 
-	// Depth-only: the map needs Z, never colour. Debug mode keeps colour so we can SEE the light view.
+	// Depth-only: the map needs Z, never colour.
 	LPDIRECT3DDEVICE8 dev = DX8Wrapper::_Get_D3D_Device8();
 	DWORD oldColorWrite = 0xFFFFFFFF;
-	if (dev && !TheShowShadowMapDebug)
+	if (dev)
 	{
 		dev->GetRenderState(D3DRS_COLORWRITEENABLE, &oldColorWrite);
 		DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, 0);
@@ -1476,7 +1475,7 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 	// Ronin @feature 09/09/2026 DX9: §29i.3 step 2. The capture moved INTO the split loop — sitting here
 	// it could only ever record the LAST split, so the far cascade never had a matrix of its own.
 
-	if (dev && !TheShowShadowMapDebug)
+	if (dev)
 		DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, oldColorWrite);
 
 	endDepthPass();
@@ -1554,48 +1553,6 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 	TheTerrainShadowPass.lightTravelDir[0] = travel.X;
 	TheTerrainShadowPass.lightTravelDir[1] = travel.Y;
 	TheTerrainShadowPass.lightTravelDir[2] = travel.Z;
-}
-
-void R3DShadowMap::drawDebugOverlay(void)
-{
-	if (!TheShowShadowMapDebug || !isAvailable() || m_colorTarget[0] == NULL)
-		return;
-
-	LPDIRECT3DDEVICE8 dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == NULL)
-		return;
-
-	// Pre-transformed screen quad, same shape the stencil resolve uses
-	// (W3DVolumetricShadow.cpp:3419) — no shader, no view/proj dependency.
-	struct _TLVERTEX { D3DXVECTOR4 p; DWORD color; float u, v; } q[4];
-	const float SIZE = 256.0f;
-	const float X0 = 8.0f, Y0 = 360.0f;
-
-	q[0].p = D3DXVECTOR4(X0,        Y0,        0.0f, 1.0f); q[0].u = 0.0f; q[0].v = 0.0f;
-	q[1].p = D3DXVECTOR4(X0 + SIZE, Y0,        0.0f, 1.0f); q[1].u = 1.0f; q[1].v = 0.0f;
-	q[2].p = D3DXVECTOR4(X0,        Y0 + SIZE, 0.0f, 1.0f); q[2].u = 0.0f; q[2].v = 1.0f;
-	q[3].p = D3DXVECTOR4(X0 + SIZE, Y0 + SIZE, 0.0f, 1.0f); q[3].u = 1.0f; q[3].v = 1.0f;
-	for (int i = 0; i < 4; ++i)
-		q[i].color = 0xFFFFFFFF;
-
-	DX8Wrapper::Invalidate_Cached_Render_States();
-
-	dev->SetTexture(0, m_colorTarget[0]->Peek_D3D_Texture());
-	dev->SetRenderState(D3DRS_ZENABLE, FALSE);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
-	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
-	dev->SetRenderState(D3DRS_LIGHTING, FALSE);
-	dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-	dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
-	dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-	dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-	dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
-
-	dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
-	dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(_TLVERTEX));
-
-	dev->SetTexture(0, NULL);
-	DX8Wrapper::Invalidate_Cached_Render_States();
 }
 
 Bool R3DShadowMap::beginDepthPass(Int split)

@@ -160,7 +160,7 @@ void R3DTrees::draw(TextureClass *atlas, TextureClass *clouds, const Vector3 *sw
 	const Bool shadowOn  = (TheTerrainShadowPass.shadowTex != NULL && !lightPass) ? TRUE : FALSE;
 	R3DPass::setProgram(s_prog);
 	R3DPass::State state = TREE_STATE;
-	if (lightPass && !TheShowShadowMapDebug)
+	if (lightPass)
 		state.colorWrite = 0;	// the map needs depth alone
 	R3DPass::setState(state);
 

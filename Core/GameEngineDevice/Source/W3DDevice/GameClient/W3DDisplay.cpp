@@ -2278,10 +2278,6 @@ AGAIN:
 					drawCurrentDebugDisplay();
 				}
 
-				// Ronin @feature 12/08/2026 DX9: §29 — the light's-eye view, bottom-left. Gated by
-				// TheShowShadowMapDebug.
-				R3DShadowMap::drawDebugOverlay();
-
 #if defined(RTS_DEBUG)
 				if (TheGlobalData->m_benchmarkTimer > 0)
 				{

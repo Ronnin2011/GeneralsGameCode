@@ -94,10 +94,6 @@ public:
 	static Bool beginDepthPass(Int split);
 	static void endDepthPass(void);
 
-	// Debug: blits the light's COLOUR view to a screen corner. Validates direction/fit/coverage,
-	// which is where the bugs are — a HW depth texture cannot be displayed directly.
-	static void drawDebugOverlay(void);
-
 	static ShadowMapMode getMode(void) { return m_mode; }
 	static Bool isAvailable(void);
 	// HW_DEPTH samples the DEPTH texture, R32F samples the COLOUR one — they are sibling types,
@@ -225,9 +221,6 @@ private:
 
 // ONE switch for the whole path. FALSE = stencil volumes only, exactly as before.
 extern Bool TheUseShadowMaps;
-
-// Debug: keeps COLOUR writes on in the light pass and blits the result to a screen corner.
-extern Bool TheShowShadowMapDebug;
 
 // Run stencil volumes alongside the shadow map. Comparison only — double-shadows everything.
 extern Bool TheKeepShadowVolumesWithMaps;
