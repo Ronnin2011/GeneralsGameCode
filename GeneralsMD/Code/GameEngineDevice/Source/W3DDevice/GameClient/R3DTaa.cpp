@@ -127,7 +127,8 @@ struct TaaMeshSlot { const void *key; Matrix3D prev; UnsignedInt stamp; Unsigned
                      float boxC[3]; float boxE[3]; Bool boxOK; };	// Ronin @bugfix 09/10/2026 DX9: its world box when last drawn, reset if it vanishes
 struct TaaMeshDraw { MeshClass *mesh; Matrix3D cur; Matrix3D prev; Int kind;
                      const Vector3 *skinCur; const Vector3 *skinPrev;	// skinCur NULL = rigid
-                     float flash[4]; };	// Ronin @bugfix 09/10/2026 DX9: its drawable's selection flash, w = 1 while it flashes
+                     float flash[4];	// Ronin @bugfix 09/10/2026 DX9: its drawable's selection flash, w = 1 while it flashes
+                     Bool inPlace; };	// Ronin @bugfix 26/12/2026 DX9: a part spinning on an aircraft that hovers still: not in the moving-shadow mask
 // Ronin @feature 24/09/2026 DX9: REACTIVE MASK. What a motion vector cannot describe: a texture scrolling on a still
 // surface (treads, conveyors - the engine's own time-variant mappers) and a MOVING translucent layer (a rotor), which
 // writes no depth. Flagged in the velocity alpha: 0 none, 0.4 reactive, 0.7 velocity + reactive, 1.0 velocity.
@@ -1301,7 +1302,10 @@ void R3DTaa::noteMesh(MeshClass *mesh)
 	// Ronin @bugfix 26/09/2026 DX9: translucent at RUNTIME - an opacity override draws an opaque model through the alpha shader
 	// (the build-placement preview, fading units); the model's shaders cannot say so. Moving, it is a GHOST (27/09).
 	// Get_Alpha_Override is last frame's: Render sets it from rinfo after this note - one frame late at a change, no more.
-	const Bool ghost = (s_reactiveW > 0.0f && mesh->Get_Alpha_Override() < 1.0f) ? TRUE : FALSE;
+	// Ronin @bugfix 26/12/2026 DX9: but not a stealthed unit's rotor: translucent as ever. As a ghost its whole disc stood in the moving-shadow
+	// mask, and under hovering stealthed Comanches the ground and the trees lost their anti-aliasing: they shimmered.
+	const Bool isUnit = (topInfo != NULL && topInfo->m_drawable != NULL && topInfo->m_drawable->getObject() != NULL) ? TRUE : FALSE;
+	const Bool ghost = (s_reactiveW > 0.0f && mesh->Get_Alpha_Override() < 1.0f && !(isUnit && (f & TAA_MF_TRANSL))) ? TRUE : FALSE;
 	Int kind = -1;
 	if (ghost)
 	{
@@ -1325,7 +1329,8 @@ void R3DTaa::noteMesh(MeshClass *mesh)
 	// scene holds, carrying the DrawableInfo) kept its transform. Last frame's must be known, else it counts as moving.
 	// Ronin @bugfix 15/11/2026 DX9: per LOGIC step - an object moves only when logic steps (30 Hz) under uncapped frames, so a
 	// runner read as idle between steps, and idle needs `disoccv` to reset: each step left its outline.
-	if (kind == TAA_KIND_VEL)
+	Bool inPlace = FALSE;
+	if (kind == TAA_KIND_VEL || kind == TAA_KIND_GHOST)
 	{
 		const Matrix3D root = top->Get_Transform();
 		const UnsignedInt logicFrame = (TheGameLogic != NULL) ? TheGameLogic->getFrame() : s_moverFrame;
@@ -1338,8 +1343,11 @@ void R3DTaa::noteMesh(MeshClass *mesh)
 		sl->prevRoot  = root;
 		sl->rootStamp = s_moverFrame;
 		const Bool rootStill = ((Int)(logicFrame - sl->rootMovedLogic) >= 2) ? TRUE : FALSE;
-		if (rootStill && topInfo != NULL && topInfo->m_drawable != NULL && topInfo->m_drawable->isKindOf(KINDOF_INFANTRY))
+		if (kind == TAA_KIND_VEL && rootStill && topInfo != NULL && topInfo->m_drawable != NULL && topInfo->m_drawable->isKindOf(KINDOF_INFANTRY))
 			kind = TAA_KIND_VEL_IDLE;
+		// Ronin @bugfix 26/12/2026 DX9: a hovering aircraft: the rotor hub and the tail rotor spin where they are, so their shadow leaves no
+		// trail. In the mask it kept its spot of ground without anti-aliasing, and that shimmered.
+		inPlace = (rootStill && isUnit && topInfo->m_drawable->isKindOf(KINDOF_AIRCRAFT)) ? TRUE : FALSE;
 	}
 	if (isSkin && kind == TAA_KIND_TRANSLUCENT)
 		kind = -1;		// skins draw after the translucent pass; none are translucent in practice
@@ -1360,6 +1368,7 @@ void R3DTaa::noteMesh(MeshClass *mesh)
 		g.skinCur  = NULL;
 		g.skinPrev = NULL;
 		g.flash[0] = g.flash[1] = g.flash[2] = g.flash[3] = 0.0f;
+		g.inPlace = FALSE;
 		++s_reactCount;
 	}
 	if (kind < 0 || s_meshDrawCount >= TAA_MAX_MESH_DRAWS)
@@ -1376,6 +1385,7 @@ void R3DTaa::noteMesh(MeshClass *mesh)
 	d.flash[1] = flash[1];
 	d.flash[2] = flash[2];
 	d.flash[3] = flash[3];
+	d.inPlace = inPlace;
 	if (isSkin)
 		++s_skinDrawCount;
 	if (kind != TAA_KIND_VEL && kind != TAA_KIND_STILL && kind != TAA_KIND_VEL_IDLE)
@@ -1923,7 +1933,7 @@ static void renderMoverMask(Bool haveDepth)
 	for (Int k = 0; k < s_meshDrawCount; ++k)
 	{
 		const Int kind = s_meshDraws[k].kind;
-		if (kind == TAA_KIND_VEL || kind == TAA_KIND_VEL_REACT || kind == TAA_KIND_GHOST)
+		if ((kind == TAA_KIND_VEL || kind == TAA_KIND_VEL_REACT || kind == TAA_KIND_GHOST) && !s_meshDraws[k].inPlace)
 			++movers;
 	}
 	if (movers == 0 || !ensureMoverTargets())
@@ -1950,7 +1960,7 @@ static void renderMoverMask(Bool haveDepth)
 			for (Int k = 0; k < s_meshDrawCount; ++k)
 			{
 				TaaMeshDraw &md = s_meshDraws[k];
-				if (md.kind != TAA_KIND_VEL && md.kind != TAA_KIND_VEL_REACT && md.kind != TAA_KIND_GHOST)
+				if ((md.kind != TAA_KIND_VEL && md.kind != TAA_KIND_VEL_REACT && md.kind != TAA_KIND_GHOST) || md.inPlace)
 					continue;
 				MeshModelClass *mdl = md.mesh->Peek_Model();
 				if (mdl == NULL)
