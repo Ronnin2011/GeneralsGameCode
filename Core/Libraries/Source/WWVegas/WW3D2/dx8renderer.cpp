@@ -355,7 +355,7 @@ static bool Programmable_Rigid_Passes_Supported(MeshModelClass* model)
 }
 
 // Ronin @feature 12/11/2026 DX9: a reflective panel - pass 0 an opaque env reflection, pass 1 an alpha body, one texture each (the stealth
-// Comanche's body among 2,392 shipped meshes) - that a faded draw takes whole: Draw_Reflective_Rigid composites the body, pass 1 is skipped.
+// Comanche's body among 2,392 shipped meshes) - that a faded draw takes whole: Collect_Reflective_Rigid takes the body too, pass 1 is skipped.
 static bool Reflective_Body_In_One_Draw(MeshModelClass* model)
 {
 	if (model == nullptr || model->Get_Pass_Count() != 2 || model->Get_UV_Array_Count() != 1 ||
@@ -691,15 +691,8 @@ static RigidRenderPathType Render_Rigid_Mesh_With_Optional_Programmable_Effects(
 	Build_Programmable_Rigid_TexGen(
 		material, Classify_Programmable_Rigid_Texture_Mapping(material), singleRigidTexGen);
 
-	// Ronin @feature DX9: reflective env pass (per-pixel reflection). Rendered INLINE via
-	// Draw_Reflective_Rigid for two reasons: (1) it needs the dedicated m_reflectivePS (+ camera-pos /
-	// view-matrix PS constants) that the shared Flush_Single_Rigid pipeline (fixed m_instancePS) can't
-	// apply; (2) drawing immediately keeps this pass-0 BEFORE its pass-1 overlay, which is now BATCHED
-	// and flushes at container end (see the blended branch below). Intentionally independent of the
-	// single-rigid gate/pass-count: reflective meshes (SKYLIGHTS) are multi-pass and we WANT their
-	// pass-0 here. Reflective is a handful of meshes (§14f: ~free), so leaving it inline costs nothing;
-	// batch it only if a scene ever has many reflective meshes. Only fires for ENV reflection-vector
-	// mappers on opaque, normal-bearing, single-stage passes; everything else is untouched.
+	// Ronin @feature DX9: reflective env pass (per-pixel reflection, ReflectiveRigid.pso): the batch's too, whatever the mesh's pass count.
+	// Only ENV reflection-vector mappers on opaque, normal-bearing, single-stage passes; everything else is untouched.
 	static const bool ENABLE_REFLECTIVE_RIGID = true; // flip false to A/B against the legacy env path
 	if (ENABLE_REFLECTIVE_RIGID &&
 		TheDX8InstanceManager.Has_Reflective_PS() &&
@@ -712,15 +705,12 @@ static RigidRenderPathType Render_Rigid_Mesh_With_Optional_Programmable_Effects(
 		(fvfTexCount == 1) &&
 		(stage1Texture == nullptr)) {
 
-		RigidTexGen reflectiveTexGen = {};
-		reflectiveTexGen.enabled = false; // reflective PS computes reflect(V,N) itself; no FFP UV matrix
-
 		// Ronin @feature 12/11/2026 DX9: a reflective panel's body pass, for its faded draw (not used when it is not faded).
 		const bool reflBody = (rendererModel != nullptr) && renderer->Get_Pass() == 0 && Reflective_Body_In_One_Draw(rendererModel);
-		// Ronin @perf 13/11/2026 DX9: into the batch when nothing of its mesh draws inline after it - one pass, or a body the batch takes too
-		// (Reflective_Body_In_One_Draw); the flush keeps it before its body. Refused: inline as before.
-		if (rendererModel != nullptr && (rendererModel->Get_Pass_Count() == 1 || reflBody) &&
-			TheDX8InstanceManager.Collect_Reflective_Rigid(
+		// Ronin @feature 26/12/2026 DX9: drawn with the batch when nothing of its mesh draws outside it afterwards - one pass, or a body the
+		// batch takes too (the flush keeps it before its body); any other on the spot. Refused (a strip): the legacy env path.
+		const bool drawNow = (rendererModel == nullptr) || (rendererModel->Get_Pass_Count() != 1 && !reflBody);
+		if (TheDX8InstanceManager.Collect_Reflective_Rigid(
 				renderer,
 				geometryFVF,
 				lightEnv,
@@ -729,32 +719,8 @@ static RigidRenderPathType Render_Rigid_Mesh_With_Optional_Programmable_Effects(
 				worldTransform,
 				activeShader,
 				reflBody ? rendererModel->Peek_Single_Texture(1, 0) : nullptr,
-				reflBody ? rendererModel->Peek_Single_Material(1) : nullptr)) {
-			return RIGID_RENDER_PATH_SINGLE_RIGID;
-		}
-		if (TheDX8InstanceManager.Draw_Reflective_Rigid(
-				renderer,
-				geometryFVF,
-				lightEnv,
-				material,
-				stage0Texture,
-				worldTransform,
-				reflectiveTexGen,
-				reflBody ? rendererModel->Peek_Single_Texture(1, 0) : nullptr,
-				reflBody ? rendererModel->Peek_Single_Material(1) : nullptr)) {
-
-			#ifdef WWDEBUG
-			if (Rigid_Debug_Should_Log_Once("REFLECTIVE", texName)) {
-				WWDEBUG_SAY(("Rigid REFLECTIVE (per-pixel, inline): tex=%s", texName));
-			}
-			#endif
-
-			DX8Wrapper::BindLayoutFVF(geometryFVF, "Render_Rigid_Mesh reflective restore");
-			DX8Wrapper::Set_Texture(0, stage0Texture);
-			DX8Wrapper::Set_Texture(1, stage1Texture);
-			DX8Wrapper::Set_Material(material);
-			DX8Wrapper::Set_Shader(activeShader);
-			DX8Wrapper::Apply_Render_State_Changes();
+				reflBody ? rendererModel->Peek_Single_Material(1) : nullptr,
+				drawNow)) {
 			return RIGID_RENDER_PATH_SINGLE_RIGID;
 		}
 	}
@@ -786,7 +752,7 @@ static RigidRenderPathType Render_Rigid_Mesh_With_Optional_Programmable_Effects(
 		// per-mesh transition (the ~70 fps in §14f). Flush_Single_Rigid's per-shader-group render-state
 		// path applies THIS record's alpha-blend shader, so opaque + blended records coexist in one
 		// flush. Draws in collection (render) order -> the overlay still lands after the geometry it
-		// sits on, and after its own reflective pass-0 (inline, drawn before the container-end flush).
+		// sits on, and after its own reflective pass-0 (earlier in this batch, or drawn on the spot).
 		if (TheDX8InstanceManager.Collect_Single_Rigid(
 				renderer,
 				geometryFVF,

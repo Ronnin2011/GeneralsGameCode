@@ -1,6 +1,5 @@
 /// Ronin @feature 16/05/2026 DX9: sample the terrain cloud field on rigid instanced meshes.
 // Ronin @bugfix 17/05/2026 DX9: gate the tex2D call behind the cloud-enabled flag.
-// Ronin @diagnostic 22/05/2026 DX9: one-shot debug output modes for the cloud path.
 // Ronin @feature 23/05/2026 DX9 R2: rigid normal mapping (phase 2).
 //   * Upgraded to ps_3_0 so we can use ddx/ddy to reconstruct a tangent basis
 //     directly from interpolated worldPos + uv0 (no authored tangents needed yet).
@@ -22,7 +21,6 @@ sampler2D g_ShadowSampler : register(s3);
 sampler2D g_ShadowSamplerFar : register(s4);  // §29i.3 step 2 — far cascade
 
 float4 g_CloudParams : register(c0); // x = cloud enable
-float4 g_DebugParams : register(c1);
 float4 g_NormalMapParams : register(c2); // x = enable, y = intensity
 float4 g_PS_Lights[8] : register(c3); // c3..c10: lights 0..3, the direction towards it then its colour
 float4 g_PS_NumLights : register(c11); // x = number of lights (0..4)
@@ -66,7 +64,6 @@ struct PS_INPUT
 float4 meshColour(PS_INPUT input, out float3 sunShade)
 {
     sunShade = float3(1.0f, 1.0f, 1.0f);
-    const int debugMode = (int) (g_DebugParams.x + 0.5f);
 
     float4 texel = tex2D(g_DiffuseSampler, input.uv0);
     float4 baseColor = texel * input.diffuse;
@@ -138,23 +135,6 @@ float4 meshColour(PS_INPUT input, out float3 sunShade)
     if (g_CloudParams.x > 0.0f)
     {
         cloudSample = tex2D(g_CloudSampler, input.uv1).rgb;
-    }
-
-    if (debugMode == 1)
-    {
-        return input.diffuse;
-    }
-    if (debugMode == 2)
-    {
-        return baseColor;
-    }
-    if (debugMode == 3)
-    {
-        return float4(cloudSample, 1.0f);
-    }
-    if (debugMode == 4)
-    {
-        return float4(frac(input.uv1.x), frac(input.uv1.y), 0.0f, 1.0f);
     }
 
     float4 color = baseColor;

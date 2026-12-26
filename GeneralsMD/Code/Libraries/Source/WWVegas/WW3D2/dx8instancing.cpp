@@ -19,7 +19,6 @@
 // Ronin @feature 18/02/2026 DX9: Hardware instancing for rigid mesh batching
 
 #include <d3d9.h>
-#include <d3dx9math.h>
 #include <algorithm>   // Ronin @perf §16 DX9: std::stable_sort over the single-rigid draw-order index array
 
 #include "dx8instancing.h"
@@ -47,9 +46,8 @@ DX8InstanceManagerClass TheDX8InstanceManager;
 // Ronin @feature 23/05/2026 DX9 R2/R3: resolver lives in dx8renderer.cpp.
 extern TextureClass* Get_Normal_Map_For_Diffuse_Texture(TextureClass* diffuseTexture);
 
-// Ronin @feature 07/06/2026 DX9: Per-instance lighting payload. Mirrors the lightenv
-// branch of Build_Rigid_Shader_Lighting_Constants so a collected instance carries the
-// same ambient + up to 4 directional lights the single-rigid path would have uploaded.
+// Ronin @feature 07/06/2026 DX9: Per-instance lighting payload: the light environment's
+// ambient + up to 4 directional lights.
 void DX8InstanceManagerClass::Extract_Instance_Lighting(LightEnvironmentClass* lightEnv, InstanceData& inst)
 {
 	memset(inst.ambient, 0, sizeof(inst.ambient));
@@ -102,263 +100,6 @@ namespace
 		}
 	}
 
-	struct RigidShaderLightingConstants
-	{
-		float c4[4];
-		float c5[4];
-		float c6[4];
-		float c7[4];
-		float c8[4];
-		float c9[4];
-		float c10[4];
-		float c11[4];
-		float c12[4];
-		float c13[4];
-		float c15[4];
-		float c16[4];
-		float c17[4];
-		float c18[4];
-		float numLights;
-	};
-
-	static void Get_Rigid_Shader_Light_Constant_Slots(
-		RigidShaderLightingConstants* constants,
-		int lightIndex,
-		float** dirOut,
-		float** diffOut)
-	{
-		*dirOut = nullptr;
-		*diffOut = nullptr;
-
-		switch (lightIndex) {
-		default:
-			break;
-		case 0:
-			*dirOut = constants->c5;
-			*diffOut = constants->c6;
-			break;
-		case 1:
-			*dirOut = constants->c11;
-			*diffOut = constants->c12;
-			break;
-		case 2:
-			*dirOut = constants->c15;
-			*diffOut = constants->c16;
-			break;
-		case 3:
-			*dirOut = constants->c17;
-			*diffOut = constants->c18;
-			break;
-		}
-	}
-
-	static void Upload_Rigid_View_Projection(IDirect3DDevice9* dev, D3DXMATRIX* dxViewOut)
-	{
-		D3DMATRIX viewMat, projMat;
-		dev->GetTransform(D3DTS_VIEW, &viewMat);
-		dev->GetTransform(D3DTS_PROJECTION, &projMat);
-
-		D3DXMATRIX dxView(viewMat), dxProj(projMat), dxViewProj;
-		D3DXMatrixMultiply(&dxViewProj, &dxView, &dxProj);
-
-		D3DXMATRIX dxViewProjT;
-		D3DXMatrixTranspose(&dxViewProjT, &dxViewProj);
-		dev->SetVertexShaderConstantF(0, (const float*)&dxViewProjT, 4);
-
-		if (dxViewOut != nullptr) {
-			*dxViewOut = dxView;
-		}
-	}
-
-	static void Build_Rigid_Shader_Lighting_Constants(
-		IDirect3DDevice9* dev,
-		DWORD geometryFVF,
-		LightEnvironmentClass* lightEnv,
-		VertexMaterialClass* material,
-		const D3DXMATRIX& dxView,
-		RigidShaderLightingConstants* outConstants)
-	{
-		if (outConstants == nullptr) {
-			return;
-		}
-
-		memset(outConstants, 0, sizeof(*outConstants));
-
-		float ambientR = 0.0f, ambientG = 0.0f, ambientB = 0.0f;
-
-		if (lightEnv != nullptr) {
-			const Vector3& eqAmb = lightEnv->Get_Equivalent_Ambient();
-			ambientR = eqAmb.X;
-			ambientG = eqAmb.Y;
-			ambientB = eqAmb.Z;
-		}
-		else {
-			DWORD ambientDW = 0;
-			dev->GetRenderState(D3DRS_AMBIENT, &ambientDW);
-			ambientR = ((ambientDW >> 16) & 0xFF) / 255.0f;
-			ambientG = ((ambientDW >> 8) & 0xFF) / 255.0f;
-			ambientB = ((ambientDW >> 0) & 0xFF) / 255.0f;
-		}
-
-		outConstants->c4[0] = ambientR;
-		outConstants->c4[1] = ambientG;
-		outConstants->c4[2] = ambientB;
-		outConstants->c4[3] = 0.0f;
-
-		int numLights = 0;
-
-		if (lightEnv != nullptr) {
-			const int envLightCount = lightEnv->Get_Light_Count();
-			for (int li = 0; li < envLightCount && numLights < 4; ++li) {
-				const Vector3& worldDir = lightEnv->Get_Light_Direction(li);
-				const Vector3& diffuse = lightEnv->Get_Light_Diffuse(li);
-
-				float* dirOut = nullptr;
-				float* diffOut = nullptr;
-				Get_Rigid_Shader_Light_Constant_Slots(outConstants, numLights, &dirOut, &diffOut);
-				if (dirOut == nullptr || diffOut == nullptr) {
-					break;
-				}
-
-				dirOut[0] = worldDir.X;
-				dirOut[1] = worldDir.Y;
-				dirOut[2] = worldDir.Z;
-				dirOut[3] = 0.0f;
-
-				diffOut[0] = diffuse.X;
-				diffOut[1] = diffuse.Y;
-				diffOut[2] = diffuse.Z;
-				diffOut[3] = 0.0f;
-
-				++numLights;
-			}
-		}
-		else {
-			D3DXMATRIX dxViewInv;
-			D3DXMatrixInverse(&dxViewInv, nullptr, &dxView);
-
-			for (int li = 0; li < 4; ++li) {
-				BOOL lightEnabled = FALSE;
-				dev->GetLightEnable(li, &lightEnabled);
-				if (!lightEnabled) {
-					continue;
-				}
-
-				D3DLIGHT9 light;
-				memset(&light, 0, sizeof(light));
-				dev->GetLight(li, &light);
-
-				D3DXVECTOR3 camDir(light.Direction.x, light.Direction.y, light.Direction.z);
-				D3DXVECTOR3 worldDir;
-				D3DXVec3TransformNormal(&worldDir, &camDir, &dxViewInv);
-				D3DXVec3Normalize(&worldDir, &worldDir);
-
-				float* dirOut = nullptr;
-				float* diffOut = nullptr;
-				Get_Rigid_Shader_Light_Constant_Slots(outConstants, numLights, &dirOut, &diffOut);
-				if (dirOut == nullptr || diffOut == nullptr) {
-					break;
-				}
-
-				dirOut[0] = -worldDir.x;
-				dirOut[1] = -worldDir.y;
-				dirOut[2] = -worldDir.z;
-				dirOut[3] = 0.0f;
-
-				diffOut[0] = light.Diffuse.r;
-				diffOut[1] = light.Diffuse.g;
-				diffOut[2] = light.Diffuse.b;
-				diffOut[3] = 0.0f;
-
-				++numLights;
-			}
-		}
-
-		Vector3 matDiffuse(1.0f, 1.0f, 1.0f);
-		Vector3 matEmissive(0.0f, 0.0f, 0.0f);
-		Vector3 matAmbient(1.0f, 1.0f, 1.0f);
-		float matOpacity = 1.0f;
-
-		if (material != nullptr) {
-			material->Get_Diffuse(&matDiffuse);
-			material->Get_Emissive(&matEmissive);
-			material->Get_Ambient(&matAmbient);
-			matOpacity = material->Get_Opacity();
-		}
-
-		outConstants->c7[0] = matDiffuse.X;
-		outConstants->c7[1] = matDiffuse.Y;
-		outConstants->c7[2] = matDiffuse.Z;
-		outConstants->c7[3] = matOpacity;
-
-		outConstants->c8[0] = matEmissive.X;
-		outConstants->c8[1] = matEmissive.Y;
-		outConstants->c8[2] = matEmissive.Z;
-		outConstants->c8[3] = 0.0f;
-
-		outConstants->c10[0] = matAmbient.X;
-		outConstants->c10[1] = matAmbient.Y;
-		outConstants->c10[2] = matAmbient.Z;
-		outConstants->c10[3] = 0.0f;
-
-		DWORD lightingRS = FALSE;
-		dev->GetRenderState(D3DRS_LIGHTING, &lightingRS);
-		float hasVertexColorFlag = (geometryFVF & D3DFVF_DIFFUSE) ? 1.0f : 0.0f;
-		outConstants->c9[0] = lightingRS ? 1.0f : 0.0f;
-		outConstants->c9[1] = hasVertexColorFlag;
-		outConstants->c9[2] = (float)numLights;
-		outConstants->c9[3] = 0.0f;
-
-		DWORD diffuseSrc = D3DMCS_MATERIAL, ambientSrc = D3DMCS_MATERIAL, emissiveSrc = D3DMCS_MATERIAL;
-		dev->GetRenderState(D3DRS_DIFFUSEMATERIALSOURCE, &diffuseSrc);
-		dev->GetRenderState(D3DRS_AMBIENTMATERIALSOURCE, &ambientSrc);
-		dev->GetRenderState(D3DRS_EMISSIVEMATERIALSOURCE, &emissiveSrc);
-
-		outConstants->c13[0] = (diffuseSrc == D3DMCS_COLOR1 || diffuseSrc == D3DMCS_COLOR2) ? 1.0f : 0.0f;
-		outConstants->c13[1] = (ambientSrc == D3DMCS_COLOR1 || ambientSrc == D3DMCS_COLOR2) ? 1.0f : 0.0f;
-		outConstants->c13[2] = (emissiveSrc == D3DMCS_COLOR1 || emissiveSrc == D3DMCS_COLOR2) ? 1.0f : 0.0f;
-		outConstants->c13[3] = 0.0f;
-
-		outConstants->numLights = (float)numLights;
-	}
-
-	static void Upload_Rigid_Shader_VS_Lighting_Constants(
-		IDirect3DDevice9* dev,
-		const RigidShaderLightingConstants& constants)
-	{
-		dev->SetVertexShaderConstantF(4, constants.c4, 1);
-		dev->SetVertexShaderConstantF(5, constants.c5, 1);
-		dev->SetVertexShaderConstantF(6, constants.c6, 1);
-		dev->SetVertexShaderConstantF(7, constants.c7, 1);
-		dev->SetVertexShaderConstantF(8, constants.c8, 1);
-		dev->SetVertexShaderConstantF(9, constants.c9, 1);
-		dev->SetVertexShaderConstantF(10, constants.c10, 1);
-		dev->SetVertexShaderConstantF(11, constants.c11, 1);
-		dev->SetVertexShaderConstantF(12, constants.c12, 1);
-		dev->SetVertexShaderConstantF(13, constants.c13, 1);
-		dev->SetVertexShaderConstantF(15, constants.c15, 1);
-		dev->SetVertexShaderConstantF(16, constants.c16, 1);
-		dev->SetVertexShaderConstantF(17, constants.c17, 1);
-		dev->SetVertexShaderConstantF(18, constants.c18, 1);
-	}
-
-	static void Upload_Rigid_Shader_PS_Lighting_Constants(
-		IDirect3DDevice9* dev,
-		const RigidShaderLightingConstants& constants)
-	{
-		dev->SetPixelShaderConstantF(3, constants.c5, 1);
-		dev->SetPixelShaderConstantF(4, constants.c6, 1);
-		dev->SetPixelShaderConstantF(5, constants.c11, 1);
-		dev->SetPixelShaderConstantF(6, constants.c12, 1);
-		dev->SetPixelShaderConstantF(7, constants.c15, 1);
-		dev->SetPixelShaderConstantF(8, constants.c16, 1);
-		dev->SetPixelShaderConstantF(9, constants.c17, 1);
-		dev->SetPixelShaderConstantF(10, constants.c18, 1);
-
-		const float psC11[4] = { constants.numLights, 0.0f, 0.0f, 0.0f };
-		dev->SetPixelShaderConstantF(11, psC11, 1);
-	}
-
 	// Ronin @feature 26/12/2026 DX9: the unit shaders' constants for the pass layer, by their names in RigidInstance.hlsl, RigidInstance_ps.hlsl and
 	// ReflectiveRigid_ps.hlsl.
 	static R3DPass::Uniform* Vec4_Uniform(const char* name, int count = 1) { return R3DPass::createUniform(name, R3DPass::UNIFORM_VEC4, count); }
@@ -377,7 +118,6 @@ namespace
 		R3DPass::Uniform* texRow0 = Vec4_Uniform("g_TexMatrixRow0");
 		R3DPass::Uniform* texRow1 = Vec4_Uniform("g_TexMatrixRow1");
 		// a mesh's pixels: its normal map and lights, the sun's shadow, the fog of war, the specular switch, the cut-outs' limit
-		R3DPass::Uniform* debug = Vec4_Uniform("g_DebugParams");
 		R3DPass::Uniform* normalMap = Vec4_Uniform("g_NormalMapParams");
 		R3DPass::Uniform* lights = Vec4_Uniform("g_PS_Lights", 8);
 		R3DPass::Uniform* numLights = Vec4_Uniform("g_PS_NumLights");
@@ -507,19 +247,9 @@ namespace
 DX8InstanceManagerClass::DX8InstanceManagerClass()
 	: m_available(false)
 	, m_enabled(true)
-	, m_singleRigidVB(nullptr)
-	, m_singleRigidCursor(0)
-	, m_instanceVS(nullptr)
-	, m_instanceVSNoColor(nullptr)
-	, m_rigidVS(nullptr)
-	, m_rigidVSNoColor(nullptr)
-	, m_reflectivePS(nullptr)
-	, m_reflectiveBodyPS(nullptr)
 	, m_instanceRing(nullptr)
 	, m_instanceLayoutCount(0)
 	, m_additiveProgram(nullptr)
-	, m_declCacheCount(0)
-	, m_geometryDeclCacheCount(0)
 	, m_pendingSingleRigidCount(0)
 	, m_srFVF(0)
 	, m_srSkinBatch(false)
@@ -549,10 +279,8 @@ DX8InstanceManagerClass::DX8InstanceManagerClass()
 	, m_lastFrameAdditiveParts(0)
 	, m_lastFrameAdditiveDraws(0)
 {
-	memset(m_declCache, 0, sizeof(m_declCache));
 	memset(m_instanceLayouts, 0, sizeof(m_instanceLayouts));
 	memset(m_rigidPrograms, 0, sizeof(m_rigidPrograms));
-	memset(m_geometryDeclCache, 0, sizeof(m_geometryDeclCache));
 }
 
 // ----------------------------------------------------------------------------
@@ -561,14 +289,6 @@ void DX8InstanceManagerClass::Release_Resources()
 {
   Release_Instance_Texture_Caches();
 
-	if (m_singleRigidVB) { m_singleRigidVB->Release(); m_singleRigidVB = nullptr; }
-	m_singleRigidCursor = 0;
-	if (m_instanceVS) { m_instanceVS->Release(); m_instanceVS = nullptr; }
-	if (m_instanceVSNoColor) { m_instanceVSNoColor->Release(); m_instanceVSNoColor = nullptr; }
-	if (m_rigidVS) { m_rigidVS->Release(); m_rigidVS = nullptr; }
-	if (m_rigidVSNoColor) { m_rigidVSNoColor->Release(); m_rigidVSNoColor = nullptr; }
-	if (m_reflectivePS) { m_reflectivePS->Release(); m_reflectivePS = nullptr; }
-	if (m_reflectiveBodyPS) { m_reflectiveBodyPS->Release(); m_reflectiveBodyPS = nullptr; }	// Ronin @feature 12/11/2026 DX9
 	R3DPass::freeProgram(m_additiveProgram);	// Ronin @feature 26/12/2026 DX9: the pass layer's, the ring before a device reset
 	for (int v = 0; v < 2; ++v) {
 		for (int p = 0; p < RIGID_PROGRAMS; ++p) {
@@ -581,123 +301,14 @@ void DX8InstanceManagerClass::Release_Resources()
 	}
 	m_instanceLayoutCount = 0;
 	m_pendingAdditiveCount = 0;
-
-	for (unsigned i = 0; i < m_declCacheCount; ++i) {
-		if (m_declCache[i].decl) {
-			m_declCache[i].decl->Release();
-			m_declCache[i].decl = nullptr;
-		}
-	}
-	m_declCacheCount = 0;
-
-	for (unsigned i = 0; i < m_geometryDeclCacheCount; ++i) {
-		if (m_geometryDeclCache[i].decl) {
-			m_geometryDeclCache[i].decl->Release();
-			m_geometryDeclCache[i].decl = nullptr;
-		}
-	}
-	m_geometryDeclCacheCount = 0;
-}
-
-// ----------------------------------------------------------------------------
-
-IDirect3DVertexDeclaration9* DX8InstanceManagerClass::Get_Or_Create_Geometry_Decl(DWORD geometryFVF)
-{
-	for (unsigned i = 0; i < m_geometryDeclCacheCount; ++i) {
-		if (m_geometryDeclCache[i].fvf == geometryFVF) {
-			return m_geometryDeclCache[i].decl;
-		}
-	}
-
-	IDirect3DDevice9* dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!dev) return nullptr;
-
-	D3DVERTEXELEMENT9 elements[20];
-	int idx = 0;
-	WORD offset = 0;
-
-	if (geometryFVF & D3DFVF_XYZ) {
-		elements[idx++] = { 0, offset, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0 };
-		offset += 12;
-	}
-	else if (geometryFVF & D3DFVF_XYZRHW) {
-		elements[idx++] = { 0, offset, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITIONT, 0 };
-		offset += 16;
-	}
-
-	if (geometryFVF & D3DFVF_NORMAL) {
-		elements[idx++] = { 0, offset, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL, 0 };
-		offset += 12;
-	}
-
-	if (geometryFVF & D3DFVF_DIFFUSE) {
-		elements[idx++] = { 0, offset, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0 };
-		offset += 4;
-	}
-
-	if (geometryFVF & D3DFVF_SPECULAR) {
-		elements[idx++] = { 0, offset, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 1 };
-		offset += 4;
-	}
-
-	const int texCount = (geometryFVF & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT;
-	if (texCount > 0) {
-		elements[idx++] = { 0, offset, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 };
-		offset += 8;
-	}
-
-	elements[idx] = D3DDECL_END();
-
-	IDirect3DVertexDeclaration9* newDecl = nullptr;
-	HRESULT hr = dev->CreateVertexDeclaration(elements, &newDecl);
-	if (FAILED(hr)) {
-		WWDEBUG_SAY(("DX8InstanceManager: CreateVertexDeclaration (geometry) for FVF 0x%08X failed: 0x%08X", geometryFVF, hr));
-		return nullptr;
-	}
-
-	if (m_geometryDeclCacheCount < MAX_CACHED_DECLS) {
-		m_geometryDeclCache[m_geometryDeclCacheCount].fvf = geometryFVF;
-		m_geometryDeclCache[m_geometryDeclCacheCount].decl = newDecl;
-		m_geometryDeclCacheCount++;
-	}
-	else {
-		if (m_geometryDeclCache[0].decl) {
-			m_geometryDeclCache[0].decl->Release();
-		}
-		memmove(&m_geometryDeclCache[0], &m_geometryDeclCache[1], sizeof(CachedDecl) * (MAX_CACHED_DECLS - 1));
-		m_geometryDeclCache[MAX_CACHED_DECLS - 1].fvf = geometryFVF;
-		m_geometryDeclCache[MAX_CACHED_DECLS - 1].decl = newDecl;
-	}
-
-	return newDecl;
 }
 
 // ----------------------------------------------------------------------------
 
 bool DX8InstanceManagerClass::Load_Instance_Shader()
 {
-	// Ronin @bugfix 07/03/2026 DX9: Load two instancing VS variants:
-	//  - RigidInstance.vso         for FVFs with D3DFVF_DIFFUSE / COLOR0
-	//  - RigidInstance_NoColor.vso for FVFs without vertex diffuse color
-	if (!Load_Vertex_Shader_From_File("shaders\\RigidInstance.vso", &m_instanceVS)) {
-		WWDEBUG_SAY(("DX8InstanceManager: Failed loading shaders\\RigidInstance.vso"));
-		return false;
-	}
-
-	if (!Load_Vertex_Shader_From_File("shaders\\RigidInstance_NoColor.vso", &m_instanceVSNoColor)) {
-		WWDEBUG_SAY(("DX8InstanceManager: Failed loading shaders\\RigidInstance_NoColor.vso"));
-		return false;
-	}
-
-	// Ronin @bugfix 23/05/2026 DX9 R3: Disable the non-instanced programmable
-	// rigid fallback for now. Persistent artifacts remain even after reusing the
-	// instanced shader/declaration path, so the safe behavior is to fall back to
-	// the legacy rigid renderer until the root cause is properly identified.
-	m_rigidVS = nullptr;
-	m_rigidVSNoColor = nullptr;
-
 	// Ronin @feature 26/12/2026 DX9: the batch's programs on the pass layer: without and with a colour in the vertices x a solid mesh, a cut-out,
-	// a reflection, a faded panel. The last two may be missing: those panels then stay on the old path.
+	// a reflection, a faded panel. The last two may be missing: those panels then stay with the stock renderer.
 	static const char* const VERTEX_FILES[2] = { "shaders\\RigidInstance_NoColor.vso", "shaders\\RigidInstance.vso" };
 	static const char* const PIXEL_FILES[RIGID_PROGRAMS] = { "shaders\\RigidInstance.pso", "shaders\\RigidInstanceCutout.pso",
 		"shaders\\ReflectiveRigid.pso", "shaders\\ReflectiveRigidBody.pso" };
@@ -709,19 +320,6 @@ bool DX8InstanceManagerClass::Load_Instance_Shader()
 				return false;
 			}
 		}
-	}
-
-	// Ronin @feature DX9: per-pixel environment reflection PS for the reflective pass-0 of
-	// reflective rigid meshes (SKYLIGHTS lakedusk). NON-FATAL: if absent we keep those meshes
-	// on the legacy env path, so a missing .pso never breaks rigid rendering.
-	if (!Load_Pixel_Shader_From_File("shaders\\ReflectiveRigid.pso", &m_reflectivePS)) {
-		WWDEBUG_SAY(("DX8InstanceManager: ReflectiveRigid.pso not loaded; reflective rigid path disabled"));
-		m_reflectivePS = nullptr;
-	}
-	// Ronin @feature 12/11/2026 DX9: the faded reflective panel in one draw. Non-fatal: without it a faded panel stays on the old path.
-	if (!Load_Pixel_Shader_From_File("shaders\\ReflectiveRigidBody.pso", &m_reflectiveBodyPS)) {
-		WWDEBUG_SAY(("DX8InstanceManager: ReflectiveRigidBody.pso not loaded; faded reflective panels stay on the old path"));
-		m_reflectiveBodyPS = nullptr;
 	}
 
 	// Ronin @perf 07/11/2026 DX9: the additive parts' PS. Non-fatal: without it they stay in the sorting pool.
@@ -803,7 +401,7 @@ void DX8InstanceManagerClass::Set_Shadow_Map_Far(IDirect3DBaseTexture9* tex, con
 // Ronin @feature 10/10/2026 DX9: lighting part 3 - set by R3DLocalLights, called round Flush_Single_Rigid's draws.
 DX8InstanceManagerClass::SunShadeHookFunc DX8InstanceManagerClass::s_SunShadeBegin = nullptr;
 DX8InstanceManagerClass::SunShadeHookFunc DX8InstanceManagerClass::s_SunShadeEnd = nullptr;
-// Ronin @feature 18/10/2026 DX9: the reflections' change mask - R3DTaa's, set by R3DLocalLights, round Draw_Reflective_Rigid's draw.
+// Ronin @feature 18/10/2026 DX9: the reflections' change mask - R3DTaa's, set by R3DLocalLights, round the batch's reflections.
 DX8InstanceManagerClass::ReflectMaskBeginFunc DX8InstanceManagerClass::s_ReflectMaskBegin = nullptr;
 DX8InstanceManagerClass::SunShadeHookFunc DX8InstanceManagerClass::s_ReflectMaskEnd = nullptr;
 // Ronin @perf 14/11/2026 DX9: the faded objects' pass, depth first - their records may sort (Build_Single_Rigid_Order).
@@ -861,99 +459,6 @@ void DX8InstanceManagerClass::Set_Screen_Reflection(IDirect3DTexture9* prevColou
 		memset(s_ssrOlderC, 0, sizeof(s_ssrOlderC));
 }
 
-// Ronin @perf 13/11/2026 DX9: the reflection's state that holds for a whole frame - view (c56..c59), sky (c60, s6), ground (c61..c64, s7),
-// screen-space reflections (c76..c81, s8, s9). Once per batch, or per inline draw. True = screen-space reflections are on.
-static bool Bind_Reflective_Frame_State(IDirect3DDevice9* dev, const D3DXMATRIX& dxView)
-{
-	D3DXMATRIX viewT;
-	D3DXMatrixTranspose(&viewT, &dxView);
-	dev->SetPixelShaderConstantF(56, (const float*)&viewT, 4);
-
-	const float skyC[4] = { (s_skyCube != nullptr) ? s_skyReflectMode : 0.0f, 0.0f, 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(60, skyC, 1);
-	dev->SetTexture(6, s_skyCube);
-	if (s_skyCube != nullptr) {
-		dev->SetSamplerState(6, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(6, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(6, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-	}
-
-	float groundC[16];
-	memcpy(groundC, s_reflGroundC, sizeof(groundC));
-	if (s_reflGround == nullptr)
-		groundC[4] = 0.0f;
-	dev->SetPixelShaderConstantF(61, groundC, 4);
-	dev->SetTexture(7, s_reflGround);
-	if (s_reflGround != nullptr) {
-		dev->SetSamplerState(7, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(7, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(7, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetSamplerState(7, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		dev->SetSamplerState(7, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	}
-
-	const bool ssrOn = (s_ssrColour != nullptr) && (s_ssrDepth != nullptr) && !ShaderClass::Is_Backface_Culling_Inverted();
-	float ssrC[24];
-	memcpy(ssrC, s_ssrC, sizeof(ssrC));
-	if (!ssrOn)
-		ssrC[20] = 0.0f;
-	dev->SetPixelShaderConstantF(76, ssrC, 6);
-	dev->SetTexture(8, ssrOn ? s_ssrColour : nullptr);
-	dev->SetTexture(9, ssrOn ? s_ssrDepth : nullptr);
-	if (ssrOn) {
-		for (DWORD st = 8; st <= 9; ++st) {
-			const DWORD filter = (st == 9) ? D3DTEXF_POINT : D3DTEXF_LINEAR;	// the depth is packed: never blended
-			dev->SetSamplerState(st, D3DSAMP_MINFILTER, filter);
-			dev->SetSamplerState(st, D3DSAMP_MAGFILTER, filter);
-			dev->SetSamplerState(st, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-			dev->SetSamplerState(st, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-			dev->SetSamplerState(st, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-		}
-	}
-	return ssrOn;
-}
-
-// Ronin @perf 13/11/2026 DX9: the change mask's constants (c69..c74; c74.x = 1 while it is bound) and the frame before last on s10.
-// Ronin @feature 25/12/2026 DX9: with the mask on target 1 where wanted (R3DTaa's hook) and its mover mark's inputs; TRUE = bound.
-static bool Begin_Reflect_Mark(IDirect3DDevice9* dev, bool wanted)
-{
-	ReflectMarkInputs in = { nullptr, nullptr, { 0.0f, 0.0f, 0.0f, 0.0f } };
-	const bool bound = wanted && DX8InstanceManagerClass::s_ReflectMaskBegin != nullptr &&
-		DX8InstanceManagerClass::s_ReflectMaskEnd != nullptr && DX8InstanceManagerClass::s_ReflectMaskBegin(in);
-	float markC[24];
-	memcpy(markC, s_ssrOlderC, sizeof(markC));
-	markC[20] = bound ? 1.0f : 0.0f;
-	dev->SetPixelShaderConstantF(69, markC, 6);
-	dev->SetTexture(10, bound ? s_ssrOlder : nullptr);
-	if (bound) {
-		dev->SetSamplerState(10, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(10, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(10, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetSamplerState(10, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		dev->SetSamplerState(10, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-		// Ronin @feature 19/10/2026 DX9: the mover mark's inputs - last frame's velocity and the frame before's, on s11 / s12
-		dev->SetTexture(11, in.velocity);
-		dev->SetTexture(12, in.velocityBefore);
-		for (DWORD st = 11; st <= 12; ++st) {
-			dev->SetSamplerState(st, D3DSAMP_MINFILTER, D3DTEXF_POINT);		// packed: never blended
-			dev->SetSamplerState(st, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-			dev->SetSamplerState(st, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-			dev->SetSamplerState(st, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-			dev->SetSamplerState(st, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-		}
-		dev->SetPixelShaderConstantF(75, in.c75, 1);
-	}
-	return bound;
-}
-
-// Ronin @feature 25/12/2026 DX9: after the marked draws: the mask off target 1, the velocity pair back to TAA.
-static void End_Reflect_Mark(IDirect3DDevice9* dev)
-{
-	DX8InstanceManagerClass::s_ReflectMaskEnd();
-	dev->SetTexture(11, nullptr);
-	dev->SetTexture(12, nullptr);
-}
-
 // Ronin @perf 13/11/2026 DX9: a faded panel's body light: the reflection's through the two passes' materials (scale x it + add).
 static void Panel_Body_Light(VertexMaterialClass* envMaterial, VertexMaterialClass* bodyMaterial, float scale[4], float add[4])
 {
@@ -978,28 +483,6 @@ static void Panel_Body_Light(VertexMaterialClass* envMaterial, VertexMaterialCla
 	}
 }
 
-// Ronin @perf 13/11/2026 DX9: a faded panel's body - its texture on s13 (none: c30.x = 0, a faded reflection alone) and its light, the
-// reflection's through the two passes' materials (c31 x it + c32). Shared by the inline draw and the batch.
-static void Bind_Reflective_Body(IDirect3DDevice9* dev, VertexMaterialClass* envMaterial, VertexMaterialClass* bodyMaterial,
-	TextureClass* bodyTexture)
-{
-	float psC31[4], psC32[4];
-	Panel_Body_Light(envMaterial, bodyMaterial, psC31, psC32);
-	const float psC30[4] = { (bodyTexture != nullptr) ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(30, psC30, 1);
-	dev->SetPixelShaderConstantF(31, psC31, 1);
-	dev->SetPixelShaderConstantF(32, psC32, 1);
-	if (bodyTexture != nullptr) {
-		bodyTexture->Init();	// as the batch does: after a reset a raw Peek never asks for the reload
-	}
-	dev->SetTexture(13, (bodyTexture != nullptr) ? bodyTexture->Peek_D3D_Texture() : nullptr);
-	dev->SetSamplerState(13, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(13, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(13, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(13, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-	dev->SetSamplerState(13, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-}
-
 // Ronin @diagnostic 26/06/2026 DX9 P2: how many category flushes per frame (=> avg batch size).
 // Many tiny flushes => per-category pipeline re-setup is the cost; few big ones => it's per-mesh.
 static unsigned g_SR_FlushCount          = 0;
@@ -1008,402 +491,6 @@ static unsigned g_SR_LastFrameFlushCount = 0;
 // Accessors for the on-screen readout in W3DDisplay.cpp (kept OUT of the debug-stats system).
 unsigned DX8_Get_Single_Rigid_Last_Frame_Draw_Count()  { return g_SR_LastFrameCount; }
 unsigned DX8_Get_Single_Rigid_Last_Frame_Flush_Count() { return g_SR_LastFrameFlushCount; }
-
-
-// Ronin @bugfix 23/05/2026 DX9 R3: one world transform through stream 1, visually identical to a batch.
-// Ronin @cleanup 01/08/2026 §16: was Draw_Single_Rigid(..., reflective). Specialized to the one draw that
-// can't be batched -- needs m_reflectivePS + per-draw camera/view constants, and must land before its
-// batched pass-1 overlay. Detail: InstancingMergePlan.md §11e.
-bool DX8InstanceManagerClass::Draw_Reflective_Rigid(
-	DX8PolygonRendererClass* renderer,
-	DWORD geometryFVF,
-	LightEnvironmentClass* lightEnv,
-	VertexMaterialClass* material,
-	TextureClass* diffuseTexture,
-	const Matrix3D& worldTransform,
-	const RigidTexGen& texGen,
-	TextureClass* bodyTexture,
-	VertexMaterialClass* bodyMaterial)
-{
-
-	// Ronin @bugfix 31/07/2026 §16 DX9: strips can NEVER take the programmable path. The only draw this
-	// function issues is Render_Instanced -- a bare D3DPT_TRIANGLELIST DrawIndexedPrimitive with
-	// index_count/3 primitives -- while a strip needs Draw_Strip. Returning false makes the caller fall
-	// through to legacy FFP, whose Render() branches on Is_Strip() correctly.
-	if (renderer == nullptr || renderer->Is_Strip()) {
-		return false;
-	}
-
-	// Ronin @diagnostic 01/08/2026 §16 DX9: reflective meshes are their own line item now. They used to
-	// bump g_SR_DrawCount, which silently inflated [SR] draws/frame above [INST] recs (that was the
-	// 556-vs-555 gap) because the [SR] counter is fed by Collect_Single_Rigid and reflective draws never
-	// go through it. Rolled here so the frame boundary is picked up during the per-mesh walk (reflective
-	// draws happen before any container flush); the count itself is bumped at the draw, so the device-lost
-	// / lock-failure early-outs below can't report draws that never happened.
-	Roll_Instancing_Stats_Frame();
-
-	IDirect3DDevice9* dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == nullptr) {
-		return false;
-	}
-
-	IDirect3DVertexDeclaration9* instanceDecl = Get_Or_Create_Instance_Decl(geometryFVF);
-	if (instanceDecl == nullptr) {
-		return false;
-	}
-
-	const bool hasVertexColor = (geometryFVF & D3DFVF_DIFFUSE) != 0;
-	IDirect3DVertexShader9* selectedVS = hasVertexColor ? m_instanceVS : m_instanceVSNoColor;
-	// Ronin @feature DX9: the per-pixel env-reflection PS -- the whole reason this draw stays inline.
-	// Null means ReflectiveRigid.pso failed to load; returning false drops the mesh to the legacy env
-	// path (the caller also pre-checks Has_Reflective_PS(), this is the backstop).
-	// Ronin @feature 12/11/2026 DX9: faded (Set_Collect_Fade) = the panel's body composited in this draw, the draw blended at its opacity.
-	const bool reflFaded = m_collectFadeOn;
-	IDirect3DPixelShader9* selectedPS = reflFaded ? m_reflectiveBodyPS : m_reflectivePS;
-	if (selectedVS == nullptr || selectedPS == nullptr || m_singleRigidVB == nullptr) {
-		return false;
-	}
-
-	// Ronin @bugfix 17/06/2026 DX9 Rigid parity: the normal map is OPTIONAL here, mirroring
-	// Draw_Instanced. Meshes without a <basename>_NRM map (e.g. scrolling treads) must still
-	// take the single-rigid path instead of silently falling back to legacy.
-	TextureClass* normalMapTex = Get_Normal_Map_For_Diffuse_Texture(diffuseTexture);
-	const bool normalMapActive = (normalMapTex != nullptr);
-
-
-	// Make sure the category's stage-0 texture/material/shader state (incl. the geometry VB on
-	// stream 0) is on the device before we switch to the programmable rigid path.
-	DX8Wrapper::Apply_Render_State_Changes();
-
-	// Ronin @perf 20/06/2026 DX9 P0: removed the per-mesh device-state save via Get* queries.
-	// Each Get* (Stream/Indices/FVF/Decl/VS/PS/SoftwareVP) stalls the D3D9 runtime; across
-	// hundreds of single-rigid meshes that was the dominant cost. We don't need them:
-	//   * Render_Instanced is a bare DrawIndexedPrimitive — it never changes stream 0 or the
-	//     index buffer, so there's nothing to save there.
-	//   * VS/PS are fixed-function (null) on entry, so we restore to null at the end, not to a
-	//     queried value. The caller re-binds the FFP layout/shader and we Invalidate() below.
-	dev->SetVertexDeclaration(instanceDecl);
-	dev->SetVertexShader(selectedVS);
-	dev->SetPixelShader(selectedPS);
-	dev->SetSoftwareVertexProcessing(FALSE); // VS 3.0 instancing needs HW VP; no-op on pure-HW devices
-
-	dev->SetStreamSourceFreq(0, D3DSTREAMSOURCE_INDEXEDDATA | 1);
-	dev->SetStreamSourceFreq(1, D3DSTREAMSOURCE_INSTANCEDATA | 1);
-
-	// Stream 0 already holds the geometry VB (from Apply_Render_State_Changes above);
-	// only the per-instance stream needs binding.
-	// Ronin @perf 24/06/2026 DX9 P0.5: bind this mesh's slot in the single-rigid ring buffer. Advance
-	// the cursor here (all modes) so the slot is stable for both the bind and the upload below; the
-	// upload picks DISCARD vs NOOVERWRITE from ringSlot. The GPU reads instance 0 at this byte offset.
-	const unsigned ringSlot = m_singleRigidCursor;
-	m_singleRigidCursor++;
-	if (m_singleRigidCursor >= SINGLE_RIGID_RING_INSTANCES) {
-		m_singleRigidCursor = 0;
-	}
-	const unsigned ringByteOffset = ringSlot * sizeof(InstanceData);
-	dev->SetStreamSource(1, m_singleRigidVB, ringByteOffset, sizeof(InstanceData));
-
-	D3DMATRIX identityMat;
-	memset(&identityMat, 0, sizeof(identityMat));
-	identityMat._11 = identityMat._22 = identityMat._33 = identityMat._44 = 1.0f;
-	dev->SetTransform(D3DTS_WORLD, &identityMat);
-
-	D3DXMATRIX dxView;
-	Upload_Rigid_View_Projection(dev, &dxView);
-	
-	// Ronin @feature DX9: world-space camera position for the reflective PS (register c0). The camera
-	// origin in world space is the translation row of the inverse view matrix.
-	float reflectiveCameraPosPS[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-	{
-		D3DXMATRIX invView;
-		D3DXMatrixInverse(&invView, nullptr, &dxView);
-		reflectiveCameraPosPS[0] = invView._41;
-		reflectiveCameraPosPS[1] = invView._42;
-		reflectiveCameraPosPS[2] = invView._43;
-	}
-
-	RigidShaderLightingConstants lightingConstants;
-	Build_Rigid_Shader_Lighting_Constants(dev, geometryFVF, lightEnv, material, dxView, &lightingConstants);
-	Upload_Rigid_Shader_VS_Lighting_Constants(dev, lightingConstants);
-
-	
-	// Ronin @feature 16/06/2026 DX9 Rigid parity: programmable texcoord-gen (Phase 1: AFFINE_UV).
-	// Always uploaded so a disabled draw cannot inherit a previous draw's enable flag.
-	{
-		const float texGenParams[4] = { texGen.enabled ? 1.0f : 0.0f, (float)texGen.sourceMode, 0.0f, 0.0f };
-		dev->SetVertexShaderConstantF(19, texGenParams, 1);
-		dev->SetVertexShaderConstantF(20, texGen.row0, 1);
-		dev->SetVertexShaderConstantF(21, texGen.row1, 1);
-	}
-
-
-	// Ronin @feature 07/06/2026 DX9: write this mesh's transform + lighting into the
-	// instance VB. Lighting comes from the just-built constants so both the lightenv
-	// and FFP-readback branches reproduce the previous shared-constant VS behavior.
-	{
-		InstanceData inst;
-		memcpy(inst.row0, (const float*)&worldTransform[0], sizeof(inst.row0));
-		memcpy(inst.row1, (const float*)&worldTransform[1], sizeof(inst.row1));
-		memcpy(inst.row2, (const float*)&worldTransform[2], sizeof(inst.row2));
-
-		inst.ambient[0] = lightingConstants.c4[0];
-		inst.ambient[1] = lightingConstants.c4[1];
-		inst.ambient[2] = lightingConstants.c4[2];
-		inst.ambient[3] = lightingConstants.numLights;
-		memcpy(inst.lightDir0, lightingConstants.c5, sizeof(inst.lightDir0));
-		inst.lightDir0[3] = reflFaded ? m_collectFade : 0.0f;	// Ronin @perf 13/11/2026 DX9: a faded panel's fade, as the batch writes it
-		memcpy(inst.lightDiffuse0, lightingConstants.c6, sizeof(inst.lightDiffuse0));
-		memcpy(inst.lightDir1, lightingConstants.c11, sizeof(inst.lightDir1));
-		memcpy(inst.lightDiffuse1, lightingConstants.c12, sizeof(inst.lightDiffuse1));
-		memcpy(inst.lightDir2, lightingConstants.c15, sizeof(inst.lightDir2));
-		memcpy(inst.lightDiffuse2, lightingConstants.c16, sizeof(inst.lightDiffuse2));
-		memcpy(inst.lightDir3, lightingConstants.c17, sizeof(inst.lightDir3));
-		memcpy(inst.lightDiffuse3, lightingConstants.c18, sizeof(inst.lightDiffuse3));
-
-		void* pData = nullptr;
-		// Ronin @perf 24/06/2026 DX9 P0.5: ring + NOOVERWRITE instead of a per-mesh DISCARD on a
-		// 1-instance VB. DISCARD only on the first slot of the frame (ringSlot 0); every other mesh
-		// appends with NOOVERWRITE, which the driver guarantees won't stall (no rename, no wait).
-		const DWORD lockFlag = (ringSlot == 0) ? D3DLOCK_DISCARD : D3DLOCK_NOOVERWRITE;
-		HRESULT hrFill = m_singleRigidVB->Lock(ringByteOffset, sizeof(InstanceData), &pData, lockFlag);
-		if (FAILED(hrFill)) {
-			WWDEBUG_SAY(("DX8InstanceManager: Single rigid ring VB lock failed: 0x%08X", hrFill));
-			if (normalMapTex != nullptr) {
-				normalMapTex->Release_Ref();
-			}
-			return false;
-
-		}
-		memcpy(pData, &inst, sizeof(inst));
-		m_singleRigidVB->Unlock();
-	}
-
-	{
-		const bool cloudEnabled =
-			(TheGlobalData != nullptr) &&
-			TheGlobalData->m_useCloudMap &&
-			(TheGlobalData->m_timeOfDay != TIME_OF_DAY_NIGHT) &&
-			(geometryFVF & D3DFVF_DIFFUSE) == 0;
-
-		TextureClass* rigidCloudTex = cloudEnabled ? Get_Valid_Rigid_Cloud_Texture() : nullptr;
-		const bool cloudActive = cloudEnabled && (rigidCloudTex != nullptr);
-		float cloudScale = 0.0f, cloudOffsetX = 0.0f, cloudOffsetY = 0.0f;
-		if (cloudActive) {
-			W3DShaderManager::getCloudMapState(&cloudScale, &cloudOffsetX, &cloudOffsetY);
-		}
-
-		const float c14[4] = { cloudActive ? 1.0f : 0.0f, cloudScale, cloudOffsetX, cloudOffsetY };
-		dev->SetVertexShaderConstantF(14, c14, 1);
-
-		const float psC0[4] = { cloudActive ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
-		dev->SetPixelShaderConstantF(0, psC0, 1);
-
-		const float psC1[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-		dev->SetPixelShaderConstantF(1, psC1, 1);
-
-		if (cloudActive) {
-			IDirect3DBaseTexture9* d3dCloud = rigidCloudTex->Peek_D3D_Texture();
-			dev->SetTexture(1, d3dCloud);
-			dev->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-			dev->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-			dev->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-			dev->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-			dev->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-		}
-		else {
-			dev->SetTexture(1, nullptr);
-		}
-
-		const float psC2[4] = { normalMapActive ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f };
-		dev->SetPixelShaderConstantF(2, psC2, 1);
-
-		Upload_Rigid_Shader_PS_Lighting_Constants(dev, lightingConstants);
-
-		if (normalMapActive) {
-			IDirect3DBaseTexture9* d3dNormal = normalMapTex->Peek_D3D_Texture();
-			dev->SetTexture(2, d3dNormal);
-			dev->SetSamplerState(2, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-			dev->SetSamplerState(2, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-			dev->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-			dev->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-			dev->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-		}
-		else {
-			dev->SetTexture(2, nullptr);
-		}
-
-	}
-
-	// Ronin @perf 13/11/2026 DX9: the camera in the world on c25, RigidInstance_ps's register, as the batch sets it; the view goes with the
-	// frame's other reflection state (Bind_Reflective_Frame_State).
-	dev->SetPixelShaderConstantF(25, reflectiveCameraPosPS, 1);
-
-	// Ronin @bugfix 19/09/2026 DX9: shroud on s5 + c23, same meaning as in Flush_Single_Rigid — this pass no longer takes
-	// the depth-compared fixed-function overlay either (MeshClass::Render_Material_Pass skips it). c23.zw == 0 -> no shroud.
-	{
-		float reflShroudOfsX = 0.0f, reflShroudOfsY = 0.0f, reflShroudSclX = 0.0f, reflShroudSclY = 0.0f;
-		TextureClass* reflShroudTex = W3DShaderManager::getShroudTexture();
-		// Ronin @bugfix 08/10/2026 DX9: not for a ghost object - its fogged light environment is the fog already (Is_Fog_Dimmed).
-		const bool reflFogDimmed = (lightEnv != nullptr) && lightEnv->Is_Fog_Dimmed();
-		const bool reflShroudActive = !reflFogDimmed && (reflShroudTex != nullptr) &&
-			(W3DShaderManager::getShroudMapState(&reflShroudOfsX, &reflShroudOfsY,
-												 &reflShroudSclX, &reflShroudSclY) != 0);
-
-		// Ronin @perf 13/11/2026 DX9: on c23, RigidInstance_ps's shroud register (was c5), as the batch sets it.
-		const float reflPsC23[4] = { reflShroudOfsX, reflShroudOfsY, reflShroudSclX, reflShroudSclY };
-		dev->SetPixelShaderConstantF(23, reflPsC23, 1);
-
-		if (reflShroudActive) {
-			const DWORD reflShroudFilter =
-				(reflShroudTex->Get_Filter().Get_Min_Filter() == TextureFilterClass::FILTER_TYPE_NONE)
-					? D3DTEXF_POINT : D3DTEXF_LINEAR;
-			dev->SetTexture(5, reflShroudTex->Peek_D3D_Texture());
-			dev->SetSamplerState(5, D3DSAMP_MINFILTER, reflShroudFilter);
-			dev->SetSamplerState(5, D3DSAMP_MAGFILTER, reflShroudFilter);
-			dev->SetSamplerState(5, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-			dev->SetSamplerState(5, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-			dev->SetSamplerState(5, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-		} else {
-			dev->SetTexture(5, nullptr);
-		}
-	}
-
-	// Ronin @perf 13/11/2026 DX9: the frame's reflection state as the batch binds it (Bind_Reflective_Frame_State); the change mask round this
-	// draw (Begin_Reflect_Mark), not for a faded panel - blended at its opacity, the mark would be blended too.
-	const bool reflSsrOn = Bind_Reflective_Frame_State(dev, dxView);
-	const bool reflMark = Begin_Reflect_Mark(dev, !reflFaded && reflSsrOn);
-
-	// Ronin @feature 12/11/2026 DX9: a faded panel - its body (Bind_Reflective_Body), the sun's shadow and lights on RigidInstance_ps's
-	// registers as the batch binds them (c12..c24, c3..c11, c26..c28), its normal map on s2 (c2). The opacity rides the instance.
-	TextureClass* bodyNormalMap = nullptr;	// Ronin @feature 12/11/2026 DX9: the body's _NRM, released at the teardown
-	if (reflFaded) {
-		Bind_Reflective_Body(dev, material, bodyMaterial, bodyTexture);
-		if (s_shadowMapTex != nullptr) {
-			const float psC16[4] = { 1.0f, s_shadowDepthBias, s_shadowTexelOfs, s_shadowTexelOfs };
-			const float psC17[4] = { s_shadowLightDir[0], s_shadowLightDir[1], s_shadowLightDir[2], s_shadowTexelWorld };
-			const float psC22[4] = { s_shadowDepthBiasFar, s_shadowTexelWorldFar, (s_shadowMapTexFar != nullptr) ? 2.0f : 1.0f, 0.0f };
-			dev->SetPixelShaderConstantF(12, s_shadowLightVP, 4);
-			dev->SetPixelShaderConstantF(16, psC16, 1);
-			dev->SetPixelShaderConstantF(17, psC17, 1);
-			dev->SetPixelShaderConstantF(18, s_shadowLightVPFar, 4);
-			dev->SetPixelShaderConstantF(22, psC22, 1);
-			dev->SetPixelShaderConstantF(24, s_shadowShade, 1);
-			dev->SetTexture(3, s_shadowMapTex);
-			dev->SetTexture(4, (s_shadowMapTexFar != nullptr) ? s_shadowMapTexFar : s_shadowMapTex);
-			for (DWORD st = 3; st <= 4; ++st) {
-				dev->SetSamplerState(st, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);	// LINEAR = hardware PCF on a depth texture
-				dev->SetSamplerState(st, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-				dev->SetSamplerState(st, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-				dev->SetSamplerState(st, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-				dev->SetSamplerState(st, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-			}
-		} else {
-			const float psC16Off[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-			dev->SetPixelShaderConstantF(16, psC16Off, 1);
-			dev->SetTexture(3, nullptr);
-			dev->SetTexture(4, nullptr);
-		}
-		bodyNormalMap = (bodyTexture != nullptr) ? Get_Normal_Map_For_Diffuse_Texture(bodyTexture) : nullptr;
-		if (bodyNormalMap != nullptr) {
-			dev->SetTexture(2, bodyNormalMap->Peek_D3D_Texture());
-			dev->SetSamplerState(2, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-			dev->SetSamplerState(2, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-			dev->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-			dev->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-			dev->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-		}
-		const float psC2[4] = { (bodyNormalMap != nullptr) ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f };
-		dev->SetPixelShaderConstantF(2, psC2, 1);
-		float psC26[4] = { 0.0f, 0.0f, 0.0f, -1.0f };
-		MeshModelClass* const bodyModel = renderer->Get_Mesh_Model_Class();
-		if (bodyMaterial != nullptr && bodyModel != nullptr && bodyModel->Get_Single_Shader(1).Uses_Secondary_Gradient() != 0) {
-			Vector3 bodySpecular;
-			bodyMaterial->Get_Specular(&bodySpecular);
-			psC26[0] = bodySpecular.X;
-			psC26[1] = bodySpecular.Y;
-			psC26[2] = bodySpecular.Z;
-			psC26[3] = bodyMaterial->Get_Shininess();
-			dev->SetPixelShaderConstantF(27, lightingConstants.c5, 1);	// light 0 towards it and its colour, as the batch's c27, c28
-			dev->SetPixelShaderConstantF(28, lightingConstants.c6, 1);
-		}
-		dev->SetPixelShaderConstantF(26, psC26, 1);
-	}
-
-	// Ronin @feature DX9: reflective pass-0 depth bias. HISTORICAL: pass-0 (programmable) wrote depth
-	// ~1 LSB off the FFP pass-1 overlay, so the two z-fought -> shimmer, and we pushed pass-0 away so the
-	// overlay would land. As of the BLENDED_NRM change, pass-1 is ALSO programmable and shares pass-0's
-	// EXACT clip-Z (both = mul(worldPos, g_ViewProj)) -> the mismatch is gone and the bias is dead weight.
-	// Behind an A/B toggle: flip true to restore the old hack ONLY if a reflective mesh whose overlay
-	// still falls to FFP (no <diffuse>_NRM -> not caught by BLENDED_NRM) shimmers. Cleared after regardless.
-	static const bool ENABLE_REFLECTIVE_DEPTH_BIAS = false; // false = drop the hack (pass-1 now programmable)
-	if (ENABLE_REFLECTIVE_DEPTH_BIAS) {
-		const float reflectiveSlopeBias = 1.0f;     // + = push pass-0 away from camera
-		const float reflectiveConstBias = 1.0e-6f;  // floor for flat, camera-facing panels
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_SLOPESCALEDEPTHBIAS, *(DWORD *)(&reflectiveSlopeBias));
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_DEPTHBIAS, *(DWORD *)(&reflectiveConstBias));
-	}
-
-	renderer->Render_Instanced(0);
-	if (reflMark)
-		End_Reflect_Mark(dev);	// Ronin @feature 18/10/2026 DX9: the change mask comes off target 1 before anything else draws
-	++m_reflectiveDraws; // Ronin @diagnostic §16: [INST] refl= — draws actually issued, not attempts
-	Debug_Statistics::Record_Instanced_Draw(                 // see the note in Flush_Single_Rigid
-		(int)(renderer->Get_Index_Count() / 3),
-		(int)renderer->Get_Vertex_Index_Range());
-
-	// Ronin @feature DX9: clear the reflective pass-0 depth bias so it can't leak into later passes.
-	{
-		const float reflectiveZeroBias = 0.0f;
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_SLOPESCALEDEPTHBIAS, *(DWORD *)(&reflectiveZeroBias));
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_DEPTHBIAS, *(DWORD *)(&reflectiveZeroBias));
-	}
-	
-	// Ronin @perf 20/06/2026 DX9 P0: restore to known fixed-function defaults, not queried values.
-	// CRITICAL: reset the stream-frequency divider (otherwise the next non-instanced draw misreads
-	// the streams) and clear the programmable VS/PS (the caller's BindLayoutFVF clears VS but not
-	// PS). Stream 0 / index buffer were never changed; the caller re-binds the FFP layout and the
-	// Invalidate() below makes DX8Wrapper re-apply its tracked VB/shader state on the next draw.
-	dev->SetStreamSourceFreq(0, 1);
-	dev->SetStreamSourceFreq(1, 1);
-	dev->SetStreamSource(1, nullptr, 0, 0);
-
-	dev->SetVertexDeclaration(nullptr);
-	dev->SetVertexShader(nullptr);
-	dev->SetPixelShader(nullptr);
-
-
-	dev->SetTexture(1, nullptr);
-	dev->SetTexture(2, nullptr);
-	dev->SetTexture(5, nullptr);	// Ronin @bugfix 19/09/2026 DX9: shroud stage
-	// Ronin @bugfix 14/09/2026 DX9: cleared raw — resync the wrapper's texture caches, same as Flush_Single_Rigid's teardown.
-	DX8Wrapper::Invalidate_Texture_State(1, 2);
-	DX8Wrapper::Invalidate_Texture_State(5, 1);
-	// Ronin @feature 12/10/2026 DX9: lighting step 5: the sky cube's stage, cleared and resynced the same way.
-	dev->SetTexture(6, nullptr);
-	DX8Wrapper::Invalidate_Texture_State(6, 1);
-	dev->SetTexture(7, nullptr);	// Ronin @feature 18/10/2026 DX9: the reflections' ground map, likewise
-	DX8Wrapper::Invalidate_Texture_State(7, 1);
-	dev->SetTexture(8, nullptr);	// Ronin @feature 18/10/2026 DX9: the reflections' last frame - stages the wrapper does not track
-	dev->SetTexture(9, nullptr);
-	dev->SetTexture(10, nullptr);	// Ronin @feature 18/10/2026 DX9: the reflections' change mask: the frame before last, likewise
-	if (reflFaded) {	// Ronin @feature 12/11/2026 DX9: a faded panel's shadow stages (the wrapper's) and its body (s13, not the wrapper's)
-		dev->SetTexture(3, nullptr);
-		dev->SetTexture(4, nullptr);
-		DX8Wrapper::Invalidate_Texture_State(3, 2);
-		dev->SetTexture(13, nullptr);
-	}
-	if (bodyNormalMap != nullptr) {	// Ronin @feature 12/11/2026 DX9: its stage (s2) was cleared above, with the wrapper told
-		bodyNormalMap->Release_Ref();
-	}
-	if (normalMapTex != nullptr) {
-		normalMapTex->Release_Ref();
-	}
-
-	ShaderClass::Invalidate();
-	DX8Wrapper::Invalidate_Vertex_Buffer_State();
-
-	return true;
-}
 
 // Ronin @perf 07/11/2026 DX9: a sorted mesh whose one pass is additive and writes no depth (a rocket's flame, a muzzle flash) is
 // collected here instead of going to the sorting pool. False = not such a part, or the switch is off: the caller pools it.
@@ -1591,6 +678,16 @@ void DX8InstanceManagerClass::Flush_Additive_Parts()
 	R3DPass::end();
 }
 
+// Ronin @bugfix 26/12/2026 DX9: the batch in the middle of a category: what the stock renderer had bound goes back, for the meshes it draws itself.
+void DX8InstanceManagerClass::Flush_In_Category()
+{
+	RenderStateStruct was;
+	DX8Wrapper::Get_Render_State(was);
+	Flush_Single_Rigid();
+	DX8Wrapper::Set_Render_State(was);
+	DX8Wrapper::BindLayoutFVF(was.currentFVF, "Flush_In_Category");
+}
+
 // Ronin @perf 24/06/2026 DX9 P1: defer one eligible single-rigid mesh into the per-category batch.
 // Mirrors Add_Instance, but also remembers the geometry + per-mesh texgen and the category-constant
 // material/diffuse/FVF so Flush_Single_Rigid can set the programmable pipeline exactly once.
@@ -1617,13 +714,8 @@ bool DX8InstanceManagerClass::Collect_Single_Rigid(
 	}
 
 	// If the per-category batch is full, flush what we have to make room (same category state).
-	// Ronin @bugfix 26/12/2026 DX9: in the middle of a category: what the stock renderer had bound goes back, for the meshes it draws itself.
 	if (m_pendingSingleRigidCount >= MAX_PENDING_SINGLE_RIGID) {
-		RenderStateStruct was;
-		DX8Wrapper::Get_Render_State(was);
-		Flush_Single_Rigid();
-		DX8Wrapper::Set_Render_State(was);
-		DX8Wrapper::BindLayoutFVF(was.currentFVF, "Collect_Single_Rigid, a full batch");
+		Flush_In_Category();
 	}
 
 	PendingSingleRigid& rec = m_pendingSingleRigid[m_pendingSingleRigidCount];
@@ -1666,7 +758,8 @@ bool DX8InstanceManagerClass::Collect_Single_Rigid(
 }
 
 // Ronin @perf 13/11/2026 DX9: a reflective panel's reflection pass into this batch (drawn with ReflectiveRigid.pso), or, while Set_Collect_Fade
-// is on, with its body (ReflectiveRigidBody.pso; none for a one-pass mesh). False = the caller draws it inline (Draw_Reflective_Rigid).
+// is on, with its body (ReflectiveRigidBody.pso; none for a one-pass mesh). False = the stock renderer's.
+// Ronin @feature 26/12/2026 DX9: drawNow: the batch with it on the spot, for a panel whose next pass may draw outside the batch.
 bool DX8InstanceManagerClass::Collect_Reflective_Rigid(
 	DX8PolygonRendererClass* renderer,
 	DWORD geometryFVF,
@@ -1676,7 +769,8 @@ bool DX8InstanceManagerClass::Collect_Reflective_Rigid(
 	const Matrix3D& worldTransform,
 	const ShaderClass& shader,
 	TextureClass* bodyTexture,
-	VertexMaterialClass* bodyMaterial)
+	VertexMaterialClass* bodyMaterial,
+	bool drawNow)
 {
 	const R3DPass::Program* const* programs = m_rigidPrograms[((geometryFVF & D3DFVF_DIFFUSE) != 0) ? 1 : 0];
 	if (programs[RIGID_REFLECTION] == nullptr || (m_collectFadeOn && programs[RIGID_FADED_PANEL] == nullptr)) {
@@ -1690,6 +784,9 @@ bool DX8InstanceManagerClass::Collect_Reflective_Rigid(
 	rec.kind         = m_collectFadeOn ? 2 : 1;
 	rec.bodyTexture  = m_collectFadeOn ? bodyTexture : nullptr;
 	rec.bodyMaterial = m_collectFadeOn ? bodyMaterial : nullptr;
+	if (drawNow) {
+		Flush_In_Category();
+	}
 	return true;
 }
 
@@ -1852,7 +949,6 @@ static void Set_Batch_Uniforms(const float viewProj[16], const float camera[4], 
 	const float off[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	R3DPass::setUniform(u.viewProj, viewProj, 1);
 	R3DPass::setUniform(u.camera, camera, 1);	// Ronin @feature 18/10/2026 DX9: 3b - for the W3D specular switch
-	R3DPass::setUniform(u.debug, off, 1);
 
 	TextureClass* cloudTex = clouds ? Get_Valid_Rigid_Cloud_Texture() : nullptr;
 	float cloud[4] = { (cloudTex != nullptr) ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
@@ -1907,8 +1003,8 @@ static void Set_Batch_Uniforms(const float viewProj[16], const float camera[4], 
 	R3DPass::setTexture(5, shroudActive ? shroudTex->Peek_D3D_Texture() : nullptr);
 }
 
-// Ronin @feature 26/12/2026 DX9: Bind_Reflective_Frame_State on the pass layer: the view, the sky, the ground, last frame's picture and
-// depth. True = screen-space reflections are on.
+// Ronin @feature 26/12/2026 DX9: what the batch's reflections share: the view, the sky, the ground, last frame's picture and depth.
+// True = screen-space reflections are on.
 static bool Set_Reflection_Uniforms(const float view[16])
 {
 	const RigidUniforms& u = Rigid_Uniforms();
@@ -1945,7 +1041,7 @@ static bool Set_Reflection_Uniforms(const float view[16])
 	return ssrOn;
 }
 
-// Ronin @feature 26/12/2026 DX9: Begin_Reflect_Mark on the pass layer: the change mask on target 1 where wanted (R3DTaa's hook), its values,
+// Ronin @feature 26/12/2026 DX9: the reflections' change mark: the change mask on target 1 where wanted (R3DTaa's hook), its values,
 // the frame before last, and the mover mark's two velocities (packed: never blended). TRUE = bound: Clear_Reflect_Mark after the draws.
 static bool Set_Reflect_Mark(bool wanted)
 {
@@ -1976,7 +1072,7 @@ static void Clear_Reflect_Mark()
 	R3DPass::setTexture(12, nullptr);
 }
 
-// Ronin @feature 26/12/2026 DX9: Bind_Reflective_Body on the pass layer: a faded panel's body, its texture (or none) and its light.
+// Ronin @feature 26/12/2026 DX9: a faded panel's body, its texture (or none) and its light.
 static void Set_Panel_Body(VertexMaterialClass* envMaterial, VertexMaterialClass* bodyMaterial, TextureClass* bodyTexture)
 {
 	const RigidUniforms& u = Rigid_Uniforms();
@@ -2366,12 +1462,6 @@ bool DX8InstanceManagerClass::Init()
 		return false;
 	}
 
-	if (!Create_Instance_VB()) {
-		WWDEBUG_SAY(("DX8InstanceManager: Failed to create instance VB"));
-		Release_Resources();
-		return false;
-	}
-
 	m_instanceRing = R3DPass::createInstanceBuffer(INSTANCE_RING_RECORDS * sizeof(InstanceData));	// Ronin @feature 26/12/2026 DX9
 
 	if (!Load_Instance_Shader()) {
@@ -2381,7 +1471,7 @@ bool DX8InstanceManagerClass::Init()
 	}
 
 	m_available = true;
-	WWDEBUG_SAY(("DX8InstanceManager: Programmable rigid path initialized (instance ring = %d)", SINGLE_RIGID_RING_INSTANCES));
+	WWDEBUG_SAY(("DX8InstanceManager: Programmable rigid path initialized (instance ring = %d)", (int)INSTANCE_RING_RECORDS));
 	return true;
 }
 
@@ -2395,160 +1485,6 @@ void DX8InstanceManagerClass::Shutdown()
 
 // ----------------------------------------------------------------------------
 
-
-bool DX8InstanceManagerClass::Create_Instance_VB()
-{
-	IDirect3DDevice9* dev = DX8Wrapper::_Get_D3D_Device8();
-
-	// Ronin @perf §14e.3 DX9: the container-level instanced batch draws from the single-rigid ring
-	// (m_singleRigidVB); the old per-draw m_instanceVB was removed. Create only the ring.
-
-	HRESULT hrRing = dev->CreateVertexBuffer(
-		SINGLE_RIGID_RING_INSTANCES * sizeof(InstanceData),
-		D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY,
-		0,
-		D3DPOOL_DEFAULT,
-		&m_singleRigidVB,
-		nullptr);
-
-	if (FAILED(hrRing)) {
-		WWDEBUG_SAY(("CreateVertexBuffer for single-rigid ring failed: 0x%08X", hrRing));
-		return false;
-	}
-
-	return true;
-}
-
-// ----------------------------------------------------------------------------
-// Ronin @bugfix 19/02/2026 DX9: Build a combined vertex declaration from the
-// mesh's FVF (stream 0) + instance transform data (stream 1).
-// Cached per unique FVF to avoid recreating declarations every frame.
-// Ronin @bugfix 28/02/2026 DX9: Use contiguous TEXCOORD indices to fix AMD driver
-// compatibility. AMD rejects declarations with gaps in TEXCOORD usage indices.
-// Ronin @bugfix 01/03/2026 DX9: Always use TEXCOORD1..3 for stream 1 instance data
-// to match the compiled HLSL shader's hardcoded input semantics. The previous approach
-// of using contiguous indices after the geometry's last TEXCOORD caused a declaration/
-// shader semantic mismatch whenever texCount != 1, which AMD strictly rejects.
-
-IDirect3DVertexDeclaration9* DX8InstanceManagerClass::Get_Or_Create_Instance_Decl(DWORD geometryFVF)
-{
-	// Search cache first
-	for (unsigned i = 0; i < m_declCacheCount; ++i) {
-		if (m_declCache[i].fvf == geometryFVF) {
-			return m_declCache[i].decl;
-		}
-	}
-
-	// Cache miss � build a new combined declaration
-	IDirect3DDevice9* dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!dev) return nullptr;
-
-	D3DVERTEXELEMENT9 elements[20];
-	int idx = 0;
-	WORD offset = 0;
-
-	// Position
-	if (geometryFVF & D3DFVF_XYZ) {
-		elements[idx++] = { 0, offset, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0 };
-		offset += 12;
-	}
-	else if (geometryFVF & D3DFVF_XYZRHW) {
-		elements[idx++] = { 0, offset, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITIONT, 0 };
-		offset += 16;
-	}
-
-	// Normal
-	if (geometryFVF & D3DFVF_NORMAL) {
-		elements[idx++] = { 0, offset, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL, 0 };
-		offset += 12;
-	}
-
-	// Diffuse color
-	if (geometryFVF & D3DFVF_DIFFUSE) {
-		elements[idx++] = { 0, offset, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0 };
-		offset += 4;
-	}
-
-	// Specular color
-	if (geometryFVF & D3DFVF_SPECULAR) {
-		elements[idx++] = { 0, offset, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 1 };
-		offset += 4;
-	}
-
-	// Texture coordinates � expose ONLY geometry TEXCOORD0 on stream 0.
-	// The instancing shader reads geometry UVs from TEXCOORD0 and instance rows from
-	// TEXCOORD1, TEXCOORD2, TEXCOORD3. Do NOT emit geometry TEXCOORD1+ here, or the
-	// declaration will contain duplicate TEXCOORD usage indices across streams.
-	// NVIDIA tends to tolerate that ambiguity; AMD does not.
-	int texCount = (geometryFVF & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT;
-	if (texCount > 0) {
-		elements[idx++] = { 0, offset, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 };
-		offset += 8;
-	}
-
-	// Ronin @bugfix 01/03/2026 DX9: Stream 1 instance data MUST use TEXCOORD1, TEXCOORD2,
-	// TEXCOORD3 � matching the compiled RigidInstance.vso's hardcoded input semantics.
-	// The previous approach used nextTexIdx = texCount, which only matched the shader when
-	// texCount == 1. For texCount == 0 or texCount >= 2, the declaration/shader semantic
-	// indices diverged. NVIDIA tolerates this silently; AMD strictly validates and delivers
-	// zeroes or skips the draw entirely when the VS input signature doesn't match the decl.
-	//
-	// Using fixed indices 1/2/3 means there IS a gap when texCount == 0 (TEXCOORD0 missing
-	// from stream 0), but this is acceptable because:
-	//   a) Meshes with 0 UV channels are extremely rare in instancing-eligible rigid meshes
-	//   b) The gap is between streams (stream 0 has no TEXCOORD, stream 1 starts at TEXCOORD1)
-	//      which AMD handles correctly � the gap rejection only applies within a single stream
-	//   c) The shader's input signature is the authoritative contract; the decl must match it
-	elements[idx++] = { 1,  0, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1 };
-	elements[idx++] = { 1, 16, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 2 };
-	elements[idx++] = { 1, 32, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 3 };
-
-	// Ronin @feature 07/06/2026 DX9: per-instance lighting payload, contiguous TEXCOORD4..12
-	// on stream 1 (no gaps - AMD). Offsets follow the transform rows (0/16/32).
-	elements[idx++] = { 1,  48, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 4 };  // ambient + numLights
-	elements[idx++] = { 1,  64, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 5 };  // dir0
-	elements[idx++] = { 1,  80, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 6 };  // diffuse0
-	elements[idx++] = { 1,  96, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 7 };  // dir1
-	elements[idx++] = { 1, 112, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 8 };  // diffuse1
-	elements[idx++] = { 1, 128, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 9 };  // dir2
-	elements[idx++] = { 1, 144, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 10 }; // diffuse2
-	elements[idx++] = { 1, 160, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 11 }; // dir3
-	elements[idx++] = { 1, 176, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 12 }; // diffuse3
-
-	elements[idx] = D3DDECL_END();
-
-	IDirect3DVertexDeclaration9* newDecl = nullptr;
-	HRESULT hr = dev->CreateVertexDeclaration(elements, &newDecl);
-	if (FAILED(hr)) {
-		WWDEBUG_SAY(("DX8InstanceManager: CreateVertexDeclaration for FVF 0x%08X failed: 0x%08X", geometryFVF, hr));
-		return nullptr;
-	}
-
-	if (m_declCacheCount < MAX_CACHED_DECLS) {
-		m_declCache[m_declCacheCount].fvf = geometryFVF;
-		m_declCache[m_declCacheCount].decl = newDecl;
-		m_declCacheCount++;
-	}
-	else {
-		// Ronin @bugfix 27/02/2026 DX9: Evict oldest cache entry to prevent COM leak
-		WWDEBUG_SAY(("DX8InstanceManager: Decl cache full, evicting FVF 0x%08X for 0x%08X",
-			m_declCache[0].fvf, geometryFVF));
-		if (m_declCache[0].decl) {
-			m_declCache[0].decl->Release();
-		}
-		memmove(&m_declCache[0], &m_declCache[1], sizeof(CachedDecl) * (MAX_CACHED_DECLS - 1));
-		m_declCache[MAX_CACHED_DECLS - 1].fvf = geometryFVF;
-		m_declCache[MAX_CACHED_DECLS - 1].decl = newDecl;
-	}
-
-	WWDEBUG_SAY(("DX8InstanceManager: Created instancing decl for FVF 0x%08X (stream0 stride=%u, %d tex coords, instance TEXCOORD1..3 fixed)",
-		geometryFVF, (unsigned)offset, texCount));
-
-	return newDecl;
-}
-
-// ----------------------------------------------------------------------------
-
 // Ronin @feature 26/12/2026 DX9: the pass layer's layout of a mesh's vertex format with a record per copy on stream 1. The record sits on TEXCOORD1..12
 // whatever the format has, as RigidInstance.vso names them; of the format's own coordinates only the first set, so no index is there twice (AMD).
 const R3DPass::Layout* DX8InstanceManagerClass::Get_Instance_Layout(DWORD geometryFVF)
@@ -2558,7 +1494,7 @@ const R3DPass::Layout* DX8InstanceManagerClass::Get_Instance_Layout(DWORD geomet
 			return m_instanceLayouts[i].layout;
 		}
 	}
-	if (m_instanceLayoutCount >= MAX_CACHED_DECLS || (geometryFVF & D3DFVF_POSITION_MASK) != D3DFVF_XYZ) {
+	if (m_instanceLayoutCount >= MAX_INSTANCE_LAYOUTS || (geometryFVF & D3DFVF_POSITION_MASK) != D3DFVF_XYZ) {
 		return nullptr;
 	}
 
@@ -2593,89 +1529,6 @@ const R3DPass::Layout* DX8InstanceManagerClass::Get_Instance_Layout(DWORD geomet
 		++m_instanceLayoutCount;
 	}
 	return layout;
-}
-
-// ----------------------------------------------------------------------------
-
-bool DX8InstanceManagerClass::Load_Vertex_Shader_From_File(const char* shaderPath, IDirect3DVertexShader9** outShader)
-{
-	if (!shaderPath || !outShader) {
-		return false;
-	}
-
-	*outShader = nullptr;
-
-	IDirect3DDevice9* dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!dev) {
-		return false;
-	}
-
-	// Ronin @feature 24/11/2026 DX9: read through W3DShaderManager, so the shaders folder and a .big both serve it.
-	DWORD fileSize = 0;
-	DWORD* shaderBytecode = W3DShaderManager::readShaderFile(shaderPath, &fileSize);
-	if (!shaderBytecode) {
-		WWDEBUG_SAY(("DX8InstanceManager: Could not read %s", shaderPath));
-		return false;
-	}
-
-	// Ronin @bugfix 27/02/2026 DX9: Validate VS 3.0 bytecode magic before CreateVertexShader
-	if (shaderBytecode[0] != 0xFFFE0300) {
-		WWDEBUG_SAY(("DX8InstanceManager: %s is not a VS 3.0 shader (magic=0x%08X)", shaderPath, shaderBytecode[0]));
-		HeapFree(GetProcessHeap(), 0, shaderBytecode);
-		return false;
-	}
-
-	HRESULT hr = dev->CreateVertexShader(shaderBytecode, outShader);
-	HeapFree(GetProcessHeap(), 0, shaderBytecode);
-
-	if (FAILED(hr)) {
-		WWDEBUG_SAY(("DX8InstanceManager: CreateVertexShader failed for %s: 0x%08X", shaderPath, hr));
-		return false;
-	}
-
-	WWDEBUG_SAY(("DX8InstanceManager: Loaded %s (%lu bytes), VS=%p", shaderPath, fileSize, *outShader));
-	return true;
-}
-
-bool DX8InstanceManagerClass::Load_Pixel_Shader_From_File(const char* shaderPath, IDirect3DPixelShader9** outShader)
-{
-	if (!shaderPath || !outShader) {
-		return false;
-	}
-
-	*outShader = nullptr;
-
-	IDirect3DDevice9* dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!dev) {
-		return false;
-	}
-
-	// Ronin @feature 24/11/2026 DX9: read through W3DShaderManager, so the shaders folder and a .big both serve it.
-	DWORD fileSize = 0;
-	DWORD* shaderBytecode = W3DShaderManager::readShaderFile(shaderPath, &fileSize);
-	if (!shaderBytecode) {
-		WWDEBUG_SAY(("DX8InstanceManager: Could not read %s", shaderPath));
-		return false;
-	}
-
-	// Ronin @feature 08/03/2026 DX9: Accept either ps_2_0 or ps_3_0 bytecode.
-	const DWORD shaderMagic = shaderBytecode[0];
-	if (shaderMagic != 0xFFFF0200 && shaderMagic != 0xFFFF0300) {
-		WWDEBUG_SAY(("DX8InstanceManager: %s is not a supported pixel shader (magic=0x%08X)", shaderPath, shaderMagic));
-		HeapFree(GetProcessHeap(), 0, shaderBytecode);
-		return false;
-	}
-
-	HRESULT hr = dev->CreatePixelShader(shaderBytecode, outShader);
-	HeapFree(GetProcessHeap(), 0, shaderBytecode);
-
-	if (FAILED(hr)) {
-		WWDEBUG_SAY(("DX8InstanceManager: CreatePixelShader failed for %s: 0x%08X", shaderPath, hr));
-		return false;
-	}
-
-	WWDEBUG_SAY(("DX8InstanceManager: Loaded %s (%lu bytes), PS=%p", shaderPath, fileSize, *outShader));
-	return true;
 }
 
 // ----------------------------------------------------------------------------

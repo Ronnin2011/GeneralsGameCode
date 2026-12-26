@@ -76,20 +76,15 @@ class DX8InstanceManagerClass
 {
 public:
 
-	// Ronin @perf 24/06/2026 DX9 P0.5: dedicated ring buffer for the single-rigid path so we append
-	// per-mesh instance data with NOOVERWRITE (one DISCARD per frame) instead of a per-mesh DISCARD on
-	// a 1-instance VB. Sized well above worst-case single-rigid draws/frame so it won't wrap mid-frame.
-	enum { SINGLE_RIGID_RING_INSTANCES = 8192 };
-
-	// Ronin @bugfix 18/02/2026 DX9: Maximum cached vertex declarations for different FVFs.
-	enum { MAX_CACHED_DECLS = 16 };
+	// Ronin @bugfix 18/02/2026 DX9: the vertex formats it can draw, a layout each.
+	enum { MAX_INSTANCE_LAYOUTS = 16 };
 
 	DX8InstanceManagerClass();
 	~DX8InstanceManagerClass();
 
 	/**
 	** One-time initialization. Call after device creation.
-	** Creates the instance vertex buffer on stream 1 and loads the instancing shaders.
+	** Creates the ring of per-instance records and loads the instancing shaders.
 	** Returns true if hardware instancing is available and initialized successfully.
 	*/
 	bool Init();
@@ -147,32 +142,11 @@ public:
 	void Set_Enabled(bool enabled) { m_enabled = enabled; }
 	bool Is_Enabled() const { return m_enabled && m_available; }
 
-	// Ronin @feature DX9: the reflective env pass-0, drawn INLINE (one mesh, one draw). This is the only
-	// rigid draw that cannot be batched: it needs m_reflectivePS plus per-draw camera position and view
-	// matrix in PS constants, which the shared Flush_Single_Rigid pipeline (fixed m_instancePS) cannot
-	// supply, and it must land BEFORE its pass-1 overlay, which is batched to container end.
-	// Ronin @cleanup 01/08/2026 §16 DX9: was Draw_Single_Rigid(..., baseVertexOffset, ..., reflective).
-	// All non-reflective callers are gone (they collect into the batch), so the flag and the never-read
-	// baseVertexOffset went with them. Returns false for strips and when ReflectiveRigid.pso is missing;
-	// the caller then falls through to the legacy env path.
-	// Ronin @perf 13/11/2026 DX9: now the fallback - a panel whose other pass the batch draws goes there too (Collect_Reflective_Rigid).
-	bool Draw_Reflective_Rigid(
-		DX8PolygonRendererClass* renderer,
-		DWORD geometryFVF,
-		LightEnvironmentClass* lightEnv,
-		VertexMaterialClass* material,
-		TextureClass* diffuseTexture,
-		const Matrix3D& worldTransform,
-		const RigidTexGen& texGen,
-		// Ronin @feature 12/11/2026 DX9: a faded panel (Set_Collect_Fade): its alpha body pass, composited in this draw (ReflectiveRigidBody.pso).
-		TextureClass* bodyTexture = nullptr,
-		VertexMaterialClass* bodyMaterial = nullptr);
-
 	// Ronin @feature DX9: true once ReflectiveRigid.pso loaded; the reflective rigid branch checks this
 	// before routing an env-reflect pass to the per-pixel path (else it stays on legacy).
-	bool Has_Reflective_PS() const { return m_reflectivePS != nullptr; }
+	bool Has_Reflective_PS() const { return m_rigidPrograms[0][RIGID_REFLECTION] != nullptr && m_rigidPrograms[1][RIGID_REFLECTION] != nullptr; }
 	// Ronin @feature 12/11/2026 DX9: true once ReflectiveRigidBody.pso loaded (and the plain one) - a faded reflective panel is drawn whole.
-	bool Has_Reflective_Body_PS() const { return m_reflectivePS != nullptr && m_reflectiveBodyPS != nullptr; }
+	bool Has_Reflective_Body_PS() const { return Has_Reflective_PS() && m_rigidPrograms[0][RIGID_FADED_PANEL] != nullptr && m_rigidPrograms[1][RIGID_FADED_PANEL] != nullptr; }
 
 	// Ronin @perf 07/11/2026 DX9: additive model parts (rocket flames, muzzle flashes) - sorted meshes with an additive, no-depth-write
 	// pass - collected instead of pooled, and drawn instanced by Flush_Additive_Parts after the sorting pool. Off = the pool, as before.
@@ -208,7 +182,8 @@ public:
 		int baseVertex = 0);	// Ronin @feature 05/11/2026 DX9: a skin's place in the shared skin buffer; 0 for a rigid mesh
 
 	// Ronin @perf 13/11/2026 DX9: a reflective panel's reflection pass into this batch; while Set_Collect_Fade is on, with its body.
-	// False = the caller draws it inline (Draw_Reflective_Rigid).
+	// False (a strip, a missing shader) = the stock renderer's.
+	// Ronin @feature 26/12/2026 DX9: drawNow = the batch with it on the spot, for a panel whose next pass may draw outside the batch: it must lie under it.
 	bool Collect_Reflective_Rigid(
 		DX8PolygonRendererClass* renderer,
 		DWORD geometryFVF,
@@ -218,7 +193,8 @@ public:
 		const Matrix3D& worldTransform,
 		const ShaderClass& shader,
 		TextureClass* bodyTexture,
-		VertexMaterialClass* bodyMaterial);
+		VertexMaterialClass* bodyMaterial,
+		bool drawNow);
 
 	void Flush_Single_Rigid();
 	// Ronin @feature 12/11/2026 DX9: while set, a collected record is faded - fade 0..1 (1 = gone), drawn with this alpha blend; the caller clears it.
@@ -251,8 +227,8 @@ public:
 	unsigned Get_Last_Frame_Instanced_Normal_Mapped() const { return m_lastFrameInstancedNormalMapped; }
 	unsigned Get_Last_Frame_Instanced_Normal_Mapped_Merged() const { return m_lastFrameInstancedNormalMappedMerged; }
 	unsigned Get_Last_Frame_Instanced_Flushes() const { return m_lastFrameInstancedFlushes; }
-	// Ronin @diagnostic 13/11/2026 DX9: reflective env pass-0 draws this frame - inline (Draw_Reflective_Rigid) and the batch's
-	// (Collect_Reflective_Rigid), whose records count in Records/Meshes/Individual too.
+	// Ronin @diagnostic 13/11/2026 DX9: the batch's reflective draws this frame (Collect_Reflective_Rigid); their records count in
+	// Records/Meshes/Individual too.
 	unsigned Get_Last_Frame_Reflective_Draws() const { return m_lastFrameReflectiveDraws; }
 	// Ronin @diagnostic 13/11/2026 DX9: the panel calls this once per game frame; the counters then stop rolling on WW3D's frame count.
 	void Roll_Stats_Now();
@@ -288,45 +264,19 @@ private:
 
 	static_assert(sizeof(InstanceData) == 192, "InstanceData must be 192 bytes (3 transform + 9 lighting float4)");
 
-	// Ronin @bugfix 18/02/2026 DX9: Cached vertex declaration entry keyed by FVF.
-	struct CachedDecl
-	{
-		DWORD fvf;
-		IDirect3DVertexDeclaration9* decl;
-	};
-
 	bool m_available;        // Hardware supports instancing
 	bool m_enabled;          // User has instancing enabled
 	
-	IDirect3DVertexBuffer9* m_singleRigidVB;     // Ronin @perf 24/06/2026 DX9 P0.5: instance ring of Draw_Reflective_Rigid (the batch's is m_instanceRing)
-	unsigned                m_singleRigidCursor; // Ronin @perf 24/06/2026 DX9 P0.5: next free instance slot in the ring
-
-	IDirect3DVertexShader9* m_instanceVS;        // Instancing vertex shader (with COLOR0)
-	IDirect3DVertexShader9* m_instanceVSNoColor; // Instancing vertex shader (no COLOR0)
-	IDirect3DVertexShader9* m_rigidVS;           // Ronin @feature 23/05/2026 DX9 R3: Non-instanced rigid fallback VS (with COLOR0)
-	IDirect3DVertexShader9* m_rigidVSNoColor;    // Ronin @feature 23/05/2026 DX9 R3: Non-instanced rigid fallback VS (no COLOR0)
-	IDirect3DPixelShader9* m_reflectivePS;       // Ronin @feature DX9: per-pixel env reflection PS (ReflectiveRigid.pso) for reflective pass-0
-	IDirect3DPixelShader9* m_reflectiveBodyPS;   // Ronin @feature 12/11/2026 DX9: ReflectiveRigidBody.pso - a faded panel, its body in the same draw
 	// Ronin @feature 26/12/2026 DX9: on the pass layer - the ring of per-instance records, the layouts (one per vertex format) that read them,
 	// the additive parts' program (RigidInstance.vso + AdditivePart.pso: texture x lit colour), and the batch's, [with a colour in the vertices].
 	enum { INSTANCE_RING_RECORDS = 8192 };
 	enum { RIGID_SOLID, RIGID_CUTOUT, RIGID_REFLECTION, RIGID_FADED_PANEL, RIGID_PROGRAMS };
 	struct InstanceLayout { DWORD fvf; R3DPass::Layout* layout; };
 	R3DPass::Buffer*  m_instanceRing;
-	InstanceLayout    m_instanceLayouts[MAX_CACHED_DECLS];
+	InstanceLayout    m_instanceLayouts[MAX_INSTANCE_LAYOUTS];
 	unsigned          m_instanceLayoutCount;
 	R3DPass::Program* m_additiveProgram;
 	R3DPass::Program* m_rigidPrograms[2][RIGID_PROGRAMS];
-
-	// Ronin @bugfix 18/02/2026 DX9: Per-FVF declaration cache (replaces single m_instanceDecl)
-	CachedDecl m_declCache[MAX_CACHED_DECLS];
-	unsigned   m_declCacheCount;
-
-	// Ronin @feature 23/05/2026 DX9 R3: Separate declaration cache for the
-	// non-instanced programmable rigid fallback. Unlike the instanced path, these
-	// declarations contain only stream 0 geometry elements.
-	CachedDecl m_geometryDeclCache[MAX_CACHED_DECLS];
-	unsigned   m_geometryDeclCacheCount;
 
 	// Ronin @perf 24/06/2026 DX9 P1: deferred single-rigid batch state (see Collect/Flush_Single_Rigid).
 	struct PendingSingleRigid {
@@ -373,7 +323,7 @@ private:
 	unsigned m_instancedNormalMappedMerged;   // ...of which rode a merged run
 	unsigned m_instancedLightBreaks;          // NRM runs cut short by a per-pixel light-set mismatch
 	unsigned m_instancedFlushes;
-	unsigned m_reflectiveDraws;               // inline reflective env pass-0 draws (outside the batch)
+	unsigned m_reflectiveDraws;               // reflective env pass-0 draws
 	unsigned m_lastFrameInstancedRecords;
 	unsigned m_lastFrameInstancedDrawCalls;
 	unsigned m_lastFrameInstancedMeshes;
@@ -407,14 +357,10 @@ private:
 	unsigned              m_lastFrameAdditiveDraws;
 
 	// Internal helpers
-	bool Create_Instance_VB();
+	void Flush_In_Category();	// Ronin @bugfix 26/12/2026 DX9: the batch in the middle of a category: the stock renderer's state goes back
 	static void Extract_Instance_Lighting(LightEnvironmentClass* lightEnv, InstanceData& inst);
-	IDirect3DVertexDeclaration9* Get_Or_Create_Instance_Decl(DWORD geometryFVF);
 	const R3DPass::Layout* Get_Instance_Layout(DWORD geometryFVF);
-	IDirect3DVertexDeclaration9* Get_Or_Create_Geometry_Decl(DWORD geometryFVF);
 	bool Load_Instance_Shader();
-	bool Load_Vertex_Shader_From_File(const char* shaderPath, IDirect3DVertexShader9** outShader);
-	bool Load_Pixel_Shader_From_File(const char* shaderPath, IDirect3DPixelShader9** outShader);
 
 	// Ronin @perf §16 DX9: auto-instancing merge. Build_Single_Rigid_Order sorts each opaque stretch of
 	// the pending array into merge runs (blended records are barriers); _Order_Less is the total order on
