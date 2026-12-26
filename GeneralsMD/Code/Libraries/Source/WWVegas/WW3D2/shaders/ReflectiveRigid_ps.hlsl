@@ -43,7 +43,7 @@ float4    g_ReflVel       : register(c75);  // x = both are there, yz = one texe
 sampler2D g_ShroudSampler : register(s5);
 float4    g_ShroudMap  : register(c23);  // xy = world offset, zw = 1/(cellSize * textureSize)
 // Ronin @feature 12/11/2026 DX9: REFLECTIVE_BODY (ReflectiveRigidBody.pso) - a faded reflective panel in one draw: its alpha body pass
-// composited over the reflection here, then the draw blended at its opacity (Draw_Reflective_Rigid). docs/Materials_Work.md.
+// composited over the reflection here, then the draw blended at its opacity (Flush_Single_Rigid). docs/Materials_Work.md.
 #ifdef REFLECTIVE_BODY
 sampler2D g_BodySampler       : register(s13); // the body pass's texture
 sampler2D g_CloudSampler      : register(s1);
