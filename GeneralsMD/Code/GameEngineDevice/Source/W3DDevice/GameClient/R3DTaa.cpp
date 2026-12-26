@@ -2138,6 +2138,7 @@ void R3DTaa::releaseResources(void)
 	releaseOpaque();		// Ronin @feature 12/10/2026 DX9: a raw default-pool texture: a reset fails while it lives
 	R3DLocalLights::releaseQueries();	// Ronin @diagnostic 20/10/2026 DX9: the lights' GPU timer, likewise
 	R3DLocalLights::releaseShaftBuffers();	// Ronin @feature 22/10/2026 DX9: the sun shafts' raw default-pool buffers
+	R3DLocalLights::releaseRotorTargets();	// Ronin @feature 26/12/2026 DX9: the rotors' shadows' targets, likewise
 	releaseGlow();		// Ronin @feature 18/11/2026 DX9: the glow's raw default-pool targets, likewise
 }
 
@@ -2711,6 +2712,8 @@ static void endHdrAlone(void)
 	if (fbW > 0 && fbH > 0 && s_viewportOK)
 		drawFinish(sceneTex, s_viewport, (UnsignedInt)fbW, (UnsignedInt)fbH, TRUE,
 				   depthSuspended ? DX8Wrapper::Peek_Scene_Depth_Texture() : NULL);	// Ronin @feature 18/11/2026 DX9: for the glow
+	if (depthSuspended && s_camera != NULL)
+		R3DLocalLights::drawRotorShade(DX8Wrapper::Peek_Scene_Depth_Texture(), *s_camera);	// Ronin @feature 26/12/2026 DX9: the rotors' shadows
 	if (depthSuspended)
 		DX8Wrapper::Resume_Scene_Depth();
 }
@@ -2776,6 +2779,12 @@ Bool R3DTaa::preRender(const CameraClass &camera)
 // Ronin @feature 17/10/2026 DX9: THE FINISH PASS (finishWanted): the frame copied, then drawFinish over the camera's viewport.
 void R3DTaa::finishScene(const CameraClass &camera)
 {
+	// Ronin @feature 26/12/2026 DX9: the rotors' shadows without TAA.
+	if (!W3DShaderManager::isRenderingToTexture() && DX8Wrapper::Suspend_Scene_Depth())
+	{
+		R3DLocalLights::drawRotorShade(DX8Wrapper::Peek_Scene_Depth_Texture(), camera);
+		DX8Wrapper::Resume_Scene_Depth();
+	}
 	// Ronin @feature 19/10/2026 DX9: or for screen-space reflections without TAA - they read last frame from storeLastFrame.
 	const Bool finish = finishWanted();
 	const Bool store  = (s_lastFrameWanted && !s_active) ? TRUE : FALSE;
@@ -3586,6 +3595,8 @@ void R3DTaa::postRender(void)
 	}
 
 	gpuEnd();		// Ronin @diagnostic 27/09/2026 DX9: closes gpuBegin's frame
+	if (depthTex != NULL && s_camera != NULL && s_debugMode == 0)
+		R3DLocalLights::drawRotorShade(depthTex, *s_camera);		// Ronin @feature 26/12/2026 DX9: after the history, which never sees them
 
 	if (depthSuspended)
 		DX8Wrapper::Resume_Scene_Depth();

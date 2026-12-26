@@ -2643,6 +2643,10 @@ void DX8TextureCategoryClass::Render()
 	// Ronin @perf 14/11/2026 DX9: the shadow map's depth pass draws with colour off, so a category whose shader writes no depth draws nothing
 	// there - each of its meshes takes this shader's depth write (rotor discs, blended second passes). Its tasks are dropped unrendered.
 	if (MeshClass::s_InShadowDepthPass && Get_Shader().Get_Depth_Mask() == ShaderClass::DEPTH_WRITE_DISABLE) {
+		// Ronin @feature 26/12/2026 DX9: a helicopter's rotor among them casts all the same, as in 2003: into a map of their own, after the pass.
+		for (PolyRenderTaskClass * task = render_task_head; task != nullptr; task = task->Get_Next_Visible()) {
+			TheDX8InstanceManager.Collect_See_Through_Caster(task->Peek_Polygon_Renderer(), task->Peek_Mesh());
+		}
 		Clear_Render_List();
 		return;
 	}

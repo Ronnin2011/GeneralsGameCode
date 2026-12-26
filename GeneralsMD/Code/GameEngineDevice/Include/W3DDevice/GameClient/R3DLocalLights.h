@@ -167,6 +167,11 @@ public:
 	// Ronin @bugfix 26/12/2026 DX9: for TAA: every pixel's sun shade in this frame and in the last. depthTex: the scene's, readable; runs the shade
 	// pass when nothing else had it run. FALSE = not both known.
 	static Bool  sunShadesForTaa(IDirect3DTexture9 *depthTex, IDirect3DTexture9 **now, IDirect3DTexture9 **was);
+	// Ronin @feature 26/12/2026 DX9: the rotors' shadows. The map: R3DShadowMap, once the whole view's casters are drawn, by their matrix. The shade:
+	// R3DTaa, over the finished 3D view (nothing after it averages or holds back a turning blade); depthTex readable, `camera` the scene's.
+	static void  drawRotorMap(const float sunViewProj[16]);
+	static void  drawRotorShade(IDirect3DTexture9 *depthTex, const CameraClass &camera);
+	static void  releaseRotorTargets(void);		// before a device reset
 	static void  setAoSun(float v);			// how far SSAO steps back where the sun reaches: 1 = down to the ambient's share; 0 = not at all
 	static float getAoSun(void);
 	// Ronin @feature 12/10/2026 DX9: lighting, step 5. What a reflective mesh mirrors: 0 = the art's one picture (as before), 1 = the
