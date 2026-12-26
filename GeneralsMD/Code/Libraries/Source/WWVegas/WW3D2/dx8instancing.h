@@ -298,24 +298,25 @@ private:
 	bool m_available;        // Hardware supports instancing
 	bool m_enabled;          // User has instancing enabled
 	
-	IDirect3DVertexBuffer9* m_singleRigidVB;     // Ronin @perf 24/06/2026 DX9 P0.5: instance ring, shared by Flush_Single_Rigid + Draw_Reflective_Rigid
+	IDirect3DVertexBuffer9* m_singleRigidVB;     // Ronin @perf 24/06/2026 DX9 P0.5: instance ring of Draw_Reflective_Rigid (the batch's is m_instanceRing)
 	unsigned                m_singleRigidCursor; // Ronin @perf 24/06/2026 DX9 P0.5: next free instance slot in the ring
 
 	IDirect3DVertexShader9* m_instanceVS;        // Instancing vertex shader (with COLOR0)
 	IDirect3DVertexShader9* m_instanceVSNoColor; // Instancing vertex shader (no COLOR0)
-	IDirect3DPixelShader9* m_instancePS;         // Ronin @feature 08/03/2026 DX9: Minimal pixel shader to bypass FFP pixel combiners on AMD
 	IDirect3DVertexShader9* m_rigidVS;           // Ronin @feature 23/05/2026 DX9 R3: Non-instanced rigid fallback VS (with COLOR0)
 	IDirect3DVertexShader9* m_rigidVSNoColor;    // Ronin @feature 23/05/2026 DX9 R3: Non-instanced rigid fallback VS (no COLOR0)
 	IDirect3DPixelShader9* m_reflectivePS;       // Ronin @feature DX9: per-pixel env reflection PS (ReflectiveRigid.pso) for reflective pass-0
 	IDirect3DPixelShader9* m_reflectiveBodyPS;   // Ronin @feature 12/11/2026 DX9: ReflectiveRigidBody.pso - a faded panel, its body in the same draw
 	// Ronin @feature 26/12/2026 DX9: on the pass layer - the ring of per-instance records, the layouts (one per vertex format) that read them,
-	// and the additive parts' program (RigidInstance.vso + AdditivePart.pso: texture x lit colour).
-	enum { INSTANCE_RING_RECORDS = 4096 };
+	// the additive parts' program (RigidInstance.vso + AdditivePart.pso: texture x lit colour), and the batch's, [with a colour in the vertices].
+	enum { INSTANCE_RING_RECORDS = 8192 };
+	enum { RIGID_SOLID, RIGID_CUTOUT, RIGID_REFLECTION, RIGID_FADED_PANEL, RIGID_PROGRAMS };
 	struct InstanceLayout { DWORD fvf; R3DPass::Layout* layout; };
 	R3DPass::Buffer*  m_instanceRing;
 	InstanceLayout    m_instanceLayouts[MAX_CACHED_DECLS];
 	unsigned          m_instanceLayoutCount;
 	R3DPass::Program* m_additiveProgram;
+	R3DPass::Program* m_rigidPrograms[2][RIGID_PROGRAMS];
 
 	// Ronin @bugfix 18/02/2026 DX9: Per-FVF declaration cache (replaces single m_instanceDecl)
 	CachedDecl m_declCache[MAX_CACHED_DECLS];
@@ -349,7 +350,7 @@ private:
 	ShaderClass          m_collectFadeShader;
 	bool                 m_collectFadeOn = false;
 
-	enum { MAX_PENDING_SINGLE_RIGID = 4096 };
+	enum { MAX_PENDING_SINGLE_RIGID = 4096 };	// a batch at most: it must fit INSTANCE_RING_RECORDS
 	PendingSingleRigid   m_pendingSingleRigid[MAX_PENDING_SINGLE_RIGID];
 
 	// Ronin @perf §16 DX9: draw order for one flush — indices into m_pendingSingleRigid. We sort THIS,

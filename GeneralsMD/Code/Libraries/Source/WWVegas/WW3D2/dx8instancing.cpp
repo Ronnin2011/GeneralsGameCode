@@ -359,44 +359,86 @@ namespace
 		dev->SetPixelShaderConstantF(11, psC11, 1);
 	}
 
-	// Ronin @feature 26/12/2026 DX9: the unit shaders' constants for the pass layer, by their names in RigidInstance.hlsl.
+	// Ronin @feature 26/12/2026 DX9: the unit shaders' constants for the pass layer, by their names in RigidInstance.hlsl, RigidInstance_ps.hlsl and
+	// ReflectiveRigid_ps.hlsl.
+	static R3DPass::Uniform* Vec4_Uniform(const char* name, int count = 1) { return R3DPass::createUniform(name, R3DPass::UNIFORM_VEC4, count); }
+	static R3DPass::Uniform* Mat4_Uniform(const char* name) { return R3DPass::createUniform(name, R3DPass::UNIFORM_MAT4, 1); }
 	struct RigidUniforms
 	{
-		R3DPass::Uniform *viewProj, *matDiffuse, *matEmissive, *matAmbient, *flags, *matSources, *cloud, *texGen, *texRow0, *texRow1;
+		// the vertex shader's; the cloud is the pixel shaders' too
+		R3DPass::Uniform* viewProj = Mat4_Uniform("g_ViewProj");
+		R3DPass::Uniform* matDiffuse = Vec4_Uniform("g_MatDiffuse");
+		R3DPass::Uniform* matEmissive = Vec4_Uniform("g_MatEmissive");
+		R3DPass::Uniform* matAmbient = Vec4_Uniform("g_MatAmbient");
+		R3DPass::Uniform* flags = Vec4_Uniform("g_Flags");
+		R3DPass::Uniform* matSources = Vec4_Uniform("g_MatSrcFlags");
+		R3DPass::Uniform* cloud = Vec4_Uniform("g_CloudParams");
+		R3DPass::Uniform* texGen = Vec4_Uniform("g_TexGenParams");
+		R3DPass::Uniform* texRow0 = Vec4_Uniform("g_TexMatrixRow0");
+		R3DPass::Uniform* texRow1 = Vec4_Uniform("g_TexMatrixRow1");
+		// a mesh's pixels: its normal map and lights, the sun's shadow, the fog of war, the specular switch, the cut-outs' limit
+		R3DPass::Uniform* debug = Vec4_Uniform("g_DebugParams");
+		R3DPass::Uniform* normalMap = Vec4_Uniform("g_NormalMapParams");
+		R3DPass::Uniform* lights = Vec4_Uniform("g_PS_Lights", 8);
+		R3DPass::Uniform* numLights = Vec4_Uniform("g_PS_NumLights");
+		R3DPass::Uniform* lightViewProj = Mat4_Uniform("g_LightViewProj");
+		R3DPass::Uniform* shadowParams = Vec4_Uniform("g_ShadowParams");
+		R3DPass::Uniform* shadowParams2 = Vec4_Uniform("g_ShadowParams2");
+		R3DPass::Uniform* lightViewProjFar = Mat4_Uniform("g_LightViewProjFar");
+		R3DPass::Uniform* cascades = Vec4_Uniform("g_CascadeParams");
+		R3DPass::Uniform* shroud = Vec4_Uniform("g_ShroudMap");
+		R3DPass::Uniform* shadeColour = Vec4_Uniform("g_ShadeColour");
+		R3DPass::Uniform* camera = Vec4_Uniform("g_CameraPos");
+		R3DPass::Uniform* specular = Vec4_Uniform("g_Specular");
+		R3DPass::Uniform* specLight = Vec4_Uniform("g_SpecLight");
+		R3DPass::Uniform* specColour = Vec4_Uniform("g_SpecColour");
+		R3DPass::Uniform* alphaLimit = Vec4_Uniform("g_AlphaLimit");
+		// a shiny panel's: the view, the sky, the ground, last frame, the frame before it, a faded one's body
+		R3DPass::Uniform* view = Mat4_Uniform("g_View");
+		R3DPass::Uniform* skyMode = Vec4_Uniform("g_SkyMode");
+		R3DPass::Uniform* groundUV = Vec4_Uniform("g_GroundUV");
+		R3DPass::Uniform* reflKnobs = Vec4_Uniform("g_ReflKnobs");
+		R3DPass::Uniform* groundLit = Vec4_Uniform("g_GroundLit");
+		R3DPass::Uniform* groundZ = Vec4_Uniform("g_GroundZ");
+		R3DPass::Uniform* prevViewProj = Mat4_Uniform("g_PrevViewProj");
+		R3DPass::Uniform* prevView = Vec4_Uniform("g_PrevView");
+		R3DPass::Uniform* ssr = Vec4_Uniform("g_Ssr");
+		R3DPass::Uniform* olderViewProj = Mat4_Uniform("g_OlderViewProj");
+		R3DPass::Uniform* olderView = Vec4_Uniform("g_OlderView");
+		R3DPass::Uniform* reflMark = Vec4_Uniform("g_ReflMark");
+		R3DPass::Uniform* reflVel = Vec4_Uniform("g_ReflVel");
+		R3DPass::Uniform* body = Vec4_Uniform("g_Body");
+		R3DPass::Uniform* bodyLightScale = Vec4_Uniform("g_BodyLightScale");
+		R3DPass::Uniform* bodyLightAdd = Vec4_Uniform("g_BodyLightAdd");
 	};
 
 	static const RigidUniforms& Rigid_Uniforms()
 	{
-		static const RigidUniforms u = {
-			R3DPass::createUniform("g_ViewProj", R3DPass::UNIFORM_MAT4, 1),
-			R3DPass::createUniform("g_MatDiffuse", R3DPass::UNIFORM_VEC4, 1),
-			R3DPass::createUniform("g_MatEmissive", R3DPass::UNIFORM_VEC4, 1),
-			R3DPass::createUniform("g_MatAmbient", R3DPass::UNIFORM_VEC4, 1),
-			R3DPass::createUniform("g_Flags", R3DPass::UNIFORM_VEC4, 1),
-			R3DPass::createUniform("g_MatSrcFlags", R3DPass::UNIFORM_VEC4, 1),
-			R3DPass::createUniform("g_CloudParams", R3DPass::UNIFORM_VEC4, 1),
-			R3DPass::createUniform("g_TexGenParams", R3DPass::UNIFORM_VEC4, 1),
-			R3DPass::createUniform("g_TexMatrixRow0", R3DPass::UNIFORM_VEC4, 1),
-			R3DPass::createUniform("g_TexMatrixRow1", R3DPass::UNIFORM_VEC4, 1) };
+		static const RigidUniforms u = RigidUniforms();
 		return u;
 	}
 
-	// Ronin @feature 26/12/2026 DX9: a material as VertexMaterialClass::Apply sets it, from the material itself.
-	static void Set_Material_Uniforms(VertexMaterialClass& material, bool hasVertexColor)
+	// Ronin @feature 26/12/2026 DX9: a material as VertexMaterialClass::Apply sets it, from the material itself; without one white and unlit, as Apply_Null.
+	static void Set_Material_Uniforms(VertexMaterialClass* material, bool hasVertexColor)
 	{
 		const RigidUniforms& u = Rigid_Uniforms();
-		Vector3 diffuse, emissive, ambient;
-		material.Get_Diffuse(&diffuse);
-		material.Get_Emissive(&emissive);
-		material.Get_Ambient(&ambient);
-		const float matDiffuse[4]  = { diffuse.X, diffuse.Y, diffuse.Z, material.Get_Opacity() };
+		Vector3 diffuse(1.0f, 1.0f, 1.0f), emissive(0.0f, 0.0f, 0.0f), ambient(1.0f, 1.0f, 1.0f);
+		float opacity = 1.0f;
+		float flags[4] = { 0.0f, hasVertexColor ? 1.0f : 0.0f, 0.0f, 0.0f };
+		float sources[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		if (material != nullptr) {
+			material->Get_Diffuse(&diffuse);
+			material->Get_Emissive(&emissive);
+			material->Get_Ambient(&ambient);
+			opacity = material->Get_Opacity();
+			flags[0] = (material->Get_Lighting() && !WW3D::Is_Coloring_Enabled()) ? 1.0f : 0.0f;
+			sources[0] = (material->Get_Diffuse_Color_Source() != VertexMaterialClass::MATERIAL) ? 1.0f : 0.0f;
+			sources[1] = (material->Get_Ambient_Color_Source() != VertexMaterialClass::MATERIAL) ? 1.0f : 0.0f;
+			sources[2] = (material->Get_Emissive_Color_Source() != VertexMaterialClass::MATERIAL) ? 1.0f : 0.0f;
+		}
+		const float matDiffuse[4]  = { diffuse.X, diffuse.Y, diffuse.Z, opacity };
 		const float matEmissive[4] = { emissive.X, emissive.Y, emissive.Z, 0.0f };
 		const float matAmbient[4]  = { ambient.X, ambient.Y, ambient.Z, 0.0f };
-		const float flags[4] = { (material.Get_Lighting() && !WW3D::Is_Coloring_Enabled()) ? 1.0f : 0.0f, hasVertexColor ? 1.0f : 0.0f, 0.0f, 0.0f };
-		const float sources[4] = {
-			(material.Get_Diffuse_Color_Source() != VertexMaterialClass::MATERIAL) ? 1.0f : 0.0f,
-			(material.Get_Ambient_Color_Source() != VertexMaterialClass::MATERIAL) ? 1.0f : 0.0f,
-			(material.Get_Emissive_Color_Source() != VertexMaterialClass::MATERIAL) ? 1.0f : 0.0f, 0.0f };
 		R3DPass::setUniform(u.matDiffuse, matDiffuse, 1);
 		R3DPass::setUniform(u.matEmissive, matEmissive, 1);
 		R3DPass::setUniform(u.matAmbient, matAmbient, 1);
@@ -417,6 +459,10 @@ namespace
 		R3DPass::State s;
 		s.src = SRC[shader.Get_Src_Blend_Func()];
 		s.dst = DST[shader.Get_Dst_Blend_Func()];
+		if (shader.Get_Color_Mask() != ShaderClass::COLOR_WRITE_ENABLE) {	// its depth alone, as ShaderClass::Apply
+			s.src = R3DPass::BLEND_ZERO;
+			s.dst = R3DPass::BLEND_ONE;
+		}
 		s.blend = (s.src != R3DPass::BLEND_ONE || s.dst != R3DPass::BLEND_ZERO) ? TRUE : FALSE;
 		s.depthTest = TRUE;
 		s.depthWrite = (shader.Get_Depth_Mask() == ShaderClass::DEPTH_WRITE_ENABLE) ? TRUE : FALSE;
@@ -426,6 +472,7 @@ namespace
 		s.cull = (shader.Get_Cull_Mode() == ShaderClass::CULL_MODE_DISABLE) ? R3DPass::CULL_NONE :
 			(ShaderClass::Is_Backface_Culling_Inverted() ? R3DPass::CULL_CCW : R3DPass::CULL_CW);
 		s.colorWrite = R3DPass::WRITE_RGB;
+		s.frameOwn = FALSE;
 		return s;
 	}
 
@@ -466,7 +513,6 @@ DX8InstanceManagerClass::DX8InstanceManagerClass()
 	, m_instanceVSNoColor(nullptr)
 	, m_rigidVS(nullptr)
 	, m_rigidVSNoColor(nullptr)
-	, m_instancePS(nullptr)
 	, m_reflectivePS(nullptr)
 	, m_reflectiveBodyPS(nullptr)
 	, m_instanceRing(nullptr)
@@ -505,6 +551,7 @@ DX8InstanceManagerClass::DX8InstanceManagerClass()
 {
 	memset(m_declCache, 0, sizeof(m_declCache));
 	memset(m_instanceLayouts, 0, sizeof(m_instanceLayouts));
+	memset(m_rigidPrograms, 0, sizeof(m_rigidPrograms));
 	memset(m_geometryDeclCache, 0, sizeof(m_geometryDeclCache));
 }
 
@@ -520,10 +567,14 @@ void DX8InstanceManagerClass::Release_Resources()
 	if (m_instanceVSNoColor) { m_instanceVSNoColor->Release(); m_instanceVSNoColor = nullptr; }
 	if (m_rigidVS) { m_rigidVS->Release(); m_rigidVS = nullptr; }
 	if (m_rigidVSNoColor) { m_rigidVSNoColor->Release(); m_rigidVSNoColor = nullptr; }
-	if (m_instancePS) { m_instancePS->Release(); m_instancePS = nullptr; }
 	if (m_reflectivePS) { m_reflectivePS->Release(); m_reflectivePS = nullptr; }
 	if (m_reflectiveBodyPS) { m_reflectiveBodyPS->Release(); m_reflectiveBodyPS = nullptr; }	// Ronin @feature 12/11/2026 DX9
 	R3DPass::freeProgram(m_additiveProgram);	// Ronin @feature 26/12/2026 DX9: the pass layer's, the ring before a device reset
+	for (int v = 0; v < 2; ++v) {
+		for (int p = 0; p < RIGID_PROGRAMS; ++p) {
+			R3DPass::freeProgram(m_rigidPrograms[v][p]);
+		}
+	}
 	R3DPass::freeBuffer(m_instanceRing);
 	for (unsigned i = 0; i < m_instanceLayoutCount; ++i) {
 		R3DPass::freeLayout(m_instanceLayouts[i].layout);
@@ -645,11 +696,19 @@ bool DX8InstanceManagerClass::Load_Instance_Shader()
 	m_rigidVS = nullptr;
 	m_rigidVSNoColor = nullptr;
 
-	// Ronin @feature 08/03/2026 DX9: Use a minimal programmable pixel shader for instanced
-	// draws so AMD does not have to interpret the fixed-function pixel combiner path here.
-	if (!Load_Pixel_Shader_From_File("shaders\\RigidInstance.pso", &m_instancePS)) {
-		WWDEBUG_SAY(("DX8InstanceManager: Failed loading shaders\\RigidInstance.pso"));
-		return false;
+	// Ronin @feature 26/12/2026 DX9: the batch's programs on the pass layer: without and with a colour in the vertices x a solid mesh, a cut-out,
+	// a reflection, a faded panel. The last two may be missing: those panels then stay on the old path.
+	static const char* const VERTEX_FILES[2] = { "shaders\\RigidInstance_NoColor.vso", "shaders\\RigidInstance.vso" };
+	static const char* const PIXEL_FILES[RIGID_PROGRAMS] = { "shaders\\RigidInstance.pso", "shaders\\RigidInstanceCutout.pso",
+		"shaders\\ReflectiveRigid.pso", "shaders\\ReflectiveRigidBody.pso" };
+	for (int v = 0; v < 2; ++v) {
+		for (int p = 0; p < RIGID_PROGRAMS; ++p) {
+			m_rigidPrograms[v][p] = R3DPass::loadProgram(VERTEX_FILES[v], PIXEL_FILES[p], (v == 0) ? DX8_FVF_XYZNUV1 : DX8_FVF_XYZNDUV1);
+			if (m_rigidPrograms[v][p] == nullptr && (p == RIGID_SOLID || p == RIGID_CUTOUT)) {
+				WWDEBUG_SAY(("DX8InstanceManager: Failed loading %s or %s", VERTEX_FILES[v], PIXEL_FILES[p]));
+				return false;
+			}
+		}
 	}
 
 	// Ronin @feature DX9: per-pixel environment reflection PS for the reflective pass-0 of
@@ -895,10 +954,8 @@ static void End_Reflect_Mark(IDirect3DDevice9* dev)
 	dev->SetTexture(12, nullptr);
 }
 
-// Ronin @perf 13/11/2026 DX9: a faded panel's body - its texture on s13 (none: c30.x = 0, a faded reflection alone) and its light, the
-// reflection's through the two passes' materials (c31 x it + c32). Shared by the inline draw and the batch.
-static void Bind_Reflective_Body(IDirect3DDevice9* dev, VertexMaterialClass* envMaterial, VertexMaterialClass* bodyMaterial,
-	TextureClass* bodyTexture)
+// Ronin @perf 13/11/2026 DX9: a faded panel's body light: the reflection's through the two passes' materials (scale x it + add).
+static void Panel_Body_Light(VertexMaterialClass* envMaterial, VertexMaterialClass* bodyMaterial, float scale[4], float add[4])
 {
 	Vector3 dif0(1.0f, 1.0f, 1.0f), dif1(1.0f, 1.0f, 1.0f), emi0(0.0f, 0.0f, 0.0f), emi1(0.0f, 0.0f, 0.0f);
 	if (envMaterial != nullptr) {
@@ -913,12 +970,21 @@ static void Bind_Reflective_Body(IDirect3DDevice9* dev, VertexMaterialClass* env
 	const float d1[3] = { dif1.X, dif1.Y, dif1.Z };
 	const float e0[3] = { emi0.X, emi0.Y, emi0.Z };
 	const float e1[3] = { emi1.X, emi1.Y, emi1.Z };
-	float psC31[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
-	float psC32[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	scale[3] = 0.0f;
+	add[3] = 0.0f;
 	for (int ch = 0; ch < 3; ++ch) {
-		psC31[ch] = (d0[ch] > 0.001f) ? d1[ch] / d0[ch] : 1.0f;
-		psC32[ch] = e1[ch] - psC31[ch] * e0[ch];
+		scale[ch] = (d0[ch] > 0.001f) ? d1[ch] / d0[ch] : 1.0f;
+		add[ch] = e1[ch] - scale[ch] * e0[ch];
 	}
+}
+
+// Ronin @perf 13/11/2026 DX9: a faded panel's body - its texture on s13 (none: c30.x = 0, a faded reflection alone) and its light, the
+// reflection's through the two passes' materials (c31 x it + c32). Shared by the inline draw and the batch.
+static void Bind_Reflective_Body(IDirect3DDevice9* dev, VertexMaterialClass* envMaterial, VertexMaterialClass* bodyMaterial,
+	TextureClass* bodyTexture)
+{
+	float psC31[4], psC32[4];
+	Panel_Body_Light(envMaterial, bodyMaterial, psC31, psC32);
 	const float psC30[4] = { (bodyTexture != nullptr) ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
 	dev->SetPixelShaderConstantF(30, psC30, 1);
 	dev->SetPixelShaderConstantF(31, psC31, 1);
@@ -1515,7 +1581,7 @@ void DX8InstanceManagerClass::Flush_Additive_Parts()
 		R3DPass::closeInstances(m_instanceRing);
 
 		R3DPass::setState(Pass_State(first.shader));
-		Set_Material_Uniforms(*first.material, true);
+		Set_Material_Uniforms(first.material, true);
 		R3DPass::setSampler(0, first.texture->Get_Filter());
 		R3DPass::setTexture(0, R3DPass::stockTexture(first.texture));
 		R3DPass::setInstances(m_instanceRing, offset, sizeof(InstanceData), instances);
@@ -1551,8 +1617,13 @@ bool DX8InstanceManagerClass::Collect_Single_Rigid(
 	}
 
 	// If the per-category batch is full, flush what we have to make room (same category state).
+	// Ronin @bugfix 26/12/2026 DX9: in the middle of a category: what the stock renderer had bound goes back, for the meshes it draws itself.
 	if (m_pendingSingleRigidCount >= MAX_PENDING_SINGLE_RIGID) {
+		RenderStateStruct was;
+		DX8Wrapper::Get_Render_State(was);
 		Flush_Single_Rigid();
+		DX8Wrapper::Set_Render_State(was);
+		DX8Wrapper::BindLayoutFVF(was.currentFVF, "Collect_Single_Rigid, a full batch");
 	}
 
 	PendingSingleRigid& rec = m_pendingSingleRigid[m_pendingSingleRigidCount];
@@ -1607,7 +1678,8 @@ bool DX8InstanceManagerClass::Collect_Reflective_Rigid(
 	TextureClass* bodyTexture,
 	VertexMaterialClass* bodyMaterial)
 {
-	if (m_reflectivePS == nullptr || (m_collectFadeOn && m_reflectiveBodyPS == nullptr)) {
+	const R3DPass::Program* const* programs = m_rigidPrograms[((geometryFVF & D3DFVF_DIFFUSE) != 0) ? 1 : 0];
+	if (programs[RIGID_REFLECTION] == nullptr || (m_collectFadeOn && programs[RIGID_FADED_PANEL] == nullptr)) {
 		return false;
 	}
 	const RigidTexGen noTexGen = {};	// the reflection's coordinates come from its pixel shader
@@ -1766,6 +1838,158 @@ void DX8InstanceManagerClass::Build_Single_Rigid_Order(unsigned count)
 	}
 }
 
+// Ronin @feature 26/12/2026 DX9: how the batch samples: a picture that repeats, a map smooth or as it is, the sky's cube.
+static const R3DPass::Sampler PICTURE_SAMPLER = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_LINEAR, R3DPass::ADDRESS_WRAP };
+static const R3DPass::Sampler MAP_SAMPLER = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_NONE, R3DPass::ADDRESS_CLAMP };
+static const R3DPass::Sampler POINT_SAMPLER = { R3DPass::FILTER_POINT, R3DPass::FILTER_POINT, R3DPass::MIP_NONE, R3DPass::ADDRESS_CLAMP };
+static const R3DPass::Sampler CUBE_SAMPLER = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_LINEAR, R3DPass::ADDRESS_CLAMP };
+
+// Ronin @feature 26/12/2026 DX9: what holds for a whole batch: the camera, the clouds, the sun's shadow map, the fog of war - whose
+// four values come back in shroud, all 0 without one: a ghost object goes without it.
+static void Set_Batch_Uniforms(const float viewProj[16], const float camera[4], bool clouds, float shroud[4])
+{
+	const RigidUniforms& u = Rigid_Uniforms();
+	const float off[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	R3DPass::setUniform(u.viewProj, viewProj, 1);
+	R3DPass::setUniform(u.camera, camera, 1);	// Ronin @feature 18/10/2026 DX9: 3b - for the W3D specular switch
+	R3DPass::setUniform(u.debug, off, 1);
+
+	TextureClass* cloudTex = clouds ? Get_Valid_Rigid_Cloud_Texture() : nullptr;
+	float cloud[4] = { (cloudTex != nullptr) ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
+	if (cloudTex != nullptr) {
+		W3DShaderManager::getCloudMapState(&cloud[1], &cloud[2], &cloud[3]);
+		R3DPass::setSampler(1, PICTURE_SAMPLER);
+	}
+	R3DPass::setUniform(u.cloud, cloud, 1);
+	R3DPass::setTexture(1, R3DPass::stockTexture(cloudTex));
+
+	// Ronin @feature 12/08/2026 DX9: §29 phase 2 — shadow map on s3, once per flush (batch-invariant).
+	// LINEAR filtering is what triggers hardware PCF on an NVIDIA depth texture.
+	if (s_shadowMapTex != nullptr) {
+		const float params[4] = { 1.0f, s_shadowDepthBias, s_shadowTexelOfs, s_shadowTexelOfs };
+		// Ronin @feature 17/08/2026 DX9: §29h-6. c17 = sun travel direction + texel world size, for the
+		// receiver's N.L fade and normal-offset bias.
+		const float sun[4] = { s_shadowLightDir[0], s_shadowLightDir[1], s_shadowLightDir[2], s_shadowTexelWorld };
+		const float cascades[4] = { s_shadowDepthBiasFar, s_shadowTexelWorldFar, (s_shadowMapTexFar != nullptr) ? 2.0f : 1.0f, 0.0f };
+		R3DPass::setUniform(u.lightViewProj, s_shadowLightVP, 1);
+		R3DPass::setUniform(u.shadowParams, params, 1);
+		R3DPass::setUniform(u.shadowParams2, sun, 1);
+		R3DPass::setUniform(u.lightViewProjFar, s_shadowLightVPFar, 1);
+		R3DPass::setUniform(u.cascades, cascades, 1);
+		// Ronin @feature 10/10/2026 DX9: lighting part 3, step 2 - c24: what a sun shadow leaves on this map, and how far to follow it.
+		R3DPass::setUniform(u.shadeColour, s_shadowShade, 1);
+		R3DPass::setSampler(3, MAP_SAMPLER);
+		R3DPass::setSampler(4, MAP_SAMPLER);
+		// Ronin @feature 09/09/2026 DX9: §29i.3 step 2.
+		// fxc cannot branch around tex2Dproj, so s4 is sampled even at count 1 — bind the near map as a
+		// stand-in rather than leave a NULL sampler.
+		R3DPass::setTexture(3, s_shadowMapTex);
+		R3DPass::setTexture(4, (s_shadowMapTexFar != nullptr) ? s_shadowMapTexFar : s_shadowMapTex);
+	} else {
+		R3DPass::setUniform(u.shadowParams, off, 1);
+		R3DPass::setTexture(3, nullptr);
+		R3DPass::setTexture(4, nullptr);
+	}
+
+	// Ronin @bugfix 19/09/2026 DX9: shroud on s5 + c23, once per flush (batch-invariant). It used to arrive as a SECOND
+	// fixed-function pass whose coverage was decided by a depth compare; on an alpha mesh that compare also passed on
+	// texels the mesh never wrote, so the fog edge painted a black box around every light and flag. Sampled here it is
+	// per pixel and carries this mesh's own alpha. c23.zw == 0 means the map has no shroud and the PS skips it.
+	memset(shroud, 0, 4 * sizeof(float));
+	TextureClass* shroudTex = W3DShaderManager::getShroudTexture();
+	const bool shroudActive = (shroudTex != nullptr) &&
+		(W3DShaderManager::getShroudMapState(&shroud[0], &shroud[1], &shroud[2], &shroud[3]) != 0);
+	if (shroudActive) {
+		// Match the overlay's own sampling: CLAMP both axes, no mips, and the shroud's point/linear option.
+		const bool points = shroudTex->Get_Filter().Get_Min_Filter() == TextureFilterClass::FILTER_TYPE_NONE;
+		R3DPass::setSampler(5, points ? POINT_SAMPLER : MAP_SAMPLER);
+	}
+	R3DPass::setTexture(5, shroudActive ? shroudTex->Peek_D3D_Texture() : nullptr);
+}
+
+// Ronin @feature 26/12/2026 DX9: Bind_Reflective_Frame_State on the pass layer: the view, the sky, the ground, last frame's picture and
+// depth. True = screen-space reflections are on.
+static bool Set_Reflection_Uniforms(const float view[16])
+{
+	const RigidUniforms& u = Rigid_Uniforms();
+	R3DPass::setUniform(u.view, view, 1);
+
+	const float sky[4] = { (s_skyCube != nullptr) ? s_skyReflectMode : 0.0f, 0.0f, 0.0f, 0.0f };
+	R3DPass::setUniform(u.skyMode, sky, 1);
+	R3DPass::setSampler(6, CUBE_SAMPLER);
+	R3DPass::setTexture(6, s_skyCube);
+
+	float ground[16];
+	memcpy(ground, s_reflGroundC, sizeof(ground));
+	if (s_reflGround == nullptr)
+		ground[4] = 0.0f;
+	R3DPass::setUniform(u.groundUV, &ground[0], 1);
+	R3DPass::setUniform(u.reflKnobs, &ground[4], 1);
+	R3DPass::setUniform(u.groundLit, &ground[8], 1);
+	R3DPass::setUniform(u.groundZ, &ground[12], 1);
+	R3DPass::setSampler(7, MAP_SAMPLER);
+	R3DPass::setTexture(7, s_reflGround);
+
+	const bool ssrOn = (s_ssrColour != nullptr) && (s_ssrDepth != nullptr) && !ShaderClass::Is_Backface_Culling_Inverted();
+	float ssr[24];
+	memcpy(ssr, s_ssrC, sizeof(ssr));
+	if (!ssrOn)
+		ssr[20] = 0.0f;
+	R3DPass::setUniform(u.prevViewProj, &ssr[0], 1);
+	R3DPass::setUniform(u.prevView, &ssr[16], 1);
+	R3DPass::setUniform(u.ssr, &ssr[20], 1);
+	R3DPass::setSampler(8, MAP_SAMPLER);
+	R3DPass::setSampler(9, POINT_SAMPLER);	// the depth is packed: never blended
+	R3DPass::setTexture(8, ssrOn ? s_ssrColour : nullptr);
+	R3DPass::setTexture(9, ssrOn ? s_ssrDepth : nullptr);
+	return ssrOn;
+}
+
+// Ronin @feature 26/12/2026 DX9: Begin_Reflect_Mark on the pass layer: the change mask on target 1 where wanted (R3DTaa's hook), its values,
+// the frame before last, and the mover mark's two velocities (packed: never blended). TRUE = bound: Clear_Reflect_Mark after the draws.
+static bool Set_Reflect_Mark(bool wanted)
+{
+	const RigidUniforms& u = Rigid_Uniforms();
+	ReflectMarkInputs in = { nullptr, nullptr, { 0.0f, 0.0f, 0.0f, 0.0f } };
+	const bool bound = wanted && DX8InstanceManagerClass::s_ReflectMaskBegin != nullptr &&
+		DX8InstanceManagerClass::s_ReflectMaskEnd != nullptr && DX8InstanceManagerClass::s_ReflectMaskBegin(in);
+	float mark[24];
+	memcpy(mark, s_ssrOlderC, sizeof(mark));
+	mark[20] = bound ? 1.0f : 0.0f;
+	R3DPass::setUniform(u.olderViewProj, &mark[0], 1);
+	R3DPass::setUniform(u.olderView, &mark[16], 1);
+	R3DPass::setUniform(u.reflMark, &mark[20], 1);
+	R3DPass::setUniform(u.reflVel, in.c75, 1);
+	R3DPass::setSampler(10, MAP_SAMPLER);
+	R3DPass::setSampler(11, POINT_SAMPLER);
+	R3DPass::setSampler(12, POINT_SAMPLER);
+	R3DPass::setTexture(10, bound ? s_ssrOlder : nullptr);
+	R3DPass::setTexture(11, in.velocity);
+	R3DPass::setTexture(12, in.velocityBefore);
+	return bound;
+}
+
+static void Clear_Reflect_Mark()
+{
+	DX8InstanceManagerClass::s_ReflectMaskEnd();
+	R3DPass::setTexture(11, nullptr);
+	R3DPass::setTexture(12, nullptr);
+}
+
+// Ronin @feature 26/12/2026 DX9: Bind_Reflective_Body on the pass layer: a faded panel's body, its texture (or none) and its light.
+static void Set_Panel_Body(VertexMaterialClass* envMaterial, VertexMaterialClass* bodyMaterial, TextureClass* bodyTexture)
+{
+	const RigidUniforms& u = Rigid_Uniforms();
+	const float body[4] = { (bodyTexture != nullptr) ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
+	float scale[4], add[4];
+	Panel_Body_Light(envMaterial, bodyMaterial, scale, add);
+	R3DPass::setUniform(u.body, body, 1);
+	R3DPass::setUniform(u.bodyLightScale, scale, 1);
+	R3DPass::setUniform(u.bodyLightAdd, add, 1);
+	R3DPass::setSampler(13, PICTURE_SAMPLER);
+	R3DPass::setTexture(13, R3DPass::stockTexture(bodyTexture));
+}
+
 // Ronin @perf 30/07/2026 §16 DX9 AUTO-INSTANCING: draw this container's whole single-rigid batch with ONE
 // ring lock and ONE programmable-state setup/teardown, collapsing each maximal run of records that share
 // full pipeline state + geometry into ONE instanced DrawIndexedPrimitive. This REPLACES the old instancing
@@ -1787,59 +2011,32 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 	++g_SR_FlushCount; // P2 diagnostic: count non-empty container flushes this frame
 	m_pendingSingleRigidCount = 0; // consume now so a re-entrant Collect (full) can't recurse
 
-	IDirect3DDevice9* dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == nullptr || m_singleRigidVB == nullptr) {
-		return;
-	}
-
-	IDirect3DVertexDeclaration9* instanceDecl = Get_Or_Create_Instance_Decl(m_srFVF);
-	if (instanceDecl == nullptr) {
-		return;
-	}
-
 	const bool hasVertexColor = (m_srFVF & D3DFVF_DIFFUSE) != 0;
-	IDirect3DVertexShader9* selectedVS = hasVertexColor ? m_instanceVS : m_instanceVSNoColor;
-	IDirect3DPixelShader9* selectedPS = m_instancePS;
-	if (selectedVS == nullptr || selectedPS == nullptr) {
+	const R3DPass::Program* const* programs = m_rigidPrograms[hasVertexColor ? 1 : 0];
+	const R3DPass::Layout* layout = Get_Instance_Layout(m_srFVF);
+	if (layout == nullptr || m_instanceRing == nullptr || programs[RIGID_SOLID] == nullptr || programs[RIGID_CUTOUT] == nullptr || !R3DPass::ready()) {
 		return;
 	}
-	// Ensure stream 0 (category geometry VB) + index buffer + category texture/material/shader are on
-	// the device before we switch to the programmable pipeline.
-	DX8Wrapper::Apply_Render_State_Changes();
 
 	// --- Order the records so mergeable ones are adjacent (and a run's ring slots contiguous) ---------
 	Build_Single_Rigid_Order(count);
 
 	// --- Fill per-instance lighting and upload the whole batch to the ring (ONE lock) ----------
-	// Ronin @bugfix DX9: the batch MUST share the rolling cursor with the inline Draw_Reflective_Rigid,
-	// NOT a fixed offset 0. Both draw from m_singleRigidVB; when an inline draw (reflective overlays —
-	// the only remaining inline path; blended is now batched) writes a slot with NOOVERWRITE that lands
-	// inside a fixed 0..count flush region whose GPU draw is still in flight, it stomps that batched
-	// instance's transform/lighting -> meshes render at the wrong place / wrong team color. Allocating
-	// the batch at the cursor (and advancing past it below) keeps the two paths in disjoint slots.
-	// count (<=4096) < ring (8192), so a wrapped block always fits.
-	if (m_singleRigidCursor + count > SINGLE_RIGID_RING_INSTANCES) {
-		m_singleRigidCursor = 0; // wrap; the DISCARD below hands back a fresh buffer
-	}
-	const unsigned baseSlot = m_singleRigidCursor;
-	const DWORD batchLockFlag = (baseSlot == 0) ? D3DLOCK_DISCARD : D3DLOCK_NOOVERWRITE;
-
-	void* pData = nullptr;
-	HRESULT hr = m_singleRigidVB->Lock(baseSlot * sizeof(InstanceData), count * sizeof(InstanceData), &pData, batchLockFlag);
-	if (FAILED(hr)) {
-		WWDEBUG_SAY(("DX8InstanceManager: Single-rigid batch lock failed: 0x%08X", hr));
+	int ringOffset = 0;
+	InstanceData* dst = (InstanceData*)R3DPass::openInstances(m_instanceRing, sizeof(InstanceData), (int)count, &ringOffset);
+	if (dst == nullptr) {
+		WWDEBUG_SAY(("DX8InstanceManager: Single-rigid batch: no room in the instance ring"));
 		return;
 	}
-	InstanceData* dst = (InstanceData*)pData;
 	// Upload in DRAW order: ring slot k holds the record drawn at position k, so a merged run [i, i+L)
-	// occupies contiguous slots baseSlot+i .. baseSlot+i+L-1 — what an instanced draw requires.
+	// occupies contiguous slots i .. i+L-1 — what an instanced draw requires.
 	for (unsigned k = 0; k < count; ++k) {
 		PendingSingleRigid& rec = m_pendingSingleRigid[m_srOrder[k]];
 		Extract_Instance_Lighting(rec.lightEnv, rec.inst); // no device queries
 		rec.inst.lightDir0[3] = rec.fade;	// Ronin @feature 12/11/2026 DX9: the fade rides light 0's spare w (RigidInstance VS)
 		dst[k] = rec.inst;
 	}
-	m_singleRigidVB->Unlock();
+	R3DPass::closeInstances(m_instanceRing);
 
 	// Ronin @diagnostic §16 DX9: [INST] reports the MERGED flush now (self-contained per-frame roll —
 	// do NOT go back to Begin/End_Frame_Statistics, they are double-bracketed and reset mid-frame).
@@ -1847,146 +2044,29 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 	m_instancedRecords += count;
 	++m_instancedFlushes;
 
-	// --- Programmable pipeline: set ONCE for the whole batch -----------------------------------
-	dev->SetVertexDeclaration(instanceDecl);
-	dev->SetVertexShader(selectedVS);
-	dev->SetPixelShader(selectedPS);
-	dev->SetSoftwareVertexProcessing(FALSE);
-	// Ronin @feature 10/10/2026 DX9: lighting part 3 - the sun's shade goes to a second target while these draw (RigidInstance_ps COLOR1).
-	// The hook binds it in the main pass only; it comes off before the teardown below.
-	if (s_SunShadeBegin != nullptr) {
-		s_SunShadeBegin();
+	// Ronin @feature 26/12/2026 DX9: on the pass layer, once for the whole batch. The camera first: it brings the container's vertices and
+	// indices to the device too.
+	float viewProj[16], view[16], camera[4], shroud[4];
+	R3DPass::viewProjection(viewProj);
+	R3DPass::view(view);
+	R3DPass::eyePosition(camera);
+	if (!R3DPass::begin()) {
+		return;
 	}
-
-	dev->SetStreamSourceFreq(0, D3DSTREAMSOURCE_INDEXEDDATA | 1);
-	dev->SetStreamSourceFreq(1, D3DSTREAMSOURCE_INSTANCEDATA | 1);
-
-	D3DMATRIX identityMat;
-	memset(&identityMat, 0, sizeof(identityMat));
-	identityMat._11 = identityMat._22 = identityMat._33 = identityMat._44 = 1.0f;
-	dev->SetTransform(D3DTS_WORLD, &identityMat);
-
-	D3DXMATRIX dxView;
-	Upload_Rigid_View_Projection(dev, &dxView); // frame-constant: once per batch now, not per mesh
-
-	// Cloud (container-constant) ----------------------------------------------------------------
+	const RigidUniforms& u = Rigid_Uniforms();
+	const float off[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	// Ronin @bugfix 26/08/2026 DX9: match the terrain's night rule (BaseHeightMapRenderObjClass::
 	// useCloud). Without it rigid meshes kept sampling the cloud after dark while terrain and trees
 	// had dropped it.
-	const bool cloudEnabled =
+	const bool clouds =
 		(TheGlobalData != nullptr) &&
 		TheGlobalData->m_useCloudMap &&
 		(TheGlobalData->m_timeOfDay != TIME_OF_DAY_NIGHT) &&
 		((m_srFVF & D3DFVF_DIFFUSE) == 0 || m_srSkinBatch);	// Ronin @bugfix 05/11/2026 DX9: the skin buffer's colour is empty - clouds, as the old path
-	TextureClass* rigidCloudTex = cloudEnabled ? Get_Valid_Rigid_Cloud_Texture() : nullptr;
-	const bool cloudActive = cloudEnabled && (rigidCloudTex != nullptr);
-
-	float cloudScale = 0.0f, cloudOffsetX = 0.0f, cloudOffsetY = 0.0f;
-	if (cloudActive) {
-		W3DShaderManager::getCloudMapState(&cloudScale, &cloudOffsetX, &cloudOffsetY);
-	}
-	const float c14[4] = { cloudActive ? 1.0f : 0.0f, cloudScale, cloudOffsetX, cloudOffsetY };
-	dev->SetVertexShaderConstantF(14, c14, 1);
-
-	const float psC0[4] = { cloudActive ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(0, psC0, 1);
-	const float psC1[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-	dev->SetPixelShaderConstantF(1, psC1, 1);
-
-	if (cloudActive) {
-		IDirect3DBaseTexture9* d3dCloud = rigidCloudTex->Peek_D3D_Texture();
-		dev->SetTexture(1, d3dCloud);
-		dev->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-		dev->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-	} else {
-		dev->SetTexture(1, nullptr);
-	}
-
-		// Ronin @feature 12/08/2026 DX9: §29 phase 2 — shadow map on s3, once per flush (batch-invariant).
-	// LINEAR filtering is what triggers hardware PCF on an NVIDIA depth texture.
-	if (s_shadowMapTex != nullptr) {
-		dev->SetPixelShaderConstantF(12, s_shadowLightVP, 4);
-		const float psC16[4] = { 1.0f, s_shadowDepthBias, s_shadowTexelOfs, s_shadowTexelOfs };
-		dev->SetPixelShaderConstantF(16, psC16, 1);
-		// Ronin @feature 17/08/2026 DX9: §29h-6. c17 = sun travel direction + texel world size, for the
-		// receiver's N.L fade and normal-offset bias.
-		const float psC17[4] = { s_shadowLightDir[0], s_shadowLightDir[1], s_shadowLightDir[2],
-								 s_shadowTexelWorld };
-		dev->SetPixelShaderConstantF(17, psC17, 1);
-		dev->SetTexture(3, s_shadowMapTex);
-		dev->SetSamplerState(3, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(3, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(3, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetSamplerState(3, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		dev->SetSamplerState(3, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-		// Ronin @feature 09/09/2026 DX9: §29i.3 step 2. c18..c21 far matrix, c22 its bias/texel/count.
-		// fxc cannot branch around tex2Dproj, so s4 is sampled even at count 1 — bind the near map as a
-		// stand-in rather than leave a NULL sampler.
-		dev->SetPixelShaderConstantF(18, s_shadowLightVPFar, 4);
-		const float psC22[4] = { s_shadowDepthBiasFar, s_shadowTexelWorldFar,
-								 (s_shadowMapTexFar != nullptr) ? 2.0f : 1.0f, 0.0f };
-		dev->SetPixelShaderConstantF(22, psC22, 1);
-		// Ronin @feature 10/10/2026 DX9: lighting part 3, step 2 - c24: what a sun shadow leaves on this map, and how far to follow it.
-		dev->SetPixelShaderConstantF(24, s_shadowShade, 1);
-		dev->SetTexture(4, (s_shadowMapTexFar != nullptr) ? s_shadowMapTexFar : s_shadowMapTex);
-		dev->SetSamplerState(4, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(4, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(4, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetSamplerState(4, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		dev->SetSamplerState(4, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	} else {
-		const float psC16[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-		dev->SetPixelShaderConstantF(16, psC16, 1);
-		dev->SetTexture(3, nullptr);
-		dev->SetTexture(4, nullptr);
-	}
-
-
-	// Ronin @bugfix 19/09/2026 DX9: shroud on s5 + c23, once per flush (batch-invariant). It used to arrive as a SECOND
-	// fixed-function pass whose coverage was decided by a depth compare; on an alpha mesh that compare also passed on
-	// texels the mesh never wrote, so the fog edge painted a black box around every light and flag. Sampled here it is
-	// per pixel and carries this mesh's own alpha. c23.zw == 0 means the map has no shroud and the PS skips it.
-	float shroudOfsX = 0.0f, shroudOfsY = 0.0f, shroudSclX = 0.0f, shroudSclY = 0.0f;
-	TextureClass* shroudTex = W3DShaderManager::getShroudTexture();
-	const bool shroudActive = (shroudTex != nullptr) &&
-		(W3DShaderManager::getShroudMapState(&shroudOfsX, &shroudOfsY, &shroudSclX, &shroudSclY) != 0);
-
-	const float psC23[4] = { shroudOfsX, shroudOfsY, shroudSclX, shroudSclY };
-	dev->SetPixelShaderConstantF(23, psC23, 1);
-	// Ronin @feature 18/10/2026 DX9: 3b - the camera in the world (c25), once per flush, for the W3D specular switch (c26 below).
-	{
-		D3DXMATRIX invView;
-		D3DXMatrixInverse(&invView, nullptr, &dxView);
-		const float psC25[4] = { invView._41, invView._42, invView._43, 1.0f };
-		dev->SetPixelShaderConstantF(25, psC25, 1);
-	}
-
-	if (shroudActive) {
-		// Match the overlay's own sampling: CLAMP both axes, no mips, and the shroud's point/linear option.
-		const DWORD shroudFilter =
-			(shroudTex->Get_Filter().Get_Min_Filter() == TextureFilterClass::FILTER_TYPE_NONE)
-				? D3DTEXF_POINT : D3DTEXF_LINEAR;
-		dev->SetTexture(5, shroudTex->Peek_D3D_Texture());
-		dev->SetSamplerState(5, D3DSAMP_MINFILTER, shroudFilter);
-		dev->SetSamplerState(5, D3DSAMP_MAGFILTER, shroudFilter);
-		dev->SetSamplerState(5, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetSamplerState(5, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		dev->SetSamplerState(5, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	} else {
-		dev->SetTexture(5, nullptr);
-	}
-
-
-	// Stage-0 (diffuse) sampler defaults for the programmable path. FFP categories normally set these
-	// per texture; a container flush spans many, so use the common linear/wrap defaults once.
-	dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-	dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+	Set_Batch_Uniforms(viewProj, camera, clouds, shroud);
+	R3DPass::setStockBuffers();
+	R3DPass::setSampler(0, PICTURE_SAMPLER);
+	R3DPass::setSampler(2, PICTURE_SAMPLER);
 
 	// --- Draw loop. State that varies between texture-categories (shader, material, diffuse, normal map,
 	// texGen) is swapped only when it changes; the sort put like with like, so these swaps happen about
@@ -2001,17 +2081,17 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 	bool                 haveLastTexGen = false;
 	unsigned             lastShaderBits = 0;
 	bool                 haveShader = false;
-	unsigned             lastFreq0 = D3DSTREAMSOURCE_INDEXEDDATA | 1; // matches the setup above
 	bool                 lastShroud = true;
 	bool                 haveShroud = false;
 	bool                 haveSpec = false;            // Ronin @feature 18/10/2026 DX9: 3b - the specular switch's c26
 	bool                 lastSpecOn = false;
 	VertexMaterialClass* lastSpecMaterial = nullptr;
-	float                lastFade = -1.0f;            // Ronin @feature 12/11/2026 DX9: -1 = set it at the next record
-	bool                 alphaRefMoved = false;
-	// Ronin @perf 13/11/2026 DX9: reflective panels in the batch - the pixel shader on (0 rigid, 1 a reflection, 2 a faded panel),
+	int                  lastAlphaRef = -1;           // Ronin @feature 26/12/2026 DX9: the cut-outs' limit, -1 = not set yet
+	unsigned             lastShadeWrite = 0;
+	// Ronin @perf 13/11/2026 DX9: reflective panels in the batch - the kind being drawn (0 rigid, 1 a reflection, 2 a faded panel),
 	// the reflection's frame state and change mask, the last body and normal-map source.
-	unsigned             curKind = 0;
+	int                  curKind = -1;
+	int                  curPixel = -1;
 	bool                 reflFrameBound = false;
 	bool                 reflSsrOn = false;
 	bool                 reflMarkOn = false;
@@ -2025,80 +2105,76 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 	while (i < count) {
 		PendingSingleRigid& rec = m_pendingSingleRigid[m_srOrder[i]];
 
-		// Ronin @perf 13/11/2026 DX9: a change of pixel shader - a rigid mesh, a reflection, a faded panel. They share RigidInstance_ps's registers
-		// where they mean the same, so nothing is restored; target 1 holds the sun-shade record for rigid meshes, the change mask for reflections.
-		if (rec.kind != curKind) {
+		// Ronin @perf 13/11/2026 DX9: a rigid mesh, a reflection or a faded panel: target 1 holds the sun-shade record for rigid meshes (lighting
+		// part 3: RigidInstance_ps COLOR1, the main pass only), the change mask for reflections.
+		if ((int)rec.kind != curKind) {
 			if (reflMarkOn) {
-				End_Reflect_Mark(dev);
+				Clear_Reflect_Mark();
 				reflMarkOn = false;
 			}
 			if (curKind == 0 && s_SunShadeEnd != nullptr) {
 				s_SunShadeEnd();
 			}
 			if (rec.kind != 0 && !reflFrameBound) {
-				reflSsrOn = Bind_Reflective_Frame_State(dev, dxView);
+				reflSsrOn = Set_Reflection_Uniforms(view);
 				reflFrameBound = true;
 			}
 			if (rec.kind != 0) {
-				reflMarkOn = Begin_Reflect_Mark(dev, rec.kind == 1 && reflSsrOn);
+				reflMarkOn = Set_Reflect_Mark(rec.kind == 1 && reflSsrOn);
 			} else if (s_SunShadeBegin != nullptr) {
 				s_SunShadeBegin();
+				lastShadeWrite = R3DPass::WRITE_RGBA;
 			}
 			curKind = rec.kind;
-			haveShader = false;
-			haveDiffuse = false;
-			haveSpec = false;
-			haveBody = false;
 		}
 
-		// Per-shader: re-apply this group's render state (blend/z/alpha-test/cull/fog). The gate
+		// Ronin @feature 26/12/2026 DX9: the program: a cut-out has its own, its alpha test is clip() in there. A reflection's alpha is 1 and a faded
+		// panel's its opacity: past any test.
+		const bool cutout = rec.kind == 0 && rec.shader.Get_Alpha_Test() == ShaderClass::ALPHATEST_ENABLE;
+		const int pixel = (rec.kind == 1) ? RIGID_REFLECTION : ((rec.kind == 2) ? RIGID_FADED_PANEL : (cutout ? RIGID_CUTOUT : RIGID_SOLID));
+		if (pixel != curPixel) {
+			R3DPass::setProgram(programs[pixel]);
+			R3DPass::setLayout(layout);
+			curPixel = pixel;
+		}
+
+		// Per-shader: this group's blend, depth and cull. The gate
 		// guarantees opaque BLEND for merged records, but z/alpha-test/cull still vary and a container
 		// flush spans many categories — so the batch must NOT inherit one category's state (that was the
-		// translucent / popping bug). Set_Shader+Apply runs the engine's own render-state path; only
-		// SHADER_CHANGED is dirty here, so it sets render states, not the decl. We re-assert the
-		// programmable pipeline after, and force material/diffuse re-bind in case Apply touched tracked
-		// texture/material state.
+		// translucent / popping bug).
 		if (!haveShader || rec.shader.Get_Bits() != lastShaderBits) {
-			DX8Wrapper::Set_Shader(rec.shader);
-			DX8Wrapper::Apply_Render_State_Changes();
-			dev->SetVertexDeclaration(instanceDecl);
-			dev->SetVertexShader(selectedVS);
-			dev->SetPixelShader((curKind == 0) ? selectedPS : ((curKind == 1) ? m_reflectivePS : m_reflectiveBodyPS));	// Ronin @perf 13/11/2026 DX9
-			dev->SetSoftwareVertexProcessing(FALSE);
-			dev->SetStreamSourceFreq(0, D3DSTREAMSOURCE_INDEXEDDATA | 1);
-			dev->SetStreamSourceFreq(1, D3DSTREAMSOURCE_INSTANCEDATA | 1);
-			lastFreq0 = D3DSTREAMSOURCE_INDEXEDDATA | 1;
-			haveMaterial = false;
-			haveDiffuse  = false;
+			R3DPass::State state = Pass_State(rec.shader);
+			state.frameOwn = TRUE;	// the sun's depth pass, the MSAA depth prepass and the players' stencil marks draw batches too
+			R3DPass::setState(state);
 			lastShaderBits = rec.shader.Get_Bits();
 			haveShader = true;
-			// Ronin @feature 25/10/2026 DX9: an added (ONE/ONE) pass leaves the sun-shade record alone - blended it would add its own
-			// to the first pass's.
-			if (!reflMarkOn)	// Ronin @perf 13/11/2026 DX9: the change mask keeps its own write mask (R3DTaa::beginReflectMask)
-				dev->SetRenderState(D3DRS_COLORWRITEENABLE1, (rec.shader.Get_Dst_Blend_Func() == ShaderClass::DSTBLEND_ONE) ? 0 : 0x0000000F);
-			lastFade = -1.0f;	// Ronin @feature 12/11/2026 DX9: the shader reset the alpha test's reference
 		}
 
-		// Ronin @feature 12/11/2026 DX9: a faded record - the alpha test's reference lowered with its fade, as the old path did, and no sun-shade
-		// record, so the ground behind it keeps its own.
-		if (rec.fade != lastFade) {
-			if (rec.shader.Get_Alpha_Test() == ShaderClass::ALPHATEST_ENABLE &&
-				rec.shader.Get_Src_Blend_Func() != ShaderClass::SRCBLEND_ONE_MINUS_SRC_ALPHA) {
-				DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHAREF, (unsigned)((float)0x60 * (1.0f - rec.fade)));
-				alphaRefMoved = alphaRefMoved || (rec.fade > 0.0f);
+		// Ronin @feature 25/10/2026 DX9: an added (ONE/ONE) pass leaves the sun-shade record alone - blended it would add its own
+		// to the first pass's. Ronin @feature 12/11/2026 DX9: a faded record too, so the ground behind it keeps its own.
+		if (rec.kind == 0) {
+			const unsigned shadeWrite = (rec.fade > 0.0f || rec.shader.Get_Dst_Blend_Func() == ShaderClass::DSTBLEND_ONE) ? 0u : (unsigned)R3DPass::WRITE_RGBA;
+			if (shadeWrite != lastShadeWrite) {
+				R3DPass::setSecondTargetWrite(shadeWrite);
+				lastShadeWrite = shadeWrite;
 			}
-			if (!reflMarkOn)	// Ronin @perf 13/11/2026 DX9: as above
-				dev->SetRenderState(D3DRS_COLORWRITEENABLE1,
-					(rec.fade > 0.0f || rec.shader.Get_Dst_Blend_Func() == ShaderClass::DSTBLEND_ONE) ? 0 : 0x0000000F);
-			lastFade = rec.fade;
 		}
 
-		// Per-material: upload VS material constants (c7..c13). Lights ride the stream, so the lightEnv
-		// here only feeds material constants; build once per distinct material.
+		// Ronin @feature 12/11/2026 DX9: a cut-out's alpha test: 0x60 or more, once rounded to 8 bits - lowered with a faded record's fade, as the
+		// old path did.
+		if (cutout) {
+			const bool lowered = rec.shader.Get_Src_Blend_Func() != ShaderClass::SRCBLEND_ONE_MINUS_SRC_ALPHA;
+			const int alphaRef = lowered ? (int)((float)0x60 * (1.0f - rec.fade)) : 0x60;
+			if (alphaRef != lastAlphaRef) {
+				const float limit[4] = { ((float)alphaRef - 0.5f) / 255.0f, 0.0f, 0.0f, 0.0f };
+				R3DPass::setUniform(u.alphaLimit, limit, 1);
+				lastAlphaRef = alphaRef;
+			}
+		}
+
+		// Per-material: its constants. Lights ride the stream.
 		if (!haveMaterial || rec.material != lastMaterial) {
-			RigidShaderLightingConstants lightingConstants;
-			Build_Rigid_Shader_Lighting_Constants(dev, m_srFVF, rec.lightEnv, rec.material, dxView, &lightingConstants);
-			Upload_Rigid_Shader_VS_Lighting_Constants(dev, lightingConstants);
+			Set_Material_Uniforms(rec.material, hasVertexColor);
 			lastMaterial = rec.material;
 			haveMaterial = true;
 		}
@@ -2111,16 +2187,16 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 		const bool specOn = (rec.kind == 0) ? ((rec.shader.Uses_Secondary_Gradient() != 0) && (rec.material != nullptr)) :
 			(specModel != nullptr && specModel->Get_Pass_Count() == 2 && specModel->Get_Single_Shader(1).Uses_Secondary_Gradient() != 0);
 		if (!haveSpec || specOn != lastSpecOn || (specOn && specMaterial != lastSpecMaterial)) {
-			float psC26[4] = { 0.0f, 0.0f, 0.0f, -1.0f };
+			float specular[4] = { 0.0f, 0.0f, 0.0f, -1.0f };
 			if (specOn) {
 				Vector3 matSpecular;
 				specMaterial->Get_Specular(&matSpecular);
-				psC26[0] = matSpecular.X;
-				psC26[1] = matSpecular.Y;
-				psC26[2] = matSpecular.Z;
-				psC26[3] = specMaterial->Get_Shininess();
+				specular[0] = matSpecular.X;
+				specular[1] = matSpecular.Y;
+				specular[2] = matSpecular.Z;
+				specular[3] = specMaterial->Get_Shininess();
 			}
-			dev->SetPixelShaderConstantF(26, psC26, 1);
+			R3DPass::setUniform(u.specular, specular, 1);
 			lastSpecOn = specOn;
 			lastSpecMaterial = specMaterial;
 			haveSpec = true;
@@ -2131,12 +2207,9 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 		// Ronin @perf 13/11/2026 DX9: the normal map is a faded panel's body's; a reflection reads none.
 		TextureClass* const normalSource = (rec.kind == 0) ? rec.diffuse : rec.bodyTexture;
 		if (!haveDiffuse || rec.diffuse != lastDiffuse || normalSource != lastNormalSource) {
-			// Ronin @bugfix 08/10/2026 DX9: Init() first, as TextureClass::Apply does. A device reset invalidates every model
+			// Ronin @bugfix 08/10/2026 DX9: loaded again first (stockTexture), as TextureClass::Apply does. A device reset invalidates every model
 			// texture and a raw Peek never asks for the reload: every instanced mesh drew black after one.
-			if (rec.diffuse != nullptr) {
-				rec.diffuse->Init();
-			}
-			dev->SetTexture(0, (rec.diffuse != nullptr) ? rec.diffuse->Peek_D3D_Texture() : nullptr);
+			R3DPass::setTexture(0, R3DPass::stockTexture(rec.diffuse));
 
 			if (curNormalMap != nullptr) {
 				curNormalMap->Release_Ref();
@@ -2144,28 +2217,17 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 			}
 			curNormalMap = Get_Normal_Map_For_Diffuse_Texture(normalSource);
 			normalMapActive = (curNormalMap != nullptr);
-
-			const float psC2[4] = { normalMapActive ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f };
-			dev->SetPixelShaderConstantF(2, psC2, 1);
-
-			if (normalMapActive) {
-				dev->SetTexture(2, curNormalMap->Peek_D3D_Texture());
-				dev->SetSamplerState(2, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-				dev->SetSamplerState(2, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-				dev->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-				dev->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-				dev->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-			} else {
-				dev->SetTexture(2, nullptr);
-			}
+			const float normalMap[4] = { normalMapActive ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f };
+			R3DPass::setUniform(u.normalMap, normalMap, 1);
+			R3DPass::setTexture(2, R3DPass::stockTexture(curNormalMap));
 			lastDiffuse = rec.diffuse;
 			lastNormalSource = normalSource;
 			haveDiffuse = true;
 		}
 
-		// Ronin @perf 13/11/2026 DX9: a faded panel's body (Bind_Reflective_Body), per distinct body and reflection material.
+		// Ronin @perf 13/11/2026 DX9: a faded panel's body, per distinct body and reflection material.
 		if (rec.kind == 2 && (!haveBody || rec.bodyTexture != lastBody || rec.bodyMaterial != lastBodyMaterial || rec.material != lastBodyEnvMaterial)) {
-			Bind_Reflective_Body(dev, rec.material, rec.bodyMaterial, rec.bodyTexture);
+			Set_Panel_Body(rec.material, rec.bodyMaterial, rec.bodyTexture);
 			lastBody = rec.bodyTexture;
 			lastBodyMaterial = rec.bodyMaterial;
 			lastBodyEnvMaterial = rec.material;
@@ -2175,9 +2237,9 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 		// Per-mesh texgen (treads carry a per-unit UV offset). Skip the upload when unchanged.
 		if (!haveLastTexGen || memcmp(&lastTexGen, &rec.texGen, sizeof(RigidTexGen)) != 0) {
 			const float texGenParams[4] = { rec.texGen.enabled ? 1.0f : 0.0f, (float)rec.texGen.sourceMode, 0.0f, 0.0f };
-			dev->SetVertexShaderConstantF(19, texGenParams, 1);
-			dev->SetVertexShaderConstantF(20, rec.texGen.row0, 1);
-			dev->SetVertexShaderConstantF(21, rec.texGen.row1, 1);
+			R3DPass::setUniform(u.texGen, texGenParams, 1);
+			R3DPass::setUniform(u.texRow0, rec.texGen.row0, 1);
+			R3DPass::setUniform(u.texRow1, rec.texGen.row1, 1);
 			lastTexGen = rec.texGen;
 			haveLastTexGen = true;
 		}
@@ -2185,21 +2247,17 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 		// Ronin @bugfix 08/10/2026 DX9: per-shroud. A ghost object is lit by the fogged environment, which is the fog already; the
 		// shroud on top darkened fogged buildings twice. c23.zw == 0 switches it off in the pixel shader.
 		if (!haveShroud || rec.shroud != lastShroud) {
-			static const float psC23Off[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-			dev->SetPixelShaderConstantF(23, rec.shroud ? psC23 : psC23Off, 1);
+			R3DPass::setUniform(u.shroud, rec.shroud ? shroud : off, 1);
 			lastShroud = rec.shroud;
 			haveShroud = true;
 		}
 
 		// How many of the FOLLOWING records can ride this same draw? State + geometry adjacency comes
 		// from the sort; the light-payload check only applies when this diffuse resolved a normal map.
-		// Strips are never merged (Render_Instanced issues a TRIANGLELIST draw).
 		unsigned runLen = 1;
-		if (!rec.renderer->Is_Strip()) {
-			while ((i + runLen) < count &&
-				Single_Rigid_Records_Merge(rec, m_pendingSingleRigid[m_srOrder[i + runLen]], normalMapActive || specOn)) {
-				++runLen;
-			}
+		while ((i + runLen) < count &&
+			Single_Rigid_Records_Merge(rec, m_pendingSingleRigid[m_srOrder[i + runLen]], normalMapActive || specOn)) {
+			++runLen;
 		}
 
 		// Ronin @diagnostic §16 DX9: did a normal-mapped run stop ONLY because the next record's light
@@ -2214,45 +2272,28 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 			runLen = 1; // below the merge threshold -> draw this record on its own, exactly as before
 		}
 
-		const unsigned freq0 = D3DSTREAMSOURCE_INDEXEDDATA | runLen;
-		if (freq0 != lastFreq0) {
-			dev->SetStreamSourceFreq(0, freq0);
-			lastFreq0 = freq0;
-		}
-
-		// Bind this run's FIRST instance slot on stream 1; the GPU walks runLen consecutive slots.
-		dev->SetStreamSource(1, m_singleRigidVB, (baseSlot + i) * sizeof(InstanceData), sizeof(InstanceData));
+		// This run's FIRST record in the ring; the GPU walks runLen consecutive ones.
+		R3DPass::setInstances(m_instanceRing, ringOffset + (int)(i * sizeof(InstanceData)), sizeof(InstanceData), (int)runLen);
 
 		// PS per-pixel normal-map lighting needs this draw's lights as constants (only when a normal map
 		// is present). For a merged run every instance's payload is identical by construction, so the
 		// first record's values ARE the whole run's values.
 		if (normalMapActive) {
-			dev->SetPixelShaderConstantF(3, rec.inst.lightDir0, 1);
-			dev->SetPixelShaderConstantF(4, rec.inst.lightDiffuse0, 1);
-			dev->SetPixelShaderConstantF(5, rec.inst.lightDir1, 1);
-			dev->SetPixelShaderConstantF(6, rec.inst.lightDiffuse1, 1);
-			dev->SetPixelShaderConstantF(7, rec.inst.lightDir2, 1);
-			dev->SetPixelShaderConstantF(8, rec.inst.lightDiffuse2, 1);
-			dev->SetPixelShaderConstantF(9, rec.inst.lightDir3, 1);
-			dev->SetPixelShaderConstantF(10, rec.inst.lightDiffuse3, 1);
-			const float psNum[4] = { rec.inst.ambient[3], 0.0f, 0.0f, 0.0f };
-			dev->SetPixelShaderConstantF(11, psNum, 1);
+			const float numLights[4] = { rec.inst.ambient[3], 0.0f, 0.0f, 0.0f };
+			R3DPass::setUniform(u.lights, rec.inst.lightDir0, 8);	// the four pairs of direction and colour, one after the other
+			R3DPass::setUniform(u.numLights, numLights, 1);
 		}
 		// Ronin @feature 18/10/2026 DX9: 3b - the specular switch's light: this run's light 0 (c27; a run's lights match, see above)
 		// and its colour (c28), the sun's or the moon's.
 		if (specOn) {
-			dev->SetPixelShaderConstantF(27, rec.inst.lightDir0, 1);
-			dev->SetPixelShaderConstantF(28, rec.inst.lightDiffuse0, 1);
+			R3DPass::setUniform(u.specLight, rec.inst.lightDir0, 1);
+			R3DPass::setUniform(u.specColour, rec.inst.lightDiffuse0, 1);
 		}
 
-		rec.renderer->Render_Instanced(rec.baseVertex);	// Ronin @feature 05/11/2026 DX9: 0, or a skin's place in the skin buffer
+		// Ronin @feature 05/11/2026 DX9: from baseVertex on: 0, or a skin's place in the skin buffer.
+		R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, rec.baseVertex, (int)rec.renderer->Get_Vertex_Index_Range(),
+			(int)rec.renderer->Get_Index_Offset(), (int)rec.renderer->Get_Index_Count() / 3, (int)rec.renderer->Get_Min_Vertex_Index());
 		m_reflectiveDraws += (rec.kind != 0) ? 1u : 0u;	// Ronin @perf 13/11/2026 DX9: [INST] refl= - the batch's reflective draws too
-
-		// Ronin @diagnostic 02/08/2026 DX9: Render_Instanced bypasses DX8_RECORD_RENDER, so report the
-		// draw here. One instanced draw for runLen meshes = 1 call, runLen x the polygons.
-		Debug_Statistics::Record_Instanced_Draw(
-			(int)((rec.renderer->Get_Index_Count() / 3) * runLen),
-			(int)(rec.renderer->Get_Vertex_Index_Range() * runLen));
 
 		if (runLen > 1) {
 			++m_instancedDrawCalls;        // ONE instanced draw standing in for runLen individual draws
@@ -2274,56 +2315,18 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 		i += runLen;
 	}
 
-	// Ronin @bugfix DX9: advance the shared ring cursor past this batch so the next inline
-	// Draw_Reflective_Rigid (or the next flush) can't reuse these slots while the GPU is still drawing them.
-	m_singleRigidCursor = baseSlot + count;
-	if (m_singleRigidCursor >= SINGLE_RIGID_RING_INSTANCES) {
-		m_singleRigidCursor = 0;
-	}
-
-	// Ronin @perf 13/11/2026 DX9: after reflective panels - the change mask off target 1, their stages cleared (6 and 7 are the wrapper's).
+	// Ronin @perf 13/11/2026 DX9: the second target comes off before anything else draws.
 	if (reflMarkOn) {
-		End_Reflect_Mark(dev);
+		Clear_Reflect_Mark();
 	}
-	if (reflFrameBound) {
-		dev->SetTexture(6, nullptr);
-		dev->SetTexture(7, nullptr);
-		dev->SetTexture(8, nullptr);
-		dev->SetTexture(9, nullptr);
-		dev->SetTexture(10, nullptr);
-		dev->SetTexture(13, nullptr);
-		DX8Wrapper::Invalidate_Texture_State(6, 2);
-	}
-	// Ronin @feature 10/10/2026 DX9: lighting part 3 - the second target comes off before anything else draws.
-	if (s_SunShadeEnd != nullptr) {
+	if (curKind == 0 && s_SunShadeEnd != nullptr) {
 		s_SunShadeEnd();
 	}
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE1, 0x0000000F);	// Ronin @feature 25/10/2026 DX9: as an added pass may have left it
-	if (alphaRefMoved)
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHAREF, 0x60);	// Ronin @feature 12/11/2026 DX9: as the old path leaves it
-
-	// --- Teardown ONCE -------------------------------------------------------------------------
-	dev->SetStreamSourceFreq(0, 1);
-	dev->SetStreamSourceFreq(1, 1);
-	dev->SetStreamSource(1, nullptr, 0, 0);
-	dev->SetVertexDeclaration(nullptr);
-	dev->SetVertexShader(nullptr);
-	dev->SetPixelShader(nullptr);
-	dev->SetTexture(0, nullptr);
-	dev->SetTexture(1, nullptr);
-	dev->SetTexture(2, nullptr);
-	dev->SetTexture(5, nullptr);	// Ronin @bugfix 19/09/2026 DX9: shroud stage
+	R3DPass::end();
 
 	if (curNormalMap != nullptr) {
 		curNormalMap->Release_Ref();
 	}
-
-	ShaderClass::Invalidate();
-	DX8Wrapper::Invalidate_Vertex_Buffer_State();
-	// Ronin @bugfix 14/09/2026 DX9: stages 0-2 were bound and cleared raw above — tell the wrapper, or the next skinned mesh
-	// with the same texture skips its bind and draws untextured (white infantry, Windowednew §23d.2).
-	DX8Wrapper::Invalidate_Texture_State(0, 3);
-	DX8Wrapper::Invalidate_Texture_State(5, 1);	// Ronin @bugfix 19/09/2026 DX9: shroud stage, same reason
 }
 
 DX8InstanceManagerClass::~DX8InstanceManagerClass()

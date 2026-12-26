@@ -54,6 +54,9 @@ namespace R3DPass
 		float		slopeBias;
 		Cull		cull;
 		UnsignedInt	colorWrite;
+		// Ronin @feature 26/12/2026 DX9: TRUE = the colour write, the depth bias and the stencil stay the frame's (begin() found them): for a pass
+		// that draws the scene's own objects, in its depth passes and its stencil marks too. Left out = FALSE.
+		Bool		frameOwn;
 	};
 
 	// Ronin @feature 23/12/2026 DX9: how a texture slot samples: its filters, the mip filter, wrap or clamp (u and v alike).
@@ -145,6 +148,7 @@ namespace R3DPass
 	void	worldViewProjection(const Matrix3D &world, float out[16]);
 	void	worldViewProjection(float out[16]);		// the stock renderer's current world
 	void	eyePosition(float out[4]);				// the camera's position in the world, w 0
+	void	view(float out[16]);					// Ronin @feature 26/12/2026 DX9: the camera's view alone, transposed likewise
 
 	// Ronin @feature 23/12/2026 DX9: begin() reads what a pass may change from the device; end() puts it back and hands
 	// the device to the stock renderer. keepConstants: the pixel constants too, for a pass among draws that set their own once.
@@ -164,6 +168,8 @@ namespace R3DPass
 	// Ronin @feature 24/12/2026 DX9: the stock renderer's per-draw buffers; drawIndexed counts from their start.
 	void	setBuffers(const DynamicVBAccessClass &vertices, const DynamicIBAccessClass &indices);
 	void	setBuffers(const Buffer *vertices, Int stride, const Buffer *indices);	// Ronin @feature 25/12/2026 DX9: a pass's own two
+	// Ronin @feature 26/12/2026 DX9: the two the stock renderer has bound: viewProjection() before begin() brings its pending ones to the device.
+	void	setStockBuffers(void);
 	void	setLayout(const Layout *layout);									// after setProgram; NULL = the program's own
 	void	setStream(Int stream, const Buffer *buffer, Int stride);			// streams 1 and up; 0 is setBuffers'
 	// Ronin @feature 26/12/2026 DX9: drawIndexed draws `count` copies, their records on stream 1 from `offset` on; NULL or 0 = one, without records.
@@ -190,6 +196,7 @@ namespace R3DPass
 	// Ronin @feature 25/12/2026 DX9: outside a pass too, round the stock renderer's own draws: NULL after them, no pass between.
 	Bool	setSecondTarget(TextureClass *target, UnsignedInt colorWrite);
 	Bool	setSecondTargetTexture(IDirect3DTexture9 *target, UnsignedInt colorWrite);	// one of createTarget's
+	void	setSecondTargetWrite(UnsignedInt colorWrite);	// Ronin @feature 26/12/2026 DX9: another write mask for the bound one; none bound = nothing
 	Bool	frameSize(UnsignedInt *width, UnsignedInt *height);
 	Bool	copyFrame(TextureClass *&copy);					// the frame as it stands; (re)made at its size and format
 	// Ronin @feature 25/12/2026 DX9: in a pass or not: the frame into a target of the pass's own, in the frame's exact format (HDR's
@@ -199,6 +206,7 @@ namespace R3DPass
 	Bool	textureSize(IDirect3DTexture9 *texture, UnsignedInt *width, UnsignedInt *height);
 	void	drawUP(Primitive prim, Int primitives, const void *vertices, Int stride);	// vertices from memory
 	void	drawIndexedUP(Primitive prim, Int vertexCount, Int primitives, const UnsignedShort *indices, const void *vertices, Int stride);
-	void	drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int startIndex, Int primitives);
+	// Ronin @feature 26/12/2026 DX9: the indices name vertexCount vertices from firstVertex on.
+	void	drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int startIndex, Int primitives, Int firstVertex = 0);
 	void	end(void);
 }

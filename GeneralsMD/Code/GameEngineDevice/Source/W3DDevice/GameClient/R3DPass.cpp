@@ -72,6 +72,7 @@ static R3DPass::Uniform		s_uniforms[MAX_UNIFORMS];
 static Int					s_uniformCount = 0;
 static UnsignedInt			s_passSerial = 0;		// counts begin()s: a uniform set in an earlier pass is not uploaded
 static R3DPass::Program		*s_program = NULL;		// the program setProgram bound
+static Bool					s_uniformsSent = FALSE;		// Ronin @perf 26/12/2026 DX9: nothing set since the last draw: many draws of a batch
 // Ronin @feature 24/12/2026 DX9: the frame's target as the pass found it, held while it draws elsewhere; its viewport.
 static IDirect3DSurface9	*s_frameTarget = NULL;
 static Bool					s_targetSwitched = FALSE;
@@ -247,8 +248,9 @@ static void sendConstants(R3DPass::Stage stage, UINT reg, const float *data, UIN
 // Ronin @feature 23/12/2026 DX9: the uniforms this pass set that the bound program reads and the device lacks.
 static void uploadUniforms(void)
 {
-	if (s_program == NULL)
+	if (s_program == NULL || s_uniformsSent)
 		return;
+	s_uniformsSent = TRUE;
 	static float run[256][4];		// neighbouring registers, gathered
 	R3DPass::Stage runStage = R3DPass::STAGE_VERTEX;
 	UINT runReg = 0, runCount = 0;
@@ -339,6 +341,7 @@ void R3DPass::setUniform(Uniform *uniform, const float *data, Int count)
 	uniform->setFloat4s = float4s;
 	++uniform->version;
 	uniform->pass = s_passSerial;
+	s_uniformsSent = FALSE;
 }
 
 void R3DPass::freeProgram(Program *&program)
@@ -450,6 +453,14 @@ void R3DPass::eyePosition(float out[4])
 	out[1] = inv._42;
 	out[2] = inv._43;
 	out[3] = 0.0f;
+}
+
+void R3DPass::view(float out[16])
+{
+	DX8Wrapper::Apply_Render_State_Changes();
+	D3DXMATRIX view;
+	device()->GetTransform(D3DTS_VIEW, &view);
+	D3DXMatrixTranspose((D3DXMATRIX *)out, &view);
 }
 
 R3DPass::Layout *R3DPass::createLayout(const LayoutElement *elements, Int count)
@@ -892,6 +903,12 @@ Bool R3DPass::setSecondTarget(TextureClass *target, UnsignedInt colorWrite)
 	return bindTarget1(target->Get_D3D_Surface_Level(), colorWrite);
 }
 
+void R3DPass::setSecondTargetWrite(UnsignedInt colorWrite)
+{
+	if (s_ownTarget1)
+		device()->SetRenderState(D3DRS_COLORWRITEENABLE1, (DWORD)colorWrite);
+}
+
 Bool R3DPass::setSecondTargetTexture(IDirect3DTexture9 *target, UnsignedInt colorWrite)
 {
 	if (target == NULL)
@@ -1156,6 +1173,16 @@ void R3DPass::setProgram(const Program *program)
 	s_program = const_cast<Program *>(program);
 	for (Int i = 0; i < s_program->bindingCount; ++i)
 		s_program->bindings[i].uploaded = 0;	// a program bound anew takes its uniforms again
+	s_uniformsSent = FALSE;
+}
+
+// Ronin @feature 26/12/2026 DX9: a state as begin() found it: the frame's.
+static DWORD frameState(D3DRENDERSTATETYPE state)
+{
+	for (Int i = 0; i < PASS_STATE_COUNT; ++i)
+		if (PASS_STATES[i] == state)
+			return s_savedStates[i];
+	return 0;
 }
 
 void R3DPass::setState(const State &s)
@@ -1172,10 +1199,10 @@ void R3DPass::setState(const State &s)
 	dev->SetRenderState(D3DRS_CULLMODE, cullOf(s.cull));
 	dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
 	dev->SetRenderState(D3DRS_FOGENABLE, FALSE);
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE, (DWORD)s.colorWrite);	// WRITE_* = D3DCOLORWRITEENABLE_* bits
-	dev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
-	dev->SetRenderState(D3DRS_DEPTHBIAS, floatBits(s.depthBias));
-	dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, floatBits(s.slopeBias));
+	dev->SetRenderState(D3DRS_COLORWRITEENABLE, s.frameOwn ? frameState(D3DRS_COLORWRITEENABLE) : (DWORD)s.colorWrite);	// WRITE_* = D3DCOLORWRITEENABLE_* bits
+	dev->SetRenderState(D3DRS_STENCILENABLE, s.frameOwn ? frameState(D3DRS_STENCILENABLE) : FALSE);
+	dev->SetRenderState(D3DRS_DEPTHBIAS, s.frameOwn ? frameState(D3DRS_DEPTHBIAS) : floatBits(s.depthBias));
+	dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, s.frameOwn ? frameState(D3DRS_SLOPESCALEDEPTHBIAS) : floatBits(s.slopeBias));
 }
 
 static void saveSampler(Int slot)
@@ -1284,6 +1311,12 @@ void R3DPass::setBuffers(const Buffer *vertices, Int stride, const Buffer *indic
 	s_indexOffset = 0;
 }
 
+// Ronin @feature 26/12/2026 DX9: they are on the device already; their indices count from the buffer's start.
+void R3DPass::setStockBuffers(void)
+{
+	s_indexOffset = 0;
+}
+
 // Ronin @feature 24/12/2026 DX9: the layout bind clears the vertex shader: the bound program's goes back on.
 void R3DPass::setLayout(const Layout *layout)
 {
@@ -1348,11 +1381,11 @@ void R3DPass::drawIndexedUP(Primitive prim, Int vertexCount, Int primitives, con
 	countDraw(primitives, vertexCount);
 }
 
-void R3DPass::drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int startIndex, Int primitives)
+void R3DPass::drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int startIndex, Int primitives, Int firstVertex)
 {
 	uploadUniforms();
 	const Int first = startIndex + s_indexOffset;
-	device()->DrawIndexedPrimitive(primitiveOf(prim), baseVertex, 0, (UINT)vertexCount, (UINT)first, (UINT)primitives);
+	device()->DrawIndexedPrimitive(primitiveOf(prim), baseVertex, (UINT)firstVertex, (UINT)vertexCount, (UINT)first, (UINT)primitives);
 	if (s_instances > 0)	// Ronin @feature 26/12/2026 DX9: one draw, all its copies' triangles
 		Debug_Statistics::Record_Instanced_Draw(primitives * s_instances, vertexCount * s_instances);
 	else

@@ -12,6 +12,7 @@
 // Ronin @feature 07/06/2026 DX9: expand programmable rigid lighting from 2 to 4 directional lights.
 //
 // Compile with: fxc /T ps_3_0 /Fo RigidInstance.pso RigidInstance_ps.hlsl
+// Ronin @feature 26/12/2026 DX9: and with /D CUTOUT=1 /Fo RigidInstanceCutout.pso - the alpha test is clip() in there: the pass layer has none.
 
 sampler2D g_DiffuseSampler : register(s0);
 sampler2D g_CloudSampler : register(s1);
@@ -23,14 +24,7 @@ sampler2D g_ShadowSamplerFar : register(s4);  // §29i.3 step 2 — far cascade
 float4 g_CloudParams : register(c0); // x = cloud enable
 float4 g_DebugParams : register(c1);
 float4 g_NormalMapParams : register(c2); // x = enable, y = intensity
-float4 g_PS_LightDir0 : register(c3);
-float4 g_PS_LightDiffuse0 : register(c4);
-float4 g_PS_LightDir1 : register(c5);
-float4 g_PS_LightDiffuse1 : register(c6);
-float4 g_PS_LightDir2 : register(c7);
-float4 g_PS_LightDiffuse2 : register(c8);
-float4 g_PS_LightDir3 : register(c9);
-float4 g_PS_LightDiffuse3 : register(c10);
+float4 g_PS_Lights[8] : register(c3); // c3..c10: lights 0..3, the direction towards it then its colour
 float4 g_PS_NumLights : register(c11); // x = number of lights (0..4)
 float4x4 g_LightViewProj : register(c12); // c12..c15, TRANSPOSED like g_ViewProj (§29d)
 float4 g_ShadowParams : register(c16); // x = enable, y = depth bias, zw = half-texel offset
@@ -50,10 +44,13 @@ float4 g_ShroudMap : register(c23);  // xy = world offset, zw = 1/(cellSize * te
 float4 g_ShadeColour : register(c24);
 // Ronin @feature 18/10/2026 DX9: 3b - the W3D specular switch, as the 2003 fixed-function path lit it (dx8instancing c25..c28):
 // light 0's colour (2003: white) x the material's specular x (N.H)^shininess, after the texture. c26.w < 0: off.
-float4 g_SpecCamera : register(c25);    // xyz = the camera in the world
+float4 g_CameraPos  : register(c25);    // xyz = the camera in the world
 float4 g_Specular   : register(c26);    // rgb = the material's specular, w = its shininess (< 0 = the switch is off)
 float4 g_SpecLight  : register(c27);    // light 0, towards it (world)
 float4 g_SpecColour : register(c28);    // light 0's colour - the sun's or the moon's
+#ifdef CUTOUT
+float4 g_AlphaLimit : register(c29);    // x = the least alpha that draws
+#endif
 
 struct PS_INPUT
 {
@@ -73,6 +70,9 @@ float4 meshColour(PS_INPUT input, out float3 sunShade)
 
     float4 texel = tex2D(g_DiffuseSampler, input.uv0);
     float4 baseColor = texel * input.diffuse;
+#ifdef CUTOUT
+    clip(baseColor.a - g_AlphaLimit.x);     // nothing below changes the alpha
+#endif
 
     // ---- Optional rigid normal mapping (R2) -----------------------------
     float3 lambertDelta = float3(0.0f, 0.0f, 0.0f);
@@ -106,27 +106,27 @@ float4 meshColour(PS_INPUT input, out float3 sunShade)
             float numLights = g_PS_NumLights.x;
             if (numLights > 0.0f)
             {
-                float dN0 = saturate(dot(perturbedN, g_PS_LightDir0.xyz)) -
-                            saturate(dot(N, g_PS_LightDir0.xyz));
-                lambertDelta += dN0 * g_PS_LightDiffuse0.rgb;
+                float dN0 = saturate(dot(perturbedN, g_PS_Lights[0].xyz)) -
+                            saturate(dot(N, g_PS_Lights[0].xyz));
+                lambertDelta += dN0 * g_PS_Lights[1].rgb;
             }
             if (numLights > 1.0f)
             {
-                float dN1 = saturate(dot(perturbedN, g_PS_LightDir1.xyz)) -
-                            saturate(dot(N, g_PS_LightDir1.xyz));
-                lambertDelta += dN1 * g_PS_LightDiffuse1.rgb;
+                float dN1 = saturate(dot(perturbedN, g_PS_Lights[2].xyz)) -
+                            saturate(dot(N, g_PS_Lights[2].xyz));
+                lambertDelta += dN1 * g_PS_Lights[3].rgb;
             }
             if (numLights > 2.0f)
             {
-                float dN2 = saturate(dot(perturbedN, g_PS_LightDir2.xyz)) -
-                            saturate(dot(N, g_PS_LightDir2.xyz));
-                lambertDelta += dN2 * g_PS_LightDiffuse2.rgb;
+                float dN2 = saturate(dot(perturbedN, g_PS_Lights[4].xyz)) -
+                            saturate(dot(N, g_PS_Lights[4].xyz));
+                lambertDelta += dN2 * g_PS_Lights[5].rgb;
             }
             if (numLights > 3.0f)
             {
-                float dN3 = saturate(dot(perturbedN, g_PS_LightDir3.xyz)) -
-                            saturate(dot(N, g_PS_LightDir3.xyz));
-                lambertDelta += dN3 * g_PS_LightDiffuse3.rgb;
+                float dN3 = saturate(dot(perturbedN, g_PS_Lights[6].xyz)) -
+                            saturate(dot(N, g_PS_Lights[6].xyz));
+                lambertDelta += dN3 * g_PS_Lights[7].rgb;
             }
 
             baseColor.rgb = saturate(baseColor.rgb + lambertDelta * texel.rgb);
@@ -170,7 +170,7 @@ float4 meshColour(PS_INPUT input, out float3 sunShade)
     {
         float3 Nsp = normalize(input.worldNormal);
         float3 Lsp = normalize(g_SpecLight.xyz + float3(0.0f, 0.0f, 1.0e-5f));
-        float3 Vsp = normalize(g_SpecCamera.xyz - input.worldPos);
+        float3 Vsp = normalize(g_CameraPos.xyz - input.worldPos);
         if (dot(Nsp, Lsp) > 0.0f)
             spec = g_Specular.rgb * g_SpecColour.rgb * pow(saturate(dot(Nsp, normalize(Lsp + Vsp))), max(g_Specular.w, 0.001f));
     }

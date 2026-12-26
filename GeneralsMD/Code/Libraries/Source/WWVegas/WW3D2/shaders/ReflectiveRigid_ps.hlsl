@@ -51,16 +51,16 @@ sampler2D g_BodyNormalSampler : register(s2);  // its _NRM, when it has one
 sampler2D g_ShadowSampler     : register(s3);  // the sun's shadow map, near and far cascades, as RigidInstance_ps samples them
 sampler2D g_ShadowSamplerFar  : register(s4);
 float4    g_CloudParams       : register(c0);  // x = cloud shadows on (RigidInstance_ps's)
-float4    g_BodyNormalParams  : register(c2);  // x = the normal map on, y = its strength (its)
-float4    g_BodyLights[8]     : register(c3);  // c3..c10: lights 0..3, direction towards it then colour (its)
-float4    g_BodyNumLights     : register(c11); // x = how many (its)
+float4    g_NormalMapParams   : register(c2);  // x = the normal map on, y = its strength (its)
+float4    g_PS_Lights[8]      : register(c3);  // c3..c10: lights 0..3, direction towards it then colour (its)
+float4    g_PS_NumLights      : register(c11); // x = how many (its)
 float4x4  g_LightViewProj     : register(c12); // c12..c15, c16, c17, c18..c21, c22, c24: its shadow registers
 float4    g_ShadowParams      : register(c16);
 float4    g_ShadowParams2     : register(c17);
 float4x4  g_LightViewProjFar  : register(c18);
 float4    g_CascadeParams     : register(c22);
 float4    g_ShadeColour       : register(c24);
-float4    g_BodySpecular      : register(c26); // rgb = the material's specular, w = shininess; w < 0 = the switch is off (its)
+float4    g_Specular          : register(c26); // rgb = the material's specular, w = shininess; w < 0 = the switch is off (its)
 float4    g_SpecLight         : register(c27); // light 0, towards it (its)
 float4    g_SpecColour        : register(c28); // light 0's colour (its)
 float4    g_Body              : register(c30); // x = a body to draw
@@ -262,7 +262,7 @@ PS_OUTPUT main(PS_INPUT i)
     // lights that pass: normal map, clouds, the sun's shadow, the specular switch. Its vertex light is the reflection's via the two materials.
     float4 bodyTex = tex2D(g_BodySampler, i.uv0);
     float3 body    = bodyTex.rgb * saturate(i.col.rgb * g_BodyLightScale.rgb + g_BodyLightAdd.rgb);
-    if (g_BodyNormalParams.x > 0.0f)
+    if (g_NormalMapParams.x > 0.0f)
     {
         float3 dPdx  = ddx(i.worldPos);
         float3 dPdy  = ddy(i.worldPos);
@@ -278,14 +278,14 @@ PS_OUTPUT main(PS_INPUT i)
         {
             float  k     = rsqrt(max(tLen, bLen));
             float3 nm    = tex2D(g_BodyNormalSampler, i.uv0).rgb * 2.0f - 1.0f;
-            nm.xy       *= g_BodyNormalParams.y;
+            nm.xy       *= g_NormalMapParams.y;
             float3 pN    = normalize(T * k * nm.x + B * k * nm.y + N * nm.z);
             float3 delta = float3(0.0f, 0.0f, 0.0f);
             [unroll]
             for (int l = 0; l < 4; ++l)
             {
-                if (g_BodyNumLights.x > (float)l)
-                    delta += (saturate(dot(pN, g_BodyLights[2 * l].xyz)) - saturate(dot(N, g_BodyLights[2 * l].xyz))) * g_BodyLights[2 * l + 1].rgb;
+                if (g_PS_NumLights.x > (float)l)
+                    delta += (saturate(dot(pN, g_PS_Lights[2 * l].xyz)) - saturate(dot(N, g_PS_Lights[2 * l].xyz))) * g_PS_Lights[2 * l + 1].rgb;
             }
             body = saturate(body + delta * bodyTex.rgb);
         }
@@ -295,8 +295,8 @@ PS_OUTPUT main(PS_INPUT i)
     float  bodyLit;
     body          *= bodySunShade(i.worldPos, i.worldNormal, bodyLit);
     float3 bodyL   = normalize(g_SpecLight.xyz + float3(0.0f, 0.0f, 1.0e-5f));
-    if (g_BodySpecular.w >= 0.0f && dot(N, bodyL) > 0.0f)
-        body += g_BodySpecular.rgb * g_SpecColour.rgb * pow(saturate(dot(N, normalize(bodyL - V))), max(g_BodySpecular.w, 0.001f)) * bodyLit;
+    if (g_Specular.w >= 0.0f && dot(N, bodyL) > 0.0f)
+        body += g_Specular.rgb * g_SpecColour.rgb * pow(saturate(dot(N, normalize(bodyL - V))), max(g_Specular.w, 0.001f)) * bodyLit;
     float  bodyA   = bodyTex.a * g_Body.x;
     reflection     = lerp(reflection, body, bodyA);
     changed       *= 1.0f - bodyA;
