@@ -972,7 +972,7 @@ namespace
 		const Int q = R3DShadowMap::getQuality();
 		AsciiString state;
 		state.format("shadows: quality=%d (%s)  maps=%d", q, names[(q < 0) ? 0 : ((q > 3) ? 3 : q)],
-			TheUseShadowMaps ? 1 : 0);
+			TheUseShadowMaps ? R3DShadowMap::getSplitCount() : 0);	// Ronin @bugfix 25/12/2026 DX9: the maps drawn (was 1 for any)
 		printAscii(state, FALSE);
 	}
 

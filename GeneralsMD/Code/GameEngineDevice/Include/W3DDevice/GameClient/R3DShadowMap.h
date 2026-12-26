@@ -108,10 +108,6 @@ public:
 	// Phase 1b. ORTHO camera fitted to the light — also what phase (b) will render the scene with.
 	static CameraClass *getLightCamera(void) { return m_lightCamera; }
 
-	// Terrain receiver runs as its OWN pass (the terrain PS has no free sampler). HeightMap.cpp
-	// installs these, calls renderTerrainPass, then restores.
-	static IDirect3DVertexShader9 *getTerrainShadowVS(void) { return m_terrainShadowVS; }
-	static IDirect3DPixelShader9  *getTerrainShadowPS(void) { return m_terrainShadowPS; }
 	// Ronin @bugfix 17/08/2026 DX9: §29h-6/§29h-10. COMPUTED, not tuned. Acne appears when the depth
 	// error across one shadow texel exceeds the bias, and that error is texel * cot(sun elevation),
 	// expressed in the normalised depth the shader compares in.
@@ -184,7 +180,6 @@ private:
 	// Create_Render_Target's do — hence ensureAccumTargets(), which remakes them whenever the pointer
 	// or the resolution goes stale. NULL degrades cleanly to the direct-to-framebuffer path.
 	static IDirect3DTexture9	*m_accumTex[2];
-	static IDirect3DSurface9	*m_accumSurf[2];
 	static Int					m_accumIndex;
 	static Int					m_accumW;
 	static Int					m_accumH;
@@ -226,10 +221,6 @@ private:
 	// Ronin @perf 14/09/2026 DX9: §29i.3. Near split only: real receiver height, no 200 floor.
 	static Real				m_heldNearHeadroom;
 	static CameraClass		*m_lightCamera;
-
-	// Terrain receiver pass. Non-fatal if either fails to load — terrain simply gets no shadows.
-	static IDirect3DVertexShader9	*m_terrainShadowVS;
-	static IDirect3DPixelShader9	*m_terrainShadowPS;
 };
 
 // ONE switch for the whole path. FALSE = stencil volumes only, exactly as before.

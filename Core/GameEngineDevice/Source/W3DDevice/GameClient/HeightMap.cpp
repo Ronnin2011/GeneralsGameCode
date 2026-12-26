@@ -101,13 +101,10 @@
 // R3DShadowMap.h — this file compiles for the Generals target too, which has no such header.
 #include "W3DDevice/GameClient/R3DShadowMapState.h"
 #include "W3DDevice/GameClient/R3DLocalLights.h"	// Ronin @feature 09/10/2026 DX9: local lights drawn in screen space
+#include "W3DDevice/GameClient/R3DTerrain.h"	// Ronin @feature 25/12/2026 DX9: the ground's textures and the sun's shade
 #include "d3dx9math.h"
 
 TerrainShadowPassState TheTerrainShadowPass = { FALSE };
-
-// Ronin @feature 14/08/2026 DX9: §29h XYZDUV2 decl for the raw shadow tile loop. Created once;
-// leaked deliberately at shutdown rather than adding a lifecycle hook for one object.
-static IDirect3DVertexDeclaration9 *s_terrainShadowDecl = NULL;
 
 #include "Common/UnitTimings.h" //Contains the DO_UNIT_TIMINGS define jba.
 #include <algorithm>
@@ -2163,14 +2160,14 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
  		W3DShaderManager::setTexture(2,m_stageTwoTexture);	//cloud
  		W3DShaderManager::setTexture(3,m_stageThreeTexture);//noise
 		//Disable writes to destination alpha channel (if there is one)
-		if (Renderer::Get_Back_Buffer_Format() == WW3D_FORMAT_A8R8G8B8)
+		// Ronin @perf 25/12/2026 DX9: not in a depth-only render: the sun's shadow maps and the prepass have colour off.
+		if (!TheTerrainShadowPass.inDepthPass && Renderer::Get_Back_Buffer_Format() == WW3D_FORMAT_A8R8G8B8)
 			Renderer::Set_Color_Write_Mask(RenderColorWrite_RGB);
 	}
 
 	Int pass = 0;
 	const Bool useMultiPageTerrain = !m_disableTextures && m_map != nullptr && m_map->getTerrainTexturePageCount() > 1;
-	const Bool perMaterialTerrainReady =
-		(W3DShaderManager::getShaderPasses(W3DShaderManager::ST_TERRAIN_PER_MATERIAL) >= 1);
+	const Bool perMaterialTerrainReady = R3DTerrain::splatReady();	// Ronin @feature 25/12/2026 DX9: its shaders are there
 
 	// @feature Ronin 03/05/2026 Gate the original `ST_TERRAIN_BASE*` terrain loop
 	// off only when the live per-material terrain path is selected and usable.
@@ -2361,9 +2358,7 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 		// drawRoads now gets a clean m_Textures[] handoff from the per-material reset
 		// (S20-A2d9) so it no longer needs renderExtraBlendTiles to run as a side-effect
 		// of populating the shader manager's texture table.
-		const Bool perMaterialOwnsTerrain =
-			TheGlobalData->m_useS20PerMaterialSplat &&
-			(W3DShaderManager::getShaderPasses(W3DShaderManager::ST_TERRAIN_PER_MATERIAL) >= 1);
+		const Bool perMaterialOwnsTerrain = TheGlobalData->m_useS20PerMaterialSplat && perMaterialTerrainReady;
 		if (TheGlobalData->m_use3WayTerrainBlends && !perMaterialOwnsTerrain)
 			renderExtraBlendTiles();
 
@@ -2455,421 +2450,31 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 
 }
 
-// Ronin @feature 03/09/2026 DX9: §29j.13h. Multiply the accumulated shadow term into the framebuffer.
-// FFP modulate; the buffer is cleared white so uncovered pixels are untouched. Doc §8.
-static void compositeTerrainShadowAccum(IDirect3DDevice9 *dev, IDirect3DBaseTexture9 *accum)
-{
-	if (dev == NULL || accum == NULL)
-		return;
-
-	// Target size drives the quad. The accum buffer is created at this same resolution.
-	IDirect3DSurface9 *rt = NULL;
-	D3DSURFACE_DESC rtDesc;
-	if (FAILED(dev->GetRenderTarget(0, &rt)) || rt == NULL)
-		return;
-	const HRESULT descHr = rt->GetDesc(&rtDesc);
-	rt->Release();
-	if (FAILED(descHr) || rtDesc.Width == 0 || rtDesc.Height == 0)
-		return;
-
-	// Widen the viewport to the whole target for this draw so a pre-transformed quad needs no offset
-	// maths and the UVs stay 0..1. Outside the 3D view the buffer is still white, so it changes nothing.
-	D3DVIEWPORT9 savedVP;
-	const Bool haveVP = SUCCEEDED(dev->GetViewport(&savedVP));
-	D3DVIEWPORT9 fullVP;
-	fullVP.X = 0;
-	fullVP.Y = 0;
-	fullVP.Width  = rtDesc.Width;
-	fullVP.Height = rtDesc.Height;
-	fullVP.MinZ = 0.0f;
-	fullVP.MaxZ = 1.0f;
-	dev->SetViewport(&fullVP);
-
-	struct SCREENVERT { float x, y, z, rhw, u, v; };
-	const float w = (float)rtDesc.Width;
-	const float h = (float)rtDesc.Height;
-	const SCREENVERT quad[4] = {			// -0.5 puts texel centres on pixel centres (D3D9)
-		{ -0.5f,    -0.5f,    0.0f, 1.0f, 0.0f, 0.0f },
-		{ w - 0.5f, -0.5f,    0.0f, 1.0f, 1.0f, 0.0f },
-		{ -0.5f,    h - 0.5f, 0.0f, 1.0f, 0.0f, 1.0f },
-		{ w - 0.5f, h - 0.5f, 0.0f, 1.0f, 1.0f, 1.0f },
-	};
-
-	DWORD oldCull = D3DCULL_CCW;
-	dev->GetRenderState(D3DRS_CULLMODE, &oldCull);	// not in the caller's saved set
-
-	dev->SetVertexShader(NULL);
-	dev->SetPixelShader(NULL);
-	dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
-
-	dev->SetTexture(0, accum);
-	dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);	// 1:1 blit, no filtering wanted
-	dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-	dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-	dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	dev->SetTextureStageState(0, D3DTSS_COLOROP,   D3DTOP_SELECTARG1);
-	dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-	dev->SetTextureStageState(0, D3DTSS_ALPHAOP,   D3DTOP_SELECTARG1);
-	dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-	dev->SetTextureStageState(1, D3DTSS_COLOROP,   D3DTOP_DISABLE);
-	dev->SetTextureStageState(1, D3DTSS_ALPHAOP,   D3DTOP_DISABLE);
-
-	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-	dev->SetRenderState(D3DRS_SRCBLEND,  D3DBLEND_ZERO);
-	dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
-	dev->SetRenderState(D3DRS_ZENABLE, FALSE);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
-	dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-	dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-	// Ronin @feature 13/09/2026 DX9: §29i.3. RGB only — accum ALPHA carries the moving-caster memory, and this blend would
-	// multiply it into the frame's alpha. Raw get/set/restore, like oldCull, so the wrapper cache is never involved.
-	DWORD oldColorWrite = 0xF;
-	dev->GetRenderState(D3DRS_COLORWRITEENABLE, &oldColorWrite);
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
-
-	dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(SCREENVERT));
-	dev->SetRenderState(D3DRS_COLORWRITEENABLE, oldColorWrite);
-
-	dev->SetTexture(0, NULL);
-	if (haveVP)
-		dev->SetViewport(&savedVP);
-	dev->SetRenderState(D3DRS_CULLMODE, oldCull);
-}
-
-
-
-///Performs additional terrain rendering pass, blending in the black shroud texture.
-// Ronin @feature 14/08/2026 DX9: §29h. Modulate pass — samples the shadow map and multiplies the
-// framebuffer. Route B: own shader, own sampler, terrainpermaterial_ps untouched.
+// Ronin @feature 14/08/2026 DX9: §29h. The sun's shade over the tiles the camera sees.
+// Ronin @feature 25/12/2026 DX9: R3DTerrain draws it.
 void HeightMapRenderObjClass::renderTerrainShadowPass(CameraClass *pCamera)
 {
-	const TerrainShadowPassState &sm = TheTerrainShadowPass;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!sm.enabled || sm.vs == NULL || sm.ps == NULL || sm.shadowTex == NULL || dev == NULL)
+	if (!TheTerrainShadowPass.enabled)
 		return;
 
-	// Ronin @diagnostic 15/08/2026 DX9: §29h. LOCKED, or renderTerrainPass below re-tags every draw as
-	// SHROUD (HeightMap.cpp:2426) and this bucket reads 0 — which is where these draws have been hiding
-	// all along. Locked scope: nested Set_Draw_Subsystem is a no-op until the destructor unlocks.
+	// Ronin @diagnostic 15/08/2026 DX9: §29h. LOCKED: nothing below re-tags these draws.
 	Debug_Statistics::DrawSubsystemScope drawTag(Debug_Statistics::DRAW_SUBSYS_SHADOWRECV, true);
+	Renderer::Set_Transform(RenderTransform_World,Matrix3D(true));
 
-	// Ronin @bugfix 14/08/2026 DX9: §29h-3 — build the decl BEFORE touching any device state. The old
-	// order returned here with SRCBLEND=ZERO, a PS and the shadow map still bound, with no restore.
-	if (s_terrainShadowDecl == NULL)
+	static std::vector<R3DTerrain::Tile> s_shadeTiles;
+	s_shadeTiles.clear();
+	if (Is_Hidden() == 0)
 	{
-		static const D3DVERTEXELEMENT9 elems[] = {
-			{ 0,  0, D3DDECLTYPE_FLOAT3,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0 },
-			{ 0, 12, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR,    0 },
-			{ 0, 16, D3DDECLTYPE_FLOAT2,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
-			{ 0, 24, D3DDECLTYPE_FLOAT2,   D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1 },
-			D3DDECL_END()
-		};
-		if (FAILED(dev->CreateVertexDeclaration(elems, &s_terrainShadowDecl)))
-			s_terrainShadowDecl = NULL;
-	}
-
-	if (s_terrainShadowDecl == NULL)
-		return;
-
-	// Flush pending wrapper state FIRST: our raw device calls below bypass the cache, and
-	// Set_Transform(D3DTS_VIEW) only queues (dx8wrapper.h:1801) — the §29g blinking bug.
-	DX8Wrapper::Apply_Render_State_Changes();
-
-	D3DMATRIX viewMat, projMat;
-	dev->GetTransform(D3DTS_VIEW, &viewMat);
-	dev->GetTransform(D3DTS_PROJECTION, &projMat);
-	D3DXMATRIX dxView(viewMat), dxProj(projMat), dxVP, dxVPT;
-	D3DXMatrixMultiply(&dxVP, &dxView, &dxProj);
-	D3DXMatrixTranspose(&dxVPT, &dxVP);
-
-	dev->SetPixelShader(sm.ps);   // VS is set after the decl bind below
-	dev->SetVertexShaderConstantF(0, (const float *)&dxVPT, 4);
-	dev->SetPixelShaderConstantF(0, sm.lightViewProjT, 4);
-
-	// Ronin @feature 03/09/2026 DX9: §29j.13h. c4.x is the EMA history weight.
-	// Ronin @bugfix 06/09/2026 DX9: §29j.13l. Zero it in the reflection pass — the history buffer and the
-	// c7 matrix both belong to the MAIN view, so blending them into a mirrored render is wrong.
-	const float emaWeight = ShaderClass::Is_Backface_Culling_Inverted() ? 0.0f : sm.accumWeight;
-	const float psC4[4] = { emaWeight, sm.depthBias, sm.texelOffset, sm.texelOffset };
-	dev->SetPixelShaderConstantF(4, psC4, 1);
-	// Ronin @feature 10/10/2026 DX9: lighting part 3, step 2 - c21: what a shadow leaves on this map (rgb), how far to follow it (w).
-	dev->SetPixelShaderConstantF(21, sm.shadeColour, 1);
-	// Ronin @bugfix 20/10/2026 DX9: c22 - the map's terrain light now, as doTheLight builds the vertex colour: x = its ambient
-	// (luminance), y = 1 / the sun's own diffuse. TerrainShadow_ps measures the sun's share of a vertex against them.
-	{
-		const RGBColor &amb = TheGlobalData->m_terrainAmbient[0];
-		const RGBColor &sun = TheGlobalData->m_terrainDiffuse[0];
-		const Real ambLum = 0.299f * amb.red + 0.587f * amb.green + 0.114f * amb.blue;
-		const Real sunLum = 0.299f * sun.red + 0.587f * sun.green + 0.114f * sun.blue;
-		const float psC22[4] = { ambLum, 1.0f / ((sunLum > 0.05f) ? sunLum : 0.05f), 0.0f, 0.0f };
-		dev->SetPixelShaderConstantF(22, psC22, 1);
-	}
-
-	// Ronin @bugfix 05/09/2026 DX9: §29j.13h. RENDER TARGET size, not the viewport — VPOS is in
-	// render-target space and the two differ by the command bar. Doc §9.14.
-	{
-		IDirect3DSurface9 *curRT = NULL;
-		D3DSURFACE_DESC rtd;
-		if (SUCCEEDED(dev->GetRenderTarget(0, &curRT)) && curRT != NULL)
-		{
-			const HRESULT rtdHr = curRT->GetDesc(&rtd);
-			curRT->Release();
-			if (SUCCEEDED(rtdHr) && rtd.Width > 0 && rtd.Height > 0)
+		for (Int j = 0; j < m_numVBTilesY; j++)
+			for (Int i = 0; i < m_numVBTilesX; i++)
 			{
-				const float psC6[4] = { 1.0f / (float)rtd.Width, 1.0f / (float)rtd.Height,
-										(float)rtd.Width, (float)rtd.Height };
-				dev->SetPixelShaderConstantF(6, psC6, 1);
+				const R3DTerrain::Tile tile = { getVertexBufferTile(i, j), 0 };
+				s_shadeTiles.push_back(tile);
 			}
-		}
 	}
-
-	// Ronin @feature 17/08/2026 DX9: §29h-6. c5 = direction the light TRAVELS + world size of one
-	// shadow texel — the N.L fade and the normal-offset bias respectively. Both are fit-dependent, so
-	// they come from the published pass state, never re-derived here.
-	const float psC5[4] = { sm.lightTravelDir[0], sm.lightTravelDir[1], sm.lightTravelDir[2],
-							sm.texelWorldSize };
-	dev->SetPixelShaderConstantF(5, psC5, 1);
-
-	// Ronin @feature 09/09/2026 DX9: §29i.3 step 2. c16..c19 = far cascade view-projection, c20 = its
-	// bias and texel world size plus the cascade count. At count 1 the shader ignores all of it.
-	dev->SetPixelShaderConstantF(16, sm.lightViewProjFarT, 4);
-	const float psC20[4] = { sm.depthBiasFar, sm.texelWorldSizeFar, sm.cascadeCount, 0.0f };
-	dev->SetPixelShaderConstantF(20, psC20, 1);
-
-	// Ronin @feature 06/09/2026 DX9: §29j.13l. c7..c10 = last frame's view-projection, c11 = viewport
-	// rect in target pixels. Only the main pass advances the history matrix. Doc §8.3.
-	{
-		static D3DXMATRIX s_prevVP;
-		static Bool s_prevVPValid = FALSE;
-		D3DXMATRIX prevVPT;
-		D3DXMatrixTranspose(&prevVPT, s_prevVPValid ? &s_prevVP : &dxVP);
-		dev->SetPixelShaderConstantF(7, (const float *)&prevVPT, 4);
-		dev->SetPixelShaderConstantF(12, (const float *)&dxVPT, 4);
-
-		D3DVIEWPORT9 vpNow;
-		if (SUCCEEDED(dev->GetViewport(&vpNow)))
-		{
-			const float psC11[4] = { (float)vpNow.X, (float)vpNow.Y,
-									 (float)vpNow.Width, (float)vpNow.Height };
-			dev->SetPixelShaderConstantF(11, psC11, 1);
-		}
-
-		if (!ShaderClass::Is_Backface_Culling_Inverted())
-		{
-			s_prevVP      = dxVP;
-			s_prevVPValid = TRUE;
-		}
-	}
-
-	dev->SetTexture(0, sm.shadowTex);
-	dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);	// triggers hardware PCF
-	dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-	dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-
-	// §29j.13h: last frame's accumulation buffer. NEVER accumCur — that one is the render target this
-	// pass is writing to, and reading a bound target is undefined. fxc flattens the branch around a
-	// tex2D, so s1 is sampled even at weight 0; bind the shadow map as a harmless stand-in if there is
-	// no history yet, rather than leave a NULL sampler. POINT because the mapping is exactly 1:1.
-	dev->SetTexture(1, sm.accumPrev ? sm.accumPrev : sm.shadowTex);
-	dev->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);	// §29j.13l — reprojection lands between texels
-	dev->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-	dev->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-
-	// Ronin @feature 09/09/2026 DX9: §29i.3 step 2. FAR cascade on s2. fxc cannot branch around
-	// tex2Dproj, so s2 is sampled even at count 1 — bind the near map as a stand-in, never NULL.
-	dev->SetTexture(2, sm.shadowTexFar ? sm.shadowTexFar : sm.shadowTex);
-	dev->SetSamplerState(2, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);	// triggers hardware PCF
-	dev->SetSamplerState(2, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-	dev->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-	dev->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-	dev->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-
-	// Ronin @feature 13/09/2026 DX9: §29i.3. Moving-caster masks on s3/s4, bilinear so a disc edge is soft rather than a
-	// hard texel square. A NULL mask samples black, which reads as "nothing moving here".
-	dev->SetTexture(3, sm.movingMaskNear);
-	dev->SetTexture(4, sm.movingMaskFar ? sm.movingMaskFar : sm.movingMaskNear);
-	for (DWORD ms = 3; ms <= 4; ++ms)
-	{
-		dev->SetSamplerState(ms, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(ms, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		dev->SetSamplerState(ms, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		dev->SetSamplerState(ms, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		dev->SetSamplerState(ms, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-	}
-
-	// Save EVERY state we touch. Relying on ShaderClass::Invalidate only works if the next draw goes
-	// through Set_Shader; trees do not, and a leaked SRCBLEND=ZERO made them multiply instead of
-	// blend — that was the flicker.
-	DWORD oldAlphaBlend, oldSrcBlend, oldDstBlend, oldZEnable, oldZFunc, oldZWrite, oldAlphaTest, oldColorWrite;
-	dev->GetRenderState(D3DRS_ALPHABLENDENABLE, &oldAlphaBlend);
-	dev->GetRenderState(D3DRS_SRCBLEND,         &oldSrcBlend);
-	dev->GetRenderState(D3DRS_DESTBLEND,        &oldDstBlend);
-	dev->GetRenderState(D3DRS_ZENABLE,          &oldZEnable);
-	dev->GetRenderState(D3DRS_ZFUNC,            &oldZFunc);
-	dev->GetRenderState(D3DRS_ZWRITEENABLE,     &oldZWrite);
-	dev->GetRenderState(D3DRS_ALPHATESTENABLE,  &oldAlphaTest);
-	dev->GetRenderState(D3DRS_COLORWRITEENABLE, &oldColorWrite);	// §29i.3 — both branches below now set it
-
-	// Ronin @feature 03/09/2026 DX9: §29j.13h. Render the shadow term to an offscreen buffer so the next
-	// frame can blend it. Any failure falls through to the direct-to-framebuffer path. Doc §8.
-	IDirect3DSurface9 *oldRT = NULL;
-	D3DVIEWPORT9 savedVP;
-	const Bool haveVP = SUCCEEDED(dev->GetViewport(&savedVP));
-	// Ronin @bugfix 04/09/2026 DX9: §29j.13h. Skip accumulation in the reflection pass — mirrored camera
-	// into the same buffer. The receiver itself must still run; only the accumulation is skipped.
-	const Bool reflectionPass = ShaderClass::Is_Backface_Culling_Inverted();
-
-	// Ronin @bugfix 20/09/2026 DX9: accumulation CANNOT run with MSAA. This target is single-sampled and the pass
-	// depth-tests against the scene's depth, which is multisampled — D3D9 forbids that pairing, and making the
-	// target multisampled instead would make it unsamplable as a texture. Unbinding depth is not a way out either:
-	// the depth test is what stops a hidden tile overwriting a visible shadowed one (see :2737). So detect it and
-	// take the direct-to-framebuffer path deliberately, instead of issuing a bind that fails every frame.
-	Bool msaaFrame = FALSE;
-	{
-		IDirect3DSurface9 *curDepth = NULL;
-		D3DSURFACE_DESC dsd;
-		if (SUCCEEDED(dev->GetDepthStencilSurface(&curDepth)) && curDepth != NULL)
-		{
-			if (SUCCEEDED(curDepth->GetDesc(&dsd)) && dsd.MultiSampleType != D3DMULTISAMPLE_NONE)
-				msaaFrame = TRUE;
-			curDepth->Release();
-		}
-	}
-
-	if (haveVP && !reflectionPass && !msaaFrame && sm.accumSurf != NULL &&
-		SUCCEEDED(dev->GetRenderTarget(0, &oldRT)) && oldRT != NULL)
-
-	{
-		if (FAILED(dev->SetRenderTarget(0, sm.accumSurf)))
-		{
-			oldRT->Release();
-			oldRT = NULL;
-		}
-		else
-		{
-			// Ronin @bugfix 03/09/2026 DX9: §29j.13h. SetRenderTarget resets the viewport; the 3D view
-			// is a sub-rect, so restore it or the terrain rasterises at the wrong scale.
-			dev->SetViewport(&savedVP);
-		}
-	}
-	const Bool toAccum = (oldRT != NULL);
-
-	// Ronin @bugfix 20/09/2026 DX9: the fallback path is real — "any failure falls through to direct-to-framebuffer"
-	// — but c4.x (the EMA history weight) was uploaded at :2567, before this decision, and stage 1 still holds
-	// accumPrev. Without accumulation that history is never written and never cleared, so the receiver blended its
-	// shadow term into a buffer full of nothing: with MSAA on the terrain lost its shadows entirely while meshes
-	// kept theirs, since they sample the shadow map directly and never touch this buffer. No accumulation, no history.
-	if (!toAccum)
-	{
-		const float psC4NoHist[4] = { 0.0f, sm.depthBias, sm.texelOffset, sm.texelOffset };
-		dev->SetPixelShaderConstantF(4, psC4NoHist, 1);
-	}
-
-	// Ronin @bugfix 20/09/2026 DX9: the fallback path is real — "any failure falls through to direct-to-framebuffer"
-	// — but c4.x (the EMA history weight) was uploaded at :2567, before this decision, and stage 1 still holds
-	// accumPrev. Without accumulation that history is never written and never cleared, so the receiver blended its
-	// shadow term into a buffer full of nothing. Re-upload with the weight at zero: no accumulation, no history.
-	if (!toAccum)
-	{
-		const float psC4NoHist[4] = { 0.0f, sm.depthBias, sm.texelOffset, sm.texelOffset };
-		dev->SetPixelShaderConstantF(4, psC4NoHist, 1);
-	}
-
-
-
-	// Ronin @bugfix 16/08/2026 DX9: §29. The lookup was never the problem — with a COPY blend the
-	// terrain showed correct shadows. The MODULATE was being lost: these were raw dev->SetRenderState
-	// calls, and renderTerrainPass below calls Apply_Render_State_Changes per tile, which re-applies
-	// the wrapper's CACHED shader blend over ours. §12a, third time. Route them through the wrapper.
-	if (toAccum)
-	{
-		// Ronin @bugfix 06/09/2026 DX9: §29j.13h. Clear to white — the composite multiplies the WHOLE
-		// target, so pixels the terrain no longer covers must not keep last frame's shade.
-		dev->Clear(0, NULL, D3DCLEAR_TARGET, 0xFFFFFFFF, 1.0f, 0);
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHABLENDENABLE, FALSE);	// WRITING the term, not modulating
-		// Ronin @feature 13/09/2026 DX9: §29i.3. ALL channels — alpha carries the moving-caster memory into next frame.
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN |
-										 D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA);
-	}
-
-	else
-	{
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHABLENDENABLE, TRUE);
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_SRCBLEND,  D3DBLEND_ZERO);
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
-		// Ronin @feature 13/09/2026 DX9: §29i.3. RGB only — this path blends straight onto the frame, and the memory in
-		// alpha would multiply the frame's own alpha.
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN |
-										 D3DCOLORWRITEENABLE_BLUE);
-	}
-
-	// Ronin @bugfix 04/09/2026 DX9: §29j.13h. DEPTH TEST STAYS ON, in both branches. It was briefly
-	// disabled for the accumulation path on a z-fight theory that measured NO visual change — because
-	// the probe running at the time was a screen-space stripe pattern, identical for every tile, so
-	// tile ORDER could not affect it. With real per-tile shadow values it matters immediately: without
-	// the test a hidden tile drawn later overwrites a visible shadowed one at the same pixels, and the
-	// buffer fills with "lit". That wiped out nearly every terrain shadow.
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZENABLE, TRUE);
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZWRITEENABLE, FALSE);
-
-
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHATESTENABLE, FALSE);
-
-	// Bind a DECLARATION, not an FVF. Apply_Render_State_Changes re-asserts currentDecl and leaves the
-	// vertex shader alone (dx8wrapper.cpp:3215-3227); the FVF branch is the one that clears a
-	// programmable VS. With a decl bound, our shaders survive every Draw_Triangles.
-	DX8Wrapper::BindLayoutDecl(s_terrainShadowDecl, "renderTerrainShadowPass");
-	dev->SetVertexShader(sm.vs);   // AFTER the decl bind — BindLayoutDecl does not touch the VS
-
-	renderTerrainPass(pCamera);
-
-	// CRITICAL: put the wrapper back in FVF mode. BindLayoutDecl left render_state.currentDecl set,
-	// so every later subsystem's Apply_Render_State_Changes would bind OUR XYZDUV2 decl to THEIR
-	// geometry (dx8wrapper.cpp:3217) — that is what made trees flicker in and out.
-	// BindLayoutFVF clears the VS, the decl and currentDecl in one call.
-	DX8Wrapper::BindLayoutFVF(DX8_VERTEX_FORMAT, "renderTerrainShadowPass::restore");
-
-	dev->SetPixelShader(NULL);
-	dev->SetTexture(0, NULL);
-	// Ronin @feature 03/09/2026 DX9: §29j.13h. Stage 1 has held accumPrev since :2584. Release it here,
-	// after the last draw that reads it (renderTerrainPass at :2646), so it cannot leak onward.
-	dev->SetTexture(1, NULL);
-	dev->SetTexture(2, NULL);		// §29i.3 step 2 — far cascade
-	dev->SetTexture(3, NULL);		// §29i.3 — moving-caster masks
-	dev->SetTexture(4, NULL);
-
-	// §29j.13h: back to the real target, then multiply the accumulated term in. SetRenderTarget RESETS
-	// the viewport, so it has to be restored on the way back too or every later draw uses the wrong rect.
-	if (toAccum)
-	{
-		dev->SetRenderTarget(0, oldRT);
-		oldRT->Release();
-		if (haveVP)
-			dev->SetViewport(&savedVP);
-		compositeTerrainShadowAccum(dev, sm.accumCur);
-	}
-
-	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, oldAlphaBlend);
-	dev->SetRenderState(D3DRS_SRCBLEND,         oldSrcBlend);
-	dev->SetRenderState(D3DRS_DESTBLEND,        oldDstBlend);
-	dev->SetRenderState(D3DRS_ZENABLE,          oldZEnable);
-	dev->SetRenderState(D3DRS_ZFUNC,            oldZFunc);
-	dev->SetRenderState(D3DRS_ZWRITEENABLE,     oldZWrite);
-	dev->SetRenderState(D3DRS_ALPHATESTENABLE,  oldAlphaTest);
-	// Ronin @feature 13/09/2026 DX9: §29i.3. Through the WRAPPER — both branches set it through the wrapper, and a raw
-	// restore would leave its cache holding the branch value.
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, oldColorWrite);
-
-	// Our raw SetRenderState/SetTexture calls desynced the wrapper's cache (§12a) — force a resync.
-	ShaderClass::Invalidate();
-
-	DX8Wrapper::Invalidate_Cached_Render_States();
+	const R3DTerrain::Tiles tiles = { s_shadeTiles.empty() ? nullptr : &s_shadeTiles[0], (Int)s_shadeTiles.size(), m_indexBuffer,
+		HEIGHTMAP_VERTEX_NUM, HEIGHTMAP_POLYGON_NUM };
+	R3DTerrain::drawShade(tiles);
 }
 
 void HeightMapRenderObjClass::renderTerrainPass(CameraClass *pCamera)
@@ -2910,33 +2515,10 @@ void HeightMapRenderObjClass::renderTerrainPass(CameraClass *pCamera)
 		}
 }
 
-// =====================================================================
-// @feature Ronin 29/04/2026 Splat S20-A2d2 (dispatch): live per-material
-// weighted splat path. Replaces the legacy `ST_TERRAIN_BASE*`
-// discrete-ID pipeline with the continuous weight-atlas pipeline from
-// `terrainpermaterial_ps`.
-//
-// Resource layout (must match `terrainpermaterial_ps.hlsl`):
-//   s0       = current terrain atlas page
-//   s1..s8   = weight atlas pages 0..N-1 (BGRA8, 4 active slots per page)
-//   s9       = cloud texture (optional)
-//   s10      = light/noise texture (optional)
-//   c0       = (uvScaleX, uvScaleY, uvOriginX, uvOriginY)
-//   c1..c32  = g_atlasRegionA[32]
-//   c33..c64 = g_atlasRegionB[32]
-//   c65      = (numActiveMaterials, 0, 0, 0)
-//   c68..c75 = slot-enable mask for multi-page terrain accumulation
-//
-// Atlas-page bake (A2-a) and active-slot region tables (A2-b) are produced
-// by `WorldHeightMap::ensureSplatTextures()` and are guaranteed
-// live for the current map by the time we reach this branch.
-// =====================================================================
-
-// @feature Ronin 29/04/2026 Splat S20-A2d2: render the live per-material terrain
-// splat pass. This pass is entered only when `DX9UseS20PerMaterialSplat` is enabled
-// and `ST_TERRAIN_PER_MATERIAL` is available.
-// When the per-material path is not active, terrain stays
-// on the original `ST_TERRAIN_BASE*` renderer in `Render()`.
+// @feature Ronin 29/04/2026 Splat S20-A2d2: the live per-material weighted splat path, instead of the original `ST_TERRAIN_BASE*`
+// renderer in `Render()`. Entered only when `DX9UseS20PerMaterialSplat` is on and its shaders are there.
+// Ronin @feature 25/12/2026 DX9: R3DTerrain draws it (terrainpermaterial_ps.hlsl names its samplers and constants). Here: the atlas
+// pages and region tables (WorldHeightMap::ensureSplatTextures) and which materials each tile has.
 void HeightMapRenderObjClass::renderPrimaryBlendControlPass()
 {
 	if (!m_map || !m_indexBuffer) {
@@ -2962,24 +2544,10 @@ void HeightMapRenderObjClass::renderPrimaryBlendControlPass()
 
 	const Int weightPageCount = m_map->getPerMaterialWeightAtlasPageCount();
 	const Int activeMatCount = m_map->getActiveMaterialCount();
-	const Int perMatPasses =
-		W3DShaderManager::getShaderPasses(W3DShaderManager::ST_TERRAIN_PER_MATERIAL);
 
-	if (weightPageCount <= 0 || activeMatCount <= 0 || perMatPasses < 1) {
+	if (weightPageCount <= 0 || activeMatCount <= 0) {
 		return;
 	}
-
-	// @debug Ronin 03/05/2026 Splat S20: when running the PS in any DEBUG_VIZ_MODE,
-	// the per-page additive accumulation in the multi-page branch causes channels to
-	// saturate (3 pages * heatmap = white; 3 pages * sum = yellow; 3 pages * normal
-	// viz = white), masking the real PS output. Force a single-page-style draw with
-	// all slots enabled and OPAQUE blending so the heatmap / weight-sum / normal we
-	// see is the true PS evaluation.
-	// MUST be kept in sync with the DEBUG_VIZ_MODE define in terrainpermaterial_ps.hlsl.
-	// @feature Ronin 10/05/2026 Normal-map N2: mode 4 = weighted-sum tangent normal preview.
-	static const Int s_vizModeMirror = 0; // 0 = production, 1 = winner heatmap, 2 = wSum,
-	// 3 = worldXY probe, 4 = normal preview
-	const Bool forceSinglePassForViz = (s_vizModeMirror != 0);
 
 	// @debug Ronin 03/05/2026 Splat S20 diagnostics: dump per-page enabled slots AND
 	// their region UVs, so we can see whether enabled slots on pages 1+ point at the
@@ -2990,11 +2558,10 @@ void HeightMapRenderObjClass::renderPrimaryBlendControlPass()
 		if (s_loggedMap != m_map) {
 			s_loggedMap = m_map;
 			DEBUG_LOG(("[S20-PM] === map changed, dumping slot+region diagnostics ===\n"));
-			DEBUG_LOG(("[S20-PM] terrainPages=%d activeMats=%d weightPages=%d perMatPasses=%d\n",
+			DEBUG_LOG(("[S20-PM] terrainPages=%d activeMats=%d weightPages=%d\n",
 				m_map->getTerrainTexturePageCount(),
 				activeMatCount,
-				weightPageCount,
-				perMatPasses));
+				weightPageCount));
 
 			const Int terrainPageCountDbg =
 				(m_map->getTerrainTexturePageCount() > 0) ? m_map->getTerrainTexturePageCount() : 1;
@@ -3065,36 +2632,6 @@ void HeightMapRenderObjClass::renderPrimaryBlendControlPass()
 
 #endif
 
-	const Bool doCloud = useCloud();
-
-	for (Int p = 0; p < weightPageCount; ++p) {
-		W3DShaderManager::setTexture(1 + p, m_map->getPerMaterialWeightAtlasPage(p));
-	}
-	for (Int p = weightPageCount; p < WorldHeightMap::MAX_S20_WEIGHT_ATLAS_PAGES; ++p) {
-		W3DShaderManager::setTexture(1 + p, nullptr);
-	}
-	W3DShaderManager::setTexture(9, doCloud ? m_stageTwoTexture : nullptr);
-	W3DShaderManager::setTexture(10, TheGlobalData->m_useLightMap ? m_stageThreeTexture : nullptr);
-
-	DX8Wrapper::Set_Index_Buffer(m_indexBuffer, 0);
-
-	const Int pmPow2W = m_map->getPerMaterialWeightAtlasWidth();
-	const Int pmPow2H = m_map->getPerMaterialWeightAtlasHeight();
-	const Int pmTexelsPerCell = m_map->getPrimaryBlendControlTexelsPerCell();
-	const float pmUvScaleX =
-		(pmPow2W > 0) ? ((float)pmTexelsPerCell / ((float)pmPow2W * MAP_XY_FACTOR)) : 0.0f;
-	const float pmUvScaleY =
-		(pmPow2H > 0) ? ((float)pmTexelsPerCell / ((float)pmPow2H * MAP_XY_FACTOR)) : 0.0f;
-	const float pmBorderWorld = (float)m_map->getBorderSizeInline() * MAP_XY_FACTOR;
-	const float pmControlParams[4] = { pmUvScaleX, pmUvScaleY, -pmBorderWorld, -pmBorderWorld };
-
-	const Int terrainPageCountRaw = m_map->getTerrainTexturePageCount();
-	const Int terrainPageCount =
-		forceSinglePassForViz ? 1 : ((terrainPageCountRaw > 0) ? terrainPageCountRaw : 1);
-	const Bool useMultiPageAccumulation = (terrainPageCount > 1);
-
-	Bool drewAnyContribution = FALSE;
-
 	// Ronin @bugfix 14/09/2026 DX9: §19e.3. CHANNEL REUSE — per draw tile, the materials around its cells. Cached until the draw
 	// window slides or the bake reruns; same draw-local cell mapping as the paged-terrain cache above.
 	static std::vector<UnsignedInt64> s_tileMaterialMask;
@@ -3127,310 +2664,24 @@ void HeightMapRenderObjClass::renderPrimaryBlendControlPass()
 			}
 		}
 	}
-	const Int pmNumSlots = m_map->getActiveMaterialCount();	// weight channels in use; the shader loops this many slots
 
-	for (Int terrainPage = 0; terrainPage < terrainPageCount; ++terrainPage) {
-		TextureClass* pTerrainAtlas =
-			useMultiPageAccumulation ? m_map->getTerrainTexture(terrainPage) : m_stageZeroTexture;
-		if (pTerrainAtlas == nullptr) {
-			continue;
-		}
-		if (pmNumSlots <= 0) {
-			continue;
-		}
-
-		const float pmActiveCount[4] = { (float)pmNumSlots, 0.0f, 0.0f, 0.0f };
-
-		W3DShaderManager::setTexture(0, pTerrainAtlas);
-
-		for (Int pmPass = 0; pmPass < perMatPasses; ++pmPass) {
-			const Int okPm =
-				W3DShaderManager::setShader(W3DShaderManager::ST_TERRAIN_PER_MATERIAL, pmPass);
-			if (!okPm) {
+	// Ronin @feature 25/12/2026 DX9: the tiles to draw, each with the materials round its cells.
+	static std::vector<R3DTerrain::Tile> s_drawTiles;
+	s_drawTiles.clear();
+	for (Int tj = 0; tj < m_numVBTilesY && Is_Hidden() == 0; ++tj) {
+		for (Int ti = 0; ti < m_numVBTilesX; ++ti) {
+			// Ronin @perf 30/08/2026 DX9: §29i.3. Depth pass only — FALSE in every other pass.
+			if (shadowDepthSkipTile(ti, tj, m_numVBTilesX))
 				continue;
-			}
-
-			IDirect3DDevice9* pPmDev = DX8Wrapper::_Get_D3D_Device8();
-			if (pPmDev) {
-				pPmDev->SetPixelShaderConstantF(0, pmControlParams, 1);
-				// Ronin @bugfix 14/09/2026 DX9: §19e.3. c1..c64 and c68..c75 go up per draw tile (channel reuse), not per pass.
-				pPmDev->SetPixelShaderConstantF(65, pmActiveCount, 1);
-
-				{
-					// @bugfix Ronin 11/05/2026 Splat S20 / Normal-map N3: explicit sampler
-					// state for the diffuse atlas. Previously inherited whatever the prior
-					// pass had left, which is the primary cause of the zoom-distance shimmer
-					// reported on splat-rendered terrain. Anisotropic + trilinear collapses
-					// the high-frequency atlas content correctly at distance and at grazing
-					// angles. MAXANISOTROPY 4 is conservative; 8 if you want sharper grazing
-					// detail at slight FPS cost.
-					IDirect3DBaseTexture9* atlasD3DTex =
-						(pTerrainAtlas != nullptr) ? pTerrainAtlas->Peek_D3D_Texture() : nullptr;
-					pPmDev->SetTexture(0, atlasD3DTex);
-					pPmDev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_ANISOTROPIC);
-					pPmDev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-					pPmDev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-					pPmDev->SetSamplerState(0, D3DSAMP_MAXANISOTROPY, 4);
-					pPmDev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-					pPmDev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-				}
-
-				for (Int p = 0; p < weightPageCount; ++p) {
-					TextureClass* weightPage = m_map->getPerMaterialWeightAtlasPage(p);
-					IDirect3DBaseTexture9* d3dTex =
-						(weightPage != nullptr) ? weightPage->Peek_D3D_Texture() : nullptr;
-					pPmDev->SetTexture(1 + p, d3dTex);
-					pPmDev->SetSamplerState(1 + p, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-					pPmDev->SetSamplerState(1 + p, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-					// @bugfix Ronin 11/05/2026 Splat S20: trilinear on the weight atlas.
-					// Mips are already generated by ensurePerMaterialWeightAtlasTextures
-					// (D3DXFilterTexture, BOX); previously NONE meant we always sampled the
-					// top mip, causing per-pixel weight jitter at zoom-out distance --
-					// visible as terrain shimmer at material boundaries. Box-filtered
-					// weight channels preserve the per-texel sum-to-1 property so this is
-					// safe (no negative weights, no PS-side darkening).
-					pPmDev->SetSamplerState(1 + p, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-					pPmDev->SetSamplerState(1 + p, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-					pPmDev->SetSamplerState(1 + p, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-				}
-
-				{
-					IDirect3DBaseTexture9* cloudTex =
-						(doCloud && m_stageTwoTexture != nullptr)
-						? m_stageTwoTexture->Peek_D3D_Texture()
-						: nullptr;
-					pPmDev->SetTexture(9, cloudTex);
-					pPmDev->SetSamplerState(9, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-					pPmDev->SetSamplerState(9, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-					pPmDev->SetSamplerState(9, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-					pPmDev->SetSamplerState(9, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-					pPmDev->SetSamplerState(9, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-				}
-
-				{
-					IDirect3DBaseTexture9* lightTex =
-						(TheGlobalData->m_useLightMap && m_stageThreeTexture != nullptr)
-						? m_stageThreeTexture->Peek_D3D_Texture()
-						: nullptr;
-					pPmDev->SetTexture(10, lightTex);
-					pPmDev->SetSamplerState(10, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-					pPmDev->SetSamplerState(10, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-					pPmDev->SetSamplerState(10, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-					pPmDev->SetSamplerState(10, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
-					pPmDev->SetSamplerState(10, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-				}
-
-				// @feature Ronin 10/05/2026 Normal-map N2: bind per-material normal atlas
-				// pages on s12..s15 (one per diffuse atlas page; layout is identical to the
-				// diffuse atlas so the existing per-active-slot region table addresses both).
-				// Filter setup matches the diffuse atlas: linear min/mag, no mips for the
-				// first cut (mip=NONE keeps banding off until N3 ships a normal-aware mip
-				// filter). Sampling is sub-rect-into-atlas, so address mode CLAMP is correct;
-				// the PS's own frac() wrap on worldXY happens BEFORE the atlas-region remap.
-				const Int normalPageCount = m_map->getPerMaterialNormalAtlasPageCount();
-#ifdef DEBUG_LOGGING
-					// Ronin @diagnostic 12/08/2026 §29: does any map need all 4 normal pages? Decides
-					// whether the shadow map can take s15 or needs its own terrain pass.
-					static Int s_loggedNormalPages = -1;
-					if (normalPageCount != s_loggedNormalPages) {
-						s_loggedNormalPages = normalPageCount;
-						WWDEBUG_SAY(("[SHADOWMAP] terrain normal pages in use: %d of 4", normalPageCount));
-					}
-#endif
-				{
-					const Int kNormalSamplerBase = 12; // s12..s15 = up to 4 pages
-					const Int kMaxNormalSamplers = 4;
-					for (Int n = 0; n < kMaxNormalSamplers; ++n) {
-						TextureClass* normalPage =
-							(n < normalPageCount) ? m_map->getPerMaterialNormalAtlasPage(n) : nullptr;
-						IDirect3DBaseTexture9* d3dTex =
-							(normalPage != nullptr) ? normalPage->Peek_D3D_Texture() : nullptr;
-			pPmDev->SetTexture(kNormalSamplerBase + n, d3dTex);
-						pPmDev->SetSamplerState(kNormalSamplerBase + n, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-						pPmDev->SetSamplerState(kNormalSamplerBase + n, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-						// @bugfix Ronin 11/05/2026 Normal-map N3: trilinear on the normal
-						// atlas. Mips are box-filter-generated in ensurePerMaterialNormal-
-						// AtlasTextures. Box-filtered tangent normals do collapse toward
-						// (0,0,1) at coarse mips (the perturbation weakens at distance) --
-						// for v1 this is exactly what we want: it kills the screenshot's
-						// "wrong shadows at distance" artifact, which was the Lambert math
-						// applied to point-sampled (= effectively random) per-pixel normals.
-						// LEAN/Toksvig mip filtering is the proper long-term fix.
-						pPmDev->SetSamplerState(kNormalSamplerBase + n, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-						pPmDev->SetSamplerState(kNormalSamplerBase + n, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-						pPmDev->SetSamplerState(kNormalSamplerBase + n, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-					}
-				}
-
-				// @feature Ronin 10/05/2026 Normal-map N2: c77 = normal-map availability
-				// + strength scalar (consumed by N3 Lambert delta).
-				//   .x = numNormalPages (>0 => sample normals at all)
-				//   .y = strength       (0..1+; 0 disables Lambert delta, 1 = full effect)
-				// Ronin @bugfix 08/12/2026 DX9: .z = this pass's atlas page - the shader read normal page 0 for every page.
-				{
-					const float pmNormalParams[4] = {
-						(float)normalPageCount,
-						1.0f,
-						(float)terrainPage,
-						0.0f
-					};
-					pPmDev->SetPixelShaderConstantF(77, pmNormalParams, 1);
-				}
-
-				// @feature Ronin 11/05/2026 Normal-map N3: c78 = direction TOWARD the
-				// primary terrain light, in world space.
-				//
-				// IMPORTANT engine convention: TheGlobalData->m_terrainLightPos is the
-				// direction the light TRAVELS, not the direction toward the light. The
-				// CPU updateVB path in this same file negates it before the dot product
-				// (lightRay = -lightPos; shade = dot(lightRay, normal)). We do the same
-				// negation here so the PS can use the natural "L = direction toward
-				// light" form, and so a flat normal (0,0,1) under an overhead sun gives
-				// NdotL = +1, not -1 (and not 0 after saturate, which silently zeroed
-				// the Lambert ratio and darkened the entire terrain by the clamp floor).
-				{
-					const Coord3D& L = TheGlobalData->m_terrainLightPos[0];
-					const float pmLightDir[4] = { -L.x, -L.y, -L.z, 0.0f };
-					pPmDev->SetPixelShaderConstantF(78, pmLightDir, 1);
-				}
-
-				// @feature Ronin 12/05/2026 Normal-map N6: c82 = camera world position
-				// (xyz; .w unused). Consumed by the PS POM raymarch to compute the
-				// view direction V = normalize(input.worldPos - cameraPos). Cached on
-				// the BaseHeightMap base class by updateCenter(); guaranteed valid by
-				// the time we get here because updateCenter is part of the standard
-				// per-frame render path (called before terrain submission).
-				{
-					const float pmCameraPos[4] = {
-						m_lastCameraPos.X,
-						m_lastCameraPos.Y,
-						m_lastCameraPos.Z,
-						0.0f
-					};
-					pPmDev->SetPixelShaderConstantF(82, pmCameraPos, 1);
-				}
-
-				// @feature Ronin 12/05/2026 Normal-map N6: c83 = POM tunables.
-				//   .x = heightScale  (raymarch depth in MAP_XY_FACTOR units, 0.5..2.0)
-				//   .y = fadeStart    (world units; POM at full strength up to here)
-				//   .z = fadeEnd      (world units; POM fully off beyond here)
-				//   .w = enableFlag   (>0.5 => raymarch; <=0.5 => skip entirely)
-				// Enable also requires normalPageCount > 0 -- POM uses the normal atlas
-				// alpha channel as the height source, so without _NRM assets there is
-				// nothing to raymarch against. Folding both gates into c83.w lets the
-				// PS take a single-branch fast path with no per-pixel CPU-side juggling.
-				
-					{
-						const Bool pomGate =
-							TheGlobalData->m_useTerrainPOM &&
-							(normalPageCount > 0);
-						const float pmPomParams[4] = {
-							TheGlobalData->m_terrainPOMHeightScale,
-							TheGlobalData->m_terrainPOMFadeStart,
-							TheGlobalData->m_terrainPOMFadeEnd,
-							pomGate ? 1.0f : 0.0f
-						};
-						pPmDev->SetPixelShaderConstantF(83, pmPomParams, 1);
-				}
-
-				// Ronin @feature 09/12/2026 DX9: the bumps lit on the ground's own slope - R3DLocalLights' ground normals on s11, c76 = their
-				// mapping (0 = none: flat ground), c79 / c80 = the sun and ambient as doTheLight takes them.
-				{
-					Int groundW = 0, groundH = 0;
-					IDirect3DTexture9* groundTex = R3DLocalLights::groundNormalsForTerrain(&groundW, &groundH);
-					const Bool groundOn = (groundTex != nullptr && groundW > 0 && groundH > 0);
-					const float border = (float)m_map->getBorderSizeInline();
-					const float pmGroundMap[4] = {
-						groundOn ? 1.0f / (MAP_XY_FACTOR * (float)groundW) : 0.0f,
-						groundOn ? 1.0f / (MAP_XY_FACTOR * (float)groundH) : 0.0f,
-						groundOn ? (border + 0.5f) / (float)groundW : 0.0f,
-						groundOn ? (border + 0.5f) / (float)groundH : 0.0f
-					};
-					const RGBColor& sun = TheGlobalData->m_terrainDiffuse[0];
-					const RGBColor& amb = TheGlobalData->m_terrainAmbient[0];
-					const float pmSunColor[4] = { sun.red, sun.green, sun.blue, 0.0f };
-					const float pmAmbient[4] = { amb.red, amb.green, amb.blue, 0.0f };
-					pPmDev->SetPixelShaderConstantF(76, pmGroundMap, 1);
-					pPmDev->SetPixelShaderConstantF(79, pmSunColor, 1);
-					pPmDev->SetPixelShaderConstantF(80, pmAmbient, 1);
-					pPmDev->SetTexture(11, groundTex);
-					pPmDev->SetSamplerState(11, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-					pPmDev->SetSamplerState(11, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-					pPmDev->SetSamplerState(11, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-					pPmDev->SetSamplerState(11, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-					pPmDev->SetSamplerState(11, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-				}
-
-				if (useMultiPageAccumulation) {
-					if (!drewAnyContribution) {
-						DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHABLENDENABLE, FALSE);
-						DX8Wrapper::Set_DX8_Render_State(D3DRS_SRCBLEND, D3DBLEND_ONE);
-						DX8Wrapper::Set_DX8_Render_State(D3DRS_DESTBLEND, D3DBLEND_ZERO);
-						DX8Wrapper::Set_DX8_Render_State(D3DRS_ZWRITEENABLE, TRUE);
-					}
-					else {
-						DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHABLENDENABLE, TRUE);
-						DX8Wrapper::Set_DX8_Render_State(D3DRS_SRCBLEND, D3DBLEND_ONE);
-						DX8Wrapper::Set_DX8_Render_State(D3DRS_DESTBLEND, D3DBLEND_ONE);
-						DX8Wrapper::Set_DX8_Render_State(D3DRS_ZWRITEENABLE, FALSE);
-					}
-					DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
-				}
-			}
-
-			// Ronin @bugfix 14/09/2026 DX9: §19e.3. Each tile uploads its OWN channel table. After the first accumulated draw, a tile
-			// with no material on this page adds nothing and is skipped.
-			const Bool passIsAdditive = useMultiPageAccumulation && drewAnyContribution;
-			IDirect3DDevice9* pTileDev = DX8Wrapper::_Get_D3D_Device8();
-			for (Int pmJ = 0; pmJ < m_numVBTilesY; ++pmJ) {
-				for (Int pmI = 0; pmI < m_numVBTilesX; ++pmI) {
-					// Ronin @perf 30/08/2026 DX9: §29i.3. Depth pass only — FALSE in every other pass.
-					if (shadowDepthSkipTile(pmI, pmJ, m_numVBTilesX))
-						continue;
-
-					float pmRegionA[WorldHeightMap::SPLAT_MAX_ACTIVE_MATERIALS * 4];
-					float pmRegionB[WorldHeightMap::SPLAT_MAX_ACTIVE_MATERIALS * 4];
-					float pmSlotEnableMask[WorldHeightMap::SPLAT_MAX_ACTIVE_MATERIALS];
-					const Int tileEnabled = m_map->buildSplatRegionTable(
-						s_tileMaterialMask[pmJ * m_numVBTilesX + pmI],
-						useMultiPageAccumulation ? terrainPage : -1,
-						pmRegionA, pmRegionB, pmSlotEnableMask);
-					if (tileEnabled <= 0 && passIsAdditive)
-						continue;
-					if (forceSinglePassForViz) {
-						for (Int s = 0; s < WorldHeightMap::SPLAT_MAX_ACTIVE_MATERIALS; ++s)
-							pmSlotEnableMask[s] = (s < pmNumSlots) ? 1.0f : 0.0f;
-					}
-					if (pTileDev) {
-						pTileDev->SetPixelShaderConstantF(1, pmRegionA, WorldHeightMap::SPLAT_MAX_ACTIVE_MATERIALS);
-						pTileDev->SetPixelShaderConstantF(1 + WorldHeightMap::SPLAT_MAX_ACTIVE_MATERIALS, pmRegionB,
-							WorldHeightMap::SPLAT_MAX_ACTIVE_MATERIALS);
-						pTileDev->SetPixelShaderConstantF(68, pmSlotEnableMask, WorldHeightMap::SPLAT_MAX_ACTIVE_MATERIALS / 4);
-					}
-
-					DX8Wrapper::Set_Vertex_Buffer(getVertexBufferTile(pmI, pmJ));
-					if (Is_Hidden() == 0) {
-						DX8Wrapper::Draw_Triangles(0, HEIGHTMAP_POLYGON_NUM, 0, HEIGHTMAP_VERTEX_NUM);
-						drewAnyContribution = TRUE;
-					}
-				}
-			}
+			const R3DTerrain::Tile tile = { getVertexBufferTile(ti, tj), s_tileMaterialMask[tj * m_numVBTilesX + ti] };
+			s_drawTiles.push_back(tile);
 		}
 	}
-
-// @feature Ronin 10/05/2026 Normal-map N2: unbind normal atlas samplers so other
-// passes (and the legacy single-atlas terrain path) don't inherit stale bindings.
-{
-	IDirect3DDevice9* pCleanupDev = DX8Wrapper::_Get_D3D_Device8();
-	if (pCleanupDev != nullptr) {
-		for (Int n = 0; n < 4; ++n) {
-			pCleanupDev->SetTexture(12 + n, nullptr);
-		}
-		pCleanupDev->SetTexture(11, nullptr);	// Ronin @feature 09/12/2026 DX9: the ground's normals
-	}
-	}
-
-	W3DShaderManager::resetShader(W3DShaderManager::ST_TERRAIN_PER_MATERIAL);
+	const R3DTerrain::Textures textures = { m_stageZeroTexture, useCloud() ? m_stageTwoTexture : nullptr,
+		TheGlobalData->m_useLightMap ? m_stageThreeTexture : nullptr };
+	const R3DTerrain::Tiles tiles = { s_drawTiles.empty() ? nullptr : &s_drawTiles[0], (Int)s_drawTiles.size(), m_indexBuffer,
+		HEIGHTMAP_VERTEX_NUM, HEIGHTMAP_POLYGON_NUM };
+	R3DTerrain::drawSplat(m_map, textures, tiles, m_lastCameraPos);
 
 	DX8Wrapper::Set_Texture(0, nullptr);
 	DX8Wrapper::Set_Texture(1, nullptr);

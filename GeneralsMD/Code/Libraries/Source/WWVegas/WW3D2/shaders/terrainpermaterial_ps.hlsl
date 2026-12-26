@@ -13,20 +13,20 @@
 //
 // Constant layout:
 //   c0       = (uvScaleX, uvScaleY, uvOriginX, uvOriginY)
-//   c1..c32  = g_atlasRegionA[32] -- (originU, originV, extentU, extentV)
-//   c33..c64 = g_atlasRegionB[32] -- (invPeriodU, invPeriodV, 0, 0)
+//   c1..c32  = g_SplatRegionA[32] -- (originU, originV, extentU, extentV)
+//   c33..c64 = g_SplatRegionB[32] -- (invPeriodU, invPeriodV, 0, 0)
 //   c65      = (numActiveMaterials, 0, 0, 0)
-//   c66      = g_noiseParams0 = (cloudScaleX, cloudScaleY, cloudOffsetX, cloudOffsetY)
-//   c67      = g_noiseParams1 = (lightScaleX, lightScaleY, useCloud, useLight)
-//   c68..c75 = g_slotEnableMask[8] -- 32 floats, one enable value per active slot
-//   c76      = g_groundMap = s11's mapping: world xy * .xy + .zw = its uv
-//   c77      = g_normalParams = (numNormalPages, strength, this pass's atlas page, 0)
-//   c78      = g_lightDir -- direction TOWARD the sun, world space
-//   c79      = g_sunColor   = the terrain sun's diffuse (rgb)
-//   c80      = g_ambientCol = the terrain ambient (rgb), as doTheLight takes it
+//   c66      = g_SplatNoise0 = (cloudScaleX, cloudScaleY, cloudOffsetX, cloudOffsetY)
+//   c67      = g_SplatNoise1 = (lightScaleX, lightScaleY, useCloud, useLight)
+//   c68..c75 = g_SplatSlotOn[8] -- 32 floats, one enable value per active slot
+//   c76      = g_SplatSlopeMap = s11's mapping: world xy * .xy + .zw = its uv
+//   c77      = g_SplatNormalPrm = (numNormalPages, strength, this pass's atlas page, 0)
+//   c78      = g_SplatSunDir -- direction TOWARD the sun, world space
+//   c79      = g_SplatSun   = the terrain sun's diffuse (rgb)
+//   c80      = g_SplatAmbient = the terrain ambient (rgb), as doTheLight takes it
 //   c81      = (reserved gap between N3 and N6)
-//   c82      = g_cameraPosWorld = (x, y, z, 0) -- N6 POM
-//   c83      = g_pomParams = (heightScale, fadeStart, fadeEnd, enableFlag) -- N6 POM
+//   c82      = g_SplatEye = (x, y, z, 0) -- N6 POM
+//   c83      = g_SplatPom = (heightScale, fadeStart, fadeEnd, enableFlag) -- N6 POM
 //
 // Weight atlas channel mapping:
 //   page p, slot s = p*4 + c, where c in {0..3}:
@@ -48,44 +48,44 @@
 // 5 = POM visualization (Normal-map N6; R = height field, G = |displacement_cUV|*1000, B = POM enabled)
 #define DEBUG_VIZ_MODE 0
 
-float4 g_controlParams : register(c0);
-float4 g_atlasRegionA[SPLAT_MAX_ACTIVE_MATERIALS] : register(c1);
-float4 g_atlasRegionB[SPLAT_MAX_ACTIVE_MATERIALS] : register(c33);
-float4 g_activeCount : register(c65);
-float4 g_noiseParams0 : register(c66);
-float4 g_noiseParams1 : register(c67);
-float4 g_slotEnableMask[8] : register(c68);
+float4 g_SplatControl : register(c0);
+float4 g_SplatRegionA[SPLAT_MAX_ACTIVE_MATERIALS] : register(c1);
+float4 g_SplatRegionB[SPLAT_MAX_ACTIVE_MATERIALS] : register(c33);
+float4 g_SplatCount : register(c65);
+float4 g_SplatNoise0 : register(c66);
+float4 g_SplatNoise1 : register(c67);
+float4 g_SplatSlotOn[8] : register(c68);
 // Ronin @feature 09/12/2026 DX9: s11's mapping (the variation map it held was never bound; c76 was another pass's - F5).
-float4 g_groundMap : register(c76);
+float4 g_SplatSlopeMap : register(c76);
 // @feature Ronin 10/05/2026 Normal-map N2: c77 = (numNormalPages, strength, 0, 0).
 //   .x  > 0 => sample the normal atlas at all
 //   .y      => Lambert-delta strength scalar (1.0 = full effect, 0 = no perturbation)
 // Ronin @bugfix 08/12/2026 DX9: .z = this pass's atlas page; normals and POM heights read that normal page.
-float4 g_normalParams : register(c77);
+float4 g_SplatNormalPrm : register(c77);
 
 // @feature Ronin 11/05/2026 Normal-map N3: per-pixel terrain lighting constants.
 //   c78 = direction TOWARD the primary terrain sun, world-space, unit length.
 // Ronin @feature 09/12/2026 DX9: c79 = the sun's diffuse, c80 = the ambient (HeightMap.cpp), for the bump light.
-float4 g_lightDir : register(c78);
+float4 g_SplatSunDir : register(c78);
 // Ronin @feature 09/12/2026 DX9: the bump's tilt x this before the light - the maps' strong ambient leaves the sun ~1/3 of flat
 // ground's light, so 1 showed half the old ratio's depth; 3.5 matches it (depthsim.py, TMGras09a).
 static const float TERRAIN_BUMP_GAIN = 3.5f;
-float4 g_sunColor : register(c79);
-float4 g_ambientCol : register(c80);
+float4 g_SplatSun : register(c79);
+float4 g_SplatAmbient : register(c80);
 
 // @feature Ronin 12/05/2026 Normal-map N6: POM constants.
 // c81 is a gap (reserved between N3 and N6 additions; never written by the CPU path).
-// g_cameraPosWorld: world-space camera position, pushed each frame from m_lastCameraPos
+// g_SplatEye: world-space camera position, pushed each frame from m_lastCameraPos
 //   (BaseHeightMapRenderObjClass, cached in updateCenter). Used to compute per-pixel
 //   view direction V for the UV-space raymarch.
-// g_pomParams:
+// g_SplatPom:
 //   .x = heightScale (MAX world-XY offset at full depth; in MAP_XY_FACTOR units, 0.5..2.0)
 //   .y = fadeStart   (world distance at which POM starts fading out; typically 200)
 //   .z = fadeEnd     (world distance at which POM is fully off; typically 800)
 //   .w = enableFlag  (>0.5 => run the raymarch; set to 0 by CPU when UseTerrainPOM=No
 //                    OR when no _NRM assets are present on disk)
-float4 g_cameraPosWorld : register(c82);
-float4 g_pomParams : register(c83);
+float4 g_SplatEye : register(c82);
+float4 g_SplatPom : register(c83);
 
 sampler2D atlasSampler : register(s0);
 sampler2D weightPage0 : register(s1);
@@ -101,7 +101,7 @@ sampler2D lightSampler : register(s10);
 sampler2D groundSampler : register(s11);  // Ronin @feature 09/12/2026 DX9: rgb = the ground's normal; LINEAR, CLAMP
 // @feature Ronin 10/05/2026 Normal-map N2: per-material normal atlas pages. One page
 // per diffuse atlas page; same dimensions, same per-source-tile rectangles, so the
-// existing g_atlasRegionA/B tables address these without modification.
+// existing g_SplatRegionA/B tables address these without modification.
 sampler2D normalPage0 : register(s12);
 sampler2D normalPage1 : register(s13);
 sampler2D normalPage2 : register(s14);
@@ -121,7 +121,7 @@ float slotEnabled(int slot)
 {
     int vecIdx = slot / 4;
     int comp = slot - vecIdx * 4;
-    float4 maskVec = g_slotEnableMask[vecIdx];
+    float4 maskVec = g_SplatSlotOn[vecIdx];
 
     if (comp == 0)
         return maskVec.x;
@@ -166,8 +166,8 @@ float2 atlasWrapUV(float4 regA, float4 regB, float2 worldXY, float2 dWorldXYdx, 
 
 float3 sampleAtlasForSlot(int slot, float2 worldXY, float2 dWorldXYdx, float2 dWorldXYdy)
 {
-    float4 regA = g_atlasRegionA[slot];
-    float4 regB = g_atlasRegionB[slot];
+    float4 regA = g_SplatRegionA[slot];
+    float4 regB = g_SplatRegionB[slot];
 
     float2 uvScale = regB.xy * regA.zw;
     float2 dudx = dWorldXYdx * uvScale;
@@ -213,15 +213,15 @@ float weightForSlot(int slot, float2 controlUV, float2 dControlUVdx, float2 dCon
 
 float3 applyTerrainNoiseLayers(float3 color, float2 worldXY)
 {
-    if (g_noiseParams1.z > 0.5f)
+    if (g_SplatNoise1.z > 0.5f)
     {
-        float2 cloudUV = worldXY * g_noiseParams0.xy + g_noiseParams0.zw;
+        float2 cloudUV = worldXY * g_SplatNoise0.xy + g_SplatNoise0.zw;
         color *= tex2D(cloudSampler, cloudUV).rgb;
     }
 
-    if (g_noiseParams1.w > 0.5f)
+    if (g_SplatNoise1.w > 0.5f)
     {
-        float2 lightUV = worldXY * g_noiseParams1.xy;
+        float2 lightUV = worldXY * g_SplatNoise1.xy;
         color *= tex2D(lightSampler, lightUV).rgb;
     }
 
@@ -233,7 +233,7 @@ float4 sampleNormalPage(int page, float2 uv, float2 dudx, float2 dudy)
 {
     // Ronin @bugfix 08/12/2026 DX9: a page with no normal page bound (not built, or past s15) reads flat, height 1;
     // page 3 by name - any other index fell into it.
-    if (page >= (int)(g_normalParams.x + 0.5f) || page > 3)
+    if (page >= (int)(g_SplatNormalPrm.x + 0.5f) || page > 3)
         return float4(0.5f, 0.5f, 1.0f, 1.0f);
     if (page == 0)
         return tex2Dgrad(normalPage0, uv, dudx, dudy);
@@ -248,8 +248,8 @@ float4 sampleNormalPage(int page, float2 uv, float2 dudx, float2 dudy)
 // active slot `slot`. Returns unit-length tangent-space normal in [-1,1].
 float3 sampleNormalForSlot(int slot, int terrainPage, float2 worldXY, float2 dWorldXYdx, float2 dWorldXYdy)
 {
-float4 regA = g_atlasRegionA[slot];
-float4 regB = g_atlasRegionB[slot];
+float4 regA = g_SplatRegionA[slot];
+float4 regB = g_SplatRegionB[slot];
 
 float2 uvScale = regB.xy * regA.zw;
 float2 dudx = dWorldXYdx * uvScale;
@@ -270,9 +270,9 @@ n;
 // Ronin @feature 11/12/2026 DX9: the ground's own normal at a world xy (s11, the vertex light's; flat with none).
 float3 groundNormalAt(float2 worldXY)
 {
-    if (g_groundMap.x <= 0.0f)
+    if (g_SplatSlopeMap.x <= 0.0f)
         return float3(0.0f, 0.0f, 1.0f);
-    return normalize(tex2Dlod(groundSampler, float4(worldXY * g_groundMap.xy + g_groundMap.zw, 0.0f, 0.0f)).rgb
+    return normalize(tex2Dlod(groundSampler, float4(worldXY * g_SplatSlopeMap.xy + g_SplatSlopeMap.zw, 0.0f, 0.0f)).rgb
                      * (255.0f / 127.5f) - (128.0f / 127.5f));
 }
 
@@ -280,7 +280,7 @@ float3 groundNormalAt(float2 worldXY)
 // face, both laid onto the ground's plane (G); scaled as the top-down bump is.
 float3 sideBumpWorld(float3 n, float3 G, float3 U)
 {
-    float2 t = n.xy * (g_normalParams.y * TERRAIN_BUMP_GAIN);
+    float2 t = n.xy * (g_SplatNormalPrm.y * TERRAIN_BUMP_GAIN);
     float3 Nb = normalize(float3(t, n.z));
     float3 T = normalize(U - G * dot(G, U));
     float3 B = normalize(float3(0.0f, 0.0f, -1.0f) + G * G.z);
@@ -320,8 +320,8 @@ float sampleHeightWeighted(
                 float w = weightForSlot(s, controlUV_h, dControlUVdx_h, dControlUVdy_h);
                 if (w > (1.0f / 255.0f))
                 {
-                    float4 regA = g_atlasRegionA[s];
-                    float4 regB = g_atlasRegionB[s];
+                    float4 regA = g_SplatRegionA[s];
+                    float4 regB = g_SplatRegionB[s];
 
                     float2 uvScale = regB.xy * regA.zw;
                     float2 dudx = dWorldXYdx_h * uvScale;
@@ -329,7 +329,7 @@ float sampleHeightWeighted(
 
                     float2 uv = atlasWrapUV(regA, regB, worldXY_h, dWorldXYdx_h, dWorldXYdy_h);
 
-                    float h = sampleNormalPage((int)(g_normalParams.z + 0.5f), uv, dudx, dudy).a;
+                    float h = sampleNormalPage((int)(g_SplatNormalPrm.z + 0.5f), uv, dudx, dudy).a;
                     weightedH += w * h;
                     totalWeight += w;
                 }
@@ -343,14 +343,14 @@ float sampleHeightWeighted(
 
 float4 main(PSInput input) : COLOR0
 {
-    float2 controlUV = (input.worldXY - g_controlParams.zw) * g_controlParams.xy;
-    int activeCount = (int) g_activeCount.x;
+    float2 controlUV = (input.worldXY - g_SplatControl.zw) * g_SplatControl.xy;
+    int activeCount = (int) g_SplatCount.x;
 
     float2 dWorldXYdx = ddx(input.worldXY);
     float2 dWorldXYdy = ddy(input.worldXY);
 
-    float2 dControlUVdx = dWorldXYdx * g_controlParams.xy;
-    float2 dControlUVdy = dWorldXYdy * g_controlParams.xy;
+    float2 dControlUVdx = dWorldXYdx * g_SplatControl.xy;
+    float2 dControlUVdy = dWorldXYdy * g_SplatControl.xy;
 
     // Ronin @feature 11/12/2026 DX9: steep ground mapped from the side it faces - top-down below 35 deg, the side above 55,
     // blended between (POM below needs the top-down weight). Top-down stretched a cliff 1/cos(slope).
@@ -373,8 +373,8 @@ float4 main(PSInput input) : COLOR0
     //      precision without extra linear steps.
     //   6. Use (displacedControlUV, displacedWorldXY) for all subsequent sampling.
     //
-    // Gate: g_pomParams.w > 0.5 (set to 0 by CPU when UseTerrainPOM=No OR normalPageCount==0).
-    // Distance fade: full strength within g_pomParams.y (fadeStart), zero beyond g_pomParams.z
+    // Gate: g_SplatPom.w > 0.5 (set to 0 by CPU when UseTerrainPOM=No OR normalPageCount==0).
+    // Distance fade: full strength within g_SplatPom.y (fadeStart), zero beyond g_SplatPom.z
     // (fadeEnd).  Saves ~80 ALU and all texture taps on far terrain.
 
     float2 displacedControlUV = controlUV;
@@ -390,27 +390,27 @@ float4 main(PSInput input) : COLOR0
     // off via fadeFactor) the height taps still run but their results are masked
     // out -- still cheaper than the diffuse + normal taps the slot loop would do
     // anyway, and well inside the ps_3_0 budget.
-    if (g_pomParams.w > 0.5f)
+    if (g_SplatPom.w > 0.5f)
     {
-        float3 V = normalize(input.worldPos - g_cameraPosWorld.xyz);
+        float3 V = normalize(input.worldPos - g_SplatEye.xyz);
 
         // 3-D camera distance drives the distance fade.
-        float distToCamera = length(input.worldPos - g_cameraPosWorld.xyz);
+        float distToCamera = length(input.worldPos - g_SplatEye.xyz);
         // Ronin @feature 11/12/2026 DX9: x wTop - POM's heights are top-down; none on side-mapped ground.
         float fadeFactor = saturate(
-            (g_pomParams.z - distToCamera) /
-            max(g_pomParams.z - g_pomParams.y, 1.0f)) * wTop;
+            (g_SplatPom.z - distToCamera) /
+            max(g_SplatPom.z - g_SplatPom.y, 1.0f)) * wTop;
 
         if (fadeFactor > 0.001f)
         {
             // World-space horizontal offset at full depth.
             // Clamp abs(V.z) to prevent the offset blowing up at extreme grazing angles.
             // RTS camera pitch is always well above 0.1 (~5.7 deg), so this is a safety rail.
-            float2 maxOffset_world = -V.xy * (g_pomParams.x / max(0.1f, abs(V.z))) * fadeFactor;
+            float2 maxOffset_world = -V.xy * (g_SplatPom.x / max(0.1f, abs(V.z))) * fadeFactor;
 
-            // Convert to controlUV space: delta_cUV = delta_world * g_controlParams.xy
-            // (g_controlParams.xy = uvScaleX/Y = texelsPerCell / (atlasSize * MAP_XY_FACTOR))
-            float2 maxOffset_cUV = maxOffset_world * g_controlParams.xy;
+            // Convert to controlUV space: delta_cUV = delta_world * g_SplatControl.xy
+            // (g_SplatControl.xy = uvScaleX/Y = texelsPerCell / (atlasSize * MAP_XY_FACTOR))
+            float2 maxOffset_cUV = maxOffset_world * g_SplatControl.xy;
 
             const int kSteps = 16;
             const float stepSize = 1.0f / (float) kSteps;
@@ -521,7 +521,7 @@ float4 main(PSInput input) : COLOR0
 
     // @feature Ronin 10/05/2026 Normal-map N2: weighted-sum tangent-space normal.
     float3 nSum = float3(0, 0, 0);
-    bool sampleNormals = (g_normalParams.x > 0.5f);
+    bool sampleNormals = (g_SplatNormalPrm.x > 0.5f);
 
     // Ronin @feature 11/12/2026 DX9: x-facing ground on the y-z plane, y-facing on x-z; z's screen gradients from the
     // ground's slope (dz = -(G.x dx + G.y dy) / G.z) - a ddx here would sink into the branches that use it.
@@ -534,7 +534,7 @@ float4 main(PSInput input) : COLOR0
 
     // Ronin @bugfix 08/12/2026 DX9: the normal page = this pass's diffuse page (c77.z, set per page by HeightMap). It was
     // always 0: a page 1+ sheet took page 0's normals at its own coordinates (another sheet's bumps).
-    int activeNormalPage = (int)(g_normalParams.z + 0.5f);
+    int activeNormalPage = (int)(g_SplatNormalPrm.z + 0.5f);
 
 #if DEBUG_VIZ_MODE == 2
     float wSum = 0.0f;
@@ -621,7 +621,7 @@ float4 main(PSInput input) : COLOR0
     // @feature Ronin 12/05/2026 Normal-map N6: POM debug visualization.
     //   R = sampled heightfield at the displaced UV (1.0 = flat surface, < 1 = bumpy)
     //   G = magnitude of POM UV displacement, scaled x1000 so even tiny offsets show
-    //   B = POM-enabled flag (full blue if g_pomParams.w > 0.5, else 0)
+    //   B = POM-enabled flag (full blue if g_SplatPom.w > 0.5, else 0)
     // What you should see:
     //   - With NO _NRM height data:  uniform red, zero green, blue if POM is on.
     //   - With real _NRM height data: red varies across terrain, green lights up on
@@ -632,7 +632,7 @@ float4 main(PSInput input) : COLOR0
         dWorldXYdx, dWorldXYdy, dControlUVdx, dControlUVdy,
         activeCount);
     float dbgDispMag = length(displacedControlUV - controlUV) * 1000.0f;
-    float dbgEnable  = (g_pomParams.w > 0.5f) ? 1.0f : 0.0f;
+    float dbgEnable  = (g_SplatPom.w > 0.5f) ? 1.0f : 0.0f;
     return float4(dbgH, saturate(dbgDispMag), dbgEnable, 1.0f);
 #else
     // @feature Ronin 12/05/2026 Normal-map N3 (revised): hybrid lighting.
@@ -640,12 +640,12 @@ float4 main(PSInput input) : COLOR0
     // sampled tangent normal = per-pixel multiplicative Lambert delta on top.
     float3 finalColor = color * input.color.rgb;
 
-    if (sampleNormals && g_normalParams.y > 0.001f)
+    if (sampleNormals && g_SplatNormalPrm.y > 0.001f)
     {
         // Ronin @bugfix 08/12/2026 DX9: the summed normal itself - adding (0,0,1) halved every tilt (theta / 2).
         float3 N = (dot(nSum, nSum) > 1e-6f) ? normalize(nSum) : float3(0.0f, 0.0f, 1.0f);
 
-        N.xy *= g_normalParams.y;
+        N.xy *= g_SplatNormalPrm.y;
         N = normalize(N);
 
         // Ronin @feature 09/12/2026 DX9: the bump turned onto the ground's own slope (s11, the vertex light's normal; flat with
@@ -656,9 +656,9 @@ float4 main(PSInput input) : COLOR0
         // Ronin @feature 11/12/2026 DX9: side-mapped ground: the side bumps (each in its own frame) blended in by weight.
         if (wTop < 1.0f)
             Nw = (dot(nSide, nSide) > 1e-6f || wTop > 0.0f) ? normalize(Nw * wTop + nSide) : G;
-        float3 L = normalize(g_lightDir.xyz);
-        float sunI = dot(g_sunColor.rgb, float3(0.299f, 0.587f, 0.114f));
-        float ambI = dot(g_ambientCol.rgb, float3(0.299f, 0.587f, 0.114f));
+        float3 L = normalize(g_SplatSunDir.xyz);
+        float sunI = dot(g_SplatSun.rgb, float3(0.299f, 0.587f, 0.114f));
+        float ambI = dot(g_SplatAmbient.rgb, float3(0.299f, 0.587f, 0.114f));
         finalColor *= (ambI + sunI * saturate(dot(Nw, L))) / max(ambI + sunI * saturate(dot(G, L)), 0.05f);
     }
 

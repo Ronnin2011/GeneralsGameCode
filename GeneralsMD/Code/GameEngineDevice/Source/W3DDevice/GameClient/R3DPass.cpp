@@ -13,6 +13,8 @@
 #include "WW3D2/texturefilter.h"
 #include "WW3D2/texture.h"
 #include "WW3D2/formconv.h"
+#include "WW3D2/shader.h"
+#include "WW3D2/statistics.h"
 #include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "W3DDevice/GameClient/R3DPass.h"
 #include <d3dx9.h>
@@ -104,6 +106,8 @@ enum { SAMPLER_STATE_COUNT = sizeof(SAMPLER_STATES) / sizeof(SAMPLER_STATES[0]) 
 static DWORD		s_savedSamplers[R3DPass::MAX_SLOTS][SAMPLER_STATE_COUNT];
 static UnsignedInt	s_samplerSlots = 0;
 static UnsignedInt	s_textureSlots = 0;
+static DWORD		s_savedAnisotropy[R3DPass::MAX_SLOTS];		// Ronin @feature 25/12/2026 DX9: the slots a pass set anisotropic
+static UnsignedInt	s_anisotropySlots = 0;
 static UnsignedInt	s_streams = 0;		// Ronin @feature 24/12/2026 DX9: the streams past 0 a pass bound, emptied at end()
 // Ronin @feature 24/12/2026 DX9: the vertex program's slots, as the pixel ones; the stock per-draw buffers' first index.
 enum { VERTEX_SLOTS = 4 };
@@ -791,6 +795,7 @@ Bool R3DPass::begin(Bool keepConstants)
 	for (Int i = 0; i < PASS_STATE_COUNT; ++i)
 		dev->GetRenderState(PASS_STATES[i], &s_savedStates[i]);
 	s_samplerSlots = 0;
+	s_anisotropySlots = 0;
 	s_textureSlots = 0;
 	s_streams = 0;
 	s_vertexSamplerSlots = 0;
@@ -1014,6 +1019,14 @@ Bool R3DPass::setTargetTexture(IDirect3DTexture9 *target)
 	return ok;
 }
 
+Bool R3DPass::setTargetWithFrameDepth(IDirect3DTexture9 *target)
+{
+	if (!setTargetTexture(target) || s_frameDepth == NULL || FAILED(device()->SetDepthStencilSurface(s_frameDepth)))
+		return FALSE;
+	s_ownDepth = TRUE;		// off again with the next target
+	return TRUE;
+}
+
 Bool R3DPass::frameSize(UnsignedInt *width, UnsignedInt *height)
 {
 	IDirect3DSurface9 *frame = frameTarget();
@@ -1150,7 +1163,16 @@ void R3DPass::setSampler(Int slot, const Sampler &s)
 	const DWORD address = (s.address == ADDRESS_CLAMP) ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP;
 	dev->SetSamplerState((DWORD)slot, D3DSAMP_ADDRESSU, address);
 	dev->SetSamplerState((DWORD)slot, D3DSAMP_ADDRESSV, address);
-	dev->SetSamplerState((DWORD)slot, D3DSAMP_MINFILTER, (s.minFilter == FILTER_POINT) ? D3DTEXF_POINT : D3DTEXF_LINEAR);
+	dev->SetSamplerState((DWORD)slot, D3DSAMP_MINFILTER,
+		(s.minFilter == FILTER_POINT) ? D3DTEXF_POINT : ((s.minFilter == FILTER_ANISOTROPIC) ? D3DTEXF_ANISOTROPIC : D3DTEXF_LINEAR));
+	if (s.minFilter == FILTER_ANISOTROPIC)
+	{
+		const UnsignedInt bit = 1u << slot;
+		if ((s_anisotropySlots & bit) == 0)
+			dev->GetSamplerState((DWORD)slot, D3DSAMP_MAXANISOTROPY, &s_savedAnisotropy[slot]);
+		s_anisotropySlots |= bit;
+		dev->SetSamplerState((DWORD)slot, D3DSAMP_MAXANISOTROPY, (s.maxAnisotropy > 1) ? (DWORD)s.maxAnisotropy : 1);
+	}
 	dev->SetSamplerState((DWORD)slot, D3DSAMP_MAGFILTER, (s.magFilter == FILTER_POINT) ? D3DTEXF_POINT : D3DTEXF_LINEAR);
 	dev->SetSamplerState((DWORD)slot, D3DSAMP_MIPFILTER,
 		(s.mip == MIP_LINEAR) ? D3DTEXF_LINEAR : ((s.mip == MIP_POINT) ? D3DTEXF_POINT : D3DTEXF_NONE));
@@ -1248,17 +1270,25 @@ void R3DPass::setStream(Int stream, const Buffer *buffer, Int stride)
 	s_streams |= 1u << stream;
 }
 
+// Ronin @diagnostic 25/12/2026 DX9: the passes' draws in the panel's [DRAW] row too, under the caller's tag.
+static void countDraw(Int primitives, Int vertices)
+{
+	Debug_Statistics::Record_DX8_Polys_And_Vertices(primitives, vertices, ShaderClass::_PresetOpaqueShader);
+}
+
 // Ronin @feature 23/12/2026 DX9: D3D9's UP draw; on D3D12 or bgfx a transient buffer.
 void R3DPass::drawUP(Primitive prim, Int primitives, const void *vertices, Int stride)
 {
 	uploadUniforms();
 	device()->DrawPrimitiveUP(primitiveOf(prim), (UINT)primitives, vertices, (UINT)stride);
+	countDraw(primitives, (prim == PRIM_TRIANGLE_STRIP) ? primitives + 2 : primitives * 3);
 }
 
 void R3DPass::drawIndexedUP(Primitive prim, Int vertexCount, Int primitives, const UnsignedShort *indices, const void *vertices, Int stride)
 {
 	uploadUniforms();
 	device()->DrawIndexedPrimitiveUP(primitiveOf(prim), 0, (UINT)vertexCount, (UINT)primitives, indices, D3DFMT_INDEX16, vertices, (UINT)stride);
+	countDraw(primitives, vertexCount);
 }
 
 void R3DPass::drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int startIndex, Int primitives)
@@ -1266,6 +1296,7 @@ void R3DPass::drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int s
 	uploadUniforms();
 	const Int first = startIndex + s_indexOffset;
 	device()->DrawIndexedPrimitive(primitiveOf(prim), baseVertex, 0, (UINT)vertexCount, (UINT)first, (UINT)primitives);
+	countDraw(primitives, vertexCount);
 }
 
 // Ronin @feature 23/12/2026 DX9: no programs, the bound slots empty, its states and samplers as they were, and the
@@ -1285,6 +1316,8 @@ void R3DPass::end(void)
 		if ((s_samplerSlots & bit) != 0)
 			for (Int i = 0; i < SAMPLER_STATE_COUNT; ++i)
 				dev->SetSamplerState((DWORD)slot, SAMPLER_STATES[i], s_savedSamplers[slot][i]);
+		if ((s_anisotropySlots & bit) != 0)
+			dev->SetSamplerState((DWORD)slot, D3DSAMP_MAXANISOTROPY, s_savedAnisotropy[slot]);
 	}
 	for (Int slot = 0; slot < VERTEX_SLOTS; ++slot)
 	{
@@ -1315,6 +1348,7 @@ void R3DPass::end(void)
 		s_frameTarget = NULL;
 	}
 	s_samplerSlots = 0;
+	s_anisotropySlots = 0;
 	s_textureSlots = 0;
 	s_streams = 0;
 	s_vertexSamplerSlots = 0;

@@ -2276,7 +2276,7 @@ void R3DLocalLights::sunShadeForAO(Bool afterTrees, SunShadeAO &out)
 		{
 			if (s_shadeWritten && shadeSized(frame))
 				mesh = s_shadeTex->Peek_D3D_Texture();
-			if (TheTerrainShadowPass.accumSurf != NULL && frameSized(TheTerrainShadowPass.accumCur, frame))
+			if (frameSized(TheTerrainShadowPass.accumCur, frame))
 				ground = TheTerrainShadowPass.accumCur;
 		}
 	}
@@ -2967,7 +2967,7 @@ static void drawSunLift(const R3DPass::FrameInfo &frame, Bool fromMap)
 	{
 		if (s_shadeWritten && shadeSized(frame))
 			mesh = s_shadeTex->Peek_D3D_Texture();
-		if (TheTerrainShadowPass.accumSurf != NULL && frameSized(TheTerrainShadowPass.accumCur, frame))
+		if (frameSized(TheTerrainShadowPass.accumCur, frame))
 			ground = TheTerrainShadowPass.accumCur;
 		// Ronin @feature 12/10/2026 DX9: the trees' own record, if they drew into it this frame; else a canopy takes the ground's behind it.
 		if (s_treeShadeFrame && frameSized(TheTerrainShadowPass.treeAccumCur, frame))
@@ -4324,10 +4324,10 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 	s_stats.sceneLight[1] = factor[1];
 	s_stats.sceneLight[2] = factor[2];
 	// Ronin @feature 10/10/2026 DX9: the terrain's shade. Its shadow pass renders this frame's term into a screen texture and
-	// multiplies that into the frame (HeightMap.cpp renderTerrainShadowPass), so it is exact. Never under MSAA: not written then.
+	// multiplies that into the frame (R3DTerrain::drawShade), so it is exact. Never under MSAA: not written then.
 	IDirect3DBaseTexture9 *groundShade = NULL;
 	if (s_sunFill > 0.0f && !shadeFromMap && !frame.multisampled && TheTerrainShadowPass.enabled &&
-		TheTerrainShadowPass.accumSurf != NULL && frameSized(TheTerrainShadowPass.accumCur, frame))
+		frameSized(TheTerrainShadowPass.accumCur, frame))
 		groundShade = TheTerrainShadowPass.accumCur;
 	const float shadeUse = (meshShade || groundShade != NULL) ? s_sunFill : 0.0f;
 	s_stats.sunShade = (shadeUse > 0.0f) ? ((meshShade ? (shadeFromMap ? 4 : 1) : 0) + ((groundShade != NULL) ? 2 : 0)) : 0;	// 4 = from the map

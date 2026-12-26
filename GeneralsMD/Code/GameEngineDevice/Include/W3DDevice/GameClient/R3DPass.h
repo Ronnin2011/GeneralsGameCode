@@ -29,7 +29,7 @@ namespace R3DPass
 					  BLEND_DEST_ALPHA, BLEND_INV_DEST_ALPHA };
 	enum Compare	{ CMP_LESS_EQUAL, CMP_LESS, CMP_EQUAL, CMP_GREATER_EQUAL, CMP_ALWAYS };
 	enum Cull		{ CULL_NONE, CULL_CW, CULL_CCW };
-	enum Filter		{ FILTER_POINT, FILTER_LINEAR };
+	enum Filter		{ FILTER_POINT, FILTER_LINEAR, FILTER_ANISOTROPIC };	// Ronin @feature 25/12/2026 DX9: the last one for minFilter alone
 	enum Mip		{ MIP_NONE, MIP_POINT, MIP_LINEAR };
 	enum Address	{ ADDRESS_WRAP, ADDRESS_CLAMP };
 	enum UniformType	{ UNIFORM_VEC4, UNIFORM_MAT4 };
@@ -63,6 +63,7 @@ namespace R3DPass
 		Filter		magFilter;
 		Mip			mip;
 		Address		address;
+		Int			maxAnisotropy;		// Ronin @feature 25/12/2026 DX9: FILTER_ANISOTROPIC's; left out = 0, not read
 	};
 
 	// Ronin @feature 24/12/2026 DX9: one attribute of a vertex layout: its stream, byte offset, type, usage and index.
@@ -167,6 +168,8 @@ namespace R3DPass
 	Bool	setTarget(TextureClass *target);
 	Bool	setTarget(TextureClass *target, ZTextureClass *depth);	// Ronin @feature 25/12/2026 DX9: with a depth buffer of its own
 	Bool	setTargetTexture(IDirect3DTexture9 *target);		// one of createTarget's
+	// Ronin @feature 25/12/2026 DX9: likewise, tested against the frame's own depth buffer: a target of the frame's size, not multisampled.
+	Bool	setTargetWithFrameDepth(IDirect3DTexture9 *target);
 	// Ronin @feature 24/12/2026 DX9: the draws cover this part of the bound target (pixels), until setTarget or end(); no
 	// scissor or clip plane. clear fills that part with one colour, ARGB.
 	void	setView(UnsignedInt x, UnsignedInt y, UnsignedInt width, UnsignedInt height);

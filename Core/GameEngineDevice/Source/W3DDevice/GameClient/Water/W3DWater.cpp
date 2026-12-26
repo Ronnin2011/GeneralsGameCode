@@ -2018,8 +2018,6 @@ void WaterRenderObjClass::renderWaterMesh()
 	R3DPass::end();
 	// Ronin @diagnostic 28/09/2026 DX9: [WATER] row
 	countLayerDraw(TheWaterStats.meshDraws, TheWaterStats.meshPSDraws);
-
-	Debug_Statistics::Record_DX8_Polys_And_Vertices(m_gridIndexCount-2,mx*my,ShaderClass::_PresetOpaqueShader);
 }
 
 inline void WaterRenderObjClass::setGridVertexHeight(Int x, Int y, Real value)
