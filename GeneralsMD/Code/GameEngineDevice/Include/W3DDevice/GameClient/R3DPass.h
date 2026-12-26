@@ -26,8 +26,8 @@ namespace R3DPass
 	enum Stage		{ STAGE_VERTEX, STAGE_PIXEL };
 	enum Primitive	{ PRIM_TRIANGLE_LIST, PRIM_TRIANGLE_STRIP };
 	enum Blend		{ BLEND_ZERO, BLEND_ONE, BLEND_SRC_ALPHA, BLEND_INV_SRC_ALPHA, BLEND_SRC_COLOR, BLEND_DEST_COLOR,
-					  BLEND_DEST_ALPHA, BLEND_INV_DEST_ALPHA };
-	enum Compare	{ CMP_LESS_EQUAL, CMP_LESS, CMP_EQUAL, CMP_GREATER_EQUAL, CMP_ALWAYS };
+					  BLEND_DEST_ALPHA, BLEND_INV_DEST_ALPHA, BLEND_INV_SRC_COLOR };
+	enum Compare	{ CMP_LESS_EQUAL, CMP_LESS, CMP_EQUAL, CMP_GREATER_EQUAL, CMP_ALWAYS, CMP_NEVER, CMP_GREATER, CMP_NOT_EQUAL };
 	enum Cull		{ CULL_NONE, CULL_CW, CULL_CCW };
 	enum Filter		{ FILTER_POINT, FILTER_LINEAR, FILTER_ANISOTROPIC };	// Ronin @feature 25/12/2026 DX9: the last one for minFilter alone
 	enum Mip		{ MIP_NONE, MIP_POINT, MIP_LINEAR };
@@ -35,7 +35,7 @@ namespace R3DPass
 	enum UniformType	{ UNIFORM_VEC4, UNIFORM_MAT4 };
 	enum TargetFormat	{ TARGET_RGBA8, TARGET_RGBA16F };
 	enum PixelFormat	{ PIXEL_R32F, PIXEL_R8, PIXEL_RG8S };	// Ronin @feature 25/12/2026 DX9: a float; a byte; two signed bytes
-	enum ElementType	{ ELEMENT_FLOAT2, ELEMENT_FLOAT3, ELEMENT_COLOR };
+	enum ElementType	{ ELEMENT_FLOAT2, ELEMENT_FLOAT3, ELEMENT_COLOR, ELEMENT_FLOAT4 };
 	enum ElementUsage	{ USAGE_POSITION, USAGE_COLOR, USAGE_TEXCOORD, USAGE_NORMAL };
 	enum			{ WRITE_R = 1, WRITE_G = 2, WRITE_B = 4, WRITE_A = 8, WRITE_RGB = 7, WRITE_RGBA = 15 };
 	enum			{ MAX_SLOTS = 16 };
@@ -91,6 +91,11 @@ namespace R3DPass
 	Buffer	*createIndexBuffer(const Int *indices, Int count);
 	Bool	updateBuffer(Buffer *buffer, const void *data, Int bytes);
 	void	freeBuffer(Buffer *&buffer);
+	// Ronin @feature 26/12/2026 DX9: many copies of a mesh in one draw (setInstances), each reading a record of its own: its place, its light. The
+	// records go into a ring, its owner's to free before a device reset: room for `count` of them and their offset, NULL = none.
+	Buffer	*createInstanceBuffer(Int bytes);
+	void	*openInstances(Buffer *ring, Int stride, Int count, Int *offset);
+	void	closeInstances(Buffer *ring);
 
 	// Ronin @feature 23/12/2026 DX9: a shader constant by its name in the program, as bgfx has them: vec4s or mat4s. One
 	// per name, kept for the game's life. A mat4 = the 4 float4s the program reads (viewProjection's layout).
@@ -161,6 +166,8 @@ namespace R3DPass
 	void	setBuffers(const Buffer *vertices, Int stride, const Buffer *indices);	// Ronin @feature 25/12/2026 DX9: a pass's own two
 	void	setLayout(const Layout *layout);									// after setProgram; NULL = the program's own
 	void	setStream(Int stream, const Buffer *buffer, Int stride);			// streams 1 and up; 0 is setBuffers'
+	// Ronin @feature 26/12/2026 DX9: drawIndexed draws `count` copies, their records on stream 1 from `offset` on; NULL or 0 = one, without records.
+	void	setInstances(const Buffer *ring, Int offset, Int stride, Int count);
 
 	// Ronin @feature 24/12/2026 DX9: targets are stock render-target textures (the texture manager rebuilds them over a
 	// reset). NULL = the frame's own target; end() puts it and its viewport back. The draws then cover the whole target,
