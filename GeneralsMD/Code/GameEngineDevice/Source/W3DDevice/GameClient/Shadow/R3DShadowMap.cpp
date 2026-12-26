@@ -31,6 +31,7 @@
 #include "W3DDevice/GameClient/R3DShadowMap.h"
 #include "W3DDevice/GameClient/R3DTerrain.h"
 #include "W3DDevice/GameClient/R3DTaa.h"		// Ronin @bugfix 26/12/2026 DX9: noteSunCasters
+#include "W3DDevice/GameClient/R3DLocalLights.h"	// Ronin @feature 26/12/2026 DX9: drawRotorMap
 // Ronin @perf 19/08/2026 DX9: §29j.7 static caster bake
 #include <vector>
 #include "WW3D2/rendobj.h"
@@ -1456,7 +1457,10 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 				D3DXMatrixMultiply(&dxViewProj, &dxView, &dxProj);
 				D3DXMatrixTranspose(&dxViewProjT, &dxViewProj);
 				memcpy(&m_lightViewProj[split], &dxViewProjT, sizeof(float) * 16);
+				if (split == m_splitCount - 1)		// Ronin @feature 26/12/2026 DX9: the whole view's rotors, into a map of their own
+					R3DLocalLights::drawRotorMap((const float *)&m_lightViewProj[split]);
 			}
+			TheDX8InstanceManager.Forget_See_Through_Casters();
 		}
 
 		HLodClass::Set_Force_Lowest_LOD(false);

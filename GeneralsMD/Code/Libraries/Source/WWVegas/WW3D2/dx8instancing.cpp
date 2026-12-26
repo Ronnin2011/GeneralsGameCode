@@ -19,6 +19,7 @@
 // Ronin @feature 18/02/2026 DX9: Hardware instancing for rigid mesh batching
 
 #include <d3d9.h>
+#include <vector>      // Ronin @feature 26/12/2026 DX9: the see-through casters
 #include <algorithm>   // Ronin @perf §16 DX9: std::stable_sort over the single-rigid draw-order index array
 
 #include "dx8instancing.h"
@@ -250,6 +251,7 @@ DX8InstanceManagerClass::DX8InstanceManagerClass()
 	, m_instanceRing(nullptr)
 	, m_instanceLayoutCount(0)
 	, m_additiveProgram(nullptr)
+	, m_rotorProgram(nullptr)
 	, m_pendingSingleRigidCount(0)
 	, m_srFVF(0)
 	, m_srSkinBatch(false)
@@ -290,6 +292,7 @@ void DX8InstanceManagerClass::Release_Resources()
   Release_Instance_Texture_Caches();
 
 	R3DPass::freeProgram(m_additiveProgram);	// Ronin @feature 26/12/2026 DX9: the pass layer's, the ring before a device reset
+	R3DPass::freeProgram(m_rotorProgram);
 	for (int v = 0; v < 2; ++v) {
 		for (int p = 0; p < RIGID_PROGRAMS; ++p) {
 			R3DPass::freeProgram(m_rigidPrograms[v][p]);
@@ -327,6 +330,9 @@ bool DX8InstanceManagerClass::Load_Instance_Shader()
 	if (m_additiveProgram == nullptr) {
 		WWDEBUG_SAY(("DX8InstanceManager: AdditivePart.pso not loaded; additive parts stay in the sorting pool"));
 	}
+
+	// Ronin @feature 26/12/2026 DX9: without it the rotors cast no shadow.
+	m_rotorProgram = R3DPass::loadProgram("shaders\\RotorMap.vso", "shaders\\RotorMap.pso", D3DFVF_XYZ | D3DFVF_TEX1);
 
 	return true;
 }
@@ -676,6 +682,91 @@ void DX8InstanceManagerClass::Flush_Additive_Parts()
 		++m_additiveDraws;
 	}
 	R3DPass::end();
+}
+
+// Ronin @feature 26/12/2026 DX9: the see-through casters of the depth pass being drawn: their corners in the world, by texture.
+struct SeeThroughVertex { Vector3 pos; Vector2 uv; };
+struct SeeThroughGroup { TextureClass* texture; std::vector<SeeThroughVertex> verts; std::vector<unsigned short> indices; };
+static std::vector<SeeThroughGroup> s_casterGroups;
+
+// Ronin @feature 26/12/2026 DX9: 2003's rule (W3DShadowGeometry::initFromHLOD): see-through casts only where its model says so. Of all shipped
+// models that is the rotors, drawn in one pass; a part of a mesh (another renderer has the rest) is left out.
+void DX8InstanceManagerClass::Collect_See_Through_Caster(DX8PolygonRendererClass* renderer, MeshClass* mesh)
+{
+	MeshModelClass* model = (mesh != nullptr) ? mesh->Peek_Model() : nullptr;
+	if (m_rotorProgram == nullptr || renderer == nullptr || model == nullptr || !model->Get_Flag(MeshGeometryClass::CAST_SHADOW) ||
+		model->Get_Flag(MeshGeometryClass::SKIN) || model->Get_Pass_Count() != 1 ||
+		renderer->Get_Index_Count() != (unsigned)model->Get_Polygon_Count() * 3) {
+		return;
+	}
+	TextureClass* texture = model->Peek_Single_Texture(0, 0);
+	const Vector2* uv = model->Get_UV_Array_By_Index(0);
+	const int verts = model->Get_Vertex_Count();
+	if (texture == nullptr || uv == nullptr) {
+		return;
+	}
+	size_t g = 0;
+	while (g < s_casterGroups.size() && (s_casterGroups[g].texture != texture || s_casterGroups[g].verts.size() + verts > 65535)) {	// 16-bit indices
+		++g;
+	}
+	if (g == s_casterGroups.size()) {
+		s_casterGroups.push_back(SeeThroughGroup());
+		s_casterGroups[g].texture = texture;
+	}
+	SeeThroughGroup& group = s_casterGroups[g];
+	const size_t base = group.verts.size();
+	const Matrix3D& world = mesh->Get_Transform();
+	const Vector3* pos = model->Get_Vertex_Array();
+	const TriIndex* tri = model->Get_Polygon_Array();
+	group.verts.resize(base + verts);
+	for (int i = 0; i < verts; ++i) {
+		Matrix3D::Transform_Vector(world, pos[i], &group.verts[base + i].pos);
+		group.verts[base + i].uv = uv[i];
+	}
+	for (int p = 0; p < model->Get_Polygon_Count(); ++p) {
+		group.indices.push_back((unsigned short)(base + tri[p].I));
+		group.indices.push_back((unsigned short)(base + tri[p].J));
+		group.indices.push_back((unsigned short)(base + tri[p].K));
+	}
+}
+
+void DX8InstanceManagerClass::Forget_See_Through_Casters()
+{
+	s_casterGroups.clear();		// their textures are the models': valid for the pass alone
+}
+
+// Ronin @feature 26/12/2026 DX9: over one another, not added up: two blades take no more than all of the sun. Both sides: a blade is a flat sheet.
+bool DX8InstanceManagerClass::Draw_See_Through_Casters(IDirect3DTexture9* target, const float sunViewProj[16], const float along[4], float strength)
+{
+	bool drawn = false;
+	if (!s_casterGroups.empty() && m_rotorProgram != nullptr && R3DPass::begin()) {
+		if (R3DPass::setTargetTexture(target)) {
+			static const R3DPass::State OVER = { TRUE, R3DPass::BLEND_ONE, R3DPass::BLEND_INV_SRC_ALPHA, FALSE, FALSE, R3DPass::CMP_ALWAYS, 0.0f, 0.0f,
+				R3DPass::CULL_NONE, R3DPass::WRITE_RGBA };
+			static const R3DPass::Sampler BLADE = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_LINEAR, R3DPass::ADDRESS_WRAP };
+			static R3DPass::Uniform* const sun = Mat4_Uniform("g_RotorSun");
+			static R3DPass::Uniform* const way = Vec4_Uniform("g_RotorAlong");
+			static R3DPass::Uniform* const factor = Vec4_Uniform("g_RotorStrength");
+			const float strengths[4] = { strength, 0.0f, 0.0f, 0.0f };
+			R3DPass::setState(OVER);		// before the clear: the depth pass has colour writes off
+			R3DPass::clear(0);
+			R3DPass::setProgram(m_rotorProgram);
+			R3DPass::setUniform(sun, sunViewProj, 1);
+			R3DPass::setUniform(way, along, 1);
+			R3DPass::setUniform(factor, strengths, 1);
+			R3DPass::setSampler(0, BLADE);
+			for (size_t g = 0; g < s_casterGroups.size(); ++g) {
+				const SeeThroughGroup& group = s_casterGroups[g];
+				R3DPass::setTexture(0, R3DPass::stockTexture(group.texture));
+				R3DPass::drawIndexedUP(R3DPass::PRIM_TRIANGLE_LIST, (Int)group.verts.size(), (Int)(group.indices.size() / 3), &group.indices[0],
+					&group.verts[0], sizeof(SeeThroughVertex));
+			}
+			drawn = true;
+		}
+		R3DPass::end();
+	}
+	Forget_See_Through_Casters();
+	return drawn;
 }
 
 // Ronin @bugfix 26/12/2026 DX9: the batch in the middle of a category: what the stock renderer had bound goes back, for the meshes it draws itself.

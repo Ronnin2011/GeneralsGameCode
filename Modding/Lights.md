@@ -201,3 +201,17 @@ Light Options decide it, for the map's time of day.
 
 `lights` prints as its first line what a shadow leaves on the map you are on, and what it would without the limit. The
 limit is `lights shadowmin <0..1>` (0.5; 0 = no limit), saved with the other values by `lights save`.
+
+---
+
+## 5. Shadows of see-through parts (rotors)
+
+A see-through mesh normally casts no sun shadow. A helicopter's rotor does, and so does any part of your own models that
+meets these rules, the 2003 game's own first of all:
+
+- **Cast Shadow is ticked** on the mesh in the W3D export settings.
+- The mesh is see-through (alpha blended, writes no depth), has one texture pass and is not skinned to bones.
+- **The texture's alpha decides how dark it is.** Alpha 0.55 and up is as dark as the unit's own shadow, less is paler by
+  the same share, 0 casts nothing. The shipped rotors average 0.37 and end up at 60%.
+- It shades what lies more than about 12 units below it, seen along the sun's light, so not the model it sits on.
+- What turns fast becomes a soft shade: anything darkens or clears within about a tenth of a second.

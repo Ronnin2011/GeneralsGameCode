@@ -1979,7 +1979,8 @@ float R3DLocalLights::getPulseFade(void)	{ return (float)s_pulseFade; }
 
 Bool R3DLocalLights::wantsSmallLights(void)	{ return (s_active && s_effects && s_small) ? TRUE : FALSE; }
 // Ronin @feature 17/10/2026 DX9: under MSAA the scene depth comes only from the view prepass - asked for while the lights are on.
-Bool R3DLocalLights::wantsDepthPrepass(void)	{ return s_enabled ? TRUE : FALSE; }
+static Bool rotorsWantDepth(void);
+Bool R3DLocalLights::wantsDepthPrepass(void)	{ return (s_enabled || rotorsWantDepth()) ? TRUE : FALSE; }	// Ronin @feature 26/12/2026 DX9: or for a rotor's shadow
 
 
 void R3DLocalLights::getStats(Stats *out)
@@ -2698,6 +2699,9 @@ void R3DLocalLights::beginFrame(void)
 			}
 		}
 	}
+	// Ronin @feature 26/12/2026 DX9: a rotor's shadow needs the depth too, whatever else is switched off: begun here when nothing else has it.
+	if (!active && dev != NULL && rotorsWantDepth() && !R3DSsao::isActive() && !R3DTaa::ownsDepth() && R3DSsao::getPrepassTarget() == 0)
+		s_ownsDepth = DX8Wrapper::Begin_Scene_Depth() ? TRUE : FALSE;
 	s_active = active;
 	s_stats.active    = active;
 	s_stats.ownsDepth = s_ownsDepth;
@@ -3144,6 +3148,174 @@ Bool R3DLocalLights::sunShadesForTaa(IDirect3DTexture9 *depthTex, IDirect3DTextu
 	*now = s_shadeTex->Peek_D3D_Texture();
 	*was = s_shadeWas->Peek_D3D_Texture();
 	return TRUE;
+}
+
+// Ronin @feature 26/12/2026 DX9: THE ROTORS' SHADOWS. In the sun's map a see-through blade could only be a pattern of holes, which TAA had to average,
+// and lost where another shadow passed. So the blades have a map of their own, really see-through, and a last pass that smooths it by itself.
+static const UnsignedInt		ROTOR_MAP_SIZE  = 1024;
+static const float				ROTOR_STRENGTH  = 1.81f;	// on the blade's painted alpha: 60% of the unit's own shadow
+static const float				ROTOR_SMOOTH_MS = 80.0f;	// a blade fades to a third in this time, at any frame rate
+static R3DPass::Program			*s_rotorProg    = NULL;
+static Bool						s_rotorTried    = FALSE;
+static IDirect3DTexture9		*s_rotorMap     = NULL;
+static IDirect3DTexture9		*s_rotorRec[2]  = { NULL, NULL };	// what they take of each pixel: this frame's and the last's, by turns
+static UnsignedInt				s_rotorRecW = 0, s_rotorRecH = 0;
+static Int						s_rotorCur      = 0;
+static Bool						s_rotorDrawn    = FALSE;	// the map holds this frame's rotors
+static Bool						s_rotorKnown    = FALSE;	// the last frame's record is there
+static float					s_rotorSun[16], s_rotorAlong[4], s_rotorWas[16];
+static LONGLONG					s_rotorTime = 0, s_rotorSeen = 0;
+
+void R3DLocalLights::releaseRotorTargets(void)
+{
+	R3DPass::freeTexture(s_rotorMap);
+	R3DPass::freeTexture(s_rotorRec[0]);
+	R3DPass::freeTexture(s_rotorRec[1]);
+	s_rotorRecW = s_rotorRecH = 0;
+	s_rotorDrawn = s_rotorKnown = FALSE;
+}
+
+// Ronin @feature 26/12/2026 DX9: the sun's map comes first in a frame, so this is known before the scene draws: rotors in it, or a shade still fading.
+static Bool rotorsWantDepth(void)
+{
+	return (s_rotorDrawn || s_rotorKnown) ? TRUE : FALSE;
+}
+
+void R3DLocalLights::drawRotorMap(const float sunViewProj[16])
+{
+	s_rotorDrawn = FALSE;
+	const TerrainShadowPassState &sp = TheTerrainShadowPass;
+	if (s_rotorMap == NULL && !R3DPass::createTarget(s_rotorMap, ROTOR_MAP_SIZE, ROTOR_MAP_SIZE, R3DPass::TARGET_RGBA16F))
+		return;
+	memcpy(s_rotorSun, sunViewProj, sizeof(s_rotorSun));
+	for (Int k = 0; k < 3; ++k)
+		s_rotorAlong[k] = sp.lightTravelDir[k];
+	s_rotorAlong[3] = -(sp.lightTravelDir[0] * sp.fitCentre[0] + sp.lightTravelDir[1] * sp.fitCentre[1] + sp.lightTravelDir[2] * sp.fitCentre[2]);
+	s_rotorDrawn = TheDX8InstanceManager.Draw_See_Through_Casters(s_rotorMap, s_rotorSun, s_rotorAlong, ROTOR_STRENGTH) ? TRUE : FALSE;
+}
+
+// Ronin @feature 26/12/2026 DX9: world -> somewhere (transposed) taken from the camera's space on: `camera` first, then `m`.
+static void fromViewSpace(const float *m, Int rows, const Matrix3D &tm, float *out)
+{
+	for (Int i = 0; i < rows; ++i)
+		for (Int j = 0; j < 4; ++j)
+			out[i * 4 + j] = m[i * 4 + 0] * tm[0][j] + m[i * 4 + 1] * tm[1][j] + m[i * 4 + 2] * tm[2][j] + ((j == 3) ? m[i * 4 + 3] : 0.0f);
+}
+
+void R3DLocalLights::drawRotorShade(IDirect3DTexture9 *depthTex, const CameraClass &camera)
+{
+	const Bool drawn = s_rotorDrawn;
+	s_rotorDrawn = FALSE;
+	LARGE_INTEGER now, perSecond;
+	QueryPerformanceCounter(&now);
+	QueryPerformanceFrequency(&perSecond);
+	if (drawn)
+		s_rotorSeen = now.QuadPart;
+	const Bool known = s_rotorKnown;
+	s_rotorKnown = FALSE;
+	if (!drawn && (!known || now.QuadPart - s_rotorSeen > perSecond.QuadPart))		// the last one's shade has a second to fade
+		return;
+
+	const TerrainShadowPassState &sp = TheTerrainShadowPass;
+	R3DPass::FrameInfo frame;
+	if (!sp.enabled || !sp.active || s_rotorMap == NULL || !R3DPass::frameInfo(frame) || !frameSized(depthTex, frame))
+		return;
+	if (!s_rotorTried)
+	{
+		s_rotorTried = TRUE;
+		s_rotorProg = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\RotorShade.pso", D3DFVF_XYZ | D3DFVF_TEX1);
+	}
+	ensureShaders();		// the shade pass's, with the lights off too
+	if (s_rotorProg == NULL || (!(s_shadeMapFrame == s_fixFrame && shadeSized(frame)) && !runShadePass(depthTex, frame, camera)))
+		return;
+	if (s_rotorRecW != frame.width || s_rotorRecH != frame.height)
+	{
+		R3DPass::freeTexture(s_rotorRec[0]);
+		R3DPass::freeTexture(s_rotorRec[1]);
+		s_rotorRecW = s_rotorRecH = 0;
+		// Ronin @feature 26/12/2026 DX9: float: an 8-bit average stops short of its end and would leave a trace.
+		if (!R3DPass::createTarget(s_rotorRec[0], frame.width, frame.height, R3DPass::TARGET_RGBA16F) ||
+			!R3DPass::createTarget(s_rotorRec[1], frame.width, frame.height, R3DPass::TARGET_RGBA16F))
+			return;
+		s_rotorRecW = frame.width;
+		s_rotorRecH = frame.height;
+	}
+
+	float zNear = 1.0f, zFar = 1000.0f;
+	camera.Get_Clip_Planes(zNear, zFar);
+	Vector2 planeMin, planeMax, vpMin, vpMax;
+	camera.Get_View_Plane(planeMin, planeMax);
+	camera.Get_Viewport(vpMin, vpMax);
+	const float eye[16] = { zNear, zFar, 0.0f, 0.0f, planeMin.X, planeMax.Y, planeMax.X - planeMin.X, planeMax.Y - planeMin.Y,
+							vpMin.X, vpMin.Y, vpMax.X - vpMin.X, vpMax.Y - vpMin.Y, 0.0f, 0.0f, 0.0f, 0.0f };
+	float jitterX = 0.0f, jitterY = 0.0f;
+	R3DTaa::getJitterNDC(&jitterX, &jitterY);
+	const float jitter[4] = { -0.5f * jitterX, 0.5f * jitterY, 0.0f, 0.0f };
+	CameraClass &cam = const_cast<CameraClass &>(camera);
+	Matrix4x4 projMtx;
+	cam.Get_D3D_Projection_Matrix(&projMtx);
+	const Matrix4x4 viewMtx(cam.Get_View_Matrix());
+	const D3DMATRIX dv = To_D3DMATRIX(viewMtx), dp = To_D3DMATRIX(projMtx);
+	D3DXMATRIX dxView(dv), dxProj(dp), viewProj, viewProjT;
+	D3DXMatrixMultiply(&viewProj, &dxView, &dxProj);
+	D3DXMatrixTranspose(&viewProjT, &viewProj);
+	const Matrix3D &tm = camera.Get_Transform();
+	float toSun[16], toWas[16], along[4];
+	fromViewSpace(s_rotorSun, 4, tm, toSun);
+	fromViewSpace(known ? s_rotorWas : (const float *)&viewProjT, 4, tm, toWas);
+	fromViewSpace(s_rotorAlong, 1, tm, along);
+	const float ms = (float)((double)(now.QuadPart - s_rotorTime) * 1000.0 / (double)perSecond.QuadPart);
+	float prm[4] = { known ? expf(-ms / ROTOR_SMOOTH_MS) : 0.0f, 0.5f / (float)ROTOR_MAP_SIZE, 0.0f, drawn ? 1.0f : 0.0f };	// none: the old fades
+	float floorOf[4] = { 1.0f, 1.0f, 1.0f, 0.0f };		// as the shade pass has it
+	for (Int ch = 0; ch < 3; ++ch)
+		floorOf[ch] = 0.45f + (sp.shadeColour[ch] - 0.45f) * sp.shadeColour[3];
+
+	static R3DPass::Uniform *uSun = R3DPass::createUniform("g_RotorSun", R3DPass::UNIFORM_MAT4, 1);
+	static R3DPass::Uniform *uWas = R3DPass::createUniform("g_RotorWas", R3DPass::UNIFORM_MAT4, 1);
+	static R3DPass::Uniform *uAlong = R3DPass::createUniform("g_RotorAlong", R3DPass::UNIFORM_VEC4, 1);
+	static R3DPass::Uniform *uPrm = R3DPass::createUniform("g_RotorPrm", R3DPass::UNIFORM_VEC4, 1);
+	static R3DPass::Uniform *uFloor = R3DPass::createUniform("g_RotorFloor", R3DPass::UNIFORM_VEC4, 1);
+	static const R3DPass::State MULTIPLY = { TRUE, R3DPass::BLEND_ZERO, R3DPass::BLEND_SRC_COLOR, FALSE, FALSE, R3DPass::CMP_ALWAYS, 0.0f, 0.0f,
+											 R3DPass::CULL_NONE, R3DPass::WRITE_RGB };
+	const float x0 = vpMin.X * (float)frame.width, y0 = vpMin.Y * (float)frame.height;
+	const float x1 = vpMax.X * (float)frame.width, y1 = vpMax.Y * (float)frame.height;
+	const Int cur = s_rotorCur, prev = s_rotorCur ^ 1;
+	if (!R3DPass::begin())
+		return;
+	if (R3DPass::setTargetTexture(s_rotorRec[cur]))
+	{
+		R3DPass::setProgram(s_rotorProg);
+		R3DPass::setState(REPLACE_STATE);
+		setCameraUniforms(eye);
+		R3DPass::setUniform(s_uJitter, jitter, 1);
+		R3DPass::setUniform(uSun, toSun, 1);
+		R3DPass::setUniform(uWas, toWas, 1);
+		R3DPass::setUniform(uAlong, along, 1);
+		R3DPass::setUniform(uPrm, prm, 1);
+		R3DPass::setUniform(uFloor, floorOf, 1);
+		R3DPass::setSampler(0, POINT_CLAMP);
+		R3DPass::setSampler(1, LINEAR_CLAMP);
+		R3DPass::setSampler(2, POINT_CLAMP);
+		R3DPass::setSampler(3, LINEAR_CLAMP);
+		R3DPass::setTexture(0, depthTex);
+		R3DPass::setTexture(1, s_rotorMap);
+		R3DPass::setTexture(2, s_shadeTex->Peek_D3D_Texture());
+		R3DPass::setTexture(3, s_rotorRec[prev]);
+		rectQuad(frame, x0, y0, x1, y1, vpMin.X, vpMin.Y, vpMax.X, vpMax.Y);
+		if (R3DPass::setTarget(NULL))
+		{
+			prm[2] = 1.0f;
+			R3DPass::setState(MULTIPLY);
+			R3DPass::setUniform(uPrm, prm, 1);
+			R3DPass::setTexture(3, s_rotorRec[cur]);
+			rectQuad(frame, x0, y0, x1, y1, vpMin.X, vpMin.Y, vpMax.X, vpMax.Y);
+		}
+		memcpy(s_rotorWas, &viewProjT, sizeof(s_rotorWas));
+		s_rotorTime  = now.QuadPart;
+		s_rotorKnown = TRUE;
+		s_rotorCur   = prev;
+	}
+	R3DPass::end();
 }
 
 // Ronin @feature 22/10/2026 DX9: SUN SHAFTS (LocalLight_ps views 9 and 10): each view ray's air up to `shaftlayer` above its surface, lit
@@ -4638,6 +4810,9 @@ void R3DLocalLights::shutdown(void)
 	s_shadeH = 0;
 	REF_PTR_RELEASE(s_cloudTex);		// Ronin @feature 22/10/2026 DX9: the sun shafts' cloud gaps
 	releaseShaftBuffers();
+	releaseRotorTargets();		// Ronin @feature 26/12/2026 DX9: the rotors' shadows
+	R3DPass::freeProgram(s_rotorProg);
+	s_rotorTried = FALSE;
 	s_beamsOn = FALSE;
 	s_collect = FALSE;
 	for (Int i = 0; i < s_beamTexCount; ++i)

@@ -165,6 +165,12 @@ public:
 	unsigned Get_Last_Frame_Additive_Draws() const { return m_lastFrameAdditiveDraws; }	// instanced draws issued
 	bool Has_Additive_PS() const { return m_additiveProgram != nullptr; }
 
+	// Ronin @feature 26/12/2026 DX9: a helicopter's rotor casts, as in 2003. It is see-through, so the sun's depth pass drops it: Collect takes its
+	// blades there. Draw puts them into `target` as the sun sees them and forgets them; false = there were none.
+	void Collect_See_Through_Caster(DX8PolygonRendererClass* renderer, MeshClass* mesh);
+	bool Draw_See_Through_Casters(IDirect3DTexture9* target, const float sunViewProj[16], const float along[4], float strength);
+	void Forget_See_Through_Casters();
+
 
 	// Ronin @perf 24/06/2026 DX9 P1: deferred single-rigid batch. The renderer collects eligible
 	// non-instanced rigid meshes per texture-category via Collect_Single_Rigid, then issues them all
@@ -276,6 +282,7 @@ private:
 	InstanceLayout    m_instanceLayouts[MAX_INSTANCE_LAYOUTS];
 	unsigned          m_instanceLayoutCount;
 	R3DPass::Program* m_additiveProgram;
+	R3DPass::Program*     m_rotorProgram;		// Ronin @feature 26/12/2026 DX9: Draw_See_Through_Casters
 	R3DPass::Program* m_rigidPrograms[2][RIGID_PROGRAMS];
 
 	// Ronin @perf 24/06/2026 DX9 P1: deferred single-rigid batch state (see Collect/Flush_Single_Rigid).
