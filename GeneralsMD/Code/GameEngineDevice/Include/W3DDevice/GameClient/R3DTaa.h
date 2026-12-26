@@ -32,6 +32,7 @@ struct IDirect3DTexture9;
 
 class CameraClass;
 class MeshClass;
+class SceneClass;
 class Matrix3D;
 class Matrix4x4;
 class Vector3;
@@ -171,6 +172,9 @@ public:
 	// Ronin @feature 24/09/2026 DX9: §14 mesh motion vectors. MeshClass::Render reports every mesh it draws outside the
 	// shadow depth pass; a mesh that moved since last frame is re-drawn into the velocity target. vel - on/off.
 	static void noteMesh(MeshClass *mesh);
+	// Ronin @bugfix 26/12/2026 DX9: after the sun's depth pass: the moving objects it drew. One beside the screen is drawn nowhere else, and its
+	// shadow in the view moved without TAA knowing: soft, with a trail.
+	static void noteSunCasters(SceneClass *scene);
 	static void setVelocity(Bool on);
 	static Bool getVelocity(void);
 	static Int  getMoverCount(void);		// meshes in the velocity pass this frame

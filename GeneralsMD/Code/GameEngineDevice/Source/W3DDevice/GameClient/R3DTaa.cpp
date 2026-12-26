@@ -32,6 +32,8 @@
 #include "WW3D2/mesh.h"		// Ronin @feature 24/09/2026 DX9: mesh motion vectors (§14)
 #include "WW3D2/meshmdl.h"
 #include "WW3D2/matinfo.h"		// Ronin @feature 24/09/2026 DX9: reactive mask - time-variant mappers
+#include "WW3D2/scene.h"		// Ronin @bugfix 26/12/2026 DX9: the sun's casters
+#include <vector>
 #include <d3dx9math.h>		// Ronin @bugfix 20/09/2026 DX9: D3DX matrix maths, to match the shadow map's convention
 #include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "W3DDevice/GameClient/R3DSsao.h"
@@ -124,6 +126,7 @@ struct TaaMeshSlot { const void *key; Matrix3D prev; UnsignedInt stamp; Unsigned
                      Vector3 *skin[2]; Int skinCap; Int skinCount; Int skinCur;
                      Matrix3D prevRoot; UnsignedInt rootStamp;	// Ronin @bugfix 27/09/2026 DX9: its object's transform
                      UnsignedInt rootMovedLogic;	// Ronin @bugfix 15/11/2026 DX9: the logic frame its object last moved
+                     UnsignedInt castStamp;	// Ronin @bugfix 26/12/2026 DX9: last seen in the sun's depth pass alone, beside the screen
                      float boxC[3]; float boxE[3]; Bool boxOK; };	// Ronin @bugfix 09/10/2026 DX9: its world box when last drawn, reset if it vanishes
 struct TaaMeshDraw { MeshClass *mesh; Matrix3D cur; Matrix3D prev; Int kind;
                      const Vector3 *skinCur; const Vector3 *skinPrev;	// skinCur NULL = rigid
@@ -1108,7 +1111,7 @@ static TaaMeshSlot *findMeshSlot(const void *key)
 		TaaMeshSlot &sl = s_meshSlots[(h + probe) & (TAA_MESH_SLOTS - 1)];
 		if (sl.key == key)
 			return &sl;
-		if (freeSlot == NULL && (sl.key == NULL || (s_moverFrame - sl.stamp) > TAA_STALE_FRAMES))
+		if (freeSlot == NULL && (sl.key == NULL || ((s_moverFrame - sl.stamp) > TAA_STALE_FRAMES && (s_moverFrame - sl.castStamp) > TAA_STALE_FRAMES)))
 			freeSlot = &sl;
 		if (sl.key == NULL)
 			break;		// never used: nothing was ever placed past it
@@ -1124,6 +1127,7 @@ static TaaMeshSlot *findMeshSlot(const void *key)
 	freeSlot->skinCount  = 0;		// buffers kept for reuse, contents invalid
 	freeSlot->rootStamp  = 0;
 	freeSlot->rootMovedLogic = 0;
+	freeSlot->castStamp  = 0;
 	freeSlot->boxOK      = FALSE;
 	return freeSlot;
 }
@@ -1183,6 +1187,32 @@ static UnsignedByte classifyModel(MeshClass *mesh, MeshModelClass *mdl)
 	sl->polys = np;
 	sl->flags = f;
 	return f;
+}
+
+// Ronin @bugfix 26/12/2026 DX9: an aircraft that came to a stop sways for a second or two more, too little to see its shadow move. Slower than
+// this it counts as still, or the ground in its shadow stays raw until the sway ends.
+static const float TAA_HOVER_SPEED = 3.0f;		// units a second
+static const float TAA_HOVER_TURN  = 0.15f;		// change of an axis a second: 3 units at a rotor's tip
+static Bool aircraftSettled(TaaMeshSlot &sl, const Matrix3D &root)
+{
+	const UnsignedInt now = (TheGameLogic != NULL) ? TheGameLogic->getFrame() : s_moverFrame;
+	const UnsignedInt gap = now - sl.rootStamp;		// here the logic frame prevRoot was taken in
+	if (sl.rootStamp == 0 || gap > TAA_STALE_FRAMES)
+		sl.rootMovedLogic = now;
+	else if (gap > 0)
+	{
+		const float rate = (float)LOGICFRAMES_PER_SECOND / (float)gap;
+		for (Int r = 0; r < 3; ++r)
+			for (Int c = 0; c < 4; ++c)
+				if (fabsf(root[r][c] - sl.prevRoot[r][c]) * rate > ((c == 3) ? TAA_HOVER_SPEED : TAA_HOVER_TURN))
+					sl.rootMovedLogic = now;
+	}
+	if (sl.rootStamp == 0 || gap > 0)
+	{
+		sl.prevRoot  = root;
+		sl.rootStamp = now;
+	}
+	return ((Int)(now - sl.rootMovedLogic) >= 2) ? TRUE : FALSE;
 }
 
 // Ronin @feature 24/09/2026 DX9: MeshClass::Render calls this for every mesh drawn outside the shadow depth pass. Only
@@ -1330,7 +1360,13 @@ void R3DTaa::noteMesh(MeshClass *mesh)
 	// Ronin @bugfix 15/11/2026 DX9: per LOGIC step - an object moves only when logic steps (30 Hz) under uncapped frames, so a
 	// runner read as idle between steps, and idle needs `disoccv` to reset: each step left its outline.
 	Bool inPlace = FALSE;
-	if (kind == TAA_KIND_VEL || kind == TAA_KIND_GHOST)
+	if ((kind == TAA_KIND_VEL || kind == TAA_KIND_GHOST) && isUnit && topInfo->m_drawable->isKindOf(KINDOF_AIRCRAFT))
+	{
+		// Ronin @bugfix 26/12/2026 DX9: a hovering aircraft: the rotor hub and the tail rotor spin where they are, so their shadow leaves no
+		// trail. In the mask it kept its spot of ground without anti-aliasing, and that shimmered.
+		inPlace = aircraftSettled(*sl, top->Get_Transform());
+	}
+	else if (kind == TAA_KIND_VEL || kind == TAA_KIND_GHOST)
 	{
 		const Matrix3D root = top->Get_Transform();
 		const UnsignedInt logicFrame = (TheGameLogic != NULL) ? TheGameLogic->getFrame() : s_moverFrame;
@@ -1345,9 +1381,6 @@ void R3DTaa::noteMesh(MeshClass *mesh)
 		const Bool rootStill = ((Int)(logicFrame - sl->rootMovedLogic) >= 2) ? TRUE : FALSE;
 		if (kind == TAA_KIND_VEL && rootStill && topInfo != NULL && topInfo->m_drawable != NULL && topInfo->m_drawable->isKindOf(KINDOF_INFANTRY))
 			kind = TAA_KIND_VEL_IDLE;
-		// Ronin @bugfix 26/12/2026 DX9: a hovering aircraft: the rotor hub and the tail rotor spin where they are, so their shadow leaves no
-		// trail. In the mask it kept its spot of ground without anti-aliasing, and that shimmered.
-		inPlace = (rootStill && isUnit && topInfo->m_drawable->isKindOf(KINDOF_AIRCRAFT)) ? TRUE : FALSE;
 	}
 	if (isSkin && kind == TAA_KIND_TRANSLUCENT)
 		kind = -1;		// skins draw after the translucent pass; none are translucent in practice
@@ -1731,7 +1764,7 @@ static R3DPass::Program *s_glowArtProgram  = NULL;
 static R3DPass::Program *s_glowBlurProgram = NULL;
 static R3DPass::Uniform *s_uParams, *s_uViewport, *s_uDebug, *s_uSharpen, *s_uFlash, *s_uTone, *s_uNight, *s_uNightKeep, *s_uNightLift;
 static R3DPass::Uniform *s_uGrade, *s_uGradeTint, *s_uVivid, *s_uGlow, *s_uSurroundSrc, *s_uDepthCfg;
-static R3DPass::Uniform *s_uReproject, *s_uExtra, *s_uVel, *s_uToSun, *s_uMoverPrm, *s_uToFog, *s_uFogPrm;
+static R3DPass::Uniform *s_uReproject, *s_uExtra, *s_uVel, *s_uToSun, *s_uMoverPrm, *s_uToFog, *s_uFogPrm, *s_uShadePrm;
 static R3DPass::Uniform *s_uCurWVP, *s_uPrevWVP, *s_uKind, *s_uMeshFlash;
 static R3DPass::Uniform *s_uCurVP, *s_uPrevVP, *s_uGlowColour, *s_uVpPx, *s_uVpUv, *s_uGlowHide, *s_uGlowPass, *s_uGlowRect;
 
@@ -1773,6 +1806,7 @@ static void loadPrograms(void)
 	s_uMoverPrm    = R3DPass::createUniform("g_MoverPrm", V, 1);
 	s_uToFog       = R3DPass::createUniform("g_ToFog", R3DPass::UNIFORM_MAT4, 1);
 	s_uFogPrm      = R3DPass::createUniform("g_FogPrm", V, 1);
+	s_uShadePrm    = R3DPass::createUniform("g_ShadePrm", V, 1);
 	s_uCurWVP      = R3DPass::createUniform("g_CurWVP", R3DPass::UNIFORM_MAT4, 1);
 	s_uPrevWVP     = R3DPass::createUniform("g_PrevWVP", R3DPass::UNIFORM_MAT4, 1);
 	s_uKind        = R3DPass::createUniform("g_Kind", V, 1);
@@ -1920,6 +1954,80 @@ static Bool ensureMoverTargets(void)
 	return TRUE;
 }
 
+// Ronin @bugfix 26/12/2026 DX9: the moving objects the sun's depth pass drew this frame, held until the mask has read them.
+static std::vector<RenderObjClass *> s_sunCasters;
+
+static void dropSunCasters(void)
+{
+	for (size_t i = 0; i < s_sunCasters.size(); ++i)
+		s_sunCasters[i]->Release_Ref();
+	s_sunCasters.clear();
+}
+
+void R3DTaa::noteSunCasters(SceneClass *scene)
+{
+	dropSunCasters();
+	SceneIterator *it = (s_active && s_velocityOn && s_moverOn && scene != NULL) ? scene->Create_Iterator(false) : NULL;
+	if (it == NULL)
+		return;
+	for (it->First(); !it->Is_Done(); it->Next())
+	{
+		RenderObjClass *robj = it->Current_Item();
+		if (robj == NULL || !robj->Is_Visible())		// visible = drawn into the sun's map
+			continue;
+		const DrawableInfo *info = (const DrawableInfo *)robj->Get_User_Data();
+		if (info == NULL || info->m_drawable == NULL || R3DShadowMap::isStaticCaster(robj))
+			continue;
+		robj->Add_Ref();
+		s_sunCasters.push_back(robj);
+	}
+	scene->Destroy_Iterator(it);
+}
+
+// Ronin @bugfix 26/12/2026 DX9: a caster the main view did not draw joins the moving meshes, for the mask alone: the velocity pass is over.
+// A soldier's shadow is as short as they are, so skins are left out; see-through parts as in the view.
+static void noteOffScreenCaster(RenderObjClass *robj, RenderObjClass *top, Bool aircraft)
+{
+	if (robj == NULL || !robj->Is_Not_Hidden_At_All())
+		return;
+	const Int subs = robj->Get_Num_Sub_Objects();
+	for (Int i = 0; i < subs; ++i)
+	{
+		RenderObjClass *sub = robj->Get_Sub_Object(i);
+		noteOffScreenCaster(sub, top, aircraft);
+		REF_PTR_RELEASE(sub);
+	}
+	if (robj->Class_ID() != RenderObjClass::CLASSID_MESH)
+		return;
+	MeshClass *mesh = (MeshClass *)robj;
+	MeshModelClass *mdl = mesh->Peek_Model();
+	if (mdl == NULL || mdl->Get_Flag(MeshGeometryClass::SKIN))
+		return;
+	TaaMeshSlot *sl = findMeshSlot(mesh);
+	if (sl == NULL || sl->stamp == s_moverFrame || sl->castStamp == s_moverFrame)		// in the view: noteMesh has it
+		return;
+	const Bool hadPrev = ((sl->stamp != 0 && s_moverFrame - sl->stamp == 1) || (sl->castStamp != 0 && s_moverFrame - sl->castStamp == 1)) ? TRUE : FALSE;
+	const Matrix3D cur = mesh->Get_Transform();
+	const Matrix3D prev = sl->prev;
+	sl->prev      = cur;
+	sl->castStamp = s_moverFrame;
+	Bool moved = FALSE;
+	for (Int r = 0; r < 3 && hadPrev && !moved; ++r)
+		for (Int c = 0; c < 4 && !moved; ++c)
+			moved = (fabsf(cur[r][c] - prev[r][c]) > 1.0e-4f) ? TRUE : FALSE;
+	if (!moved || (aircraft && aircraftSettled(*sl, top->Get_Transform())) || (classifyModel(mesh, mdl) & TAA_MF_TRANSL) || s_meshDrawCount >= TAA_MAX_MESH_DRAWS)
+		return;
+	TaaMeshDraw &d = s_meshDraws[s_meshDrawCount++];
+	d.mesh = mesh;
+	d.cur  = cur;
+	d.prev = prev;
+	d.kind = TAA_KIND_VEL;
+	d.skinCur  = NULL;
+	d.skinPrev = NULL;
+	d.flash[0] = d.flash[1] = d.flash[2] = d.flash[3] = 0.0f;
+	d.inPlace  = FALSE;
+}
+
 // Ronin @bugfix 27/09/2026 DX9: draws the moving-shadow mask (see s_moverOn) and fills the resolve's c12..c16 for it. Only meshes
 // that MOVED: velocity, velocity + reactive and a moving ghost (the placement preview).
 static void renderMoverMask(Bool haveDepth)
@@ -1927,8 +2035,14 @@ static void renderMoverMask(Bool haveDepth)
 	s_moverOK    = FALSE;
 	s_moverDraws = 0;
 	if (!s_moverOn || !haveDepth || !TheUseShadowMaps || !R3DShadowMap::isAvailable() || R3DShadowMap::getSplitCount() < 1 ||
-		s_meshDrawCount <= 0 || s_moverProgram == NULL || !s_curViewProjValid)
+		s_moverProgram == NULL || !s_curViewProjValid)
 		return;
+	for (size_t i = 0; i < s_sunCasters.size(); ++i)
+	{
+		const DrawableInfo *info = (const DrawableInfo *)s_sunCasters[i]->Get_User_Data();
+		if (info != NULL && info->m_drawable != NULL)
+			noteOffScreenCaster(s_sunCasters[i], s_sunCasters[i], info->m_drawable->isKindOf(KINDOF_AIRCRAFT) ? TRUE : FALSE);
+	}
 	Int movers = 0;
 	for (Int k = 0; k < s_meshDrawCount; ++k)
 	{
@@ -2066,6 +2180,7 @@ void R3DTaa::shutdown(void)
 	s_moverFailed = FALSE;
 	gpuRelease();
 	MeshClass::Set_Taa_Mesh_Note_Func(NULL);
+	dropSunCasters();
 	s_shadersTried = FALSE;
 
 	REF_PTR_RELEASE(s_history[0]);
@@ -3054,6 +3169,9 @@ static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, Unsigned
 	R3DPass::end();
 }
 
+// Ronin @bugfix 26/12/2026 DX9: every pixel's sun shade, this frame and the last, while a moving shadow is in the view (NULL = not known).
+static IDirect3DTexture9 *s_shadeNowTex = NULL, *s_shadeWasTex = NULL;
+
 // ---- pass 1: scene + previous history -> this frame's history ---------------------------------------------
 // Blending into the history target rather than straight to screen is what makes the accumulation compound: next
 // frame reads what we write here, not the one-frame-old back buffer.
@@ -3173,6 +3291,21 @@ static Bool resolveHistory(IDirect3DTexture9 *scene, IDirect3DTexture9 *depthTex
 		R3DPass::setTexture(3, s_moverTex->Peek_D3D_Texture());
 	}
 	R3DPass::setUniform(s_uMoverPrm, s_moverOK ? s_moverParams : off, 1);
+	// Ronin @bugfix 26/12/2026 DX9: y: how far the depth may bend over a pixel and still be one flat surface: a third of a pixel's width, as
+	// the raw depth has it (times the distance).
+	Vector2 planeMin(0.0f, 0.0f), planeMax(0.0f, 0.0f);
+	if (s_camera != NULL)
+		s_camera->Get_View_Plane(planeMin, planeMax);
+	const float bend = 0.35f * (planeMax.Y - planeMin.Y) / (float)vp.Height * s_zNear * s_zFar / (s_zFar - s_zNear);
+	const float relight[4] = { (s_moverOK && s_shadeNowTex != NULL) ? 1.0f : 0.0f, bend, 0.0f, 0.0f };
+	R3DPass::setUniform(s_uShadePrm, relight, 1);
+	if (relight[0] > 0.0f)
+	{
+		R3DPass::setSampler(14, POINT_CLAMP);
+		R3DPass::setTexture(14, s_shadeNowTex);
+		R3DPass::setSampler(15, LINEAR_CLAMP);		// where the camera moved it lands between texels, as the history does
+		R3DPass::setTexture(15, s_shadeWasTex);
+	}
 	viewQuad(vp, texW, texH);
 	if (writeLow)
 		s_lowStamp = s_moverFrame;
@@ -3375,6 +3508,7 @@ void R3DTaa::postRender(void)
 	LARGE_INTEGER maskStart, maskEnd, maskFreq;		// Ronin @diagnostic 13/11/2026 DX9: its CPU time, beside the GPU's
 	QueryPerformanceCounter(&maskStart);
 	renderMoverMask((depthTex != NULL) ? TRUE : FALSE);
+	dropSunCasters();
 	QueryPerformanceCounter(&maskEnd);
 	QueryPerformanceFrequency(&maskFreq);
 	if (s_moverOK && maskFreq.QuadPart > 0)
@@ -3383,6 +3517,9 @@ void R3DTaa::postRender(void)
 		s_cpuMaskMs = (s_cpuMaskMs < 0.0f) ? maskMs : (s_cpuMaskMs * 0.9f + maskMs * 0.1f);
 	}
 	gpuMark(2);
+	s_shadeNowTex = s_shadeWasTex = NULL;
+	if (s_moverOK && depthTex != NULL)
+		R3DLocalLights::sunShadesForTaa(depthTex, &s_shadeNowTex, &s_shadeWasTex);
 
 	const Bool wroteHistory = (haveHistory && resolveHistory(sceneTex, depthTex, reproject, vp, view, (UnsignedInt)fbW, (UnsignedInt)fbH)) ? TRUE : FALSE;
 	if (wroteHistory)
