@@ -66,9 +66,7 @@ static void ensureShaders(void)
 // Ronin @feature 25/12/2026 DX9: a stock texture on a slot with its own filter; loaded first when a device reset let it go.
 static Bool bindStock(Int slot, TextureClass *texture)
 {
-	if (texture != NULL && !texture->Is_Initialized())
-		texture->Init();
-	IDirect3DBaseTexture9 *d3d = (texture != NULL) ? texture->Peek_D3D_Base_Texture() : NULL;
+	IDirect3DBaseTexture9 *d3d = R3DPass::stockTexture(texture);
 	R3DPass::setTexture(slot, d3d);
 	if (d3d != NULL)
 		R3DPass::setSampler(slot, texture->Get_Filter());
@@ -87,7 +85,7 @@ static void setShroudAndClouds(TextureClass *clouds)
 	R3DPass::setUniform(s_uShroudOn, shroudOn, 1);
 
 	// Ronin @feature 25/08/2026 DX9: Stage 4. Same layout as rigid's c14, so trees and rigid palms sample the same field.
-	IDirect3DBaseTexture9 *cloudTex = (clouds != NULL) ? clouds->Peek_D3D_Base_Texture() : NULL;
+	IDirect3DBaseTexture9 *cloudTex = R3DPass::stockTexture(clouds);
 	float cloudUV[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	if (cloudTex != NULL)
 		W3DShaderManager::getCloudMapState(&cloudUV[1], &cloudUV[2], &cloudUV[3]);
