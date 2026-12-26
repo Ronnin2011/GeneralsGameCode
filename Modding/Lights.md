@@ -181,3 +181,23 @@ those four keys.**
 A map script's *Map / Environment / Infantry Lighting - Set* still works, as in 2003: each light × its value, capped at
 1, until *Infantry Lighting - Reset*. The one shipped map that uses it, the night intro to the USA's fifth mission,
 sets 1.
+
+---
+
+## 4. How dark the sun's shadows are
+
+The 2003 game darkened every shadow by the same amount, on every map. This build takes it from the map's own light, so a
+hazy map has soft shadows and a harsh desert hard ones. For map makers: the *Terrain* values of WorldBuilder's Global
+Light Options decide it, for the map's time of day.
+
+- A shadow takes away the sun (the first light) and leaves the rest: the ambient of the lights, and what the other two
+  lights give level ground. What is left, against all of it together, is how bright the ground stays in a shadow.
+- **More ambient makes lighter shadows, a stronger or higher sun makes darker ones.** The colour follows too: a blue
+  ambient gives bluish shadows.
+- Two shipped maps: *Alpine Assault* (ambient 0.50, a low sun) keeps 66% of the brightness in a shadow, *Golden Oasis*
+  (ambient 0.21) would keep 32%.
+- **No shadow leaves less than 50%**, whatever the map says, so units can still be seen in it. Shadows that are lighter by
+  the map's own light stay as they are.
+
+`lights` prints as its first line what a shadow leaves on the map you are on, and what it would without the limit. The
+limit is `lights shadowmin <0..1>` (0.5; 0 = no limit), saved with the other values by `lights save`.

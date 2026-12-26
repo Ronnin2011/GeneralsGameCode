@@ -2204,6 +2204,9 @@ float R3DLocalLights::getSunErase(void)		{ return s_sunErase; }
 // Ronin @feature 10/10/2026 DX9: what a sun shadow leaves on THIS map: its light without the sun over its light
 // with it, on flat ground, per channel (it was 0.45 everywhere). For TerrainShadow_ps (c21) and RigidInstance_ps (c24).
 static float				s_mapShadow     = 1.0f;	// `lights mapshadow`
+// Ronin @feature 26/12/2026 DX9: the least a sun shadow leaves of the light, on any map, so units can still be seen in it. 0 = no limit.
+static float				s_shadowMin     = 0.5f;	// `lights shadowmin`
+static float				s_shadowOwn     = 0.45f, s_shadowShown = 0.45f;	// what it would leave, and what it leaves: luminance, for `lights`
 
 static void publishMapShadow(void)
 {
@@ -2237,12 +2240,28 @@ static void publishMapShadow(void)
 		if (v > 1.0f) v = 1.0f;
 		out[c] = v;
 	}
-	out[3] = s_enabled ? s_mapShadow : 0.0f;		// Ronin @feature 23/10/2026 DX9: under the master; off = 0.45 on every map, as before
+	const float follow = s_enabled ? s_mapShadow : 0.0f;		// Ronin @feature 23/10/2026 DX9: under the master; off = 0.45 on every map, as before (then the limit)
+	for (Int c = 0; c < 3; ++c)
+		out[c] = 0.45f + (out[c] - 0.45f) * follow;
+	// Ronin @feature 26/12/2026 DX9: darker than the limit: it takes a smaller share of the sun, on every channel alike, so its tint thins
+	// with it. Worked out here once: whoever reads it takes it whole (w = 1).
+	s_shadowOwn = 0.299f * out[0] + 0.587f * out[1] + 0.114f * out[2];
+	if (s_shadowOwn < s_shadowMin)
+	{
+		const float less = (s_shadowMin - s_shadowOwn) / (1.0f - s_shadowOwn);
+		for (Int c = 0; c < 3; ++c)
+			out[c] += (1.0f - out[c]) * less;
+	}
+	s_shadowShown = 0.299f * out[0] + 0.587f * out[1] + 0.114f * out[2];
+	out[3] = 1.0f;
 	DX8InstanceManagerClass::Set_Shadow_Shade(out);
 }
 
 void  R3DLocalLights::setMapShadow(float v)	{ s_mapShadow = (v < 0.0f) ? 0.0f : ((v > 1.0f) ? 1.0f : v); }
 float R3DLocalLights::getMapShadow(void)	{ return s_mapShadow; }
+void  R3DLocalLights::setShadowMin(float v)	{ s_shadowMin = (v > 0.0f) ? ((v > 1.0f) ? 1.0f : v) : 0.0f; }
+float R3DLocalLights::getShadowMin(void)	{ return s_shadowMin; }
+void  R3DLocalLights::getShadowLeft(float &shown, float &own)	{ shown = s_shadowShown; own = s_shadowOwn; }
 
 // Ronin @feature 12/10/2026 DX9: LIGHTING, STEP 3 - SSAO is the shade of the map's AMBIENT. Where the sun reaches, the ambient is only
 // the shade's floor over the shade of the pixel's light: SSAO's multiply (SsaoShow_ps) takes that much. Needs the sun's shadow maps.
@@ -2380,6 +2399,7 @@ static const R3DLocalLights::Knob s_knobs[] =
 	LIGHT_REAL("sunfill", setSunFill, getSunFill),
 	LIGHT_REAL("sunerase", setSunErase, getSunErase),
 	LIGHT_REAL("mapshadow", setMapShadow, getMapShadow),
+	LIGHT_REAL("shadowmin", setShadowMin, getShadowMin),
 	LIGHT_REAL("aosun", setAoSun, getAoSun),
 	// Ronin @feature 24/10/2026 DX9: SSAO's colour bleed (R3DSsao) - the bounce from the occluders, the AO in the surface's colour.
 	// aosun and these two are set and shown by `ssao` (sun, bleed, colour); these two are panel only, never in DX9Lights.ini.
