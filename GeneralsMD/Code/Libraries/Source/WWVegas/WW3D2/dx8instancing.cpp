@@ -30,6 +30,8 @@
 
 #include "Common/GlobalData.h"
 #include "W3DDevice/GameClient/W3DShaderManager.h"
+#include "W3DDevice/GameClient/R3DPass.h"	// Ronin @feature 26/12/2026 DX9
+#include "W3DDevice/GameClient/R3DShadowMapState.h"	// Ronin @feature 26/12/2026 DX9: is this a depth-only pass
 #include "assetmgr.h"
 #include "vertmaterial.h"
 #include "ww3d.h"   // Ronin @diagnostic 21/06/2026: WW3D::Get_Frame_Count for the per-frame SR counter
@@ -357,6 +359,76 @@ namespace
 		dev->SetPixelShaderConstantF(11, psC11, 1);
 	}
 
+	// Ronin @feature 26/12/2026 DX9: the unit shaders' constants for the pass layer, by their names in RigidInstance.hlsl.
+	struct RigidUniforms
+	{
+		R3DPass::Uniform *viewProj, *matDiffuse, *matEmissive, *matAmbient, *flags, *matSources, *cloud, *texGen, *texRow0, *texRow1;
+	};
+
+	static const RigidUniforms& Rigid_Uniforms()
+	{
+		static const RigidUniforms u = {
+			R3DPass::createUniform("g_ViewProj", R3DPass::UNIFORM_MAT4, 1),
+			R3DPass::createUniform("g_MatDiffuse", R3DPass::UNIFORM_VEC4, 1),
+			R3DPass::createUniform("g_MatEmissive", R3DPass::UNIFORM_VEC4, 1),
+			R3DPass::createUniform("g_MatAmbient", R3DPass::UNIFORM_VEC4, 1),
+			R3DPass::createUniform("g_Flags", R3DPass::UNIFORM_VEC4, 1),
+			R3DPass::createUniform("g_MatSrcFlags", R3DPass::UNIFORM_VEC4, 1),
+			R3DPass::createUniform("g_CloudParams", R3DPass::UNIFORM_VEC4, 1),
+			R3DPass::createUniform("g_TexGenParams", R3DPass::UNIFORM_VEC4, 1),
+			R3DPass::createUniform("g_TexMatrixRow0", R3DPass::UNIFORM_VEC4, 1),
+			R3DPass::createUniform("g_TexMatrixRow1", R3DPass::UNIFORM_VEC4, 1) };
+		return u;
+	}
+
+	// Ronin @feature 26/12/2026 DX9: a material as VertexMaterialClass::Apply sets it, from the material itself.
+	static void Set_Material_Uniforms(VertexMaterialClass& material, bool hasVertexColor)
+	{
+		const RigidUniforms& u = Rigid_Uniforms();
+		Vector3 diffuse, emissive, ambient;
+		material.Get_Diffuse(&diffuse);
+		material.Get_Emissive(&emissive);
+		material.Get_Ambient(&ambient);
+		const float matDiffuse[4]  = { diffuse.X, diffuse.Y, diffuse.Z, material.Get_Opacity() };
+		const float matEmissive[4] = { emissive.X, emissive.Y, emissive.Z, 0.0f };
+		const float matAmbient[4]  = { ambient.X, ambient.Y, ambient.Z, 0.0f };
+		const float flags[4] = { (material.Get_Lighting() && !WW3D::Is_Coloring_Enabled()) ? 1.0f : 0.0f, hasVertexColor ? 1.0f : 0.0f, 0.0f, 0.0f };
+		const float sources[4] = {
+			(material.Get_Diffuse_Color_Source() != VertexMaterialClass::MATERIAL) ? 1.0f : 0.0f,
+			(material.Get_Ambient_Color_Source() != VertexMaterialClass::MATERIAL) ? 1.0f : 0.0f,
+			(material.Get_Emissive_Color_Source() != VertexMaterialClass::MATERIAL) ? 1.0f : 0.0f, 0.0f };
+		R3DPass::setUniform(u.matDiffuse, matDiffuse, 1);
+		R3DPass::setUniform(u.matEmissive, matEmissive, 1);
+		R3DPass::setUniform(u.matAmbient, matAmbient, 1);
+		R3DPass::setUniform(u.flags, flags, 1);
+		R3DPass::setUniform(u.matSources, sources, 1);
+	}
+
+	// Ronin @feature 26/12/2026 DX9: a W3D shader's blend, depth and cull as the pass layer's state, its colour where the frame's goes (RGB).
+	static R3DPass::State Pass_State(const ShaderClass& shader)
+	{
+		// shader.cpp's tables; the last source factor is 2003's: the frame's colour under ONE_MINUS_SRC_ALPHA's name
+		static const R3DPass::Blend SRC[] = { R3DPass::BLEND_ZERO, R3DPass::BLEND_ONE, R3DPass::BLEND_SRC_ALPHA, R3DPass::BLEND_DEST_COLOR };
+		static const R3DPass::Blend DST[] = { R3DPass::BLEND_ZERO, R3DPass::BLEND_ONE, R3DPass::BLEND_SRC_COLOR, R3DPass::BLEND_INV_SRC_COLOR,
+			R3DPass::BLEND_SRC_ALPHA, R3DPass::BLEND_INV_SRC_ALPHA };
+		static const R3DPass::Compare DEPTH[] = { R3DPass::CMP_NEVER, R3DPass::CMP_LESS, R3DPass::CMP_EQUAL, R3DPass::CMP_LESS_EQUAL,
+			R3DPass::CMP_GREATER, R3DPass::CMP_NOT_EQUAL, R3DPass::CMP_GREATER_EQUAL, R3DPass::CMP_ALWAYS };
+		static_assert(ARRAY_SIZE(SRC) == ShaderClass::SRCBLEND_MAX && ARRAY_SIZE(DST) == ShaderClass::DSTBLEND_MAX, "Incorrect array size");
+		R3DPass::State s;
+		s.src = SRC[shader.Get_Src_Blend_Func()];
+		s.dst = DST[shader.Get_Dst_Blend_Func()];
+		s.blend = (s.src != R3DPass::BLEND_ONE || s.dst != R3DPass::BLEND_ZERO) ? TRUE : FALSE;
+		s.depthTest = TRUE;
+		s.depthWrite = (shader.Get_Depth_Mask() == ShaderClass::DEPTH_WRITE_ENABLE) ? TRUE : FALSE;
+		s.depthFunc = DEPTH[shader.Get_Depth_Compare()];
+		s.depthBias = 0.0f;
+		s.slopeBias = 0.0f;
+		s.cull = (shader.Get_Cull_Mode() == ShaderClass::CULL_MODE_DISABLE) ? R3DPass::CULL_NONE :
+			(ShaderClass::Is_Backface_Culling_Inverted() ? R3DPass::CULL_CCW : R3DPass::CULL_CW);
+		s.colorWrite = R3DPass::WRITE_RGB;
+		return s;
+	}
+
 	static TextureClass* Get_Valid_Rigid_Cloud_Texture()
 	{
 		if (s_rigidCloudTexture == nullptr) {
@@ -397,7 +469,9 @@ DX8InstanceManagerClass::DX8InstanceManagerClass()
 	, m_instancePS(nullptr)
 	, m_reflectivePS(nullptr)
 	, m_reflectiveBodyPS(nullptr)
-	, m_additivePS(nullptr)
+	, m_instanceRing(nullptr)
+	, m_instanceLayoutCount(0)
+	, m_additiveProgram(nullptr)
 	, m_declCacheCount(0)
 	, m_geometryDeclCacheCount(0)
 	, m_pendingSingleRigidCount(0)
@@ -430,6 +504,7 @@ DX8InstanceManagerClass::DX8InstanceManagerClass()
 	, m_lastFrameAdditiveDraws(0)
 {
 	memset(m_declCache, 0, sizeof(m_declCache));
+	memset(m_instanceLayouts, 0, sizeof(m_instanceLayouts));
 	memset(m_geometryDeclCache, 0, sizeof(m_geometryDeclCache));
 }
 
@@ -448,7 +523,12 @@ void DX8InstanceManagerClass::Release_Resources()
 	if (m_instancePS) { m_instancePS->Release(); m_instancePS = nullptr; }
 	if (m_reflectivePS) { m_reflectivePS->Release(); m_reflectivePS = nullptr; }
 	if (m_reflectiveBodyPS) { m_reflectiveBodyPS->Release(); m_reflectiveBodyPS = nullptr; }	// Ronin @feature 12/11/2026 DX9
-	if (m_additivePS) { m_additivePS->Release(); m_additivePS = nullptr; }	// Ronin @perf 07/11/2026 DX9: the additive parts' PS
+	R3DPass::freeProgram(m_additiveProgram);	// Ronin @feature 26/12/2026 DX9: the pass layer's, the ring before a device reset
+	R3DPass::freeBuffer(m_instanceRing);
+	for (unsigned i = 0; i < m_instanceLayoutCount; ++i) {
+		R3DPass::freeLayout(m_instanceLayouts[i].layout);
+	}
+	m_instanceLayoutCount = 0;
 	m_pendingAdditiveCount = 0;
 
 	for (unsigned i = 0; i < m_declCacheCount; ++i) {
@@ -586,9 +666,9 @@ bool DX8InstanceManagerClass::Load_Instance_Shader()
 	}
 
 	// Ronin @perf 07/11/2026 DX9: the additive parts' PS. Non-fatal: without it they stay in the sorting pool.
-	if (!Load_Pixel_Shader_From_File("shaders\\AdditivePart.pso", &m_additivePS)) {
+	m_additiveProgram = R3DPass::loadProgram("shaders\\RigidInstance.vso", "shaders\\AdditivePart.pso", dynamic_fvf_type);
+	if (m_additiveProgram == nullptr) {
 		WWDEBUG_SAY(("DX8InstanceManager: AdditivePart.pso not loaded; additive parts stay in the sorting pool"));
-		m_additivePS = nullptr;
 	}
 
 	return true;
@@ -1270,7 +1350,7 @@ bool DX8InstanceManagerClass::Collect_Additive_Part(
 	const ShaderClass& shader,
 	const Matrix3D& worldTransform)
 {
-	if (!m_additiveParts || !Is_Enabled() || m_instanceVS == nullptr || m_additivePS == nullptr || m_singleRigidVB == nullptr)
+	if (!m_additiveParts || !Is_Enabled() || m_additiveProgram == nullptr || m_instanceRing == nullptr)
 		return false;
 	if (renderer == nullptr || mesh == nullptr || lightEnv == nullptr || material == nullptr || texture == nullptr)
 		return false;
@@ -1321,12 +1401,12 @@ void DX8InstanceManagerClass::Flush_Additive_Parts()
 {
 	const unsigned count = m_pendingAdditiveCount;
 	m_pendingAdditiveCount = 0;
-	if (count == 0)
+	// Ronin @feature 26/12/2026 DX9: a depth-only pass (the MSAA depth prepass) gets nothing from a flame: it writes no depth.
+	if (count == 0 || TheTerrainShadowPass.inDepthPass)
 		return;
 
-	IDirect3DDevice9* dev = DX8Wrapper::_Get_D3D_Device8();
-	IDirect3DVertexDeclaration9* decl = (dev != nullptr) ? Get_Or_Create_Instance_Decl(dynamic_fvf_type) : nullptr;
-	if (decl == nullptr || m_instanceVS == nullptr || m_additivePS == nullptr || m_singleRigidVB == nullptr)
+	const R3DPass::Layout* layout = Get_Instance_Layout(dynamic_fvf_type);
+	if (layout == nullptr || m_additiveProgram == nullptr || m_instanceRing == nullptr)
 		return;
 	Roll_Instancing_Stats_Frame();
 
@@ -1405,68 +1485,44 @@ void DX8InstanceManagerClass::Flush_Additive_Parts()
 			}
 		}
 	}
-	DX8Wrapper::Set_Vertex_Buffer(vbAccess);
-	DX8Wrapper::Set_Index_Buffer(ibAccess, 0);
+	// Ronin @feature 26/12/2026 DX9: on the pass layer.
+	const RigidUniforms& u = Rigid_Uniforms();
+	const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	float viewProj[16];
+	R3DPass::viewProjection(viewProj);
+	if (!R3DPass::begin())
+		return;
+	R3DPass::setProgram(m_additiveProgram);
+	R3DPass::setLayout(layout);
+	R3DPass::setBuffers(vbAccess, ibAccess);
+	R3DPass::setUniform(u.viewProj, viewProj, 1);
+	R3DPass::setUniform(u.cloud, zero, 1);	// no cloud projection
+	R3DPass::setUniform(u.texGen, zero, 1);	// no texgen
+	R3DPass::setUniform(u.texRow0, zero, 1);
+	R3DPass::setUniform(u.texRow1, zero, 1);
 
 	for (unsigned g = 0; g < groups; ++g) {
 		const PendingAdditivePart& first = m_pendingAdditive[m_additiveOrder[groupStart[g]]];
-		const unsigned instances = groupEnd[g] - groupStart[g];
+		const int instances = (int)(groupEnd[g] - groupStart[g]);
 
-		DX8Wrapper::Set_Shader(first.shader);
-		DX8Wrapper::Set_Material(first.material);
-		DX8Wrapper::Set_Texture(0, first.texture);
-		DX8Wrapper::Apply_Render_State_Changes();
-
-		dev->SetVertexDeclaration(decl);
-		dev->SetVertexShader(m_instanceVS);
-		dev->SetPixelShader(m_additivePS);
-		dev->SetSoftwareVertexProcessing(FALSE);
-
-		D3DXMATRIX dxView;
-		Upload_Rigid_View_Projection(dev, &dxView);
-		RigidShaderLightingConstants lightingConstants;
-		Build_Rigid_Shader_Lighting_Constants(dev, dynamic_fvf_type, nullptr, first.material, dxView, &lightingConstants);
-		Upload_Rigid_Shader_VS_Lighting_Constants(dev, lightingConstants);
-		const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-		dev->SetVertexShaderConstantF(14, zero, 1);	// no cloud projection
-		dev->SetVertexShaderConstantF(19, zero, 1);	// no texgen
-
-		// This group's records, one after another in the ring; a group that would run past its end starts again at 0.
-		if (m_singleRigidCursor + instances > SINGLE_RIGID_RING_INSTANCES)
-			m_singleRigidCursor = 0;
-		const unsigned ringSlot = m_singleRigidCursor;
-		m_singleRigidCursor += instances;
-		if (m_singleRigidCursor >= SINGLE_RIGID_RING_INSTANCES)
-			m_singleRigidCursor = 0;
-		void* data = nullptr;
-		const DWORD lockFlag = (ringSlot == 0) ? D3DLOCK_DISCARD : D3DLOCK_NOOVERWRITE;
-		if (FAILED(m_singleRigidVB->Lock(ringSlot * sizeof(InstanceData), instances * sizeof(InstanceData), &data, lockFlag)))
+		// This group's records, one after another in the ring.
+		int offset = 0;
+		InstanceData* out = (InstanceData*)R3DPass::openInstances(m_instanceRing, sizeof(InstanceData), instances, &offset);
+		if (out == nullptr)
 			continue;
-		InstanceData* out = (InstanceData*)data;
-		for (unsigned r = 0; r < instances; ++r)
+		for (int r = 0; r < instances; ++r)
 			out[r] = m_pendingAdditive[m_additiveOrder[groupStart[g] + r]].inst;
-		m_singleRigidVB->Unlock();
+		R3DPass::closeInstances(m_instanceRing);
 
-		dev->SetStreamSource(1, m_singleRigidVB, ringSlot * sizeof(InstanceData), sizeof(InstanceData));
-		dev->SetStreamSourceFreq(0, D3DSTREAMSOURCE_INDEXEDDATA | instances);
-		dev->SetStreamSourceFreq(1, D3DSTREAMSOURCE_INSTANCEDATA | 1);
-
-		MeshModelClass* model = first.model;
-		dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, (INT)groupVertex[g], 0, (UINT)model->Get_Vertex_Count(),
-			ibAccess.Get_IB_Offset() + groupIndex[g], (UINT)model->Get_Polygon_Count());
+		R3DPass::setState(Pass_State(first.shader));
+		Set_Material_Uniforms(*first.material, true);
+		R3DPass::setSampler(0, first.texture->Get_Filter());
+		R3DPass::setTexture(0, R3DPass::stockTexture(first.texture));
+		R3DPass::setInstances(m_instanceRing, offset, sizeof(InstanceData), instances);
+		R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, (int)groupVertex[g], first.model->Get_Vertex_Count(), (int)groupIndex[g], first.model->Get_Polygon_Count());
 		++m_additiveDraws;
-		Debug_Statistics::Record_Instanced_Draw(model->Get_Polygon_Count() * (int)instances, model->Get_Vertex_Count() * (int)instances);
 	}
-
-	// Back to fixed function, as Draw_Reflective_Rigid leaves it.
-	dev->SetStreamSourceFreq(0, 1);
-	dev->SetStreamSourceFreq(1, 1);
-	dev->SetStreamSource(1, nullptr, 0, 0);
-	dev->SetVertexDeclaration(nullptr);
-	dev->SetVertexShader(nullptr);
-	dev->SetPixelShader(nullptr);
-	ShaderClass::Invalidate();
-	DX8Wrapper::Invalidate_Vertex_Buffer_State();
+	R3DPass::end();
 }
 
 // Ronin @perf 24/06/2026 DX9 P1: defer one eligible single-rigid mesh into the per-category batch.
@@ -2313,6 +2369,8 @@ bool DX8InstanceManagerClass::Init()
 		return false;
 	}
 
+	m_instanceRing = R3DPass::createInstanceBuffer(INSTANCE_RING_RECORDS * sizeof(InstanceData));	// Ronin @feature 26/12/2026 DX9
+
 	if (!Load_Instance_Shader()) {
 		WWDEBUG_SAY(("DX8InstanceManager: Failed to load instancing shaders"));
 		Release_Resources();
@@ -2484,6 +2542,54 @@ IDirect3DVertexDeclaration9* DX8InstanceManagerClass::Get_Or_Create_Instance_Dec
 		geometryFVF, (unsigned)offset, texCount));
 
 	return newDecl;
+}
+
+// ----------------------------------------------------------------------------
+
+// Ronin @feature 26/12/2026 DX9: the pass layer's layout of a mesh's vertex format with a record per copy on stream 1. The record sits on TEXCOORD1..12
+// whatever the format has, as RigidInstance.vso names them; of the format's own coordinates only the first set, so no index is there twice (AMD).
+const R3DPass::Layout* DX8InstanceManagerClass::Get_Instance_Layout(DWORD geometryFVF)
+{
+	for (unsigned i = 0; i < m_instanceLayoutCount; ++i) {
+		if (m_instanceLayouts[i].fvf == geometryFVF) {
+			return m_instanceLayouts[i].layout;
+		}
+	}
+	if (m_instanceLayoutCount >= MAX_CACHED_DECLS || (geometryFVF & D3DFVF_POSITION_MASK) != D3DFVF_XYZ) {
+		return nullptr;
+	}
+
+	enum { RECORD_VALUES = sizeof(InstanceData) / (4 * sizeof(float)) };
+	R3DPass::LayoutElement elements[5 + RECORD_VALUES];
+	int count = 0;
+	int offset = 12;
+	elements[count++] = { 0, 0, R3DPass::ELEMENT_FLOAT3, R3DPass::USAGE_POSITION, 0 };
+	if (geometryFVF & D3DFVF_NORMAL) {
+		elements[count++] = { 0, offset, R3DPass::ELEMENT_FLOAT3, R3DPass::USAGE_NORMAL, 0 };
+		offset += 12;
+	}
+	if (geometryFVF & D3DFVF_DIFFUSE) {
+		elements[count++] = { 0, offset, R3DPass::ELEMENT_COLOR, R3DPass::USAGE_COLOR, 0 };
+		offset += 4;
+	}
+	if (geometryFVF & D3DFVF_SPECULAR) {
+		elements[count++] = { 0, offset, R3DPass::ELEMENT_COLOR, R3DPass::USAGE_COLOR, 1 };
+		offset += 4;
+	}
+	if ((geometryFVF & D3DFVF_TEXCOUNT_MASK) != 0) {
+		elements[count++] = { 0, offset, R3DPass::ELEMENT_FLOAT2, R3DPass::USAGE_TEXCOORD, 0 };
+	}
+	for (int v = 0; v < RECORD_VALUES; ++v) {
+		elements[count++] = { 1, v * 16, R3DPass::ELEMENT_FLOAT4, R3DPass::USAGE_TEXCOORD, v + 1 };
+	}
+
+	R3DPass::Layout* layout = R3DPass::createLayout(elements, count);
+	if (layout != nullptr) {
+		m_instanceLayouts[m_instanceLayoutCount].fvf = geometryFVF;
+		m_instanceLayouts[m_instanceLayoutCount].layout = layout;
+		++m_instanceLayoutCount;
+	}
+	return layout;
 }
 
 // ----------------------------------------------------------------------------

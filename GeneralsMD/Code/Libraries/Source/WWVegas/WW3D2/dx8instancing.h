@@ -24,6 +24,8 @@
 #include "WWLib/always.h"
 #include "WW3D2/shader.h"   // Ronin @bugfix 27/06/2026 DX9 P2: ShaderClass stored per single-rigid record (render-state grouping)
 
+namespace R3DPass { struct Program; struct Layout; struct Buffer; }	// Ronin @feature 26/12/2026 DX9: the pass layer
+
 class DX8PolygonRendererClass;
 class LightEnvironmentClass;
 class Matrix3D;
@@ -187,7 +189,7 @@ public:
 	bool Get_Additive_Parts() const { return m_additiveParts; }
 	unsigned Get_Last_Frame_Additive_Parts() const { return m_lastFrameAdditiveParts; }	// parts collected
 	unsigned Get_Last_Frame_Additive_Draws() const { return m_lastFrameAdditiveDraws; }	// instanced draws issued
-	bool Has_Additive_PS() const { return m_additivePS != nullptr; }
+	bool Has_Additive_PS() const { return m_additiveProgram != nullptr; }
 
 
 	// Ronin @perf 24/06/2026 DX9 P1: deferred single-rigid batch. The renderer collects eligible
@@ -306,7 +308,14 @@ private:
 	IDirect3DVertexShader9* m_rigidVSNoColor;    // Ronin @feature 23/05/2026 DX9 R3: Non-instanced rigid fallback VS (no COLOR0)
 	IDirect3DPixelShader9* m_reflectivePS;       // Ronin @feature DX9: per-pixel env reflection PS (ReflectiveRigid.pso) for reflective pass-0
 	IDirect3DPixelShader9* m_reflectiveBodyPS;   // Ronin @feature 12/11/2026 DX9: ReflectiveRigidBody.pso - a faded panel, its body in the same draw
-	IDirect3DPixelShader9* m_additivePS;         // Ronin @perf 07/11/2026 DX9: AdditivePart.pso - texture x lit colour, for the additive parts
+	// Ronin @feature 26/12/2026 DX9: on the pass layer - the ring of per-instance records, the layouts (one per vertex format) that read them,
+	// and the additive parts' program (RigidInstance.vso + AdditivePart.pso: texture x lit colour).
+	enum { INSTANCE_RING_RECORDS = 4096 };
+	struct InstanceLayout { DWORD fvf; R3DPass::Layout* layout; };
+	R3DPass::Buffer*  m_instanceRing;
+	InstanceLayout    m_instanceLayouts[MAX_CACHED_DECLS];
+	unsigned          m_instanceLayoutCount;
+	R3DPass::Program* m_additiveProgram;
 
 	// Ronin @bugfix 18/02/2026 DX9: Per-FVF declaration cache (replaces single m_instanceDecl)
 	CachedDecl m_declCache[MAX_CACHED_DECLS];
@@ -400,6 +409,7 @@ private:
 	bool Create_Instance_VB();
 	static void Extract_Instance_Lighting(LightEnvironmentClass* lightEnv, InstanceData& inst);
 	IDirect3DVertexDeclaration9* Get_Or_Create_Instance_Decl(DWORD geometryFVF);
+	const R3DPass::Layout* Get_Instance_Layout(DWORD geometryFVF);
 	IDirect3DVertexDeclaration9* Get_Or_Create_Geometry_Decl(DWORD geometryFVF);
 	bool Load_Instance_Shader();
 	bool Load_Vertex_Shader_From_File(const char* shaderPath, IDirect3DVertexShader9** outShader);

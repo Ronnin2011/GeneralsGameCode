@@ -42,7 +42,7 @@ struct UniformBinding
 	UINT				regCount;
 	UnsignedInt			uploaded;	// the uniform's version on the device
 };
-enum { MAX_BINDINGS = 64, MAX_UNIFORMS = 256 };	// Ronin @feature 24/12/2026 DX9: the lights' program reads 52, the water's 42
+enum { MAX_BINDINGS = 64, MAX_UNIFORMS = 512 };	// Ronin @feature 26/12/2026 DX9: the lights' program reads 52; all programs together name 255
 
 struct R3DPass::Program
 {
@@ -65,6 +65,7 @@ struct R3DPass::Buffer
 	IDirect3DIndexBuffer9	*ib;		// Ronin @feature 25/12/2026 DX9: one of the two
 	Int						bytes;
 	DWORD					usage;
+	Int						cursor;		// Ronin @feature 26/12/2026 DX9: an instance ring's next free byte
 };
 
 static R3DPass::Uniform		s_uniforms[MAX_UNIFORMS];
@@ -115,6 +116,7 @@ static DWORD		s_savedVertexSamplers[VERTEX_SLOTS][SAMPLER_STATE_COUNT];
 static UnsignedInt	s_vertexSamplerSlots = 0;
 static UnsignedInt	s_vertexTextureSlots = 0;
 static Int			s_indexOffset = 0;
+static Int			s_instances = 0;		// Ronin @feature 26/12/2026 DX9: setInstances' copies a draw, 0 = a plain draw
 
 static IDirect3DDevice9 *device(void) { return DX8Wrapper::_Get_D3D_Device8(); }
 
@@ -131,6 +133,7 @@ static DWORD blendOf(R3DPass::Blend b)
 		case R3DPass::BLEND_DEST_COLOR:		return D3DBLEND_DESTCOLOR;
 		case R3DPass::BLEND_DEST_ALPHA:		return D3DBLEND_DESTALPHA;		// Ronin @feature 24/12/2026 DX9: the water's soft edge
 		case R3DPass::BLEND_INV_DEST_ALPHA:	return D3DBLEND_INVDESTALPHA;
+		case R3DPass::BLEND_INV_SRC_COLOR:	return D3DBLEND_INVSRCCOLOR;
 		default:							return D3DBLEND_INVSRCALPHA;
 	}
 }
@@ -143,6 +146,9 @@ static DWORD compareOf(R3DPass::Compare c)
 		case R3DPass::CMP_EQUAL:			return D3DCMP_EQUAL;
 		case R3DPass::CMP_GREATER_EQUAL:	return D3DCMP_GREATEREQUAL;
 		case R3DPass::CMP_ALWAYS:			return D3DCMP_ALWAYS;
+		case R3DPass::CMP_NEVER:			return D3DCMP_NEVER;
+		case R3DPass::CMP_GREATER:			return D3DCMP_GREATER;
+		case R3DPass::CMP_NOT_EQUAL:		return D3DCMP_NOTEQUAL;
 		default:							return D3DCMP_LESSEQUAL;
 	}
 }
@@ -448,7 +454,7 @@ void R3DPass::eyePosition(float out[4])
 
 R3DPass::Layout *R3DPass::createLayout(const LayoutElement *elements, Int count)
 {
-	enum { MAX_ELEMENTS = 16 };
+	enum { MAX_ELEMENTS = 20 };
 	if (device() == NULL || elements == NULL || count <= 0 || count > MAX_ELEMENTS)
 		return NULL;
 	D3DVERTEXELEMENT9 el[MAX_ELEMENTS + 1];
@@ -457,7 +463,8 @@ R3DPass::Layout *R3DPass::createLayout(const LayoutElement *elements, Int count)
 		const LayoutElement &e = elements[i];
 		el[i].Stream = (WORD)e.stream;
 		el[i].Offset = (WORD)e.offset;
-		el[i].Type = (BYTE)((e.type == ELEMENT_FLOAT2) ? D3DDECLTYPE_FLOAT2 : ((e.type == ELEMENT_FLOAT3) ? D3DDECLTYPE_FLOAT3 : D3DDECLTYPE_D3DCOLOR));
+		el[i].Type = (BYTE)((e.type == ELEMENT_FLOAT2) ? D3DDECLTYPE_FLOAT2 : ((e.type == ELEMENT_FLOAT3) ? D3DDECLTYPE_FLOAT3 :
+			((e.type == ELEMENT_FLOAT4) ? D3DDECLTYPE_FLOAT4 : D3DDECLTYPE_D3DCOLOR)));
 		el[i].Method = D3DDECLMETHOD_DEFAULT;
 		el[i].Usage = (BYTE)((e.usage == USAGE_POSITION) ? D3DDECLUSAGE_POSITION : ((e.usage == USAGE_COLOR) ? D3DDECLUSAGE_COLOR :
 			((e.usage == USAGE_NORMAL) ? D3DDECLUSAGE_NORMAL : D3DDECLUSAGE_TEXCOORD)));
@@ -482,6 +489,17 @@ void R3DPass::freeLayout(Layout *&layout)
 	layout = NULL;
 }
 
+static R3DPass::Buffer *newBuffer(IDirect3DVertexBuffer9 *vb, IDirect3DIndexBuffer9 *ib, Int bytes, DWORD usage)
+{
+	R3DPass::Buffer *buffer = new R3DPass::Buffer;
+	buffer->vb = vb;
+	buffer->ib = ib;
+	buffer->bytes = bytes;
+	buffer->usage = usage;
+	buffer->cursor = 0;
+	return buffer;
+}
+
 // Ronin @feature 24/12/2026 DX9: the wrapper's pool - 9Ex refuses MANAGED (default + dynamic there, kept over its reset).
 R3DPass::Buffer *R3DPass::createVertexBuffer(Int bytes)
 {
@@ -492,12 +510,7 @@ R3DPass::Buffer *R3DPass::createVertexBuffer(Int bytes)
 	IDirect3DVertexBuffer9 *vb = NULL;
 	if (FAILED(device()->CreateVertexBuffer((UINT)bytes, usage, 0, pool, &vb, NULL)) || vb == NULL)
 		return NULL;
-	Buffer *buffer = new Buffer;
-	buffer->vb = vb;
-	buffer->ib = NULL;
-	buffer->bytes = bytes;
-	buffer->usage = usage;
-	return buffer;
+	return newBuffer(vb, NULL, bytes, usage);
 }
 
 // Ronin @feature 25/12/2026 DX9: not dynamic on 9Ex either: written once, then only drawn.
@@ -516,12 +529,7 @@ R3DPass::Buffer *R3DPass::createVertexBuffer(const void *vertices, Int bytes)
 	}
 	memcpy(p, vertices, (size_t)bytes);
 	vb->Unlock();
-	Buffer *buffer = new Buffer;
-	buffer->vb = vb;
-	buffer->ib = NULL;
-	buffer->bytes = bytes;
-	buffer->usage = D3DUSAGE_WRITEONLY;
-	return buffer;
+	return newBuffer(vb, NULL, bytes, D3DUSAGE_WRITEONLY);
 }
 
 R3DPass::Buffer *R3DPass::createIndexBuffer(const Int *indices, Int count)
@@ -548,12 +556,7 @@ R3DPass::Buffer *R3DPass::createIndexBuffer(const Int *indices, Int count)
 		for (Int i = 0; i < count; ++i)
 			((WORD *)p)[i] = (WORD)indices[i];
 	ib->Unlock();
-	Buffer *buffer = new Buffer;
-	buffer->vb = NULL;
-	buffer->ib = ib;
-	buffer->bytes = bytes;
-	buffer->usage = D3DUSAGE_WRITEONLY;
-	return buffer;
+	return newBuffer(NULL, ib, bytes, D3DUSAGE_WRITEONLY);
 }
 
 Bool R3DPass::updateBuffer(Buffer *buffer, const void *data, Int bytes)
@@ -566,6 +569,36 @@ Bool R3DPass::updateBuffer(Buffer *buffer, const void *data, Int bytes)
 	memcpy(p, data, (size_t)bytes);
 	buffer->vb->Unlock();
 	return TRUE;
+}
+
+// Ronin @feature 26/12/2026 DX9: dynamic, in the default pool: written past what the GPU still reads; a start from 0 takes a fresh buffer.
+R3DPass::Buffer *R3DPass::createInstanceBuffer(Int bytes)
+{
+	const DWORD usage = D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY;
+	IDirect3DVertexBuffer9 *vb = NULL;
+	if (device() == NULL || bytes <= 0 || FAILED(device()->CreateVertexBuffer((UINT)bytes, usage, 0, D3DPOOL_DEFAULT, &vb, NULL)) || vb == NULL)
+		return NULL;
+	return newBuffer(vb, NULL, bytes, usage);
+}
+
+void *R3DPass::openInstances(Buffer *ring, Int stride, Int count, Int *offset)
+{
+	const Int bytes = stride * count;
+	if (ring == NULL || ring->vb == NULL || offset == NULL || bytes <= 0 || bytes > ring->bytes)
+		return NULL;
+	if (ring->cursor + bytes > ring->bytes)
+		ring->cursor = 0;
+	void *p = NULL;
+	if (FAILED(ring->vb->Lock((UINT)ring->cursor, (UINT)bytes, &p, (ring->cursor == 0) ? D3DLOCK_DISCARD : D3DLOCK_NOOVERWRITE)))
+		return NULL;
+	*offset = ring->cursor;
+	ring->cursor += bytes;
+	return p;
+}
+
+void R3DPass::closeInstances(Buffer *ring)
+{
+	ring->vb->Unlock();
 }
 
 void R3DPass::freeBuffer(Buffer *&buffer)
@@ -801,6 +834,7 @@ Bool R3DPass::begin(Bool keepConstants)
 	s_vertexSamplerSlots = 0;
 	s_vertexTextureSlots = 0;
 	s_indexOffset = 0;
+	s_instances = 0;
 	++s_passSerial;
 	s_program = NULL;
 	s_frameTarget = NULL;
@@ -1270,6 +1304,29 @@ void R3DPass::setStream(Int stream, const Buffer *buffer, Int stride)
 	s_streams |= 1u << stream;
 }
 
+// Ronin @feature 26/12/2026 DX9: D3D9 repeats stream 0's indices once per copy and steps stream 1 a record a copy.
+void R3DPass::setInstances(const Buffer *ring, Int offset, Int stride, Int count)
+{
+	IDirect3DDevice9 *dev = device();
+	if (ring == NULL || count <= 0)
+	{
+		if (s_instances > 0)
+		{
+			dev->SetStreamSourceFreq(0, 1);
+			dev->SetStreamSourceFreq(1, 1);
+			dev->SetStreamSource(1, NULL, 0, 0);
+		}
+		s_instances = 0;
+		return;
+	}
+	if (s_instances != count)
+		dev->SetStreamSourceFreq(0, D3DSTREAMSOURCE_INDEXEDDATA | (UINT)count);
+	if (s_instances == 0)
+		dev->SetStreamSourceFreq(1, D3DSTREAMSOURCE_INSTANCEDATA | 1u);
+	dev->SetStreamSource(1, ring->vb, (UINT)offset, (UINT)stride);
+	s_instances = count;
+}
+
 // Ronin @diagnostic 25/12/2026 DX9: the passes' draws in the panel's [DRAW] row too, under the caller's tag.
 static void countDraw(Int primitives, Int vertices)
 {
@@ -1296,7 +1353,10 @@ void R3DPass::drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int s
 	uploadUniforms();
 	const Int first = startIndex + s_indexOffset;
 	device()->DrawIndexedPrimitive(primitiveOf(prim), baseVertex, 0, (UINT)vertexCount, (UINT)first, (UINT)primitives);
-	countDraw(primitives, vertexCount);
+	if (s_instances > 0)	// Ronin @feature 26/12/2026 DX9: one draw, all its copies' triangles
+		Debug_Statistics::Record_Instanced_Draw(primitives * s_instances, vertexCount * s_instances);
+	else
+		countDraw(primitives, vertexCount);
 }
 
 // Ronin @feature 23/12/2026 DX9: no programs, the bound slots empty, its states and samplers as they were, and the
@@ -1304,6 +1364,7 @@ void R3DPass::drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int s
 void R3DPass::end(void)
 {
 	IDirect3DDevice9 *dev = device();
+	setInstances(NULL, 0, 0, 0);
 	dev->SetVertexShader(NULL);
 	dev->SetPixelShader(NULL);
 	for (Int i = 0; i < PASS_STATE_COUNT; ++i)
