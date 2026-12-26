@@ -461,16 +461,11 @@ WWINLINE unsigned BitmapHandlerClass::Combine_A8R8G8B8(
 	unsigned bgra3,
 	unsigned bgra4)
 {
-	bgra1&=0xfcfcfcfc;
-	bgra2&=0xfcfcfcfc;
-	bgra3&=0xfcfcfcfc;
-	bgra4&=0xfcfcfcfc;
-	bgra1>>=2;
-	bgra2>>=2;
-	bgra3>>=2;
-	bgra4>>=2;
-	bgra1+=bgra2;
-	bgra3+=bgra4;
-	bgra1+=bgra3;
-	return bgra1;
+	// Ronin @bugfix 25/12/2026 DX9: the four texels' rounded average. Dropping each one's low 2 bits leaned a relief map's
+	// smaller mips one way: road pieces came out lighter or darker by the direction they were laid in.
+	const unsigned mask=0x00ff00ff;
+	const unsigned half=0x00020002;
+	const unsigned rb=(bgra1&mask)+(bgra2&mask)+(bgra3&mask)+(bgra4&mask)+half;
+	const unsigned ag=((bgra1>>8)&mask)+((bgra2>>8)&mask)+((bgra3>>8)&mask)+((bgra4>>8)&mask)+half;
+	return ((rb>>2)&mask)|(((ag>>2)&mask)<<8);
 }
