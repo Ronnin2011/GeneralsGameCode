@@ -30,6 +30,7 @@
 #include "W3DDevice/GameClient/R3DShadowMapState.h"
 #include "W3DDevice/GameClient/R3DShadowMap.h"
 #include "W3DDevice/GameClient/R3DTerrain.h"
+#include "W3DDevice/GameClient/R3DTaa.h"		// Ronin @bugfix 26/12/2026 DX9: noteSunCasters
 // Ronin @perf 19/08/2026 DX9: §29j.7 static caster bake
 #include <vector>
 #include "WW3D2/rendobj.h"
@@ -1427,6 +1428,8 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 			// render; the grid is uploaded once the split's draws are done.
 			beginMovingMask(split);
 			WW3D::Render(scene, m_lightCamera);
+			if (split == m_splitCount - 1)		// Ronin @bugfix 26/12/2026 DX9: the whole view's casters, for TAA's moving-shadow mask
+				R3DTaa::noteSunCasters(scene);
 			// §29j.7 — the static casters the scene render just skipped, in a few draws.
 			drawStaticCasters();
 			uploadMovingMask(split);

@@ -47,6 +47,12 @@ sampler2D g_FogChange : register(s12);
 float4x4  g_ToFog     : register(c25);
 float4    g_FogPrm    : register(c29);
 
+// Ronin @bugfix 26/12/2026 DX9: every pixel's sun shade (LocalLight_ps view 8), this frame and the last; c30.x = 1 when both are bound, y = how
+// far the depth may bend over a pixel (x its distance) and still be one flat surface.
+sampler2D g_ShadeNow  : register(s14);
+sampler2D g_ShadeWas  : register(s15);
+float4    g_ShadePrm  : register(c30);
+
 // Ronin @feature 12/10/2026 DX9: HDR stage 1b - the TONE CURVE. A float scene is bent as it is read: as it is up to the knee
 // (2 - white), then a parabola that meets it there with the same slope and reaches 1 at `white`. White 1 = no bend.
 float4   g_Tone      : register(c9);     // x = `hdr white` (1..2), y = 1: stage 0 and g_Opaque hold the float scene, z = `hdr spill`
@@ -580,43 +586,6 @@ float4 resolve(float2 uv, out float3 lowBits)
         return float4(c15, 0.0f);
     }
 
-    // ---- neighbourhood clamp ------------------------------------------------------------------------------------
-    // Reprojection fixes the camera; this fixes everything else. History that falls outside the colours actually
-    // present around this pixel cannot be correct — a unit moved, a shadow swept past — so pull it back to the
-    // nearest plausible value instead of trusting it. Same idea as the shadow EMA's history rejection.
-    float2 du = float2(g_TaaParams.y, 0.0f);
-    float2 dv = float2(0.0f, g_TaaParams.z);
-
-    // VARIANCE CLIPPING (Salvi), not a min/max box. The raw min/max of a 3x3 is set by its two most extreme pixels,
-    // so one bright subpixel sliver stretches the box wide enough to admit almost any history — and on the frames the
-    // sliver is absent it collapses and rejects everything. Mean +/- gamma*sigma tracks what the neighbourhood is
-    // actually made of, so it stays steady while a thin feature blinks in and out of it.
-    float3 m1 = scene;
-    float3 m2 = scene * scene;
-    float3 lo = scene;
-    float3 hi = scene;
-    float3 s2;
-    #define TAA_TAP(OFF) s2 = toneCurve(tex2D(g_Scene, OFF).rgb); m1 += s2; m2 += s2 * s2; lo = min(lo, s2); hi = max(hi, s2);
-    TAA_TAP(uv - du)
-    TAA_TAP(uv + du)
-    TAA_TAP(uv - dv)
-    TAA_TAP(uv + dv)
-    TAA_TAP(uv - du - dv)
-    TAA_TAP(uv + du - dv)
-    TAA_TAP(uv - du + dv)
-    TAA_TAP(uv + du + dv)
-    #undef TAA_TAP
-
-    // NOT intersected with the min/max. Intersecting can only ever SHRINK the bracket, and a tighter bracket rejects
-    // more history — the opposite of what a thin feature needs. The whole point of the variance form is that when one
-    // subpixel sliver makes the neighbourhood volatile, sigma grows and the bracket WIDENS to accommodate it.
-    const float GAMMA = 1.25f;
-    float3 mu    = m1 / 9.0f;
-    float3 sigma = sqrt(abs(m2 / 9.0f - mu * mu));
-    lo = mu - GAMMA * sigma;
-    hi = mu + GAMMA * sigma;
-
-    float3 clamped = clipToAABB(lo, hi, history);
     // Clamp only where there is EVIDENCE the history describes different geometry: camera motion, a sustained
     // disagreement, or a known mover. NOT merely because this frame disagrees - on a still pixel that disagreement
     // IS the subpixel sampling, and averaging it is the whole point. That is what destroyed the flagpole.
@@ -646,6 +615,7 @@ float4 resolve(float2 uv, out float3 lowBits)
     float vanishGone = 0.0f;	// Ronin @bugfix 01/11/2026 DX9: in a vanished mesh's box, where its geometry was
     float moverAny   = 0.0f;	// Ronin @bugfix 27/09/2026 DX9: in or near a moving shadow, now or last frame
     float moverBand  = 0.0f;	// Ronin @bugfix 27/09/2026 DX9: near where a moving shadow arrived or left this frame
+    float moverNear  = 0.0f;	// Ronin @bugfix 26/12/2026 DX9: a little further round it, for the re-lighting
     float moverIn    = 0.0f;	// in a moving shadow now (debug 14 only)
     if (g_TaaParams.w > 0.0f)
     {
@@ -669,6 +639,10 @@ float4 resolve(float2 uv, out float3 lowBits)
         nd.z = tex2Dlod(g_Depth, float4(uv + float2(0.0f, dpx.y), 0.0f, 0.0f)).r;
         nd.w = tex2Dlod(g_Depth, float4(uv - float2(0.0f, dpx.y), 0.0f, 0.0f)).r;
         float4 nlin = (zn * zf) / max(zf - nd * (zf - zn), 0.0001f);
+
+        // Ronin @bugfix 26/12/2026 DX9: an EDGE (a silhouette, a crease): under the jitter the pixel is on one side of it now and on the other
+        // next, and its shade with it. No re-lighting there: it undid the smoothing of every unit and building a shadow passed over.
+        float edge = (max(abs(nd.x + nd.y - 2.0f * dRaw), abs(nd.z + nd.w - 2.0f * dRaw)) * curLinZ > g_ShadePrm.y) ? 1.0f : 0.0f;
 
         // REVERSE: is the geometry that WAS here still here - prev depth against the CURRENT neighbourhood.
         float bestRev = abs(prevLinZ - curLinZ);
@@ -709,6 +683,19 @@ float4 resolve(float2 uv, out float3 lowBits)
                         moverBand  = max(moverBand, abs(inN - inP));
                         if (k == 0)
                             moverIn = inN;
+                    }
+                    // Ronin @bugfix 26/12/2026 DX9: the real shadow's soft edge reaches past that at thin, ragged ends: there the old light stayed.
+                    // Only the re-lighting takes these: where the shade is as it was it changes nothing.
+                    if (g_ShadePrm.x > 0.5f && edge < 0.5f)
+                    {
+                        moverNear = moverAny;
+                        float  dw = 1.8f * dl;
+                        float2 far4[4] = { float2(dw, dw), float2(-dw, dw), float2(dw, -dw), float2(-dw, -dw) };
+                        [unroll] for (int m = 0; m < 4; ++m)
+                        {
+                            float4 e = tex2Dlod(g_MoverMap, float4(suv + far4[m], 0.0f, 0.0f));
+                            moverNear = max(moverNear, (rz > min(unpack16(e.rg), unpack16(e.ba))) ? 1.0f : 0.0f);
+                        }
                     }
                 }
             }
@@ -781,6 +768,69 @@ float4 resolve(float2 uv, out float3 lowBits)
                 disocc = 1.0f;
         }
     }
+    // ---- neighbourhood clamp ------------------------------------------------------------------------------------
+    // Reprojection fixes the camera; this fixes everything else. History that falls outside the colours actually
+    // present around this pixel cannot be correct — a unit moved, a shadow swept past — so pull it back to the
+    // nearest plausible value instead of trusting it. Same idea as the shadow EMA's history rejection.
+    float2 du = float2(g_TaaParams.y, 0.0f);
+    float2 dv = float2(0.0f, g_TaaParams.z);
+
+    // VARIANCE CLIPPING (Salvi), not a min/max box. The raw min/max of a 3x3 is set by its two most extreme pixels,
+    // so one bright subpixel sliver stretches the box wide enough to admit almost any history — and on the frames the
+    // sliver is absent it collapses and rejects everything. Mean +/- gamma*sigma tracks what the neighbourhood is
+    // actually made of, so it stays steady while a thin feature blinks in and out of it.
+    float3 m1 = scene;
+    float3 m2 = scene * scene;
+    float3 lo = scene;
+    float3 hi = scene;
+    float3 s2;
+    #define TAA_TAP(OFF) s2 = toneCurve(tex2D(g_Scene, OFF).rgb); m1 += s2; m2 += s2 * s2; lo = min(lo, s2); hi = max(hi, s2);
+    TAA_TAP(uv - du)
+    TAA_TAP(uv + du)
+    TAA_TAP(uv - dv)
+    TAA_TAP(uv + dv)
+    TAA_TAP(uv - du - dv)
+    TAA_TAP(uv + du - dv)
+    TAA_TAP(uv - du + dv)
+    TAA_TAP(uv + du + dv)
+    #undef TAA_TAP
+
+    // NOT intersected with the min/max. Intersecting can only ever SHRINK the bracket, and a tighter bracket rejects
+    // more history — the opposite of what a thin feature needs. The whole point of the variance form is that when one
+    // subpixel sliver makes the neighbourhood volatile, sigma grows and the bracket WIDENS to accommodate it.
+    const float GAMMA = 1.25f;
+    float3 mu    = m1 / 9.0f;
+    float3 sigma = sqrt(abs(m2 / 9.0f - mu * mu));
+    lo = mu - GAMMA * sigma;
+    hi = mu + GAMMA * sigma;
+
+    float3 clamped = clipToAABB(lo, hi, history);
+    // Ronin @bugfix 26/12/2026 DX9: RE-LIT. Under a moving shadow only the light changed, and the sun's shade is known in both frames: the
+    // history times one over the other is this frame's picture, still smoothed. The clamp and the cap below left raw specks, and a trail at 60 fps.
+    float relitHere = 0.0f;
+    if (moverNear > 0.5f)
+    {
+        float4 shNow = tex2Dlod(g_ShadeNow, float4(uv, 0.0f, 0.0f));
+        float4 shWas = tex2Dlod(g_ShadeWas, float4(camHistUV, 0.0f, 0.0f));
+        if (shNow.a > 0.5f && shWas.a > 0.5f)
+        {
+            // A lamp's share of the light is not the sun's: so much of the change as the neighbourhood shows, all of it where its grain hides
+            // that. Never by the one pixel: a dark grain then kept its old light alone - single lit pixels in the shadow.
+            float3 ratio = shNow.rgb / max(shWas.rgb, 0.05f);
+            float2 hp    = 0.5f * g_TaaParams.yz;
+            float  was   = luminance(tex2Dlod(g_History, float4(histUV + hp, 0.0f, 0.0f)).rgb + tex2Dlod(g_History, float4(histUV - hp, 0.0f, 0.0f)).rgb +
+                                     tex2Dlod(g_History, float4(histUV + float2(hp.x, -hp.y), 0.0f, 0.0f)).rgb +
+                                     tex2Dlod(g_History, float4(histUV + float2(-hp.x, hp.y), 0.0f, 0.0f)).rgb) * 0.25f;
+            float  step1 = was * (luminance(ratio) - 1.0f);
+            float  grain = dot(sigma, sigma) + 0.000001f;
+            history *= 1.0f + (ratio - 1.0f) * saturate((step1 * (luminance(mu) - was) + grain) / (step1 * step1 + grain));
+            history = clipToAABB(mu - 2.5f * sigma, mu + 2.5f * sigma, history);	// wide: only what the shade does not explain
+            clamped = clipToAABB(lo, hi, history);
+            moverAny  = 0.0f;
+            moverBand = 0.0f;
+            relitHere = 1.0f;
+        }
+    }
     // Ronin @bugfix 27/09/2026 DX9: the WHOLE moving shadow is clamped, now and last frame. Not only the band where it changed:
     // the mask is a separate drawing of the unit whose edge is not the real shadow's, and a pixel the band missed kept its lit
     // history - white pixels inside the shadow. Not reset: that showed the raw frame, pixelated. Tested in game: no trail, no
@@ -796,9 +846,11 @@ float4 resolve(float2 uv, out float3 lowBits)
     if (g_TaaSharpen.z > 1.5f)
         invalid = max(invalid, reflMover);
     // Ronin @bugfix 27/09/2026 DX9: DEBUG 14 - the moving-shadow mask. BLUE = in a moving mesh's shadow now, RED = clamped (in or
-    // near one now or last frame), YELLOW = also weight-capped (`taa maskcap`). Returned from pass 1, like 13.
+    // near one now or last frame), YELLOW = also weight-capped (`taa maskcap`), GREEN = re-lit instead. Returned from pass 1, like 13.
     if (g_TaaDebug.x > 13.5f && g_TaaDebug.x < 14.5f)
     {
+        if (relitHere > 0.5f)
+            return float4(0.0f, 0.4f + 0.6f * moverIn, 0.0f, 0.0f);
         float3 dbg14 = lerp(scene * 0.25f + float3(0.0f, 0.0f, 0.45f) * moverIn, float3(1.0f, 0.0f, 0.0f), moverAny);
         return float4((g_MoverPrm.x > 1.5f && moverBand > 0.5f) ? float3(1.0f, 1.0f, 0.0f) : dbg14, 0.0f);
     }

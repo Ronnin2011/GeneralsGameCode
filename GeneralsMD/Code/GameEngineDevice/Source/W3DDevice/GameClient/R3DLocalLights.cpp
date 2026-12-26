@@ -2097,6 +2097,8 @@ static UnsignedInt			s_shadeW        = 0;
 static UnsignedInt			s_shadeH        = 0;
 static Bool					s_shadeMapReuse = FALSE;	// Ronin @bugfix 04/11/2026 DX9: SSAO ran it after the trees: the light pass reads it as it is
 static UnsignedInt			s_shadeMapFrame = 0;		// Ronin @feature 21/10/2026 DX9: the s_fixFrame the shade pass last filled it in
+static TextureClass			*s_shadeWas     = NULL;		// Ronin @bugfix 26/12/2026 DX9: the last frame's, for TAA, and the s_fixFrame it is of
+static UnsignedInt			s_shadeWasFrame = 0;
 static Bool runShadePass(IDirect3DTexture9 *depthTex, const R3DPass::FrameInfo &frame, const CameraClass &camera);
 
 // Ronin @feature 24/12/2026 DX9: a texture of the frame's own size; the shade record when it is.
@@ -2117,6 +2119,8 @@ static Bool ensureShade(const R3DPass::FrameInfo &frame)
 	if (shadeSized(frame))
 		return TRUE;
 	REF_PTR_RELEASE(s_shadeTex);
+	if (s_shadeW != frame.width || s_shadeH != frame.height)
+		REF_PTR_RELEASE(s_shadeWas);
 	s_shadeW = 0;
 	s_shadeH = 0;
 	s_shadeTex = NEW_REF(TextureClass, (frame.width, frame.height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
@@ -2710,6 +2714,14 @@ void R3DLocalLights::beginFrame(void)
 		s_fixModelCount = 0;
 		s_fixReread     = FALSE;
 	}
+	// Ronin @bugfix 26/12/2026 DX9: the shade of every pixel in the frame that just ended is kept for this one.
+	if (s_shadeMapFrame == s_fixFrame && R3DTaa::isActive())
+	{
+		TextureClass *was = s_shadeWas;
+		s_shadeWas      = s_shadeTex;
+		s_shadeTex      = was;
+		s_shadeWasFrame = s_fixFrame;
+	}
 	++s_fixFrame;
 	s_frameBeamCount = 0;
 	s_frameGlowCount = 0;
@@ -3117,6 +3129,21 @@ static Bool runShadePass(IDirect3DTexture9 *depthTex, const R3DPass::FrameInfo &
 	const Bool ok = shadeFromSunMap(depthTex, frame, camera, c0to3);
 	s_shadeMapFrame = ok ? s_fixFrame : 0;
 	return ok;
+}
+
+Bool R3DLocalLights::sunShadesForTaa(IDirect3DTexture9 *depthTex, IDirect3DTexture9 **now, IDirect3DTexture9 **was)
+{
+	const CameraClass *cam = R3DTaa::getSceneCamera();
+	R3DPass::FrameInfo frame;
+	if (!s_shadeFrame || !TheTerrainShadowPass.enabled || cam == NULL || !R3DPass::frameInfo(frame) || frame.multisampled || !frameSized(depthTex, frame))
+		return FALSE;
+	if (!(s_shadeMapFrame == s_fixFrame && shadeSized(frame)) && !runShadePass(depthTex, frame, *cam))
+		return FALSE;
+	if (s_shadeWas == NULL || s_fixFrame - s_shadeWasFrame != 1 || !frameSized(s_shadeWas->Peek_D3D_Texture(), frame))
+		return FALSE;
+	*now = s_shadeTex->Peek_D3D_Texture();
+	*was = s_shadeWas->Peek_D3D_Texture();
+	return TRUE;
 }
 
 // Ronin @feature 22/10/2026 DX9: SUN SHAFTS (LocalLight_ps views 9 and 10): each view ray's air up to `shaftlayer` above its surface, lit
@@ -4606,6 +4633,7 @@ void R3DLocalLights::shutdown(void)
 	s_shadeOpen = FALSE;
 	s_shadeFrame = FALSE;
 	REF_PTR_RELEASE(s_shadeTex);
+	REF_PTR_RELEASE(s_shadeWas);
 	s_shadeW = 0;
 	s_shadeH = 0;
 	REF_PTR_RELEASE(s_cloudTex);		// Ronin @feature 22/10/2026 DX9: the sun shafts' cloud gaps
