@@ -1303,7 +1303,8 @@ void DX8Wrapper::Set_Default_Global_Render_States()
 		Set_DX8_Sampler_State(i, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
 		Set_DX8_Sampler_State(i, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
 		Set_DX8_Sampler_State(i, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-		Set_DX8_Sampler_State(i, D3DSAMP_MAXANISOTROPY, 1);
+		// Ronin @bugfix 25/12/2026 DX9: 16 as texturefilter.cpp sets it: 1 here undid it at every device reset.
+		Set_DX8_Sampler_State(i, D3DSAMP_MAXANISOTROPY, 16);
 	}
 
 	// @feature Ronin 01/03/2026 DX9: Enable multisampling antialiasing if device was created with MSAA
