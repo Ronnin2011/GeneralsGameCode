@@ -937,6 +937,8 @@ void DX8InstanceManagerClass::Build_Single_Rigid_Order(unsigned count)
 
 // Ronin @feature 26/12/2026 DX9: how the batch samples: a picture that repeats, a map smooth or as it is, the sky's cube.
 static const R3DPass::Sampler PICTURE_SAMPLER = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_LINEAR, R3DPass::ADDRESS_WRAP };
+// Ronin @bugfix 26/12/2026 DX9: a faded panel's body on s13, which the stock filters do not know: as they read a picture on stage 0, 16x.
+static const R3DPass::Sampler BODY_SAMPLER = { R3DPass::FILTER_ANISOTROPIC, R3DPass::FILTER_LINEAR, R3DPass::MIP_LINEAR, R3DPass::ADDRESS_WRAP, 16 };
 static const R3DPass::Sampler MAP_SAMPLER = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_NONE, R3DPass::ADDRESS_CLAMP };
 static const R3DPass::Sampler POINT_SAMPLER = { R3DPass::FILTER_POINT, R3DPass::FILTER_POINT, R3DPass::MIP_NONE, R3DPass::ADDRESS_CLAMP };
 static const R3DPass::Sampler CUBE_SAMPLER = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_LINEAR, R3DPass::ADDRESS_CLAMP };
@@ -1082,7 +1084,7 @@ static void Set_Panel_Body(VertexMaterialClass* envMaterial, VertexMaterialClass
 	R3DPass::setUniform(u.body, body, 1);
 	R3DPass::setUniform(u.bodyLightScale, scale, 1);
 	R3DPass::setUniform(u.bodyLightAdd, add, 1);
-	R3DPass::setSampler(13, PICTURE_SAMPLER);
+	R3DPass::setSampler(13, BODY_SAMPLER);
 	R3DPass::setTexture(13, R3DPass::stockTexture(bodyTexture));
 }
 
@@ -1161,7 +1163,6 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 		((m_srFVF & D3DFVF_DIFFUSE) == 0 || m_srSkinBatch);	// Ronin @bugfix 05/11/2026 DX9: the skin buffer's colour is empty - clouds, as the old path
 	Set_Batch_Uniforms(viewProj, camera, clouds, shroud);
 	R3DPass::setStockBuffers();
-	R3DPass::setSampler(0, PICTURE_SAMPLER);
 	R3DPass::setSampler(2, PICTURE_SAMPLER);
 
 	// --- Draw loop. State that varies between texture-categories (shader, material, diffuse, normal map,
@@ -1306,6 +1307,11 @@ void DX8InstanceManagerClass::Flush_Single_Rigid()
 			// Ronin @bugfix 08/10/2026 DX9: loaded again first (stockTexture), as TextureClass::Apply does. A device reset invalidates every model
 			// texture and a raw Peek never asks for the reload: every instanced mesh drew black after one.
 			R3DPass::setTexture(0, R3DPass::stockTexture(rec.diffuse));
+			// Ronin @bugfix 26/12/2026 DX9: read as the texture asks, 16x, like the stock draws: one linear filter for the whole batch (since
+			// 28/06) blurred what the camera sees at a low angle.
+			if (rec.diffuse != nullptr) {
+				R3DPass::setSampler(0, rec.diffuse->Get_Filter());
+			}
 
 			if (curNormalMap != nullptr) {
 				curNormalMap->Release_Ref();
