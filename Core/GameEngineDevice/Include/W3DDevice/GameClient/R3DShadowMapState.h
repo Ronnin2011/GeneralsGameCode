@@ -12,10 +12,7 @@
 
 #include "Lib/BaseType.h"
 
-struct IDirect3DVertexShader9;
-struct IDirect3DPixelShader9;
 struct IDirect3DBaseTexture9;
-struct IDirect3DSurface9;
 class CameraClass;
 
 struct TerrainShadowPassState
@@ -37,9 +34,6 @@ struct TerrainShadowPassState
 	// terrain tile cull and Visibility_Check, together with lightAxisX/Y and fitExtentX/Y.
 	float fitCentre[3];
 
-
-	IDirect3DVertexShader9 *vs;
-	IDirect3DPixelShader9 *ps;
 	IDirect3DBaseTexture9 *shadowTex;
 	float lightViewProjT[16];			// already TRANSPOSED for SetPixelShaderConstantF (§29d)
 	float depthBias;
@@ -49,11 +43,10 @@ struct TerrainShadowPassState
 	// of the Core/GeneralsMD boundary reads every later field at the wrong offset.
 	float texelWorldSize;
 	// Ronin @feature 03/09/2026 DX9: §29j.13h. Screen-space temporal accumulation of the shadow term.
-	// `accumSurf` is this frame's target, `accumPrev` last frame's, `accumWeight` the EMA weight.
+	// `accumCur` is this frame's target, `accumPrev` last frame's, `accumWeight` the EMA weight.
 	// APPENDED — rebuild GeneralsMD and Core. Doc §8.
 	IDirect3DBaseTexture9 *accumPrev;
-	IDirect3DBaseTexture9 *accumCur;	// texture behind accumSurf — what the composite quad samples
-	IDirect3DSurface9     *accumSurf;
+	IDirect3DBaseTexture9 *accumCur;	// drawn into, then multiplied into the frame (R3DTerrain::drawShade)
 	float accumWeight;
 	// Ronin @feature 07/09/2026 DX9: §29j.13n. TREE receiver accumulation — its own pair, because trees
 	// draw after the terrain composite. APPENDED — rebuild GeneralsMD and Core. Doc §8.4.

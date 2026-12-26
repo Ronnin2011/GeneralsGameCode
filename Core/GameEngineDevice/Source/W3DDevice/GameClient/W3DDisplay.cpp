@@ -90,6 +90,7 @@ static void drawFramerateBar();
 #include "W3DDevice/GameClient/R3DLocalLights.h"	// Ronin @feature 09/10/2026 DX9: local lights drawn in screen space
 #include "W3DDevice/GameClient/R3DTreadMarks.h"	// Ronin @feature 09/11/2026 DX9: tread relief
 #include "W3DDevice/GameClient/R3DRoads.h"	// Ronin @feature 12/12/2026 DX9: roads on their shader
+#include "W3DDevice/GameClient/R3DTerrain.h"	// Ronin @feature 25/12/2026 DX9: the ground on the pass layer
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"	// Ronin @feature 28/10/2026 DX9: the RmlUi layer
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "W3DDevice/GameClient/WorldHeightMap.h"
@@ -617,6 +618,7 @@ W3DDisplay::~W3DDisplay()
 		R3DLocalLights::shutdown();	// Ronin @feature 09/10/2026 DX9: its shaders and frame copy, likewise
 		R3DTreadMarks::shutdown();	// Ronin @feature 09/11/2026 DX9: tread relief - its shaders and relief maps, likewise
 		R3DRoads::shutdown();	// Ronin @feature 12/12/2026 DX9: the roads' shader and relief maps, likewise
+		R3DTerrain::shutdown();	// Ronin @feature 25/12/2026 DX9: the ground's shaders, likewise
 		RmlUiManager::destroyInstance();	// Ronin @feature 28/10/2026 DX9: the RmlUi layer's buffers and textures, likewise
 	}
 	m_assetManager->Free_Assets();

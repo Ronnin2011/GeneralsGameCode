@@ -8,7 +8,7 @@
 // TRUE WORLD SPACE (ADJUST_FROM_INDEX_TO_REAL at HeightMap.cpp:390 removes the border and scales by
 // MAP_XY_FACTOR), and renderTerrainPass sets an identity world transform, so worldPos == input.pos.
 
-float4x4 g_ViewProj : register(c0);
+float4x4 g_TerrShadeVP : register(c0);
 
 struct VSInput
 {
@@ -33,7 +33,7 @@ VSOutput main(VSInput input)
 {
     VSOutput output;
 
-    output.pos = mul(float4(input.pos, 1.0f), g_ViewProj);
+    output.pos = mul(float4(input.pos, 1.0f), g_TerrShadeVP);
     output.worldPos = input.pos;
     output.color = input.color;
 

@@ -236,7 +236,7 @@ Bool R3DRoads::begin(TextureClass *clouds, TextureClass *lightMap)
 	R3DPass::setUniform(s_uPom, pom, 1);
 	R3DPass::setUniform(s_uEye, eye, 1);
 
-	// The clouds and the light map as the ground's (TerrainPerMaterialShader::set): world xy x 1 / (31.5 cells), clouds drifting.
+	// The clouds and the light map as the ground's (R3DTerrain::drawSplat): world xy x 1 / (31.5 cells), clouds drifting.
 	float cloudScale = 0.0f, cloudX = 0.0f, cloudY = 0.0f;
 	W3DShaderManager::getCloudMapState(&cloudScale, &cloudX, &cloudY);
 	IDirect3DBaseTexture9 *cloudTex = R3DPass::stockTexture(clouds);

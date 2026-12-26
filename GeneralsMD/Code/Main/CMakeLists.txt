@@ -153,6 +153,10 @@ if(MSVC)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/ScreenQuad.vso"
             "${ZEROHOUR_INSTALL_PATH}/shaders/ScreenQuad.vso"
+        # Ronin @build 25/12/2026 A screen texture as it is: the ground's shade record into the frame (R3DTerrain).
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/ScreenCopy.pso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/ScreenCopy.pso"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/SceneDepthDebug.pso"
             "${ZEROHOUR_INSTALL_PATH}/shaders/SceneDepthDebug.pso"

@@ -29,6 +29,7 @@
 #include "WW3D2/dx8instancing.h"
 #include "W3DDevice/GameClient/R3DShadowMapState.h"
 #include "W3DDevice/GameClient/R3DShadowMap.h"
+#include "W3DDevice/GameClient/R3DTerrain.h"
 // Ronin @perf 19/08/2026 DX9: §29j.7 static caster bake
 #include <vector>
 #include "WW3D2/rendobj.h"
@@ -43,7 +44,6 @@
 #include "GameClient/Drawable.h"
 #include "Common/KindOf.h"
 #include "GameClient/GameClient.h"		// Ronin @bugfix 13/09/2026 DX9: §29j.7 — TheGameClient->findDrawableByID
-#include "W3DDevice/GameClient/W3DShaderManager.h"	// Ronin @feature 24/11/2026 DX9: readShaderFile
 
 Bool TheUseShadowMaps = TRUE;
 Bool TheShowShadowMapDebug = FALSE;
@@ -61,7 +61,6 @@ Int				R3DShadowMap::m_splitCount	= 2;
 TextureClass	*R3DShadowMap::m_colorTarget[R3DShadowMap::MAX_SHADOW_SPLITS] = { NULL };
 ZTextureClass	*R3DShadowMap::m_depthTarget[R3DShadowMap::MAX_SHADOW_SPLITS] = { NULL };
 IDirect3DTexture9	*R3DShadowMap::m_accumTex[2]  = { NULL, NULL };
-IDirect3DSurface9	*R3DShadowMap::m_accumSurf[2] = { NULL, NULL };
 IDirect3DTexture9	*R3DShadowMap::m_treeAccumTex[2]  = { NULL, NULL };
 IDirect3DTexture9	*R3DShadowMap::m_movingMaskTex[R3DShadowMap::MAX_SHADOW_SPLITS] = { NULL };
 unsigned char		R3DShadowMap::m_movingMaskGrid[R3DShadowMap::MOVING_MASK_RES * R3DShadowMap::MOVING_MASK_RES] = { 0 };
@@ -75,7 +74,6 @@ void R3DShadowMap::releaseAccumTargets(void)
 {
 	for (int i = 0; i < 2; ++i)
 	{
-		if (m_accumSurf[i] != NULL) { m_accumSurf[i]->Release(); m_accumSurf[i] = NULL; }
 		if (m_accumTex[i]  != NULL) { m_accumTex[i]->Release();  m_accumTex[i]  = NULL; }
 		if (m_treeAccumTex[i]  != NULL) { m_treeAccumTex[i]->Release();  m_treeAccumTex[i]  = NULL; }
 	}
@@ -143,7 +141,6 @@ void R3DShadowMap::ensureAccumTargets(void)
 	{
 		if (FAILED(accumDev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, accumFmt,
 										   D3DPOOL_DEFAULT, &m_accumTex[i], NULL)) ||
-			FAILED(m_accumTex[i]->GetSurfaceLevel(0, &m_accumSurf[i])) ||
 			FAILED(accumDev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, accumFmt,
 										   D3DPOOL_DEFAULT, &m_treeAccumTex[i], NULL)))
 		{
@@ -178,8 +175,6 @@ Real			R3DShadowMap::m_heldHeadroom = 400.0f;
 Real			R3DShadowMap::m_heldNearHeadroom = 400.0f;
 
 CameraClass		*R3DShadowMap::m_lightCamera	= NULL;
-IDirect3DVertexShader9	*R3DShadowMap::m_terrainShadowVS = NULL;
-IDirect3DPixelShader9	*R3DShadowMap::m_terrainShadowPS = NULL;
 
 // ATI Fetch4-capable depth-texture formats. Not in the D3DFORMAT enum; they are FOURCC probes.
 #define FOURCC_DF16 ((D3DFORMAT)MAKEFOURCC('D','F','1','6'))
@@ -347,32 +342,6 @@ Bool R3DShadowMap::init(Int resolution)
 	for (Int i = 0; i < MAX_SHADOW_SPLITS; ++i)
 		m_lightViewProj[i].Make_Identity();
 
-	// Terrain receiver shaders. Non-fatal: without them terrain simply gets no shadows (§29h).
-	{
-		IDirect3DDevice9 *shDev = DX8Wrapper::_Get_D3D_Device8();
-		DWORD blobSize = 0;
-		DWORD *blob = W3DShaderManager::readShaderFile("shaders\\TerrainShadow.vso", &blobSize);
-		if (blob != NULL)
-		{
-			if (FAILED(shDev->CreateVertexShader(blob, &m_terrainShadowVS)))
-				m_terrainShadowVS = NULL;
-			HeapFree(GetProcessHeap(), 0, blob);
-		}
-
-		blob = W3DShaderManager::readShaderFile("shaders\\TerrainShadow.pso", &blobSize);
-		if (blob != NULL)
-		{
-			if (FAILED(shDev->CreatePixelShader(blob, &m_terrainShadowPS)))
-				m_terrainShadowPS = NULL;
-			HeapFree(GetProcessHeap(), 0, blob);
-		}
-
-#ifdef DEBUG_LOGGING
-		WWDEBUG_SAY(("[SHADOWMAP] terrain receiver shaders: vs=%s ps=%s",
-			m_terrainShadowVS ? "ok" : "MISSING", m_terrainShadowPS ? "ok" : "MISSING"));
-#endif
-	}
-
 #ifdef DEBUG_LOGGING
 	WWDEBUG_SAY(("[SHADOWMAP] created %dx%d", resolution, resolution));
 #endif
@@ -392,9 +361,6 @@ void R3DShadowMap::shutdown(void)
 	REF_PTR_RELEASE(m_lightCamera);
 
 
-	if (m_terrainShadowVS != NULL) { m_terrainShadowVS->Release(); m_terrainShadowVS = NULL; }
-	if (m_terrainShadowPS != NULL) { m_terrainShadowPS->Release(); m_terrainShadowPS = NULL; }
-
 	for (Int i = 0; i < MAX_SHADOW_SPLITS; ++i)
 		m_lastRadius[i] = 0.0f;
 }
@@ -407,8 +373,6 @@ void R3DShadowMap::releaseResources(void)
 	TheTerrainShadowPass.enabled   = FALSE;
 	TheTerrainShadowPass.active    = FALSE;
 	TheTerrainShadowPass.shadowTex = NULL;
-	TheTerrainShadowPass.vs        = NULL;
-	TheTerrainShadowPass.ps        = NULL;
 	invalidateStaticCasters();
 	shutdown();
 }
@@ -444,8 +408,6 @@ Bool R3DShadowMap::applyQuality(void)
 	TheTerrainShadowPass.enabled   = FALSE;
 	TheTerrainShadowPass.active    = FALSE;
 	TheTerrainShadowPass.shadowTex = NULL;
-	TheTerrainShadowPass.vs        = NULL;
-	TheTerrainShadowPass.ps        = NULL;
 	invalidateStaticCasters();
 
 	if (level == SHADOWQ_OFF)
@@ -1551,14 +1513,11 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 
 	// And down to the TERRAIN pass (§29h). Core/HeightMap.cpp cannot include this header — it is
 	// compiled for the Generals target too — so the state is pushed into a Core-owned struct.
-	TheTerrainShadowPass.enabled     = (smap != NULL && m_terrainShadowVS != NULL &&
-										m_terrainShadowPS != NULL);
+	TheTerrainShadowPass.enabled     = (smap != NULL && R3DTerrain::shadeReady());
 	// Ronin @feature 14/08/2026 DX9: §29h-4.2. `active` keys off the MAP existing, not the terrain
 	// receiver's shaders — rigid receivers (§29f) take the map by a different route, so the decal
 	// suppression must not depend on the terrain pass being ready.
 	TheTerrainShadowPass.active      = (smap != NULL);
-	TheTerrainShadowPass.vs          = m_terrainShadowVS;
-	TheTerrainShadowPass.ps          = m_terrainShadowPS;
 	TheTerrainShadowPass.shadowTex   = smap ? smap->Peek_D3D_Base_Texture() : NULL;
 	// Ronin @feature 03/09/2026 DX9: §29j.13h. 0.94 history weight is an EMA time constant of ~16
 	// frames, which is the tree step period measured in §29j.13g — anything shorter just adds one
@@ -1566,7 +1525,6 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 	// Zeroed the moment the camera moves, because there is no reprojection.
 	TheTerrainShadowPass.accumPrev   = m_accumTex[1 - m_accumIndex];
 	TheTerrainShadowPass.accumCur    = m_accumTex[m_accumIndex];
-	TheTerrainShadowPass.accumSurf   = m_accumSurf[m_accumIndex];
 	// §29j.13n — tree pair, same ping-pong phase so both receivers agree on which frame is "previous".
 	TheTerrainShadowPass.treeAccumPrev = m_treeAccumTex[1 - m_accumIndex];
 	TheTerrainShadowPass.treeAccumCur  = m_treeAccumTex[m_accumIndex];

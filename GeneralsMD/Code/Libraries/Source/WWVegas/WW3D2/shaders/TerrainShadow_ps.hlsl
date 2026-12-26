@@ -26,21 +26,21 @@ sampler2D g_ShadowSamplerFar : register(s2);  // §29i.3 step 2 — far cascade
 sampler2D g_MovingMaskNear : register(s3);    // §29i.3 — moving-caster mask, near split
 sampler2D g_MovingMaskFar  : register(s4);    // §29i.3 — moving-caster mask, far split
 
-float4x4 g_LightViewProj : register(c0); // c0..c3, TRANSPOSED like g_ViewProj (Windowednew.md §29d)
-float4 g_ShadowParams : register(c4);    // x = EMA HISTORY WEIGHT (§29j.13h), y = bias, zw = half-texel
-float4 g_ShadowParams2 : register(c5);   // xyz = direction light TRAVELS, w = texel size in world units
-float4 g_ScreenInvSize : register(c6);   // xy = 1/render-target size, zw = render-target size
-float4x4 g_PrevViewProj : register(c7);  // c7..c10, TRANSPOSED — §29j.13l
-float4 g_ViewportRect : register(c11);   // xy = viewport origin, zw = viewport size, target pixels
-float4x4 g_CurViewProj : register(c12);  // c12..c15, TRANSPOSED — §29j.13q
-float4x4 g_LightViewProjFar : register(c16); // c16..c19, TRANSPOSED — §29i.3 step 2
-float4 g_CascadeParams : register(c20);  // x = far bias, y = far texel world size, z = cascade count
+float4x4 g_TerrShadeSunVP : register(c0); // c0..c3, TRANSPOSED like g_TerrShadeVP (Windowednew.md §29d)
+float4 g_TerrShadePrm : register(c4);    // x = EMA HISTORY WEIGHT (§29j.13h), y = bias, zw = half-texel
+float4 g_TerrShadePrm2 : register(c5);   // xyz = direction light TRAVELS, w = texel size in world units
+float4 g_TerrShadeTarget : register(c6);   // xy = 1/render-target size, zw = render-target size
+float4x4 g_TerrShadePrevVP : register(c7);  // c7..c10, TRANSPOSED — §29j.13l
+float4 g_TerrShadeView : register(c11);   // xy = viewport origin, zw = viewport size, target pixels
+float4x4 g_TerrShadeCurVP : register(c12);  // c12..c15, TRANSPOSED — §29j.13q
+float4x4 g_TerrShadeSunVPFar : register(c16); // c16..c19, TRANSPOSED — §29i.3 step 2
+float4 g_TerrShadeCascade : register(c20);  // x = far bias, y = far texel world size, z = cascade count
 // Ronin @feature 10/10/2026 DX9: lighting part 3, step 2. What a shadow leaves on this map: its light without the sun over its light
 // with it (R3DLocalLights). w = how far to follow it; 0 = 0.45 on every map, as before.
-float4 g_ShadeColour : register(c21);
+float4 g_TerrShadeFloor : register(c21);
 // Ronin @bugfix 20/10/2026 DX9: the map's terrain light now (HeightMap.cpp): x = its ambient, y = 1 / the sun's own diffuse
 // (luminances). y = 0: not set, the fixed floor as before.
-float4 g_SunLevel : register(c22);
+float4 g_TerrShadeSunLevel : register(c22);
 
 struct PS_INPUT
 {
@@ -91,7 +91,7 @@ float4 main(PS_INPUT input) : COLOR0
     float3 N = normalize(cross(ddx(input.worldPos), ddy(input.worldPos)));
     if (N.z < 0.0f) N = -N;                     // derivative winding can flip it; terrain faces up
 
-    float3 toLight = -g_ShadowParams2.xyz;      // the constant points the way light TRAVELS
+    float3 toLight = -g_TerrShadePrm2.xyz;      // the constant points the way light TRAVELS
     float  ndotl   = dot(N, toLight);
 
     // Ronin @feature 18/08/2026 DX9: §29h-6. The fade keys on the terrain's OWN vertex lighting, not
@@ -103,22 +103,22 @@ float4 main(PS_INPUT input) : COLOR0
     // night light, so all ground faded to ~0.6 at night. BACKFACE_SHADOW = 1.0 disables the fade entirely.
     const float BACKFACE_SHADOW = 0.35f;
     float lum    = dot(input.color.rgb, float3(0.299f, 0.587f, 0.114f));
-    float sunLit = (g_SunLevel.y > 0.0f) ? saturate((lum - g_SunLevel.x) * g_SunLevel.y)
+    float sunLit = (g_TerrShadeSunLevel.y > 0.0f) ? saturate((lum - g_TerrShadeSunLevel.x) * g_TerrShadeSunLevel.y)
                                          : saturate((lum - 0.35f) / 0.65f);
     float geo    = lerp(BACKFACE_SHADOW, 1.0f, smoothstep(0.0f, 0.35f, sunLit));
 
     // CASCADE SELECT from the UN-OFFSET position: the normal offset below is scaled by that cascade's
     // own texel size, so which cascade owns this pixel has to be decided first.
-    float4 selClip = mul(float4(input.worldPos, 1.0f), g_LightViewProj);
-    float2 selUV   = selClip.xy * float2(0.5f, -0.5f) + 0.5f + g_ShadowParams.zw;
+    float4 selClip = mul(float4(input.worldPos, 1.0f), g_TerrShadeSunVP);
+    float2 selUV   = selClip.xy * float2(0.5f, -0.5f) + 0.5f + g_TerrShadePrm.zw;
     // Ronin @bugfix 14/09/2026 DX9: §29i.3. Near only when the pixel is SEAM_TEXELS inside the near map. At its very edge the
     // normal offset and the 3x3 PCF read past the map, the lookup counted as "outside = lit", and that drew a bright seam.
     const float SEAM_TEXELS = 4.0f;             // NORMAL_OFFSET_TEXELS (2) + PCF radius (1) + the 2x2 compare, rounded up
-    float  seamUV  = g_ShadowParams.z * 2.0f * SEAM_TEXELS;
-    bool   inNear  = (g_CascadeParams.z < 1.5f)
+    float  seamUV  = g_TerrShadePrm.z * 2.0f * SEAM_TEXELS;
+    bool   inNear  = (g_TerrShadeCascade.z < 1.5f)
                      || (selUV.x >= seamUV && selUV.x <= 1.0f - seamUV && selUV.y >= seamUV && selUV.y <= 1.0f - seamUV);
 
-    float texelWorld = inNear ? g_ShadowParams2.w : g_CascadeParams.y;
+    float texelWorld = inNear ? g_TerrShadePrm2.w : g_TerrShadeCascade.y;
 
     // NORMAL-OFFSET: push the LOOKUP off the surface, not the depth along the light. Scaled by
     // sin(angle from face-on), so it grows exactly where a constant bias runs out.
@@ -129,10 +129,10 @@ float4 main(PS_INPUT input) : COLOR0
     // ORTHO light, so w == 1 and the projective divide is a no-op; tex2Dproj still performs the
     // hardware depth compare + PCF. Each cascade carries its OWN bias — a shared constant stripes the
     // far split and peter-pans the near one (doc §2).
-    float4 clipN = mul(float4(samplePos, 1.0f), g_LightViewProj);
-    float4 clipF = mul(float4(samplePos, 1.0f), g_LightViewProjFar);
-    float2 uvN   = clipN.xy * float2(0.5f, -0.5f) + 0.5f + g_ShadowParams.zw;
-    float2 uvF   = clipF.xy * float2(0.5f, -0.5f) + 0.5f + g_ShadowParams.zw;
+    float4 clipN = mul(float4(samplePos, 1.0f), g_TerrShadeSunVP);
+    float4 clipF = mul(float4(samplePos, 1.0f), g_TerrShadeSunVPFar);
+    float2 uvN   = clipN.xy * float2(0.5f, -0.5f) + 0.5f + g_TerrShadePrm.zw;
+    float2 uvF   = clipF.xy * float2(0.5f, -0.5f) + 0.5f + g_TerrShadePrm.zw;
     float2 shadowUV = inNear ? uvN : uvF;
     // Ronin @feature 13/09/2026 DX9: §29i.3. Is a MOVING caster's shadow here? Sampled per cascade and selected, like the
     // depth taps — the mask shares the map's UV because an ortho caster and its shadow share light X/Y.
@@ -146,12 +146,12 @@ float4 main(PS_INPUT input) : COLOR0
     // against 1600x900, and assuming they match is what broke the first two attempts.
     // Ronin @bugfix 08/09/2026 DX9: §29j.13q. VPOS anchors the lookup; reprojection supplies only the
     // DELTA, whose precision errors cancel. Absolute reprojection repeats §9.13. Doc §8.7.
-    float4 prevClip = mul(float4(input.worldPos, 1.0f), g_PrevViewProj);
-    float4 curClip  = mul(float4(input.worldPos, 1.0f), g_CurViewProj);
+    float4 prevClip = mul(float4(input.worldPos, 1.0f), g_TerrShadePrevVP);
+    float4 curClip  = mul(float4(input.worldPos, 1.0f), g_TerrShadeCurVP);
     float2 prevVPuv = (prevClip.xy / prevClip.w) * float2(0.5f, -0.5f) + 0.5f;
     float2 curVPuv  = (curClip.xy  / curClip.w)  * float2(0.5f, -0.5f) + 0.5f;
     float2 myPix    = floor(input.vpos) + 0.5f;
-    float2 histUV   = (myPix + (prevVPuv - curVPuv) * g_ViewportRect.zw) * g_ScreenInvSize.xy;
+    float2 histUV   = (myPix + (prevVPuv - curVPuv) * g_TerrShadeView.zw) * g_TerrShadeTarget.xy;
 
     // Off-screen or behind the eye last frame = newly revealed, so there is no history to blend.
     float onScreen = (prevClip.w > 0.0f
@@ -175,10 +175,10 @@ float4 main(PS_INPUT input) : COLOR0
     if (shadowUV.x == saturate(shadowUV.x) && shadowUV.y == saturate(shadowUV.y))
     {
         // texelUV = 1/resolution = 2 * the half-texel offset. Both cascades are res x res, so one value.
-        float texelUV = g_ShadowParams.z * 2.0f;
+        float texelUV = g_TerrShadePrm.z * 2.0f;
         float litN, minN, maxN, litF, minF, maxF;
-        pcf9(g_ShadowSampler,    uvN, clipN.z - g_ShadowParams.y,  texelUV, litN, minN, maxN);
-        pcf9(g_ShadowSamplerFar, uvF, clipF.z - g_CascadeParams.x, texelUV, litF, minF, maxF);
+        pcf9(g_ShadowSampler,    uvN, clipN.z - g_TerrShadePrm.y,  texelUV, litN, minN, maxN);
+        pcf9(g_ShadowSamplerFar, uvF, clipF.z - g_TerrShadeCascade.x, texelUV, litF, minF, maxF);
         lit    = inNear ? litN : litF;
         litMin = inNear ? minN : minF;
         litMax = inNear ? maxN : maxF;
@@ -199,9 +199,9 @@ float4 main(PS_INPUT input) : COLOR0
     litMin = min(litMin, geo);
     litMax = min(litMax, geo);
 
-    // Ronin @feature 10/10/2026 DX9: the shade's floor is the map's own (g_ShadeColour). The history below runs on the RED channel, as it
+    // Ronin @feature 10/10/2026 DX9: the shade's floor is the map's own (g_TerrShadeFloor). The history below runs on the RED channel, as it
     // always has; the colour is rebuilt from it at the return.
-    float3 shadeFloor = lerp(float3(0.45f, 0.45f, 0.45f), g_ShadeColour.rgb, g_ShadeColour.w);
+    float3 shadeFloor = lerp(float3(0.45f, 0.45f, 0.45f), g_TerrShadeFloor.rgb, g_TerrShadeFloor.w);
     float shade    = lerp(shadeFloor.r, 1.0f, lit);
     float shadeMin = lerp(shadeFloor.r, 1.0f, litMin);
     float shadeMax = lerp(shadeFloor.r, 1.0f, litMax);
@@ -211,7 +211,7 @@ float4 main(PS_INPUT input) : COLOR0
     // Ronin @feature 13/09/2026 DX9: §29i.3. NO history where a moving caster's shadow is or just was — the clamp let it
     // through at shadow edges, which was the blur that settled after a unit stopped.
     float hist = clamp(histT.r, shadeMin, shadeMax);
-    shade = lerp(shade, hist, g_ShadowParams.x * onScreen * (1.0f - strength));
+    shade = lerp(shade, hist, g_TerrShadePrm.x * onScreen * (1.0f - strength));
     // Ronin @feature 13/09/2026 DX9: §29i.3. ALPHA = moving-caster memory for next frame. The caller writes RGB only to the
     // frame, so it never reaches the screen.
     float litOut = saturate((shade - shadeFloor.r) / max(1.0f - shadeFloor.r, 0.001f));

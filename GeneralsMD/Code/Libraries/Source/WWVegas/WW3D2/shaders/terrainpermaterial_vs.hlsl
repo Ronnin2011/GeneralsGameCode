@@ -10,7 +10,7 @@
 // offset, which is fine because the noise texture wraps. If the terrain ever gains a
 // non-identity world transform this needs to multiply by g_world.
 
-float4x4 g_worldViewProj : register(c0);
+float4x4 g_SplatWVP : register(c0);
 
 struct VSInput
 {
@@ -37,7 +37,7 @@ VSOutput main(VSInput input)
 {
     VSOutput output;
 
-    output.pos = mul(float4(input.pos, 1.0f), g_worldViewProj);
+    output.pos = mul(float4(input.pos, 1.0f), g_SplatWVP);
     output.color = input.color;
     output.uvBase = input.uvBase;
     output.uvBlend = input.uvBlend;
