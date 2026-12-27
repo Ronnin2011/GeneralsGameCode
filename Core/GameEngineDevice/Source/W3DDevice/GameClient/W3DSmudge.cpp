@@ -485,6 +485,10 @@ void W3DSmudgeManager::render(RenderInfoClass& rinfo)
 	camera.Get_View_Matrix(&view);
 	camera.Get_Projection_Matrix(&proj);
 
+	// Ronin @bugfix 27/12/2026 DX9: before the copy, not after it: the smoke and fire waiting here were missing from the shimmer's picture.
+	// make sure background particles have finished drawing.
+	SortingRendererClass::Flush();	//draw sorted translucent polys like particles.
+
 	SurfaceClass::SurfaceDescription surface_desc;
 #ifdef USE_COPY_RECTS
 	SurfaceClass* background = m_backgroundTexture->Get_Surface_Level();
@@ -552,9 +556,6 @@ void W3DSmudgeManager::render(RenderInfoClass& rinfo)
 
 	SmudgeSetDeque::iterator setIt=m_usedSmudgeSetList.begin();	//first set that didn't fit into render batch.
 	Int count = 0;
-
-	// make sure background particles have finished drawing.
-	SortingRendererClass::Flush();	//draw sorted translucent polys like particles.
 
 	for(; setIt != m_usedSmudgeSetList.end(); ++setIt)
 	{
@@ -784,13 +785,6 @@ void W3DSmudgeManager::render(RenderInfoClass& rinfo)
 		// @bugfix Ronin 05/03/2026 Apply all deferred state, then override with our shader pair.
 		DX8Wrapper::Apply_Render_State_Changes();
 
-		// @bugfix Ronin 05/03/2026: DynamicVBAccessClass allocates from a shared dynamic VB
-		// at an offset. We must pass this as BaseVertexIndex to DrawIndexedPrimitive,
-		// otherwise we read stale vertices from the start of the buffer (producing the
-		// vanilla FFP effect instead of our distortion shader output).
-		const int baseVertexIndex = vb_access.Get_VB_Offset();
-
-
 		if (m_useDistortionShader && m_distortionVS && m_distortionPS && m_noiseTexture)
 		{
 			// @bugfix Ronin 05/03/2026: Bind BOTH vertex and pixel shaders as a matched pair.
@@ -830,12 +824,8 @@ void W3DSmudgeManager::render(RenderInfoClass& rinfo)
 		}
 
 		// Draw 
-		DX8Wrapper::Draw_Triangles(
-			baseVertexIndex,            // BaseVertexIndex
-			0,                          // MinVertexIndex
-			smudgesInRenderBatch * 5,   // NumVertices
-			0,                          // StartIndex
-			smudgesInRenderBatch * 4);  // PrimitiveCount
+		// Ronin @bugfix 27/12/2026 DX9: 4 triangles a smudge, not 5: the fifth came from whatever lay behind them in the shared buffer.
+		DX8Wrapper::Draw_Triangles(0, smudgesInRenderBatch * 4, 0, smudgesInRenderBatch * 5);
 
 		smudgesRemaining -= smudgesInRenderBatch;
 	}
