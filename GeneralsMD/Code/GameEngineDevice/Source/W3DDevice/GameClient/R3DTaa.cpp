@@ -2694,7 +2694,7 @@ Bool R3DTaa::preRender(const CameraClass &camera)
 	if (s_resolveProgram == NULL)
 		return FALSE;
 
-	// A script's view filter (black & white, motion blur, crossfade) already redirects the scene and owns the target.
+	// A script's view filter (motion blur, crossfade) already redirects the scene and owns the target.
 	// Those are cinematic and rare: stand down for the frame rather than fight over it.
 	if (!W3DShaderManager::canRenderToTexture() || W3DShaderManager::isRenderingToTexture())
 		return FALSE;

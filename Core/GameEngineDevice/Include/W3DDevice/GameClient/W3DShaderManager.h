@@ -216,9 +216,6 @@ protected:
 ///converts viewport to black & white.
 class ScreenBWFilter : public W3DFilterInterface
 {
-	IDirect3DPixelShader9* m_dwBWPixelShader;		///<D3D handle to pixel shader which tints texture to black & white. //Ronin @build DX9 Update
-	IDirect3DVertexDeclaration9* m_dwBWVertexDecl;  // Ronin @bugfix 03/11/2025: Store vertex declaration for device reset recreation
-
 public:
 	virtual Int init() override;			///<perform any one time initialization and validation
 	virtual Int shutdown() override;		///<release resources used by shader
