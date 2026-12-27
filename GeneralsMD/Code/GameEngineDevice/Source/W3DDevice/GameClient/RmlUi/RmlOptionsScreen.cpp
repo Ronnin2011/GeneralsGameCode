@@ -613,11 +613,14 @@ void RmlOptionsScreen::accept()
 	const bool textScaleChanged = iv.textScalePercent != m_interfaceLoaded.textScalePercent;
 	ApplyInterface(pref, iv);
 
-	if (m.detailLevel == GetDetailCustomLevel())
+	const bool customDetail = m.detailLevel == GetDetailCustomLevel();
+	if (customDetail)
 		ApplyCustomGraphicsSettings(pref, shownDetail());
+	// Ronin @bugfix 27/12/2026 DX9: the custom level in a match too: it gives the units already on the map their shadows.
+	if (!m.restricted || customDetail)
+		ApplyDetailLevel(pref, m.detailLevel);
 	if (!m.restricted)
 	{
-		ApplyDetailLevel(pref, m.detailLevel);
 		ApplyLANIPChoice(pref, GetIPChoiceIP(m.lanIP));
 		ApplyOnlineIPChoice(pref, GetIPChoiceIP(m.onlineIP));
 		ApplyFirewallPortOverride(pref, atoi(m.firewallPort.c_str()));
