@@ -54,7 +54,6 @@ Int				R3DShadowMap::m_resolution	= 0;
 Real			R3DShadowMap::m_maxShadowDistance = 1200.0f;
 Int				R3DShadowMap::m_quality		= R3DShadowMap::SHADOWQ_HIGH;
 Int				R3DShadowMap::m_splitCount	= 2;
-TextureClass	*R3DShadowMap::m_colorTarget[R3DShadowMap::MAX_SHADOW_SPLITS] = { NULL };
 ZTextureClass	*R3DShadowMap::m_depthTarget[R3DShadowMap::MAX_SHADOW_SPLITS] = { NULL };
 IDirect3DTexture9	*R3DShadowMap::m_accumTex[2]  = { NULL, NULL };
 IDirect3DTexture9	*R3DShadowMap::m_treeAccumTex[2]  = { NULL, NULL };
@@ -151,15 +150,14 @@ CameraClass		*R3DShadowMap::m_lightCamera	= NULL;
 
 Bool R3DShadowMap::isAvailable(void)
 {
-	return m_mode != SHADOWMAP_UNAVAILABLE && m_colorTarget[0] != NULL;
+	return m_mode != SHADOWMAP_UNAVAILABLE && m_depthTarget[0] != NULL;
 }
 
 TextureBaseClass *R3DShadowMap::peekShadowTexture(void)
 {
-	// On HW_DEPTH the depth texture IS the shadow map; the colour target is a bound dummy.
+	// The depth texture IS the shadow map.
 	// Ronin @feature 09/09/2026 DX9: §29i.3 step 2. Split 0 is the NEAR map; the far one is published separately.
-	return (m_mode == SHADOWMAP_HW_DEPTH) ? (TextureBaseClass *)m_depthTarget[0]
-										  : (TextureBaseClass *)m_colorTarget[0];
+	return m_depthTarget[0];
 }
 
 
@@ -202,23 +200,19 @@ Bool R3DShadowMap::init(Int resolution)
 		resolution = 2048;
 	m_resolution = resolution;
 
-	// Both targets go through TextureClass/ZTextureClass, so DX8TextureManagerClass recreates
-	// them across device reset with the render-target flag intact (§27c.1, verified).
-	// Ronin @bugfix 09/09/2026 DX9: §29i.3 step 2. ONE MATCHED PAIR PER SPLIT — a shared colour target
-	// makes the second split's bind a silent no-op, so its depth texture is never written.
+	// ZTextureClass, so DX8TextureManagerClass recreates them across device reset (§27c.1, verified).
+	// Ronin @perf 27/12/2026 DX9: depth alone. The colour beside it was never read: 16 MB a map at 2048, 36 MB at 3072.
 	// Ronin @feature 13/09/2026 DX9: §29i.3. Built here, NOT via Create_Render_Target — it rounds up to a power of two
 	// (dx8wrapper.cpp:4294), so 3072 would become a 4096 texture while every lookup assumes 3072.
 	for (Int i = 0; i < m_splitCount && i < MAX_SHADOW_SPLITS; ++i)
 	{
-		m_colorTarget[i] = NEW_REF(TextureClass, (resolution, resolution, WW3D_FORMAT_X8R8G8B8, MIP_LEVELS_1,
-												 TextureClass::POOL_DEFAULT, true));
-		if (m_colorTarget[i]->Peek_D3D_Base_Texture() == NULL)
-			REF_PTR_RELEASE(m_colorTarget[i]);
 		m_depthTarget[i] = NEW_REF(ZTextureClass, (resolution, resolution, WW3D_ZFORMAT_D24S8, MIP_LEVELS_1,
 												  TextureClass::POOL_DEFAULT));
+		if (m_depthTarget[i]->Peek_D3D_Base_Texture() == NULL)
+			REF_PTR_RELEASE(m_depthTarget[i]);
 	}
 
-	if (m_colorTarget[0] == NULL)
+	if (m_depthTarget[0] == NULL)
 	{
 #ifdef DEBUG_LOGGING
 		WWDEBUG_SAY(("[SHADOWMAP] %dx%d target creation FAILED", resolution, resolution));
@@ -245,10 +239,10 @@ void R3DShadowMap::shutdown(void)
 {
 	for (Int i = 0; i < MAX_SHADOW_SPLITS; ++i)
 	{
-		REF_PTR_RELEASE(m_colorTarget[i]);
 		REF_PTR_RELEASE(m_depthTarget[i]);
 		R3DPass::freeTexture(m_movingMaskTex[i]);
 	}
+	R3DPass::releaseNoColour();
 
 	releaseAccumTargets();
 	REF_PTR_RELEASE(m_lightCamera);
@@ -1390,10 +1384,5 @@ Bool R3DShadowMap::beginDepthPass(Int split)
 	// created — init only makes m_splitCount of them.
 	if (split < 0) split = 0;
 	if (split >= MAX_SHADOW_SPLITS) split = MAX_SHADOW_SPLITS - 1;
-	if (m_colorTarget[split] == NULL || m_depthTarget[split] == NULL)
-		return FALSE;
-
-	// Ronin @bugfix 09/09/2026 DX9: §29i.3 step 2. BOTH surfaces must be per-split. Set_Render_Target
-	// gates the whole bind — SetDepthStencilSurface included — on the COLOUR surface changing.
-	return R3DPass::beginDepthScene(m_colorTarget[split], m_depthTarget[split]);
+	return R3DPass::beginDepthScene(m_depthTarget[split]);
 }

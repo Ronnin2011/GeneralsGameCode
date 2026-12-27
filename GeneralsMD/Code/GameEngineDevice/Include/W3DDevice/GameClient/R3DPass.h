@@ -153,9 +153,10 @@ namespace R3DPass
 	void	view(float out[16]);					// Ronin @feature 26/12/2026 DX9: the camera's view alone, transposed likewise
 
 	// Ronin @feature 27/12/2026 DX9: round the stock renderer's own draws, not inside a pass: the scene once more, for its depth alone. Binds and
-	// clears the pair; no colour, no depth bias. Once for each pair, then endDepthScene() for the frame's own again.
-	Bool	beginDepthScene(TextureClass *target, ZTextureClass *depth);
+	// clears the depth buffer; no colour, no depth bias. Once for each buffer, then endDepthScene() for the frame's own again.
+	Bool	beginDepthScene(ZTextureClass *depth);
 	void	endDepthScene(void);
+	void	releaseNoColour(void);					// Ronin @perf 27/12/2026 DX9: what D3D9 binds beside such a depth buffer: before a device reset
 
 	// Ronin @feature 23/12/2026 DX9: begin() reads what a pass may change from the device; end() puts it back and hands
 	// the device to the stock renderer. keepConstants: the pixel constants too, for a pass among draws that set their own once.

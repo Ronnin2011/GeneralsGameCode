@@ -15,7 +15,6 @@
 #include "WWMath/matrix4.h"
 
 class TextureBaseClass;
-class TextureClass;
 class ZTextureClass;
 class FrustumClass;
 class CameraClass;
@@ -165,9 +164,7 @@ private:
 	static Real				m_maxShadowDistance;
 	static Int				m_quality;
 	static Int				m_splitCount;		// §29i.3 — set per tier by applyQuality, before init
-	// Ronin @bugfix 09/09/2026 DX9: §29i.3 step 2. ONE MATCHED PAIR PER SPLIT — colour AND depth. Two
-	// splits sharing a colour target make the second bind a silent no-op (dx8wrapper.cpp:4590).
-	static TextureClass		*m_colorTarget[MAX_SHADOW_SPLITS];
+	// Ronin @perf 27/12/2026 DX9: one per split, depth alone.
 	static ZTextureClass	*m_depthTarget[MAX_SHADOW_SPLITS];
 	// Ronin @feature 03/09/2026 DX9: §29j.13h. Screen-space shadow accumulation, ping-ponged. R3DPass's own
 	// targets, so DX8TextureManagerClass does NOT recreate them across a device reset the way
