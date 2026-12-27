@@ -239,6 +239,10 @@ if(MSVC)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/ScreenGray.pso"
             "${ZEROHOUR_INSTALL_PATH}/shaders/ScreenGray.pso"
+        # Ronin @build 27/12/2026 Snow and rain (R3DSnow).
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/Snow.vso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/Snow.vso"
         # Ronin @build 26/12/2026 The helicopters' rotor shadows (R3DLocalLights, dx8instancing).
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/RotorMap.vso"

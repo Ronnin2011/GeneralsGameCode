@@ -22,6 +22,7 @@
 #include "WW3D2/dx8todx9.h"
 
 #include "W3DDevice/GameClient/W3DSnow.h"
+#include "W3DDevice/GameClient/R3DSnow.h"
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "GameClient/View.h"
 #include "WW3D2/dx8wrapper.h"
@@ -32,20 +33,12 @@
 
 
 
-#define D3DFVF_POINTVERTEX (D3DFVF_XYZ)
-#define SNOW_BUFFER_SIZE 4096	//size of vertex buffer holding particles.
 #define SNOW_BATCH_SIZE	2048	//we render at most this many particles per drawprimitive call.  This number * 6 must be less than 65536 to fit into index buffer.
-
-struct POINTVERTEX
-{
-    Vector3 v;	//center of particle.
-};
 
 W3DSnowManager::W3DSnowManager()
 {
 	m_indexBuffer=nullptr;
 	m_snowTexture=nullptr;
-	m_VertexBufferD3D=nullptr;
 }
 
 W3DSnowManager::~W3DSnowManager()
@@ -64,10 +57,7 @@ void W3DSnowManager::ReleaseResources()
 {
 	REF_PTR_RELEASE(m_snowTexture);
 
-	if (m_VertexBufferD3D)
-		m_VertexBufferD3D->Release();
-
-	m_VertexBufferD3D=nullptr;
+	R3DSnow::releaseResources();	// Ronin @feature 27/12/2026 DX9
 
 	REF_PTR_RELEASE(m_indexBuffer);
 }
@@ -80,33 +70,8 @@ Bool W3DSnowManager::ReAcquireResources()
 	if (!TheWeatherSetting->m_snowEnabled)
 		return TRUE;	//no need for resources if snow is disabled.
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	if (TheWeatherSetting->m_usePointSprites && Renderer::Supports_Point_Sprites() && DX8Wrapper::_Get_D3D_Device8() != nullptr)
-#else
-	if (TheWeatherSetting->m_usePointSprites && Renderer::Supports_Point_Sprites())
-#endif
-	{
-		LPDIRECT3DDEVICE8 m_pDev=DX8Wrapper::_Get_D3D_Device8();
-
-		DEBUG_ASSERTCRASH(m_pDev, ("Trying to ReAcquireResources on W3DSnowManager without device"));
-
-		if (m_VertexBufferD3D == nullptr)
-		{
-			// Create vertex buffer
-
-			if (FAILED(m_pDev->CreateVertexBuffer
-			(
-				SNOW_BUFFER_SIZE*sizeof(POINTVERTEX),
-				D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC|D3DUSAGE_POINTS,
-				D3DFVF_POINTVERTEX,
-				D3DPOOL_DEFAULT,
-				&m_VertexBufferD3D,
-				NULL
-			)))
-				return FALSE;
-		}
-	}
-	else
+	// Ronin @feature 27/12/2026 DX9: the flakes on the pass layer (R3DSnow); its quads below are for SnowPointSprites = no or a missing program.
+	if (!TheWeatherSetting->m_usePointSprites || !R3DSnow::acquireResources())
 	{
 		m_indexBuffer=NEW_REF(DX8IndexBufferClass,(SNOW_BATCH_SIZE *6));	//allocate 2 triangles per flake, each with 3 indices.
 
@@ -139,10 +104,6 @@ Bool W3DSnowManager::ReAcquireResources()
 	}
 
 	m_snowTexture = WW3DAssetManager::Get_Instance()->Get_Texture(TheWeatherSetting->m_snowTexture.str());
-
-	m_dwBase = SNOW_BUFFER_SIZE;
-	m_dwDiscard = SNOW_BUFFER_SIZE;
-	m_dwFlush = SNOW_BATCH_SIZE;
 
 	return TRUE;
 }
@@ -272,16 +233,11 @@ void W3DSnowManager::renderSubBox(RenderInfoClass &rinfo, Int originX, Int origi
 	{
 		Int batchSize=totalPart;
 
-		if (batchSize > m_dwFlush)
-			batchSize = m_dwFlush;
+		if (batchSize > R3DSnow::MAX_FLAKES)
+			batchSize = R3DSnow::MAX_FLAKES;
 
-		if((m_dwBase + batchSize) > m_dwDiscard)
-			m_dwBase = 0;
-
-		POINTVERTEX* verts;
-
-		if(m_VertexBufferD3D->Lock(m_dwBase * sizeof(POINTVERTEX), batchSize * sizeof(POINTVERTEX),
-			(void **) &verts, m_dwBase ? D3DLOCK_NOOVERWRITE : D3DLOCK_DISCARD) != D3D_OK )
+		Vector3 *verts = R3DSnow::open(batchSize);	// Ronin @feature 27/12/2026 DX9
+		if (verts == nullptr)
 			return;	//couldn't lock buffer.
 
 		Int numberInBatch=0;
@@ -314,7 +270,7 @@ void W3DSnowManager::renderSubBox(RenderInfoClass &rinfo, Int originX, Int origi
 				snowCenter.X += m_driftX * (m_snowCeiling - h0);
 				snowCenter.Y += m_driftY * (m_snowCeiling - h0);
 
-				*(Vector3 *)verts=snowCenter;
+				*verts=snowCenter;
 				verts++;
 
 				numberInBatch++;
@@ -324,15 +280,9 @@ void W3DSnowManager::renderSubBox(RenderInfoClass &rinfo, Int originX, Int origi
 		}
 
 flush_particles:
-		m_VertexBufferD3D->Unlock();
-		//Render any particles that may be queued up.
-		if (numberInBatch)
-		{
-			Debug_Statistics::Record_DX8_Polys_And_Vertices(numberInBatch*2,numberInBatch*4,ShaderClass::_PresetOpaqueShader);
-			DX8Wrapper::_Get_D3D_Device8()->DrawPrimitive( D3DPT_POINTLIST, m_dwBase, numberInBatch);
-			totalPart -= numberInBatch;
-			m_dwBase += numberInBatch;
-		}
+		// Ronin @feature 27/12/2026 DX9: the batch is full, or the box is done: as many flakes as were asked for.
+		R3DSnow::draw();
+		totalPart -= numberInBatch;
 	}
 }
 
@@ -341,11 +291,8 @@ void W3DSnowManager::render(RenderInfoClass &rinfo)
 	if (!TheWeatherSetting->m_snowEnabled || !m_isVisible)
 		return;
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	Int usePointSprites = Renderer::Supports_Point_Sprites() && TheWeatherSetting->m_usePointSprites && DX8Wrapper::_Get_D3D_Device8() != nullptr;
-#else
-	Int usePointSprites = Renderer::Supports_Point_Sprites() && TheWeatherSetting->m_usePointSprites;
-#endif
+	// Ronin @feature 27/12/2026 DX9: the point sprites of 2003, drawn by R3DSnow.
+	const Bool usePointSprites = TheWeatherSetting->m_usePointSprites && R3DSnow::acquireResources();
 
 	//make sure the noise table is powers of 2 in dimensions.
 	WWASSERT(ISPOW2(SNOW_NOISE_X) && ISPOW2(SNOW_NOISE_Y));
@@ -419,44 +366,28 @@ void W3DSnowManager::render(RenderInfoClass &rinfo)
 	Real cameraOffset = fmod (camPos.Z,m_boxDimensions);
 	m_heightTraveled=m_time*m_velocity+cameraOffset;	//height that snow flake traveled this frame.
 
-	Matrix4x4 identity(true);
-	Renderer::Set_Transform(RenderTransform_World,identity);
-
-	Renderer::Set_Shader(ShaderClass::_PresetAlphaShader);
-
-	VertexMaterialClass *vmat=VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
-	Renderer::Set_Material(vmat);
-	REF_PTR_RELEASE(vmat);
-
 	//make sure we have all the resources we need
-	if (usePointSprites && !m_VertexBufferD3D)
+	if (!m_snowTexture || (!usePointSprites && !m_indexBuffer))
 		ReAcquireResources();
-
-	if (!usePointSprites && !m_indexBuffer)
-		ReAcquireResources();
-
-	Renderer::Set_Texture(0,m_snowTexture);
 
 	if (!usePointSprites)
 	{
+		Matrix4x4 identity(true);
+		Renderer::Set_Transform(RenderTransform_World,identity);
+
+		Renderer::Set_Shader(ShaderClass::_PresetAlphaShader);
+
+		VertexMaterialClass *vmat=VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
+		Renderer::Set_Material(vmat);
+		REF_PTR_RELEASE(vmat);
+
+		Renderer::Set_Texture(0,m_snowTexture);
 		renderAsQuads(rinfo,cubeOriginX,cubeOriginY,cubeDimX,cubeDimY);
 		return;
 	}
 
-	Vector3 snowCenter;
-
-	Renderer::Apply_Render_State_Changes();
-
-    // Set the render states for using point sprites
-	Renderer::Set_Point_Sprite_Enable( true );
-    Renderer::Set_Point_Scale_Enable( true );
-    Renderer::Set_Point_Size( m_pointSize, m_minPointSize, m_maxPointSize );
-    Renderer::Set_Point_Scale( 0.00f, 0.00f, 1.00f );
-
-	DX8Wrapper::_Get_D3D_Device8()->SetStreamSource( 0, m_VertexBufferD3D, 0, sizeof(POINTVERTEX) );
-  //DX8Wrapper::_Get_D3D_Device8()->SetFVF( D3DFVF_POINTVERTEX );
-	DX8Wrapper::BindLayoutFVF(D3DFVF_POINTVERTEX, "W3DSnowManager:render");
-	m_dwBase = SNOW_BUFFER_SIZE;	//start with a new vertex buffer each frame.
+	if (!R3DSnow::begin(m_snowTexture, m_pointSize, m_minPointSize, m_maxPointSize))	// Ronin @feature 27/12/2026 DX9
+		return;
 
 	m_leafDim = 45;	//cull boxes that are 20x20 emitters in size. Making them much smaller will result in too many draw calls.
 	m_totalRendered = 0;	//keep track of how many particles were rendered.
@@ -467,10 +398,7 @@ void W3DSnowManager::render(RenderInfoClass &rinfo)
 	m_cullOverscan = m_amplitude+m_quadSize + ((fabsf(m_driftX) > fabsf(m_driftY)) ? fabsf(m_driftX) : fabsf(m_driftY)) * m_boxDimensions;
 	renderSubBox(rinfo,cubeOriginX,cubeOriginY,cubeDimX,cubeDimY);
 
-	// Reset render states
-    Renderer::Set_Point_Sprite_Enable( false );
-    Renderer::Set_Point_Scale_Enable( false );
-
+	R3DSnow::end();
 }
 
 /**For hardware that doesn't support point sprites*/
