@@ -463,6 +463,14 @@ void R3DPass::view(float out[16])
 	D3DXMatrixTranspose((D3DXMATRIX *)out, &view);
 }
 
+void R3DPass::projection(float out[16])
+{
+	DX8Wrapper::Apply_Render_State_Changes();
+	D3DXMATRIX projection;
+	device()->GetTransform(D3DTS_PROJECTION, &projection);
+	D3DXMatrixTranspose((D3DXMATRIX *)out, &projection);
+}
+
 R3DPass::Layout *R3DPass::createLayout(const LayoutElement *elements, Int count)
 {
 	enum { MAX_ELEMENTS = 20 };

@@ -151,6 +151,7 @@ namespace R3DPass
 	void	worldViewProjection(float out[16]);		// the stock renderer's current world
 	void	eyePosition(float out[4]);				// the camera's position in the world, w 0
 	void	view(float out[16]);					// Ronin @feature 26/12/2026 DX9: the camera's view alone, transposed likewise
+	void	projection(float out[16]);				// Ronin @feature 27/12/2026 DX9: its projection alone, likewise
 
 	// Ronin @feature 27/12/2026 DX9: round the stock renderer's own draws, not inside a pass: the scene once more, for its depth alone. Binds and
 	// clears the depth buffer; no colour, no depth bias. Once for each buffer, then endDepthScene() for the frame's own again.
