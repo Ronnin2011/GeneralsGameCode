@@ -762,7 +762,7 @@ Bool R3DPass::createTarget(IDirect3DTexture9 *&texture, UnsignedInt width, Unsig
 	return (texture != NULL) ? TRUE : FALSE;
 }
 
-static Bool formatUsable(D3DFORMAT format, DWORD usage)
+static Bool formatUsable(D3DFORMAT format, DWORD usage, D3DRESOURCETYPE type = D3DRTYPE_TEXTURE)
 {
 	IDirect3D9 *d3d = NULL;
 	if (device() == NULL || FAILED(device()->GetDirect3D(&d3d)) || d3d == NULL)
@@ -770,7 +770,7 @@ static Bool formatUsable(D3DFORMAT format, DWORD usage)
 	D3DDEVICE_CREATION_PARAMETERS cp;
 	D3DDISPLAYMODE mode;
 	const Bool ok = (SUCCEEDED(device()->GetCreationParameters(&cp)) && SUCCEEDED(device()->GetDisplayMode(0, &mode)) &&
-		SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, mode.Format, usage, D3DRTYPE_TEXTURE, format))) ? TRUE : FALSE;
+		SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, mode.Format, usage, type, format))) ? TRUE : FALSE;
 	d3d->Release();
 	return ok;
 }
@@ -847,14 +847,53 @@ Bool R3DPass::fillTargetTexture(IDirect3DTexture9 *target, UnsignedInt argb)
 static Bool		s_depthScene = FALSE;
 static DWORD	s_depthSceneWrite = 0;
 
-Bool R3DPass::beginDepthScene(TextureClass *target, ZTextureClass *depth)
+// Ronin @perf 27/12/2026 DX9: D3D9 draws depth only beside a colour target of its size. 'NULL' is one without memory; a driver
+// that has none gets a plain one, the same for every depth buffer.
+static IDirect3DSurface9	*s_noColour = NULL;
+
+void R3DPass::releaseNoColour(void)
 {
-	if (device() == NULL || target == NULL || depth == NULL)
+	if (s_noColour != NULL)
+		s_noColour->Release();
+	s_noColour = NULL;
+}
+
+static IDirect3DSurface9 *noColour(UnsignedInt width, UnsignedInt height)
+{
+	D3DSURFACE_DESC desc;
+	if (s_noColour != NULL && SUCCEEDED(s_noColour->GetDesc(&desc)) && desc.Width == width && desc.Height == height)
+		return s_noColour;
+	R3DPass::releaseNoColour();
+	const D3DFORMAT none = (D3DFORMAT)MAKEFOURCC('N', 'U', 'L', 'L');
+	if (!formatUsable(none, D3DUSAGE_RENDERTARGET, D3DRTYPE_SURFACE) ||
+		FAILED(device()->CreateRenderTarget(width, height, none, D3DMULTISAMPLE_NONE, 0, FALSE, &s_noColour, NULL)))
+	{
+		s_noColour = NULL;
+		if (FAILED(device()->CreateRenderTarget(width, height, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &s_noColour, NULL)))
+			s_noColour = NULL;
+	}
+	return s_noColour;
+}
+
+Bool R3DPass::beginDepthScene(ZTextureClass *depth)
+{
+	IDirect3DSurface9 *z = (device() != NULL && depth != NULL && depth->Peek_D3D_Base_Texture() != NULL) ? depth->Get_D3D_Surface_Level() : NULL;
+	if (z == NULL)
 		return FALSE;
+	D3DSURFACE_DESC desc;
+	IDirect3DSurface9 *colour = SUCCEEDED(z->GetDesc(&desc)) ? noColour(desc.Width, desc.Height) : NULL;
+	if (colour == NULL)
+	{
+		z->Release();
+		return FALSE;
+	}
 	if (!s_depthScene)
 		device()->GetRenderState(D3DRS_COLORWRITEENABLE, &s_depthSceneWrite);
+	else
+		DX8Wrapper::Set_Render_Target((IDirect3DSurface8 *)NULL);		// the wrapper binds nothing while the colour target stays the same
 	s_depthScene = TRUE;
-	DX8Wrapper::Set_Render_Target_With_Z(target, depth);
+	DX8Wrapper::Set_Render_Target(colour, z);
+	z->Release();
 
 	// Ronin @bugfix 16/08/2026 DX9: §29h-11 ROOT CAUSE. This pass runs BEFORE WW3D::Begin_Render, on
 	// whatever state the projected-shadow render targets left on the device. With Z off there and the
@@ -874,7 +913,7 @@ Bool R3DPass::beginDepthScene(TextureClass *target, ZTextureClass *depth)
 	DX8Wrapper::Set_DX8_Render_State(D3DRS_DEPTHBIAS,           0);
 
 	// Far plane everywhere = "nothing occludes here". NOTE the 4th arg is dest_alpha, z is 5th.
-	DX8Wrapper::Clear(true, true, Vector3(1.0f, 1.0f, 1.0f), 0.0f, 1.0f);
+	DX8Wrapper::Clear(false, true, Vector3(1.0f, 1.0f, 1.0f), 0.0f, 1.0f);
 	return TRUE;
 }
 
