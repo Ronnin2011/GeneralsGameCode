@@ -762,25 +762,38 @@ Bool R3DPass::createTarget(IDirect3DTexture9 *&texture, UnsignedInt width, Unsig
 	return (texture != NULL) ? TRUE : FALSE;
 }
 
+static Bool formatUsable(D3DFORMAT format, DWORD usage)
+{
+	IDirect3D9 *d3d = NULL;
+	if (device() == NULL || FAILED(device()->GetDirect3D(&d3d)) || d3d == NULL)
+		return FALSE;
+	D3DDEVICE_CREATION_PARAMETERS cp;
+	D3DDISPLAYMODE mode;
+	const Bool ok = (SUCCEEDED(device()->GetCreationParameters(&cp)) && SUCCEEDED(device()->GetDisplayMode(0, &mode)) &&
+		SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, mode.Format, usage, D3DRTYPE_TEXTURE, format))) ? TRUE : FALSE;
+	d3d->Release();
+	return ok;
+}
+
 static UnsignedInt formatSupport(D3DFORMAT format)
 {
 	static const struct { DWORD usage; UnsignedInt can; } ASK[] = {
 		{ D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING, R3DPass::CAN_BLEND },
 		{ D3DUSAGE_QUERY_FILTER, R3DPass::CAN_FILTER }, { D3DUSAGE_QUERY_VERTEXTEXTURE, R3DPass::CAN_VERTEX_READ } };
-	IDirect3D9 *d3d = NULL;
-	if (device() == NULL || FAILED(device()->GetDirect3D(&d3d)) || d3d == NULL)
-		return 0;
 	UnsignedInt can = 0;
-	D3DDEVICE_CREATION_PARAMETERS cp;
-	D3DDISPLAYMODE mode;
-	if (SUCCEEDED(device()->GetCreationParameters(&cp)) && SUCCEEDED(device()->GetDisplayMode(0, &mode)))
-	{
-		for (Int i = 0; i < (Int)(sizeof(ASK) / sizeof(ASK[0])); ++i)
-			if (SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, mode.Format, ASK[i].usage, D3DRTYPE_TEXTURE, format)))
-				can |= ASK[i].can;
-	}
-	d3d->Release();
+	for (Int i = 0; i < (Int)(sizeof(ASK) / sizeof(ASK[0])); ++i)
+		if (formatUsable(format, ASK[i].usage))
+			can |= ASK[i].can;
 	return can;
+}
+
+// Ronin @feature 27/12/2026 DX9: D24S8, what the stock depth texture is made in; a size that is no power of two needs a GPU that takes one.
+Bool R3DPass::shadowMapSupport(UnsignedInt size)
+{
+	D3DCAPS9 caps;
+	if (!formatUsable(D3DFMT_D24S8, D3DUSAGE_DEPTHSTENCIL) || FAILED(device()->GetDeviceCaps(&caps)))
+		return FALSE;
+	return ((size & (size - 1)) == 0 || (caps.TextureCaps & D3DPTEXTURECAPS_POW2) == 0 || (caps.TextureCaps & D3DPTEXTURECAPS_NONPOW2CONDITIONAL) != 0) ? TRUE : FALSE;
 }
 
 UnsignedInt R3DPass::targetSupport(TargetFormat format)
@@ -828,6 +841,54 @@ Bool R3DPass::fillTargetTexture(IDirect3DTexture9 *target, UnsignedInt argb)
 	if (target == NULL || device() == NULL || FAILED(target->GetSurfaceLevel(0, &surface)))
 		return FALSE;
 	return fillSurface(surface, argb);
+}
+
+// Ronin @feature 27/12/2026 DX9: the wrapper's states, not a pass's: the stock renderer draws in between. The colour write is the frame's.
+static Bool		s_depthScene = FALSE;
+static DWORD	s_depthSceneWrite = 0;
+
+Bool R3DPass::beginDepthScene(TextureClass *target, ZTextureClass *depth)
+{
+	if (device() == NULL || target == NULL || depth == NULL)
+		return FALSE;
+	if (!s_depthScene)
+		device()->GetRenderState(D3DRS_COLORWRITEENABLE, &s_depthSceneWrite);
+	s_depthScene = TRUE;
+	DX8Wrapper::Set_Render_Target_With_Z(target, depth);
+
+	// Ronin @bugfix 16/08/2026 DX9: §29h-11 ROOT CAUSE. This pass runs BEFORE WW3D::Begin_Render, on
+	// whatever state the projected-shadow render targets left on the device. With Z off there and the
+	// wrapper cache believing it is on, every Set_DX8_Render_State(ZWRITEENABLE,TRUE) inside the scene
+	// render is a silent no-op: colour rasterises perfectly, the depth surface keeps the clear value,
+	// and the receiver reads "nothing occludes here" on every map. Invalidate so the cache is forced
+	// to re-assert against the device (§12a), then state the three Z modes this pass requires.
+	DX8Wrapper::Invalidate_Cached_Render_States();
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZENABLE,      D3DZB_TRUE);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZWRITEENABLE, TRUE);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC,        D3DCMP_LESSEQUAL);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, 0);
+	// Ronin @bugfix 17/08/2026 §29h-6 DX9: NO rasteriser bias — four sites zero
+	// D3DRS_SLOPESCALEDEPTHBIAS from inside the scene render, so it cannot survive. The bias lives on
+	// the RECEIVER instead (getDepthBias). Doc §10.
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_SLOPESCALEDEPTHBIAS, 0);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_DEPTHBIAS,           0);
+
+	// Far plane everywhere = "nothing occludes here". NOTE the 4th arg is dest_alpha, z is 5th.
+	DX8Wrapper::Clear(true, true, Vector3(1.0f, 1.0f, 1.0f), 0.0f, 1.0f);
+	return TRUE;
+}
+
+void R3DPass::endDepthScene(void)
+{
+	if (!s_depthScene)
+		return;
+	s_depthScene = FALSE;
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_SLOPESCALEDEPTHBIAS, 0);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_DEPTHBIAS,           0);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, s_depthSceneWrite);
+	// Restores the back buffer AND the default depth buffer — the same call the water reflection
+	// pass uses to come back (W3DWater.cpp:1521).
+	DX8Wrapper::Set_Render_Target((IDirect3DSurface8 *)NULL);
 }
 
 // Ronin @feature 23/12/2026 DX9: the states from the device, not the wrapper's cache (that holds a sentinel).

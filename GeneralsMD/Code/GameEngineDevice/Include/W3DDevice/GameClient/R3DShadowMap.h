@@ -23,8 +23,7 @@ class SceneClass;
 class RenderObjClass;
 
 // Forward-declared so this header does not drag in d3d9.h.
-struct IDirect3DVertexShader9;
-struct IDirect3DPixelShader9;
+struct IDirect3DTexture9;
 
 // Which depth representation the card gave us. Decided once, by probeCapabilities().
 enum ShadowMapMode
@@ -90,9 +89,8 @@ public:
 	// texture while rendering to screen (W3DDisplay.cpp:2149).
 	static void updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *scene);
 
-	// Binds THIS SPLIT's depth target and clears it. endDepthPass() once, after the last split.
+	// Binds THIS SPLIT's depth target and clears it. R3DPass::endDepthScene() once, after the last split.
 	static Bool beginDepthPass(Int split);
-	static void endDepthPass(void);
 
 	static ShadowMapMode getMode(void) { return m_mode; }
 	static Bool isAvailable(void);
@@ -154,7 +152,7 @@ public:
 	// Ronin @perf 19/08/2026 DX9: §29j.7 static caster bake.
 	static Bool isStaticCaster(RenderObjClass *robj);
 	static void rebuildStaticCasters(SceneClass *scene);
-	static void drawStaticCasters(void);
+	static void drawStaticCasters(Int split);
 	static void invalidateStaticCasters(void);
 	static void ensureStaticCasters(SceneClass *scene);
 
@@ -171,8 +169,8 @@ private:
 	// splits sharing a colour target make the second bind a silent no-op (dx8wrapper.cpp:4590).
 	static TextureClass		*m_colorTarget[MAX_SHADOW_SPLITS];
 	static ZTextureClass	*m_depthTarget[MAX_SHADOW_SPLITS];
-	// Ronin @feature 03/09/2026 DX9: §29j.13h. Screen-space shadow accumulation, ping-ponged. RAW D3D
-	// textures, so DX8TextureManagerClass does NOT recreate them across a device reset the way
+	// Ronin @feature 03/09/2026 DX9: §29j.13h. Screen-space shadow accumulation, ping-ponged. R3DPass's own
+	// targets, so DX8TextureManagerClass does NOT recreate them across a device reset the way
 	// Create_Render_Target's do — hence ensureAccumTargets(), which remakes them whenever the pointer
 	// or the resolution goes stale. NULL degrades cleanly to the direct-to-framebuffer path.
 	static IDirect3DTexture9	*m_accumTex[2];
@@ -184,10 +182,10 @@ private:
 
 	static IDirect3DTexture9	*m_treeAccumTex[2];
 	// Ronin @feature 13/09/2026 DX9: §29i.3. MOVING-caster mask per split: a CPU grid filled during that split's depth
-	// render and uploaded right after. MANAGED pool, so a device reset needs none of the accum path's recreate logic.
+	// render and uploaded right after.
 	enum { MOVING_MASK_RES = 128 };
 	static IDirect3DTexture9	*m_movingMaskTex[MAX_SHADOW_SPLITS];
-	static unsigned char		m_movingMaskGrid[MOVING_MASK_RES * MOVING_MASK_RES];
+	static UnsignedInt			m_movingMaskGrid[MOVING_MASK_RES * MOVING_MASK_RES];
 	static Int					m_movingMaskSplit;		// split whose depth render is running; -1 outside it
 	static void					beginMovingMask(Int split);
 	static void					uploadMovingMask(Int split);
