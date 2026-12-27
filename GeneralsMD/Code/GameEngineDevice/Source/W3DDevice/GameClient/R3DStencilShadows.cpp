@@ -1,6 +1,7 @@
 /*
 **	Command & Conquer Generals Zero Hour(tm)
-**	DX9 port: the stencil shadows - the shadows of units and buildings while the sun's shadow map is off.
+**	DX9 port: the stencil shadows - the shadows of units and buildings while the sun's shadow map is off - and the colour of units
+**	behind buildings.
 */
 
 // Ronin @feature 27/12/2026 DX9: the stencil shadows' draws (docs/PassLayer_Design.md). See R3DStencilShadows.h.
@@ -29,6 +30,14 @@ static const R3DPass::State VOLUME_STATE = {
 static const R3DPass::State FILL_STATE = {
 	TRUE, R3DPass::BLEND_DEST_COLOR, R3DPass::BLEND_ZERO,
 	FALSE, FALSE, R3DPass::CMP_ALWAYS, 0.0f, 0.0f, R3DPass::CULL_NONE, R3DPass::WRITE_RGB };
+// Ronin @feature 27/12/2026 DX9: a hidden unit's colour over the picture; which channels it may write stays the frame's.
+static const R3DPass::State HIDDEN_STATE = {
+	TRUE, R3DPass::BLEND_SRC_ALPHA, R3DPass::BLEND_INV_SRC_ALPHA,
+	FALSE, FALSE, R3DPass::CMP_ALWAYS, 0.0f, 0.0f, R3DPass::CULL_NONE, R3DPass::WRITE_RGB, TRUE };
+// The stencil alone.
+static const R3DPass::State PACK_STATE = {
+	FALSE, R3DPass::BLEND_ONE, R3DPass::BLEND_ZERO,
+	FALSE, FALSE, R3DPass::CMP_ALWAYS, 0.0f, 0.0f, R3DPass::CULL_NONE, 0 };
 
 enum { OCCLUDER = 0x80 };		// the bit of a building that may hide units; the ones below it say whose unit is behind it
 
@@ -62,7 +71,7 @@ Bool R3DStencilShadows::beginVolumes(UnsignedInt occluderBits)
 	// building: more bits than the building's own. With that bit alone in use, the bit itself says so.
 	const R3DPass::Stencil count = {
 		(occluderBits == 0x80808080) ? R3DPass::CMP_NOT_EQUAL : R3DPass::CMP_GREATER_EQUAL, OCCLUDER, occluderBits & 0xff, ~occluderBits & 0xff,
-		R3DPass::STENCIL_DOWN, R3DPass::STENCIL_UP };
+		R3DPass::STENCIL_DOWN, R3DPass::STENCIL_UP, R3DPass::STENCIL_KEEP };
 	R3DPass::setStencil(count);
 	s_vertices = NULL;
 	s_indices = NULL;
@@ -116,7 +125,8 @@ void R3DStencilShadows::endVolumes(void)
 	R3DPass::end();
 }
 
-void R3DStencilShadows::darken(UnsignedInt occluderBits, UnsignedInt color)
+// Ronin @feature 27/12/2026 DX9: one colour (ARGB) over the whole view, wherever the stencil lets it. A pass of its own.
+static void fillView(const R3DPass::State &state, const R3DPass::Stencil &stencil, UnsignedInt color)
 {
 	if (s_fill == NULL || !R3DPass::begin())
 		return;
@@ -129,12 +139,31 @@ void R3DStencilShadows::darken(UnsignedInt occluderBits, UnsignedInt color)
 			{ -1.0f - dx,  1.0f + dy, 0.0f, 0.0f, 0.0f }, {  1.0f - dx,  1.0f + dy, 0.0f, 1.0f, 0.0f },
 			{ -1.0f - dx, -1.0f + dy, 0.0f, 0.0f, 1.0f }, {  1.0f - dx, -1.0f + dy, 0.0f, 1.0f, 1.0f } };
 		R3DPass::setProgram(s_fill);
-		R3DPass::setState(FILL_STATE);
-		const R3DPass::Stencil shaded = {		// 1 or more in the bits that count
-			R3DPass::CMP_LESS_EQUAL, 1, ~occluderBits & 0xff, 0, R3DPass::STENCIL_KEEP, R3DPass::STENCIL_KEEP };
-		R3DPass::setStencil(shaded);
+		R3DPass::setState(state);
+		R3DPass::setStencil(stencil);
 		R3DPass::setUniform(s_uColor, rgba, 1);
 		R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_STRIP, 2, quad, sizeof(quad[0]));
 	}
 	R3DPass::end();
+}
+
+void R3DStencilShadows::darken(UnsignedInt occluderBits, UnsignedInt color)
+{
+	const R3DPass::Stencil shaded = {		// 1 or more in the bits that count
+		R3DPass::CMP_LESS_EQUAL, 1, ~occluderBits & 0xff, 0, R3DPass::STENCIL_KEEP, R3DPass::STENCIL_KEEP, R3DPass::STENCIL_KEEP };
+	fillView(FILL_STATE, shaded, color);
+}
+
+void R3DStencilShadows::colorHidden(UnsignedInt stencilBits, UnsignedInt color)
+{
+	const R3DPass::Stencil hidden = {
+		R3DPass::CMP_EQUAL, stencilBits & 0xff, 0xff, 0, R3DPass::STENCIL_KEEP, R3DPass::STENCIL_KEEP, R3DPass::STENCIL_KEEP };
+	fillView(HIDDEN_STATE, hidden, color);
+}
+
+void R3DStencilShadows::packHidden(UnsignedInt occluderBits)
+{
+	const R3DPass::Stencil pack = {		// more bits than the building's own: a unit behind it
+		R3DPass::CMP_LESS, OCCLUDER, occluderBits & 0xff, 0xff, R3DPass::STENCIL_REPLACE, R3DPass::STENCIL_REPLACE, R3DPass::STENCIL_ZERO };
+	fillView(PACK_STATE, pack, 0);
 }

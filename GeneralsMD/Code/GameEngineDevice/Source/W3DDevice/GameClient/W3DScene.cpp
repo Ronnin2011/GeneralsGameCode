@@ -59,6 +59,7 @@
 #include "W3DDevice/GameClient/R3DSsao.h"
 #include "W3DDevice/GameClient/R3DLocalLights.h"	// Ronin @feature 09/10/2026 DX9: local lights drawn in screen space
 #include "W3DDevice/GameClient/R3DShadowMapState.h"
+#include "W3DDevice/GameClient/R3DStencilShadows.h"	// Ronin @feature 27/12/2026 DX9: the colour of units behind buildings
 #include "W3DDevice/GameClient/W3DStatusCircle.h"
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 #include "W3DDevice/GameClient/W3DShroud.h"
@@ -1538,6 +1539,16 @@ Int playerIndexToColorIndex(Int playerIndex)
 stencil mask*/
 void renderStenciledPlayerColor( UnsignedInt color, UnsignedInt stencilRef, Bool clear=FALSE)
 {
+#if !defined(GGC_RENDER_BACKEND_BGFX)
+	// Ronin @feature 27/12/2026 DX9: through the pass layer. A depth pass shows no colour, and nothing reads its stencil after this.
+	if (TheTerrainShadowPass.inDepthPass || !DX8Wrapper::_Is_Triangle_Draw_Enabled())
+		return;
+	Renderer::Apply_Render_State_Changes();	//a camera still waiting reaches the device first
+	if (clear)
+		R3DStencilShadows::packHidden((UnsignedInt)TheW3DShadowManager->getStencilShadowMask());
+	else
+		R3DStencilShadows::colorHidden(stencilRef, color);
+#else
 	struct _TRANSLITVERTEX {
 	    Vector4 p;
 		DWORD color;   // diffuse color
@@ -1696,7 +1707,7 @@ void renderStenciledPlayerColor( UnsignedInt color, UnsignedInt stencilRef, Bool
 
 	if (oldColorWriteEnable != 0x12345678)
 		Renderer::Set_Color_Write_Mask(oldColorWriteEnable);
-
+#endif
 }
 
 #define MAX_VISIBLE_OCCLUDED_PLAYER_OBJECTS	512 //maximum number of occluded objects permitted per player

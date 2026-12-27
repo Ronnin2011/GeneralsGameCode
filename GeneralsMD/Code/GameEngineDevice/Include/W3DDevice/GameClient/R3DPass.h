@@ -61,15 +61,16 @@ namespace R3DPass
 
 	// Ronin @feature 27/12/2026 DX9: the 8 bits a pixel keeps beside its depth: a test and a count, for a pass that marks pixels first and colours
 	// the marked ones after. Both faces of a triangle at once, by the way they turn on the screen.
-	enum StencilOp	{ STENCIL_KEEP, STENCIL_UP, STENCIL_DOWN };		// one more, one less: past the end it goes round
+	enum StencilOp	{ STENCIL_KEEP, STENCIL_UP, STENCIL_DOWN, STENCIL_REPLACE, STENCIL_ZERO };	// one more, one less (past the end it goes round), the reference, 0
 	struct Stencil
 	{
 		Compare		func;			// the reference against the pixel's bits, readMask's of both: CMP_LESS_EQUAL = reference <= pixel
 		UnsignedInt	reference;
 		UnsignedInt	readMask;
 		UnsignedInt	writeMask;		// the bits a count may change
-		StencilOp	passCW;			// where this test and the depth test both pass; elsewhere the bits stay
+		StencilOp	passCW;			// where this test and the depth test both pass
 		StencilOp	passCCW;
+		StencilOp	fail;			// where this test fails, both faces; where the depth test alone does the bits stay
 	};
 
 	// Ronin @feature 23/12/2026 DX9: how a texture slot samples: its filters, the mip filter, wrap or clamp (u and v alike).
