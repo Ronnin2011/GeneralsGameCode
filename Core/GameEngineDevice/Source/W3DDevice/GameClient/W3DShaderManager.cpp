@@ -67,6 +67,7 @@
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 #include "W3DDevice/GameClient/W3DSmudge.h"
+#include "W3DDevice/GameClient/R3DScreenFilters.h"
 #include "GameClient/View.h"
 #include "GameClient/CommandXlat.h"
 #include "GameClient/Display.h"
@@ -293,120 +294,41 @@ W3DFilterInterface *ScreenBWFilterList[]=
 
 Int ScreenBWFilter::init()
 {
-	Int res;
-	HRESULT hr;
-
-	m_dwBWPixelShader = nullptr;
-	m_dwBWVertexDecl = nullptr;  // Ronin @bugfix 21/01/2026: Initialize vertex declaration
 	m_curFadeFrame = 0;
 
-	if (!W3DShaderManager::canRenderToTexture()) {
-		// Have to be able to render to texture.
-		return false;
-	}
+	// Ronin @feature 27/12/2026 DX9: drawn by R3DScreenFilters; without its program the version for old cards below.
+	if (!R3DScreenFilters::acquireResources())
+		return FALSE;
 
-	if ((res=W3DShaderManager::getChipset()) != 0)
-	{
-		if (res >= DC_GENERIC_PIXEL_SHADER_1_1)
-		{
-			//shader declaration - Ronin @build 28/10/2025 DX9: Use D3DVERTEXELEMENT9 instead of D3DVSD_* macros
-			D3DVERTEXELEMENT9 Declaration[] = {
-					{0, 0,  D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0}, // Position
-					{0, 12, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR,  0}, // Diffuse
-					{0, 16, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0}, //  Texture Coordinates
-					D3DDECL_END()
-			};
-
-			hr = DX8Wrapper::_Get_D3D_Device8()->CreateVertexDeclaration(Declaration, &m_dwBWVertexDecl);
-			if (FAILED(hr)) {
-				WWDEBUG_SAY(("Failed to create vertex declaration for BW filter: 0x%08X", hr));
-				return FALSE;
-			}
-
-
-			//Monochrome pixel shader.
-			hr = W3DShaderManager::LoadAndCreateD3DShader("shaders\\monochrome.pso", Declaration, 0, false, (void**)&m_dwBWPixelShader);
-			if (FAILED(hr))
-			{
-				if (m_dwBWVertexDecl) m_dwBWVertexDecl->Release();
-				m_dwBWVertexDecl = nullptr;
-				return FALSE;
-		}
-			W3DFilters[FT_VIEW_BW_FILTER]=&screenBWFilter;
-
-			return TRUE;
-		}
-	}
-	return FALSE;
+	W3DFilters[FT_VIEW_BW_FILTER]=&screenBWFilter;
+	return TRUE;
 }
 
+// Ronin @feature 27/12/2026 DX9: the scene is drawn as always, not into a texture: TAA, MSAA and HDR stay on.
 Bool ScreenBWFilter::preRender(Bool &skipRender, CustomScenePassModes &scenePassMode)
 {
 	skipRender = false;
-	W3DShaderManager::startRenderToTexture();
 	return true;
 }
 
 Bool ScreenBWFilter::postRender(FilterModes mode, Coord2D &scrollDelta,Bool &doExtraRender)
 {
-	IDirect3DTexture8 * tex =	W3DShaderManager::endRenderToTexture();
-	DEBUG_ASSERTCRASH(tex, ("Require rendered texture."));
-	if (!tex) return false;
 	if (!set(mode)) return false;
 
-	LPDIRECT3DDEVICE8 pDev=DX8Wrapper::_Get_D3D_Device8();
-
-	struct _TRANS_LIT_TEX_VERTEX {
-		D3DXVECTOR4 p;
-		D3DCOLOR color;   // diffuse color
-		float	u;
-		float	v;
-	} v[4];
-
-	Int xpos, ypos, width, height;
-
-	DX8Wrapper::_Get_D3D_Device8()->SetTexture(0,tex);	//previously rendered frame inside this texture
-	TheTacticalView->getOrigin(&xpos,&ypos);
-	width=TheTacticalView->getWidth();
-	height=TheTacticalView->getHeight();
-
-	//bottom right
-	v[0].p = D3DXVECTOR4( xpos+width-0.5f, ypos+height-0.5f, 0.0f, 1.0f );
-	v[0].u = (Real)(xpos+width)/(Real)TheDisplay->getWidth();	v[0].v = (Real)(ypos+height)/(Real)TheDisplay->getHeight();
-	//top right
-	v[1].p = D3DXVECTOR4( xpos+width-0.5f, ypos-0.5f, 0.0f, 1.0f );
-	v[1].u = (Real)(xpos+width)/(Real)TheDisplay->getWidth();	v[1].v = (Real)(ypos)/(Real)TheDisplay->getHeight();
-	//bottom left
-	v[2].p = D3DXVECTOR4(  xpos-0.5f, ypos+height-0.5f, 0.0f, 1.0f );
-	v[2].u = (Real)(xpos)/(Real)TheDisplay->getWidth();	v[2].v = (Real)(ypos+height)/(Real)TheDisplay->getHeight();
-	//top left
-	v[3].p = D3DXVECTOR4(  xpos-0.5f,  ypos-0.5f, 0.0f, 1.0f );
-	v[3].u = (Real)(xpos)/(Real)TheDisplay->getWidth();	v[3].v = (Real)(ypos)/(Real)TheDisplay->getHeight();
-	v[0].color = 0xffffffff;
-	v[1].color = 0xffffffff;
-	v[2].color = 0xffffffff;
-	v[3].color = 0xffffffff;
-
-	//draw polygons like this is very inefficient but for only 2 triangles, it's
-	//not worth bothering with index/vertex buffers.
-
-	// @bugfix Ronin 17/01/2026 Bind FVF via wrapper to avoid decl/FVF desync across filters
-	DX8Wrapper::BindLayoutFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1, "ScreenBWFilter::postRender");
-
-	pDev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(_TRANS_LIT_TEX_VERTEX));
-
-	reset();
-	return true;
+	// Ronin @feature 27/12/2026 DX9: the finished picture towards its brightness, in the mode's colour.
+	const float tint[3] = {
+		(mode == FM_VIEW_BW_GREEN_AND_WHITE) ? 0.0f : 1.0f,
+		(mode == FM_VIEW_BW_RED_AND_WHITE) ? 0.0f : 1.0f,
+		(mode == FM_VIEW_BW_BLACK_AND_WHITE) ? 1.0f : 0.0f };
+	Int x, y;
+	TheTacticalView->getOrigin(&x, &y);
+	return R3DScreenFilters::drawGray(tint, m_curFadeValue, x, y, TheTacticalView->getWidth(), TheTacticalView->getHeight());
 }
 
 Int ScreenBWFilter::set(FilterModes mode)
 {
-	HRESULT hr;
-
 	if (mode > FM_NULL_MODE)
 	{
-		//rendering a quad with redirected rendering surface tinted by pixel shader
-
 		if (m_fadeDirection > 0)
 		{
 			//turning effect on
@@ -442,66 +364,6 @@ Int ScreenBWFilter::set(FilterModes mode)
 				m_fadeDirection = 0;
 			}
 		}
-
-		VertexMaterialClass *vmat=VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
-		Renderer::Set_Material(vmat);
-		REF_PTR_RELEASE(vmat);	//no need to keep a reference since it's a preset.
-		Renderer::Set_Shader(ShaderClass::_PresetOpaqueShader);
-		Renderer::Set_Texture(0,nullptr);
-		Renderer::Apply_Render_State_Changes();	//force update of view and projection matrices
-
-		Renderer::Set_Depth_Compare(RenderCompare_Always);
-		Renderer::Set_Depth_Write_Enable(false);
-		Renderer::Apply_Render_State_Changes();	//force update of view and projection matrices
-
-		if (m_dwBWVertexDecl) {
-			BIND_LAYOUT_DECL(m_dwBWVertexDecl);
-		}
-
-		// Set pixel shader
-		hr = DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(m_dwBWPixelShader);
-		D3DXVECTOR4 tempVec0(0.3f, 0.59f, 0.11f, 1.0f);
-		DX8Wrapper::_Get_D3D_Device8()->SetPixelShaderConstantF(0, (const float*)&tempVec0, 1);
-
-		D3DXVECTOR4	color(1.0f,1.0f,1.0f,1.0f);	//multiply color
-
-		if (mode == FM_VIEW_BW_BLACK_AND_WHITE)
-		{	//back & white mode
-			color.x=1.0f;
-			color.y=1.0f;
-			color.z=1.0f;
-		}
-		if (mode == FM_VIEW_BW_RED_AND_WHITE)
-		{	//red is on
-			color.x = 1.0f;
-			color.y = 0.0f;
-			color.z = 0.0f;
-			//inverse red is on
-			//red is on
-//			color.x = 0.0f;
-//			color.y = 1.0f;
-//			color.z = 1.0f;
-		}
-		if (mode == FM_VIEW_BW_GREEN_AND_WHITE)
-		{
-			color.x = 0.0f;
-			color.y = 1.0f;
-			color.z = 0.0f;
-		}
-
-		DX8Wrapper::_Get_D3D_Device8()->SetPixelShaderConstantF(1, (const float*)color, 1);
-
-		D3DXVECTOR4 tempVec2(m_curFadeValue, m_curFadeValue, m_curFadeValue, 1.0f);
-
-		DX8Wrapper::_Get_D3D_Device8()->SetPixelShaderConstantF(2,	D3DXVECTOR4(m_curFadeValue, m_curFadeValue, m_curFadeValue, 1.0f), 1);
-
-				/*		DX8Wrapper::_Get_D3D_Device8()->SetPixelShaderConstantF(2,   D3DXVECTOR4(150.0f/255.0f, 150.0f/255.0f, 150.0f/255.0f, 0.0f), 1);
-		DX8Wrapper::_Get_D3D_Device8()->SetPixelShaderConstantF(3,   D3DXVECTOR4((765.0f/450.0f)/3, (765.0f/450.0f)/3, (765.0f/450.0f)/3, 1.0f), 1);
-		DX8Wrapper::_Get_D3D_Device8()->SetPixelShaderConstantF(4,   D3DXVECTOR4(0.5f, 0.5f, 0.5f, 0), 1);
-		DX8Wrapper::_Get_D3D_Device8()->SetPixelShaderConstantF(5,   D3DXVECTOR4((60.0f)/255.0f, (60.0f)/255.0f, (60.0f)/255.0f, 0), 1);
-		DX8Wrapper::_Get_D3D_Device8()->SetPixelShaderConstantF(6,   D3DXVECTOR4((157.0f)/255.0f, (157.0f)/255.0f, (157.0f)/255.0f, 0), 1);
-		DX8Wrapper::_Get_D3D_Device8()->SetPixelShaderConstantF(7,   D3DXVECTOR4((30.0f)/255.0f, (30.0f)/255.0f, (30.0f)/255.0f, 0), 1);
-*/
 		return true;
 	}
 	return false;
@@ -509,26 +371,12 @@ Int ScreenBWFilter::set(FilterModes mode)
 
 void ScreenBWFilter::reset()
 {
-	DX8Wrapper::_Get_D3D_Device8()->SetTexture(0,nullptr);	//previously rendered frame inside this texture
-	DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(nullptr);	//turn off pixel shader
-	Renderer::Invalidate_Cached_Render_States();
+	// Ronin @feature 27/12/2026 DX9: the pass layer puts the device back itself.
 }
 
 Int ScreenBWFilter::shutdown()
 {
-	// Ronin @bugfix 03/11/2025: Release vertex declaration alongside shader
-	if (m_dwBWPixelShader) {
-		m_dwBWPixelShader->Release();
-		m_dwBWPixelShader = nullptr;
-	}
-
-	if (m_dwBWVertexDecl) {
-		  m_dwBWVertexDecl->Release();
-	  	m_dwBWVertexDecl = nullptr;
-	}
-
-	//m_dwBWPixelShader = nullptr;
-
+	R3DScreenFilters::releaseResources();
 	return TRUE;
 }
 
