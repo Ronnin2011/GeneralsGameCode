@@ -101,6 +101,14 @@ static const D3DRENDERSTATETYPE PASS_STATES[] = {
 enum { PASS_STATE_COUNT = sizeof(PASS_STATES) / sizeof(PASS_STATES[0]) };
 static DWORD s_savedStates[PASS_STATE_COUNT];
 
+// Ronin @feature 27/12/2026 DX9: what setStencil changes, read the first time a pass uses it.
+static const D3DRENDERSTATETYPE STENCIL_STATES[] = {
+	D3DRS_STENCILFUNC, D3DRS_STENCILREF, D3DRS_STENCILMASK, D3DRS_STENCILWRITEMASK, D3DRS_STENCILFAIL, D3DRS_STENCILZFAIL, D3DRS_STENCILPASS,
+	D3DRS_TWOSIDEDSTENCILMODE, D3DRS_CCW_STENCILFUNC, D3DRS_CCW_STENCILFAIL, D3DRS_CCW_STENCILZFAIL, D3DRS_CCW_STENCILPASS };
+enum { STENCIL_STATE_COUNT = sizeof(STENCIL_STATES) / sizeof(STENCIL_STATES[0]) };
+static DWORD	s_savedStencil[STENCIL_STATE_COUNT];
+static Bool		s_stencilSaved = FALSE;
+
 // Ronin @feature 23/12/2026 DX9: a slot's sampler states, saved the first time a pass sets them; the slots it bound.
 static const D3DSAMPLERSTATETYPE SAMPLER_STATES[] = {
 	D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER };
@@ -964,6 +972,7 @@ Bool R3DPass::begin(Bool keepConstants)
 	s_ownDepth = FALSE;
 	s_viewChanged = FALSE;
 	s_scissorChanged = FALSE;
+	s_stencilSaved = FALSE;
 	s_haveViewport = SUCCEEDED(dev->GetViewport(&s_frameViewport)) ? TRUE : FALSE;
 	s_constantsKept = (keepConstants && SUCCEEDED(dev->GetPixelShaderConstantF(0, &s_savedConstants[0][0], PS_CONSTANTS))) ? TRUE : FALSE;
 	return TRUE;
@@ -1313,6 +1322,39 @@ void R3DPass::setState(const State &s)
 	dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, s.frameOwn ? frameState(D3DRS_SLOPESCALEDEPTHBIAS) : floatBits(s.slopeBias));
 }
 
+// Ronin @feature 27/12/2026 DX9: D3D9 tells the two faces apart in its two-sided mode; the other two outcomes keep the bits.
+static DWORD stencilOpOf(R3DPass::StencilOp op)
+{
+	switch (op)
+	{
+		case R3DPass::STENCIL_UP:		return D3DSTENCILOP_INCR;
+		case R3DPass::STENCIL_DOWN:		return D3DSTENCILOP_DECR;
+		default:						return D3DSTENCILOP_KEEP;
+	}
+}
+
+void R3DPass::setStencil(const Stencil &s)
+{
+	IDirect3DDevice9 *dev = device();
+	if (!s_stencilSaved)
+		for (Int i = 0; i < STENCIL_STATE_COUNT; ++i)
+			dev->GetRenderState(STENCIL_STATES[i], &s_savedStencil[i]);
+	s_stencilSaved = TRUE;
+	dev->SetRenderState(D3DRS_STENCILENABLE, TRUE);
+	dev->SetRenderState(D3DRS_TWOSIDEDSTENCILMODE, TRUE);
+	dev->SetRenderState(D3DRS_STENCILREF, (DWORD)s.reference);
+	dev->SetRenderState(D3DRS_STENCILMASK, (DWORD)s.readMask);
+	dev->SetRenderState(D3DRS_STENCILWRITEMASK, (DWORD)s.writeMask);
+	dev->SetRenderState(D3DRS_STENCILFUNC, compareOf(s.func));
+	dev->SetRenderState(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
+	dev->SetRenderState(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
+	dev->SetRenderState(D3DRS_STENCILPASS, stencilOpOf(s.passCW));
+	dev->SetRenderState(D3DRS_CCW_STENCILFUNC, compareOf(s.func));
+	dev->SetRenderState(D3DRS_CCW_STENCILFAIL, D3DSTENCILOP_KEEP);
+	dev->SetRenderState(D3DRS_CCW_STENCILZFAIL, D3DSTENCILOP_KEEP);
+	dev->SetRenderState(D3DRS_CCW_STENCILPASS, stencilOpOf(s.passCCW));
+}
+
 static void saveSampler(Int slot)
 {
 	const UnsignedInt bit = 1u << slot;
@@ -1510,6 +1552,10 @@ void R3DPass::end(void)
 	dev->SetPixelShader(NULL);
 	for (Int i = 0; i < PASS_STATE_COUNT; ++i)
 		dev->SetRenderState(PASS_STATES[i], s_savedStates[i]);
+	if (s_stencilSaved)		// Ronin @feature 27/12/2026 DX9: likewise
+		for (Int i = 0; i < STENCIL_STATE_COUNT; ++i)
+			dev->SetRenderState(STENCIL_STATES[i], s_savedStencil[i]);
+	s_stencilSaved = FALSE;
 	for (Int slot = 0; slot < MAX_SLOTS; ++slot)
 	{
 		const UnsignedInt bit = 1u << slot;

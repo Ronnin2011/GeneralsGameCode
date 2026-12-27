@@ -40,8 +40,8 @@ namespace R3DPass
 	enum			{ WRITE_R = 1, WRITE_G = 2, WRITE_B = 4, WRITE_A = 8, WRITE_RGB = 7, WRITE_RGBA = 15 };
 	enum			{ MAX_SLOTS = 16 };
 
-	// Ronin @feature 23/12/2026 DX9: a pass's state, set whole. Blend adds, colour and alpha alike; alpha test, fog and
-	// stencil stay off in a pass (an alpha test is clip() in its program).
+	// Ronin @feature 23/12/2026 DX9: a pass's state, set whole. Blend adds, colour and alpha alike; alpha test and fog
+	// stay off in a pass (an alpha test is clip() in its program), the stencil too without setStencil.
 	struct State
 	{
 		Bool		blend;
@@ -57,6 +57,19 @@ namespace R3DPass
 		// Ronin @feature 26/12/2026 DX9: TRUE = the colour write, the depth bias and the stencil stay the frame's (begin() found them): for a pass
 		// that draws the scene's own objects, in its depth passes and its stencil marks too. Left out = FALSE.
 		Bool		frameOwn;
+	};
+
+	// Ronin @feature 27/12/2026 DX9: the 8 bits a pixel keeps beside its depth: a test and a count, for a pass that marks pixels first and colours
+	// the marked ones after. Both faces of a triangle at once, by the way they turn on the screen.
+	enum StencilOp	{ STENCIL_KEEP, STENCIL_UP, STENCIL_DOWN };		// one more, one less: past the end it goes round
+	struct Stencil
+	{
+		Compare		func;			// the reference against the pixel's bits, readMask's of both: CMP_LESS_EQUAL = reference <= pixel
+		UnsignedInt	reference;
+		UnsignedInt	readMask;
+		UnsignedInt	writeMask;		// the bits a count may change
+		StencilOp	passCW;			// where this test and the depth test both pass; elsewhere the bits stay
+		StencilOp	passCCW;
 	};
 
 	// Ronin @feature 23/12/2026 DX9: how a texture slot samples: its filters, the mip filter, wrap or clamp (u and v alike).
@@ -167,6 +180,7 @@ namespace R3DPass
 	// it leaves unset keeps what the backend held. D3D9 uploads at the draw what the program's constant table names.
 	void	setUniform(Uniform *uniform, const float *data, Int count);
 	void	setState(const State &state);
+	void	setStencil(const Stencil &stencil);									// Ronin @feature 27/12/2026 DX9: after setState, which leaves it off
 	void	setSampler(Int slot, const Sampler &sampler);
 	void	setSampler(Int slot, TextureFilterClass &filter);					// a stock texture's own filter
 	void	setTexture(Int slot, IDirect3DBaseTexture9 *texture);				// NULL = none

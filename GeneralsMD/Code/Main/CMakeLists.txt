@@ -210,6 +210,10 @@ if(MSVC)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/GroundDecal.pso"
             "${ZEROHOUR_INSTALL_PATH}/shaders/GroundDecal.pso"
+        # Ronin @build 27/12/2026 One colour over the screen: the stencil shadows' shade (R3DStencilShadows).
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/FlatColor.pso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/FlatColor.pso"
         # Ronin @build 26/12/2026 The helicopters' rotor shadows (R3DLocalLights, dx8instancing).
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/RotorMap.vso"

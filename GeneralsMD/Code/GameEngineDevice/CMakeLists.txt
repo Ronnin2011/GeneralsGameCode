@@ -70,6 +70,7 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/R3DRoads.h
     Include/W3DDevice/GameClient/R3DSkyCube.h
     Include/W3DDevice/GameClient/R3DSsao.h
+    Include/W3DDevice/GameClient/R3DStencilShadows.h
     Include/W3DDevice/GameClient/R3DTaa.h
     Include/W3DDevice/GameClient/R3DTerrain.h
     Include/W3DDevice/GameClient/R3DTreadMarks.h
@@ -222,6 +223,7 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/R3DRoads.cpp
     Source/W3DDevice/GameClient/R3DSkyCube.cpp
     Source/W3DDevice/GameClient/R3DSsao.cpp
+    Source/W3DDevice/GameClient/R3DStencilShadows.cpp
     Source/W3DDevice/GameClient/R3DTaa.cpp
     Source/W3DDevice/GameClient/R3DTerrain.cpp
     Source/W3DDevice/GameClient/R3DTreadMarks.cpp
