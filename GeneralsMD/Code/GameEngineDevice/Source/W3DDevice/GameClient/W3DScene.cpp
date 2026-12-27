@@ -57,6 +57,7 @@
 #include "W3DDevice/GameClient/R3DSsao.h"
 #include "W3DDevice/GameClient/R3DLocalLights.h"	// Ronin @feature 09/10/2026 DX9: local lights drawn in screen space
 #include "W3DDevice/GameClient/R3DShadowMapState.h"
+#include "W3DDevice/GameClient/R3DStencilShadows.h"	// Ronin @feature 27/12/2026 DX9: the colour of units behind buildings
 #include "W3DDevice/GameClient/W3DStatusCircle.h"
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 #include "W3DDevice/GameClient/W3DShroud.h"
@@ -1436,98 +1437,14 @@ Int playerIndexToColorIndex(Int playerIndex)
 stencil mask*/
 void renderStenciledPlayerColor( UnsignedInt color, UnsignedInt stencilRef, Bool clear=FALSE)
 {
-	struct _TRANSLITVERTEX {
-	    Vector4 p;
-		DWORD color;   // diffuse color
-	} v[4];
-
-	Int xpos, ypos, width, height;
-
-	TheTacticalView->getOrigin(&xpos,&ypos);
-	width=TheTacticalView->getWidth();
-	height=TheTacticalView->getHeight();
-
-    v[0].p.Set(xpos+width, ypos+height, 0.0f, 1.0f );
-    v[1].p.Set(xpos+width, 0, 0.0f, 1.0f );
-    v[2].p.Set(xpos, ypos+height, 0.0f, 1.0f );
-    v[3].p.Set(xpos,  0, 0.0f, 1.0f );
-    v[0].color = color;
-    v[1].color = color;
-    v[2].color = color;
-    v[3].color = color;
-
-	Renderer::Set_Shader(PlayerColorShader);
-	VertexMaterialClass *vmat=VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
-	Renderer::Set_Material(vmat);
-	REF_PTR_RELEASE(vmat);
-	Renderer::Apply_Render_State_Changes();	//force update all render states
-
-	LPDIRECT3DDEVICE8 m_pDev=DX8Wrapper::_Get_D3D_Device8();
-
-	if (!m_pDev)
-		return;	//need device to render anything.
-
-	//draw polygons like this is very inefficient but for only 2 triangles, it's
-	//not worth bothering with index/vertex buffers.
-	DX8Wrapper::BindLayoutFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE, "renderStenciledPlayerColor");
-
-	// Set stencil states
-	Renderer::Set_Stencil_Enable(true);
-	Renderer::Set_Depth_Test_Enable(true);
-	DWORD	oldColorWriteEnable=0x12345678;
+	// Ronin @feature 27/12/2026 DX9: through the pass layer. A depth pass shows no colour, and nothing reads its stencil after this.
+	if (TheTerrainShadowPass.inDepthPass || !DX8Wrapper::_Is_Triangle_Draw_Enabled())
+		return;
+	Renderer::Apply_Render_State_Changes();	//a camera still waiting reaches the device first
 	if (clear)
-	{
-		//we want to clear the stencil buffer to some known value wherever a player index is stored
-		Int occludedMask=TheW3DShadowManager->getStencilShadowMask();
-		Renderer::Set_Stencil_Ref(0x80808080);
-		Renderer::Set_Stencil_Mask(occludedMask);	//isolate bits containing occluder|playerIndex
-		Renderer::Set_Stencil_Write_Mask(0xffffffff);
-		Renderer::Set_Stencil_Compare(RenderCompare_Less);	//only draw to pixels that match the reference value
-		Renderer::Set_Stencil_ZFail_Op(RenderStencilOp_Replace);
-		Renderer::Set_Stencil_Pass_Op(RenderStencilOp_Replace);	//pixels which had occluded player colors, get MSB set.
-		Renderer::Set_Stencil_Fail_Op(RenderStencilOp_Zero);	//pixels which had no occluded player colors are cleared.
-		Renderer::Set_Depth_Compare(RenderCompare_Never);	//fail all access to the frame buffer to improve memory bandwidth
-
-		//disable writes to color buffer
-		if (DX8Wrapper::Get_Current_Caps()->Get_DX8_Caps().PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE)
-		{
-			DX8Wrapper::_Get_D3D_Device8()->GetRenderState(D3DRS_COLORWRITEENABLE, &oldColorWriteEnable);
-			DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE,0);
-		}
-		else
-		{
-			//device does not support disabling writes to color buffer so fake it through alpha blending
-			Renderer::Set_Alpha_Blend_Enable(true);
-			Renderer::Set_Blend_Factors(RenderBlend_Zero, RenderBlend_One);
-		}
-	}
+		R3DStencilShadows::packHidden((UnsignedInt)TheW3DShadowManager->getStencilShadowMask());
 	else
-	{
-		Renderer::Set_Stencil_Ref(stencilRef);
-		Renderer::Set_Stencil_Mask(0xffffffff);
-		Renderer::Set_Stencil_Write_Mask(0xffffffff);
-		Renderer::Set_Stencil_Compare(RenderCompare_Equal);
-		Renderer::Set_Stencil_ZFail_Op(RenderStencilOp_Keep);
-		Renderer::Set_Stencil_Pass_Op(RenderStencilOp_Keep);
-		Renderer::Set_Stencil_Fail_Op(RenderStencilOp_Keep);
-
-		//Make occluded pixels transparent
-		Renderer::Set_Alpha_Blend_Enable(true);
-		Renderer::Set_Blend_Factors(RenderBlend_SrcAlpha, RenderBlend_InvSrcAlpha);
-	}
-
-	if (DX8Wrapper::_Is_Triangle_Draw_Enabled())
-		m_pDev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(_TRANSLITVERTEX));
-
-	// turn off the stencil buffer
-	Renderer::Set_Stencil_Enable(false);
-	Renderer::Set_Alpha_Blend_Enable(false);	//restore shader state
-	Renderer::Set_Blend_Factors(RenderBlend_One, RenderBlend_Zero);
-	Renderer::Set_Depth_Compare(RenderCompare_Always);
-
-	if (oldColorWriteEnable != 0x12345678)
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE,oldColorWriteEnable);
-
+		R3DStencilShadows::colorHidden(stencilRef, color);
 }
 
 #define MAX_VISIBLE_OCCLUDED_PLAYER_OBJECTS	512 //maximum number of occluded objects permitted per player

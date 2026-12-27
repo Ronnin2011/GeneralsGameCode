@@ -1322,13 +1322,15 @@ void R3DPass::setState(const State &s)
 	dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, s.frameOwn ? frameState(D3DRS_SLOPESCALEDEPTHBIAS) : floatBits(s.slopeBias));
 }
 
-// Ronin @feature 27/12/2026 DX9: D3D9 tells the two faces apart in its two-sided mode; the other two outcomes keep the bits.
+// Ronin @feature 27/12/2026 DX9: D3D9 tells the two faces apart in its two-sided mode; a depth test that fails keeps the bits.
 static DWORD stencilOpOf(R3DPass::StencilOp op)
 {
 	switch (op)
 	{
 		case R3DPass::STENCIL_UP:		return D3DSTENCILOP_INCR;
 		case R3DPass::STENCIL_DOWN:		return D3DSTENCILOP_DECR;
+		case R3DPass::STENCIL_REPLACE:	return D3DSTENCILOP_REPLACE;
+		case R3DPass::STENCIL_ZERO:		return D3DSTENCILOP_ZERO;
 		default:						return D3DSTENCILOP_KEEP;
 	}
 }
@@ -1346,11 +1348,11 @@ void R3DPass::setStencil(const Stencil &s)
 	dev->SetRenderState(D3DRS_STENCILMASK, (DWORD)s.readMask);
 	dev->SetRenderState(D3DRS_STENCILWRITEMASK, (DWORD)s.writeMask);
 	dev->SetRenderState(D3DRS_STENCILFUNC, compareOf(s.func));
-	dev->SetRenderState(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
+	dev->SetRenderState(D3DRS_STENCILFAIL, stencilOpOf(s.fail));
 	dev->SetRenderState(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
 	dev->SetRenderState(D3DRS_STENCILPASS, stencilOpOf(s.passCW));
 	dev->SetRenderState(D3DRS_CCW_STENCILFUNC, compareOf(s.func));
-	dev->SetRenderState(D3DRS_CCW_STENCILFAIL, D3DSTENCILOP_KEEP);
+	dev->SetRenderState(D3DRS_CCW_STENCILFAIL, stencilOpOf(s.fail));
 	dev->SetRenderState(D3DRS_CCW_STENCILZFAIL, D3DSTENCILOP_KEEP);
 	dev->SetRenderState(D3DRS_CCW_STENCILPASS, stencilOpOf(s.passCCW));
 }

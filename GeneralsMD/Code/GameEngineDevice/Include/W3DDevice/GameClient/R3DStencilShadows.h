@@ -29,4 +29,12 @@ namespace R3DStencilShadows
 
 	// Ronin @feature 27/12/2026 DX9: every pixel still inside a volume takes the shadow's colour (ARGB), multiplied into the picture.
 	void	darken(UnsignedInt occluderBits, UnsignedInt color);
+
+	// Ronin @feature 27/12/2026 DX9: the units behind buildings (W3DScene marks them in the stencil): a player's colour (ARGB, laid on
+	// by its alpha) over every pixel whose bits are exactly these.
+	void	colorHidden(UnsignedInt stencilBits, UnsignedInt color);
+
+	// Ronin @feature 27/12/2026 DX9: with many players' bits in use, too few are left to count shadows: every hidden unit's pixel down
+	// to the top bit alone, all others to 0.
+	void	packHidden(UnsignedInt occluderBits);
 }
