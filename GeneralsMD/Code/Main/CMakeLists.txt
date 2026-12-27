@@ -234,6 +234,13 @@ if(MSVC)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/RotorShade.pso"
             "${ZEROHOUR_INSTALL_PATH}/shaders/RotorShade.pso"
+        # Ronin @build 27/12/2026 The sun shadow map's still casters (R3DShadowMap). Missing = they are drawn one by one.
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/DepthOnly.vso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/DepthOnly.vso"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/DepthOnly.pso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/DepthOnly.pso"
         # Ronin @build 25/12/2026 The RmlUi interface (RmlUiRenderInterface). Missing = the 2003 screens.
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/RmlUi.vso"

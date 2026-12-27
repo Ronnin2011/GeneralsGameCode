@@ -130,6 +130,8 @@ namespace R3DPass
 	enum	{ CAN_BLEND = 1, CAN_FILTER = 2, CAN_VERTEX_READ = 4 };
 	UnsignedInt	targetSupport(TargetFormat format);
 	UnsignedInt	textureSupport(PixelFormat format);		// likewise a filled texture: CAN_FILTER, CAN_VERTEX_READ
+	// Ronin @feature 27/12/2026 DX9: a depth buffer of this size that a program reads through the GPU's own compare: a shadow map.
+	Bool	shadowMapSupport(UnsignedInt size);
 	void	freeTexture(IDirect3DTexture9 *&texture);
 	void	freeTexture(IDirect3DCubeTexture9 *&cube);
 
@@ -149,6 +151,11 @@ namespace R3DPass
 	void	worldViewProjection(float out[16]);		// the stock renderer's current world
 	void	eyePosition(float out[4]);				// the camera's position in the world, w 0
 	void	view(float out[16]);					// Ronin @feature 26/12/2026 DX9: the camera's view alone, transposed likewise
+
+	// Ronin @feature 27/12/2026 DX9: round the stock renderer's own draws, not inside a pass: the scene once more, for its depth alone. Binds and
+	// clears the pair; no colour, no depth bias. Once for each pair, then endDepthScene() for the frame's own again.
+	Bool	beginDepthScene(TextureClass *target, ZTextureClass *depth);
+	void	endDepthScene(void);
 
 	// Ronin @feature 23/12/2026 DX9: begin() reads what a pass may change from the device; end() puts it back and hands
 	// the device to the stock renderer. keepConstants: the pixel constants too, for a pass among draws that set their own once.

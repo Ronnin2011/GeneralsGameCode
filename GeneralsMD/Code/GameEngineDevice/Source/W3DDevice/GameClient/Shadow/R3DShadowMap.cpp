@@ -6,15 +6,11 @@
 // Ronin @feature 12/08/2026 DX9: §29 phases 0-1. Probe first — the depth format decides whether
 // we get hardware PCF or must filter an R32F map by hand.
 
-#include "WW3D2/dx8todx9.h"
 #include "WWLib/always.h"
 #include "WWDebug/wwdebug.h"
 #include "Lib/BaseType.h"
 #include <math.h>
 #include <string.h>
-#include "d3dx9math.h"
-#include "WW3D2/dx8wrapper.h"
-#include "WW3D2/dx8caps.h"
 #include "WW3D2/texture.h"
 #include "WW3D2/statistics.h"
 #include "WWMath/aabox.h"
@@ -27,6 +23,7 @@
 #include "Common/GlobalData.h"
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "WW3D2/dx8instancing.h"
+#include "W3DDevice/GameClient/R3DPass.h"		// Ronin @feature 27/12/2026 DX9: every call to the GPU goes through it
 #include "W3DDevice/GameClient/R3DShadowMapState.h"
 #include "W3DDevice/GameClient/R3DShadowMap.h"
 #include "W3DDevice/GameClient/R3DTerrain.h"
@@ -38,8 +35,6 @@
 #include "WW3D2/mesh.h"
 #include "WW3D2/meshgeometry.h"
 #include "WW3D2/meshmdl.h"		// MeshModelClass; meshgeometry.h only declares the base
-#include "WW3D2/dx8vertexbuffer.h"
-#include "WW3D2/dx8indexbuffer.h"
 #include "WW3D2/dx8fvf.h"
 #include "WW3D2/shader.h"
 #include "W3DDevice/GameClient/W3DScene.h"
@@ -64,7 +59,7 @@ ZTextureClass	*R3DShadowMap::m_depthTarget[R3DShadowMap::MAX_SHADOW_SPLITS] = { 
 IDirect3DTexture9	*R3DShadowMap::m_accumTex[2]  = { NULL, NULL };
 IDirect3DTexture9	*R3DShadowMap::m_treeAccumTex[2]  = { NULL, NULL };
 IDirect3DTexture9	*R3DShadowMap::m_movingMaskTex[R3DShadowMap::MAX_SHADOW_SPLITS] = { NULL };
-unsigned char		R3DShadowMap::m_movingMaskGrid[R3DShadowMap::MOVING_MASK_RES * R3DShadowMap::MOVING_MASK_RES] = { 0 };
+UnsignedInt			R3DShadowMap::m_movingMaskGrid[R3DShadowMap::MOVING_MASK_RES * R3DShadowMap::MOVING_MASK_RES] = { 0 };
 Int					R3DShadowMap::m_movingMaskSplit = -1;
 Int				R3DShadowMap::m_accumIndex	= 0;
 Int				R3DShadowMap::m_accumW		= 0;
@@ -75,15 +70,15 @@ void R3DShadowMap::releaseAccumTargets(void)
 {
 	for (int i = 0; i < 2; ++i)
 	{
-		if (m_accumTex[i]  != NULL) { m_accumTex[i]->Release();  m_accumTex[i]  = NULL; }
-		if (m_treeAccumTex[i]  != NULL) { m_treeAccumTex[i]->Release();  m_treeAccumTex[i]  = NULL; }
+		R3DPass::freeTexture(m_accumTex[i]);
+		R3DPass::freeTexture(m_treeAccumTex[i]);
 	}
 	m_accumW = 0;
 	m_accumH = 0;
 }
 
-// Made lazily and re-made on a resolution change or a device reset: these are raw D3D objects in
-// POOL_DEFAULT, so nothing else recreates them. Failure is non-fatal — NULL means no accumulation.
+// Made lazily and re-made on a resolution change or a device reset: nothing else recreates them.
+// Failure is non-fatal — NULL means no accumulation.
 void R3DShadowMap::ensureAccumTargets(void)
 {
 	int w = 0, h = 0, bits = 0;
@@ -92,72 +87,49 @@ void R3DShadowMap::ensureAccumTargets(void)
 	if (w <= 0 || h <= 0)
 		return;
 
-	// Ronin @bugfix 07/09/2026 DX9: §29j.13m. Latch a failed format probe — the early-out below needs
-	// non-NULL textures, so without this CheckDeviceFormat ran every frame on hardware with no float RT.
-	static Bool s_noFloatRT = FALSE;
-	if (s_noFloatRT)
-		return;
-
-	if (m_accumTex[0] != NULL && m_accumTex[1] != NULL && m_accumW == w && m_accumH == h)
+	// Ronin @feature 27/12/2026 DX9: one try per size, so a GPU without a float target is not asked again every frame.
+	if (m_accumW == w && m_accumH == h)
 		return;
 
 	releaseAccumTargets();
-
-	IDirect3DDevice9 *accumDev = DX8Wrapper::_Get_D3D_Device8();
-	if (accumDev == NULL)
-		return;
+	m_accumW = w;
+	m_accumH = h;
 
 	// Ronin @bugfix 04/09/2026 DX9: §29j.13h. FLOAT, never A8R8G8B8 — the EMA increment rounds to zero
 	// at 8 bits and never converges. Four channels: the FFP composite leaves G and B undefined otherwise.
-	// Ronin @perf 06/09/2026 DX9: §29j.13m. 16-bit first, no 8-bit fallback. Doc §9.12b.
-	D3DFORMAT accumFmt = D3DFMT_UNKNOWN;
-	{
-		IDirect3D9 *d3d = NULL;
-		if (SUCCEEDED(accumDev->GetDirect3D(&d3d)) && d3d != NULL)
-		{
-			D3DDEVICE_CREATION_PARAMETERS cp;
-			D3DDISPLAYMODE dm;
-			if (SUCCEEDED(accumDev->GetCreationParameters(&cp)) &&
-				SUCCEEDED(accumDev->GetDisplayMode(0, &dm)))
-			{
-				if (SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, dm.Format,
-													 D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE,
-													 D3DFMT_A16B16G16R16F)))
-					accumFmt = D3DFMT_A16B16G16R16F;
-				else if (SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, dm.Format,
-														  D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE,
-														  D3DFMT_A32B32G32R32F)))
-					accumFmt = D3DFMT_A32B32G32R32F;
-			}
-			d3d->Release();
-		}
-	}
-	if (accumFmt == D3DFMT_UNKNOWN)
-	{
-		s_noFloatRT = TRUE;		// latch it; the early-out below cannot, textures stay NULL
-		return;
-	}
-
 	for (int i = 0; i < 2; ++i)
 	{
-		if (FAILED(accumDev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, accumFmt,
-										   D3DPOOL_DEFAULT, &m_accumTex[i], NULL)) ||
-			FAILED(accumDev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, accumFmt,
-										   D3DPOOL_DEFAULT, &m_treeAccumTex[i], NULL)))
+		if (!R3DPass::createTarget(m_accumTex[i], (UnsignedInt)w, (UnsignedInt)h, R3DPass::TARGET_RGBA16F) ||
+			!R3DPass::createTarget(m_treeAccumTex[i], (UnsignedInt)w, (UnsignedInt)h, R3DPass::TARGET_RGBA16F))
 		{
 #ifdef DEBUG_LOGGING
-			WWDEBUG_SAY(("[SHADOWACCUM] %dx%d fmt=%d creation FAILED — no temporal accumulation",
-						 w, h, (int)accumFmt));
+			WWDEBUG_SAY(("[SHADOWACCUM] %dx%d creation FAILED — no temporal accumulation", w, h));
 #endif
 			releaseAccumTargets();
+			m_accumW = w;
+			m_accumH = h;
 			return;
 		}
 	}
-
-	m_accumW = w;
-	m_accumH = h;
 }
 
+
+// Ronin @feature 27/12/2026 DX9: the still casters' own draw into the map. No program = they are not left out of the scene's draws.
+static R3DPass::Program	*s_depthProg = NULL;
+static Bool				s_depthProgTried = FALSE;
+static R3DPass::Uniform	*s_uDepthClip = NULL;
+static const R3DPass::State DEPTH_ONLY = { FALSE, R3DPass::BLEND_ONE, R3DPass::BLEND_ZERO, TRUE, TRUE, R3DPass::CMP_LESS_EQUAL, 0.0f, 0.0f, R3DPass::CULL_CW, 0 };
+
+static Bool depthProgramReady(void)
+{
+	if (!s_depthProgTried)
+	{
+		s_depthProgTried = TRUE;
+		s_depthProg  = R3DPass::loadProgram("shaders\\DepthOnly.vso", "shaders\\DepthOnly.pso", DX8_FVF_XYZ);
+		s_uDepthClip = R3DPass::createUniform("g_DepthClip", R3DPass::UNIFORM_MAT4, 1);
+	}
+	return (s_depthProg != NULL) ? TRUE : FALSE;
+}
 
 Matrix4x4		R3DShadowMap::m_lightViewProj[R3DShadowMap::MAX_SHADOW_SPLITS];
 Real			R3DShadowMap::m_lastRadius[R3DShadowMap::MAX_SHADOW_SPLITS] = { 0.0f };
@@ -177,10 +149,6 @@ Real			R3DShadowMap::m_heldNearHeadroom = 400.0f;
 
 CameraClass		*R3DShadowMap::m_lightCamera	= NULL;
 
-// ATI Fetch4-capable depth-texture formats. Not in the D3DFORMAT enum; they are FOURCC probes.
-#define FOURCC_DF16 ((D3DFORMAT)MAKEFOURCC('D','F','1','6'))
-#define FOURCC_DF24 ((D3DFORMAT)MAKEFOURCC('D','F','2','4'))
-
 Bool R3DShadowMap::isAvailable(void)
 {
 	return m_mode != SHADOWMAP_UNAVAILABLE && m_colorTarget[0] != NULL;
@@ -199,77 +167,15 @@ TextureBaseClass *R3DShadowMap::peekShadowTexture(void)
 // Phase 0 — capability probe
 //=============================================================================================
 
-static Bool checkShadowFormat(D3DFORMAT adapterFormat, DWORD usage, D3DRESOURCETYPE type,
-							  D3DFORMAT format, const char *label)
-{
-	const D3DCAPS9 &caps = DX8Wrapper::Get_Current_Caps()->Get_DX8_Caps();
-	const Bool ok = SUCCEEDED(DX8Wrapper::_Get_D3D8()->CheckDeviceFormat(
-		caps.AdapterOrdinal, caps.DeviceType, adapterFormat, usage, type, format));
-#ifdef DEBUG_LOGGING
-	WWDEBUG_SAY(("[SHADOWMAP] %-30s : %s", label, ok ? "YES" : "no"));
-#endif
-	return ok;
-}
-
 ShadowMapMode R3DShadowMap::probeCapabilities(void)
 {
-	D3DDISPLAYMODE mode;
-	const D3DCAPS9 &caps = DX8Wrapper::Get_Current_Caps()->Get_DX8_Caps();
-
-	if (FAILED(DX8Wrapper::_Get_D3D8()->GetAdapterDisplayMode(caps.AdapterOrdinal, &mode)))
-	{
-#ifdef DEBUG_LOGGING
-		WWDEBUG_SAY(("[SHADOWMAP] GetAdapterDisplayMode FAILED — staying on stencil volumes"));
-#endif
-		m_mode = SHADOWMAP_UNAVAILABLE;
-		return m_mode;
-	}
-
-#ifdef DEBUG_LOGGING
-	WWDEBUG_SAY(("[SHADOWMAP] ---- capability probe (adapter fmt 0x%08X) ----", mode.Format));
-#endif
-
-	// NVIDIA-style hardware shadow maps: a DEPTH format usable as a texture, PCF free on sample.
-	const Bool d16  = checkShadowFormat(mode.Format, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE,
-										D3DFMT_D16, "D16 as texture (HW PCF)");
-	const Bool d24  = checkShadowFormat(mode.Format, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE,
-										D3DFMT_D24X8, "D24X8 as texture (HW PCF)");
-	const Bool df16 = checkShadowFormat(mode.Format, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE,
-										FOURCC_DF16, "DF16 (ATI Fetch4)");
-	const Bool df24 = checkShadowFormat(mode.Format, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE,
-										FOURCC_DF24, "DF24 (ATI Fetch4)");
-	// Ronin @bugfix 24/08/2026 DX9: §29a. The probe asked about D16/D24X8 and then init() created D24S8 —
-	// a format it had never tested. Ask about the format we ACTUALLY create, and require it.
-	const Bool d24s8 = checkShadowFormat(mode.Format, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE,
-										 D3DFMT_D24S8, "D24S8 as texture (what init creates)");
-	// Probed for the future INTZ/manual-compare path, NOT selectable — see below.
-	const Bool r32f = checkShadowFormat(mode.Format, D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE,
-										D3DFMT_R32F, "R32F render target");
-	(void)d16; (void)d24; (void)df16; (void)df24; (void)r32f;	// logged for the vendor split, unused here
-
-	// Not needed here — probed now so §26b.3 (WBOIT) is costed without a second build.
-	checkShadowFormat(mode.Format, D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE,
-					  D3DFMT_A16B16G16R16F, "A16B16G16R16F RT (WBOIT)");
-
-#ifdef DEBUG_LOGGING
-	WWDEBUG_SAY(("[SHADOWMAP] max texture %ux%u, PS version 0x%08X",
-		caps.MaxTextureWidth, caps.MaxTextureHeight, caps.PixelShaderVersion));
-
-	// Ronin @diagnostic 07/09/2026 DX9: §29j.13n. Decides the TREE receiver's shape before it is written.
-	// MRT needs 2+ targets AND independent bit depths: the backbuffer is A8R8G8B8 while the accum buffer
-	// must be float (§9.12). Without both, trees need a second pass instead.
-	WWDEBUG_SAY(("[SHADOWMAP] MRT: NumSimultaneousRTs=%u independentBitDepths=%s postPSBlend=%s",
-		caps.NumSimultaneousRTs,
-		(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTINDEPENDENTBITDEPTHS) ? "YES" : "no",
-		(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING) ? "YES" : "no"));
-#endif
-
 	// Ronin @bugfix 24/08/2026 DX9: §29a. D24S8 or nothing. SHADOWMAP_R32F is NOT selected: it is declared
 	// but has no receiver — both shaders do a hardware tex2Dproj compare that a colour target cannot
 	// service — so picking it rendered GARBAGE on exactly the cards that most needed a fallback. Falling
 	// to UNAVAILABLE instead makes init() fail, applyQuality clear TheUseShadowMaps, and DoShadows run the
 	// stencil volumes, which is the graceful degradation §29a asked for and which already works.
-	m_mode = d24s8 ? SHADOWMAP_HW_DEPTH : SHADOWMAP_UNAVAILABLE;
+	// Ronin @feature 27/12/2026 DX9: the layer asks; what D24S8 is on another GPU API is its business.
+	m_mode = R3DPass::shadowMapSupport(2048) ? SHADOWMAP_HW_DEPTH : SHADOWMAP_UNAVAILABLE;
 
 #ifdef DEBUG_LOGGING
 	WWDEBUG_SAY(("[SHADOWMAP] mode = %s",
@@ -292,9 +198,7 @@ Bool R3DShadowMap::init(Int resolution)
 		return FALSE;
 
 	// Ronin @feature 13/09/2026 DX9: §29i.3. A non-power-of-two size needs the card to allow one; otherwise fall to 2048.
-	const DWORD texCaps = DX8Wrapper::Get_Current_Caps()->Get_DX8_Caps().TextureCaps;
-	const Bool  isPow2  = ((resolution & (resolution - 1)) == 0);
-	if (!isPow2 && (texCaps & D3DPTEXTURECAPS_POW2) && !(texCaps & D3DPTEXTURECAPS_NONPOW2CONDITIONAL))
+	if (!R3DPass::shadowMapSupport((UnsignedInt)resolution))
 		resolution = 2048;
 	m_resolution = resolution;
 
@@ -323,19 +227,7 @@ Bool R3DShadowMap::init(Int resolution)
 		return FALSE;
 	}
 
-	// Ronin @feature 13/09/2026 DX9: §29i.3. Moving-caster masks, one per split. Non-fatal on failure: the receiver then
-	// samples NULL, which reads as black — no mask.
-	{
-		IDirect3DDevice9 *maskDev = DX8Wrapper::_Get_D3D_Device8();
-		DWORD maskUsage = 0;	// Ronin @feature 08/11/2026 DX9Ex: a lockable default-pool texture on 9Ex
-		const D3DPOOL maskPool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &maskUsage);
-		for (Int i = 0; i < m_splitCount && i < MAX_SHADOW_SPLITS && maskDev != NULL; ++i)
-		{
-			if (FAILED(maskDev->CreateTexture(MOVING_MASK_RES, MOVING_MASK_RES, 1, maskUsage, D3DFMT_A8R8G8B8,
-											  maskPool, &m_movingMaskTex[i], NULL)))
-				m_movingMaskTex[i] = NULL;
-		}
-	}
+	// Ronin @feature 27/12/2026 DX9: the moving-caster masks are made as they are first filled (uploadMovingMask).
 	// The light's ORTHO camera. Phase (b) will render the whole scene with this same camera.
 	m_lightCamera = NEW_REF(CameraClass, ());
 	m_lightCamera->Set_Projection_Type(CameraClass::ORTHO);
@@ -355,12 +247,13 @@ void R3DShadowMap::shutdown(void)
 	{
 		REF_PTR_RELEASE(m_colorTarget[i]);
 		REF_PTR_RELEASE(m_depthTarget[i]);
-		if (m_movingMaskTex[i] != NULL) { m_movingMaskTex[i]->Release(); m_movingMaskTex[i] = NULL; }
+		R3DPass::freeTexture(m_movingMaskTex[i]);
 	}
 
 	releaseAccumTargets();
 	REF_PTR_RELEASE(m_lightCamera);
-
+	R3DPass::freeProgram(s_depthProg);
+	s_depthProgTried = FALSE;
 
 	for (Int i = 0; i < MAX_SHADOW_SPLITS; ++i)
 		m_lastRadius[i] = 0.0f;
@@ -915,8 +808,8 @@ void R3DShadowMap::updateLightMatrices(const FrustumClass &cameraFrustum, Int sp
 
 struct StaticCasterChunk
 {
-	DX8VertexBufferClass	*vb;
-	DX8IndexBufferClass		*ib;
+	R3DPass::Buffer			*vb;
+	R3DPass::Buffer			*ib;
 	int						vertCount;
 	int						polyCount;
 };
@@ -925,7 +818,7 @@ static StaticCasterChunk			s_casterChunk[CASTER_MAX_CHUNKS];
 static int							s_casterChunkCount = 0;
 static Bool							s_casterCacheDirty = TRUE;
 static std::vector<Vector3>			s_bakeVerts;		// scratch for the chunk being built
-static std::vector<unsigned short>	s_bakeIndices;
+static std::vector<Int>			s_bakeIndices;
 
 // Baked mesh records for the motion check. A reference is held, so the pointer cannot dangle.
 static MeshClass	*s_bakedMesh[CASTER_MAX_BAKED];
@@ -941,8 +834,8 @@ static void releaseCasterChunks(void)
 {
 	for (int i = 0; i < s_casterChunkCount; ++i)
 	{
-		REF_PTR_RELEASE(s_casterChunk[i].vb);
-		REF_PTR_RELEASE(s_casterChunk[i].ib);
+		R3DPass::freeBuffer(s_casterChunk[i].vb);
+		R3DPass::freeBuffer(s_casterChunk[i].ib);
 	}
 	s_casterChunkCount = 0;
 
@@ -964,20 +857,15 @@ static void flushCasterChunk(void)
 		StaticCasterChunk &c = s_casterChunk[s_casterChunkCount];
 		c.vertCount = (int)s_bakeVerts.size();
 		c.polyCount = (int)(s_bakeIndices.size() / 3);
-		c.vb = NEW_REF(DX8VertexBufferClass,
-					   (DX8_FVF_XYZ, (unsigned short)c.vertCount, DX8VertexBufferClass::USAGE_DEFAULT));
-		c.ib = NEW_REF(DX8IndexBufferClass,
-					   ((unsigned short)(c.polyCount * 3), DX8IndexBufferClass::USAGE_DEFAULT));
+		c.vb = R3DPass::createVertexBuffer(&s_bakeVerts[0], (Int)(s_bakeVerts.size() * sizeof(Vector3)));
+		c.ib = R3DPass::createIndexBuffer(&s_bakeIndices[0], (Int)s_bakeIndices.size());
+		if (c.vb != NULL && c.ib != NULL)
+			++s_casterChunkCount;
+		else
 		{
-			DX8VertexBufferClass::WriteLockClass vl(c.vb);
-			memcpy(vl.Get_Vertex_Array(), &s_bakeVerts[0], c.vertCount * sizeof(Vector3));
+			R3DPass::freeBuffer(c.vb);
+			R3DPass::freeBuffer(c.ib);
 		}
-		{
-			DX8IndexBufferClass::WriteLockClass il(c.ib);
-			memcpy(il.Get_Index_Array(), &s_bakeIndices[0],
-				   s_bakeIndices.size() * sizeof(unsigned short));
-		}
-		++s_casterChunkCount;
 	}
 	s_bakeVerts.clear();
 	s_bakeIndices.clear();
@@ -1038,7 +926,7 @@ static void bakeCasterMesh(MeshClass *mesh)
 		(int)s_bakeIndices.size() + pcount * 3 > CASTER_CHUNK_IDX)
 		flushCasterChunk();
 
-	const unsigned short base = (unsigned short)s_bakeVerts.size();
+	const Int base = (Int)s_bakeVerts.size();
 	const Matrix3D &xform = mesh->Get_Transform();
 	const Vector3 *src = model->Get_Vertex_Array();
 
@@ -1052,9 +940,9 @@ static void bakeCasterMesh(MeshClass *mesh)
 	const TriIndex *poly = model->Get_Polygon_Array();
 	for (int p = 0; p < pcount; ++p)
 	{
-		s_bakeIndices.push_back((unsigned short)(base + poly[p].I));
-		s_bakeIndices.push_back((unsigned short)(base + poly[p].J));
-		s_bakeIndices.push_back((unsigned short)(base + poly[p].K));
+		s_bakeIndices.push_back(base + poly[p].I);
+		s_bakeIndices.push_back(base + poly[p].J);
+		s_bakeIndices.push_back(base + poly[p].K);
 	}
 
 	mesh->Add_Ref();
@@ -1154,7 +1042,8 @@ Bool R3DShadowMap::isStaticCaster(RenderObjClass *robj)
 void R3DShadowMap::beginMovingMask(Int split)
 {
 	m_movingMaskSplit = split;
-	memset(m_movingMaskGrid, 0, sizeof(m_movingMaskGrid));
+	for (Int i = 0; i < MOVING_MASK_RES * MOVING_MASK_RES; ++i)
+		m_movingMaskGrid[i] = 0xFF000000;
 }
 
 // Ronin @feature 13/09/2026 DX9: §29i.3. Project a moving caster's bounding sphere through THIS split's light camera
@@ -1200,35 +1089,18 @@ void R3DShadowMap::noteMovingCaster(Real cx, Real cy, Real cz, Real radius)
 		{
 			const Real dx = ((Real)x + 0.5f - u) / ru;
 			if (dx * dx + dy * dy <= 1.0f)
-				m_movingMaskGrid[y * MOVING_MASK_RES + x] = 255;
+				m_movingMaskGrid[y * MOVING_MASK_RES + x] = 0xFFFFFFFF;
 		}
 	}
 }
 
-// Ronin @feature 13/09/2026 DX9: §29i.3. Copy the grid into this split's texture. MANAGED pool, so the lock writes
-// system memory only — none of §7's dynamic-buffer stall.
+// Ronin @feature 13/09/2026 DX9: §29i.3. Copy the grid into this split's texture. Non-fatal on failure: the receiver then
+// samples NULL, which reads as black — no mask.
 void R3DShadowMap::uploadMovingMask(Int split)
 {
 	m_movingMaskSplit = -1;
-	if (split < 0 || split >= MAX_SHADOW_SPLITS || m_movingMaskTex[split] == NULL)
-		return;
-
-	// Ronin @bugfix 08/11/2026 DX9Ex: on 9Ex the mask is a dynamic default-pool texture; a plain lock waits for the GPU
-	// still reading last frame's. Every texel is rewritten below, so DISCARD hands out fresh memory instead.
-	D3DLOCKED_RECT lr;
-	if (FAILED(m_movingMaskTex[split]->LockRect(0, &lr, NULL, DX8Wrapper::Is_Ex() ? D3DLOCK_DISCARD : 0)))
-		return;
-	for (Int y = 0; y < MOVING_MASK_RES; ++y)
-	{
-		DWORD *row = (DWORD *)((BYTE *)lr.pBits + y * lr.Pitch);
-		const unsigned char *src = &m_movingMaskGrid[y * MOVING_MASK_RES];
-		for (Int x = 0; x < MOVING_MASK_RES; ++x)
-		{
-			const DWORD m = (DWORD)src[x];
-			row[x] = 0xFF000000 | (m << 16) | (m << 8) | m;
-		}
-	}
-	m_movingMaskTex[split]->UnlockRect(0);
+	if (split >= 0 && split < MAX_SHADOW_SPLITS)
+		R3DPass::fillTexture(m_movingMaskTex[split], MOVING_MASK_RES, MOVING_MASK_RES, m_movingMaskGrid);
 }
 
 // Flag only — releasing buffers mid-frame could pull them from under a bound draw.
@@ -1306,27 +1178,20 @@ void R3DShadowMap::rebuildStaticCasters(SceneClass *scene)
 #endif
 }
 
-// Draw the bake into the depth map. FFP, position only, world = identity.
-void R3DShadowMap::drawStaticCasters(void)
+// Draw the bake into the depth map: positions only, in world space already.
+void R3DShadowMap::drawStaticCasters(Int split)
 {
-	if (s_casterChunkCount == 0)
+	if (s_casterChunkCount == 0 || !depthProgramReady() || !R3DPass::begin())
 		return;
-
-	DX8Wrapper::Set_Shader(ShaderClass::_PresetOpaqueShader);
-	DX8Wrapper::Set_Texture(0, NULL);
-	DX8Wrapper::Set_Material(NULL);
-	DX8Wrapper::Set_Transform(D3DTS_WORLD, Matrix3D(true));
-
+	R3DPass::setProgram(s_depthProg);
+	R3DPass::setUniform(s_uDepthClip, (const float *)&m_lightViewProj[split], 1);
+	R3DPass::setState(DEPTH_ONLY);
 	for (int i = 0; i < s_casterChunkCount; ++i)
 	{
-		DX8Wrapper::Set_Index_Buffer(s_casterChunk[i].ib, 0);
-		DX8Wrapper::Set_Vertex_Buffer(s_casterChunk[i].vb);
-		// Ronin @bugfix 19/09/2026 DX9: bind our own layout. These chunks are position-only (DX8_FVF_XYZ) and
-		// Apply_Render_State_Changes keeps the LAST bound FVF (dx8wrapper.cpp:3403), so the bake drew with whatever
-		// stride the previous draw left. Inside the loop: every chunk changes the vertex buffer.
-		DX8Wrapper::BindLayoutFVF(s_casterChunk[i].vb->FVF_Info().Get_FVF(), "R3DShadowMap::drawStaticCasters");
-		DX8Wrapper::Draw_Triangles(0, s_casterChunk[i].polyCount, 0, s_casterChunk[i].vertCount);
+		R3DPass::setBuffers(s_casterChunk[i].vb, sizeof(Vector3), s_casterChunk[i].ib);
+		R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, 0, s_casterChunk[i].vertCount, 0, s_casterChunk[i].polyCount);
 	}
+	R3DPass::end();
 }
 
 // Ronin @feature 12/08/2026 DX9: §29 phase 1b. Mirrors the water reflection pass exactly
@@ -1367,15 +1232,6 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 		return;
 	}
 
-	// Depth-only: the map needs Z, never colour.
-	LPDIRECT3DDEVICE8 dev = DX8Wrapper::_Get_D3D_Device8();
-	DWORD oldColorWrite = 0xFFFFFFFF;
-	if (dev)
-	{
-		dev->GetRenderState(D3DRS_COLORWRITEENABLE, &oldColorWrite);
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, 0);
-	}
-
 	{
 		// Ronin @diagnostic 12/08/2026 §29 DX9: tag the whole depth pass so its draws stop
 		// masquerading as rigid/terrain in [DRAW].
@@ -1390,21 +1246,12 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 		// depth pass tests against the view instead of the stepping light fit.
 		TheTerrainShadowPass.sceneCamera = sceneCam;
 
-		// Ronin @bugfix 17/08/2026 §29h-6 DX9: NO rasteriser bias — four sites zero
-		// D3DRS_SLOPESCALEDEPTHBIAS from inside the scene render, so it cannot survive. The bias lives on
-		// the RECEIVER instead (getDepthBias). Doc §10.
-		{
-			const float zeroBias = 0.0f;
-			DX8Wrapper::Set_DX8_Render_State(D3DRS_SLOPESCALEDEPTHBIAS, *(const DWORD *)&zeroBias);
-			DX8Wrapper::Set_DX8_Render_State(D3DRS_DEPTHBIAS,           *(const DWORD *)&zeroBias);
-		}
-
 		// Ronin @perf 19/08/2026 DX9: §29i.5. Caster LOD — measured ~0 here (single-LOD models), kept
 		// because it costs nothing and pays on assets that have levels.
 		// Ronin @bugfix 19/08/2026 DX9: UNBIND THE SHADOW MAP FIRST — m_depthTarget is this pass's render
 		// target, and reading a bound surface is undefined. Handed back down after the pass.
 		DX8InstanceManagerClass::Set_Shadow_Map(NULL, NULL, 0.0f, 0.0f, NULL, 0.0f);
-		MeshClass::Skip_Baked_Shadow_Casters(true);		// §29j.8 — baked meshes don't draw here
+		MeshClass::Skip_Baked_Shadow_Casters(depthProgramReady() ? true : false);		// §29j.8 — baked meshes don't draw here
 		MeshClass::Set_In_Shadow_Depth_Pass(true);		// §29i.5 — colour writes are off past here
 		// Ronin @bugfix 19/09/2026 DX9: a mover mesh marks ITSELF in the mask as it draws. Visibility_Check can only mark
 		// per object, and a flag's parent structure is a static caster, so its moving shadow kept full EMA history.
@@ -1431,49 +1278,25 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 			WW3D::Render(scene, m_lightCamera);
 			if (split == m_splitCount - 1)		// Ronin @bugfix 26/12/2026 DX9: the whole view's casters, for TAA's moving-shadow mask
 				R3DTaa::noteSunCasters(scene);
-			// §29j.7 — the static casters the scene render just skipped, in a few draws.
-			drawStaticCasters();
-			uploadMovingMask(split);
-
 
 			// Ronin @bugfix 12/08/2026 §29 DX9: re-Apply AFTER the render, then capture. Reading the
 			// device cold returned whatever drew last (particles set VIEW to identity) — the blinking.
 			// Ronin @feature 09/09/2026 DX9: §29i.3 step 2. Per split, while m_lightCamera still holds
 			// THIS split's transform.
-			if (dev)
-			{
-				m_lightCamera->Apply();
-				// Set_Transform(D3DTS_VIEW) only CACHES + dirties (dx8wrapper.h:1801); the device keeps
-				// the stale view until this flush. Reading without it gave a half-stale matrix.
-				DX8Wrapper::Apply_Render_State_Changes();
-
-				D3DMATRIX viewMat, projMat;
-				dev->GetTransform(D3DTS_VIEW, &viewMat);
-				dev->GetTransform(D3DTS_PROJECTION, &projMat);
-				dev->GetTransform(D3DTS_VIEW, &viewMat);
-				dev->GetTransform(D3DTS_PROJECTION, &projMat);
-
-				D3DXMATRIX dxView(viewMat), dxProj(projMat), dxViewProj, dxViewProjT;
-				D3DXMatrixMultiply(&dxViewProj, &dxView, &dxProj);
-				D3DXMatrixTranspose(&dxViewProjT, &dxViewProj);
-				memcpy(&m_lightViewProj[split], &dxViewProjT, sizeof(float) * 16);
-				if (split == m_splitCount - 1)		// Ronin @feature 26/12/2026 DX9: the whole view's rotors, into a map of their own
-					R3DLocalLights::drawRotorMap((const float *)&m_lightViewProj[split]);
-			}
+			// Ronin @feature 27/12/2026 DX9: before the still casters now: they take the matrix the receivers read.
+			m_lightCamera->Apply();
+			R3DPass::viewProjection((float *)&m_lightViewProj[split]);
+			// §29j.7 — the static casters the scene render just skipped, in a few draws.
+			drawStaticCasters(split);
+			uploadMovingMask(split);
+			if (split == m_splitCount - 1)		// Ronin @feature 26/12/2026 DX9: the whole view's rotors, into a map of their own
+				R3DLocalLights::drawRotorMap((const float *)&m_lightViewProj[split]);
 			TheDX8InstanceManager.Forget_See_Through_Casters();
 		}
 
 		HLodClass::Set_Force_Lowest_LOD(false);
 		MeshClass::Skip_Baked_Shadow_Casters(false);
 		MeshClass::Set_In_Shadow_Depth_Pass(false);
-
-
-		if (dev)
-		{
-			DX8Wrapper::Set_DX8_Render_State(D3DRS_SLOPESCALEDEPTHBIAS, 0);
-			DX8Wrapper::Set_DX8_Render_State(D3DRS_DEPTHBIAS,           0);
-		}
-
 
 		TheTerrainShadowPass.sceneCamera = NULL;
 		TheTerrainShadowPass.inDepthPass = FALSE;
@@ -1482,10 +1305,7 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 	// Ronin @feature 09/09/2026 DX9: §29i.3 step 2. The capture moved INTO the split loop — sitting here
 	// it could only ever record the LAST split, so the far cascade never had a matrix of its own.
 
-	if (dev)
-		DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, oldColorWrite);
-
-	endDepthPass();
+	R3DPass::endDepthScene();
 
 	// Ronin @bugfix 17/08/2026 DX9: §29h-4.4/§29h-6. The sun direction is computed ONCE here and fed to
 	// BOTH receivers, instead of being derived after the fact for the terrain only — the rigid path
@@ -1575,29 +1395,5 @@ Bool R3DShadowMap::beginDepthPass(Int split)
 
 	// Ronin @bugfix 09/09/2026 DX9: §29i.3 step 2. BOTH surfaces must be per-split. Set_Render_Target
 	// gates the whole bind — SetDepthStencilSurface included — on the COLOUR surface changing.
-	DX8Wrapper::Set_Render_Target_With_Z(m_colorTarget[split], m_depthTarget[split]);
-
-	// Ronin @bugfix 16/08/2026 DX9: §29h-11 ROOT CAUSE. This pass runs BEFORE WW3D::Begin_Render, on
-	// whatever state the projected-shadow render targets left on the device. With Z off there and the
-	// wrapper cache believing it is on, every Set_DX8_Render_State(ZWRITEENABLE,TRUE) inside the scene
-	// render is a silent no-op: colour rasterises perfectly, the depth surface keeps the clear value,
-	// and the receiver reads "nothing occludes here" on every map. Invalidate so the cache is forced
-	// to re-assert against the device (§12a), then state the three Z modes this pass requires.
-	DX8Wrapper::Invalidate_Cached_Render_States();
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZENABLE,      D3DZB_TRUE);
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZWRITEENABLE, TRUE);
-	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC,        D3DCMP_LESSEQUAL);
-
-	// Far plane everywhere = "nothing occludes here". NOTE the 4th arg is dest_alpha, z is 5th.
-	DX8Wrapper::Clear(true, true, Vector3(1.0f, 1.0f, 1.0f), 0.0f, 1.0f);
-	return TRUE;
-}
-
-
-
-void R3DShadowMap::endDepthPass(void)
-{
-	// Restores the back buffer AND the default depth buffer — the same call the water reflection
-	// pass uses to come back (W3DWater.cpp:1521).
-	DX8Wrapper::Set_Render_Target((IDirect3DSurface8 *)NULL);
+	return R3DPass::beginDepthScene(m_colorTarget[split], m_depthTarget[split]);
 }
