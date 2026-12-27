@@ -36,6 +36,7 @@
 #if defined(GENONLINE)
 #include "GameLogic/GameLogic.h"
 #endif
+#include <Utility/algorithm_adapter.h>
 
 UnsignedInt View::m_idNext = 1;
 
@@ -191,9 +192,9 @@ void View::setPitch( Real radians )
 	// Ronin @feature 06/12/2026 DX9: campitch goes below it outside LAN/online matches (skirmish, campaign, replays).
 	const Bool unfloored = s_pitchUnfloored && TheGameLogic != nullptr && !TheGameLogic->isInMultiplayerGame();
 	const Real minPitchDegrees = unfloored ? 0.1f : inReplay ? 16.5f : 37.5f;
-	m_pitch = clamp(DEG_TO_RADF(minPitchDegrees), radians, DEG_TO_RADF(89.9f));
+	m_pitch = std::clamp(radians, DEG_TO_RADF(minPitchDegrees), DEG_TO_RADF(89.9f));
 #else
-	m_pitch = clamp(DEG_TO_RADF(0.1f), radians, DEG_TO_RADF(89.9f));
+	m_pitch = std::clamp(radians, DEG_TO_RADF(0.1f), DEG_TO_RADF(89.9f));
 #endif
 #else
 	m_pitch = WWMath::Normalize_Angle(radians);
@@ -203,7 +204,7 @@ void View::setPitch( Real radians )
 void View::setDefaultPitch( Real radians )
 {
 #if CLAMP_VIEW_PITCH
-	m_defaultPitch = clamp(DEG_TO_RADF(0.1f), radians, DEG_TO_RADF(89.9f));
+	m_defaultPitch = std::clamp(radians, DEG_TO_RADF(0.1f), DEG_TO_RADF(89.9f));
 #else
 	m_defaultPitch = WWMath::Normalize_Angle(radians);
 #endif
@@ -230,7 +231,7 @@ void View::setHeightAboveGround(Real z)
 	// if our zoom is limited, we will stay within a predefined distance from the terrain
 	if( m_zoomLimited )
 	{
-		m_heightAboveGround = clamp(m_minHeightAboveGround, z, m_maxHeightAboveGround);
+		m_heightAboveGround = clampLowFirst(z, m_minHeightAboveGround, m_maxHeightAboveGround);
 	}
 	else
 	{

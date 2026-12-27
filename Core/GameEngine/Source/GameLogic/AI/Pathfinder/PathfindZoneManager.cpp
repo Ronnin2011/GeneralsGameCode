@@ -24,6 +24,8 @@
 #include "GameLogic/Pathfinder/ZoneBlock.h"
 #include "GameLogic/TerrainLogic.h"
 
+#include <Utility/algorithm_adapter.h>
+
 // Zone rebuild merges go through these instead of resolveZones' full scans (same results, see PathfindZoneRelabel.h).
 // 0: the zone labelling, 1 to 6: the hierarchical, water, rubble, cliff, terrain and crusher tables.
 static PathfindZoneRelabel<zoneStorageType> s_zoneRelabel[7];
@@ -146,7 +148,7 @@ void PathfindZoneManager::markZonesDirty()  ///< Called when the zones need to b
 	// GenOnline @bugfix arcticdolphin 15/12/2026 The zone update delay is authored in base frames.
 	m_nextFrameToCalculateZones = MIN( m_nextFrameToCalculateZones, TheGameLogic->getFrame() + ConvertBaseFramesToFrames(ZONE_UPDATE_FREQUENCY) );
 #else
-	m_nextFrameToCalculateZones = MIN( m_nextFrameToCalculateZones, TheGameLogic->getFrame() + ZONE_UPDATE_FREQUENCY );
+	m_nextFrameToCalculateZones = std::min(TheGameLogic->getFrame() + ZONE_UPDATE_FREQUENCY, m_nextFrameToCalculateZones);
 #endif
 #endif
 }

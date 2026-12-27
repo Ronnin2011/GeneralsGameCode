@@ -353,6 +353,15 @@ const Blend dstBlendLUT[] =
 };
 static_assert(ARRAY_SIZE(dstBlendLUT) == ShaderClass::DSTBLEND_MAX, "Incorrect array size");
 
+static_assert(int(ShaderClass::PASS_NEVER) == int(RenderCompare_Never), "Depth compare mismatch");
+static_assert(int(ShaderClass::PASS_LESS) == int(RenderCompare_Less), "Depth compare mismatch");
+static_assert(int(ShaderClass::PASS_EQUAL) == int(RenderCompare_Equal), "Depth compare mismatch");
+static_assert(int(ShaderClass::PASS_LEQUAL) == int(RenderCompare_LessEqual), "Depth compare mismatch");
+static_assert(int(ShaderClass::PASS_GREATER) == int(RenderCompare_Greater), "Depth compare mismatch");
+static_assert(int(ShaderClass::PASS_NOTEQUAL) == int(RenderCompare_NotEqual), "Depth compare mismatch");
+static_assert(int(ShaderClass::PASS_GEQUAL) == int(RenderCompare_GreaterEqual), "Depth compare mismatch");
+static_assert(int(ShaderClass::PASS_ALWAYS) == int(RenderCompare_Always), "Depth compare mismatch");
+
 
 void ShaderClass::Apply()
 {
@@ -950,7 +959,7 @@ void ShaderClass::Apply()
 			Renderer::Set_Texture_Color_Operation(2, RenderTextureOp_Disable);
 			Renderer::Set_Texture_Alpha_Operation(2, RenderTextureOp_Disable);
 		}
-		Renderer::Set_Texture_Coord_Source(2, RenderTexcoordSource_MeshUV, 0);
+		Renderer::Set_Texture_Coord_Source(2, RenderTexcoordSource_MeshUV);
 		Renderer::Bind_Texture_Raw(2,nullptr);
 	}
 

@@ -460,7 +460,7 @@ void Network::init()
 #if defined(GENONLINE)
 	m_runAhead = std::min(MAX_FRAMES_AHEAD / 2, std::max(MIN_RUNAHEAD, 30)); ///< @todo: don't hard-code the run-ahead.
 #else
-	m_runAhead = std::min(MAX_FRAMES_AHEAD/2, std::max(MIN_RUNAHEAD, 30)); ///< @todo: don't hard-code the run-ahead.
+	m_runAhead = std::clamp(30, MIN_RUNAHEAD, MAX_FRAMES_AHEAD/2); ///< @todo: don't hard-code the run-ahead.
 #endif
 #if defined(GENONLINE)
 	m_frameRate = LOGICFRAMES_PER_SECOND; // the logic rate update() sets once the match runs

@@ -1972,8 +1972,8 @@ Int TerrainShaderPixelShader::set(Int pass)
 			//full shader
 			DX8Wrapper::Set_DX8_Sampler_State(3, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
 			DX8Wrapper::Set_DX8_Sampler_State(3, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-			DX8Wrapper::_Get_D3D_Device8()->SetTexture(2, W3DShaderManager::getShaderTexture(2)->Peek_D3D_Texture());
-			DX8Wrapper::_Get_D3D_Device8()->SetTexture(3, W3DShaderManager::getShaderTexture(3)->Peek_D3D_Texture());
+			Renderer::Bind_Texture_Raw(2, W3DShaderManager::getShaderTexture(2));
+			Renderer::Bind_Texture_Raw(3, W3DShaderManager::getShaderTexture(3));
 			DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(m_dwBaseNoise2PixelShader);
 
 			Renderer::Set_Texture_Min_Mag_Filter(2, RenderTextureFilter_Linear, RenderTextureFilter_Linear);
@@ -2086,8 +2086,8 @@ Int CloudTextureShader::set(Int stage)
 	//Get a texture matrix that applies the current cloud position
 	terrainShader2Stage.updateNoise1(&curView,&inv,false);	//update curView with texture matrix
 
-	DX8Wrapper::Set_DX8_Texture_Stage_State(stage,  D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(stage,  D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT3); 
+	Renderer::Set_Texture_Coord_Source(stage, RenderTexcoordSource_CameraSpacePosition);
+	Renderer::Set_Texture_Transform_Count(stage, 3);	// Ronin @bugfix 29/06/2026 DX9: 3, the camera space position is three numbers
 	DX8Wrapper::_Set_DX8_Transform((D3DTRANSFORMSTATETYPE )(D3DTS_TEXTURE0+stage), curView);
 	Renderer::Set_Texture_Min_Mag_Filter(stage, RenderTextureFilter_Linear, RenderTextureFilter_Linear);
 	DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
@@ -3268,8 +3268,8 @@ Int W3DShaderManager::setShroudTex(Int stage)
 	{
 		Renderer::Set_Texture(stage, shroud->getShroudTexture());
 
-		DX8Wrapper::Set_DX8_Texture_Stage_State(stage,  D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION);
-		DX8Wrapper::Set_DX8_Texture_Stage_State(stage,  D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT3); 
+		Renderer::Set_Texture_Coord_Source(stage, RenderTexcoordSource_CameraSpacePosition);
+		Renderer::Set_Texture_Transform_Count(stage, 3);	// Ronin @bugfix 29/06/2026 DX9: 3, the camera space position is three numbers
 		DX8Wrapper::Set_DX8_Texture_Stage_State( stage, D3DTSS_COLORARG1, D3DTA_TEXTURE );
 		DX8Wrapper::Set_DX8_Texture_Stage_State( stage, D3DTSS_COLORARG2, D3DTA_CURRENT );
 		DX8Wrapper::Set_DX8_Texture_Stage_State( stage, D3DTSS_ALPHAARG1, D3DTA_TEXTURE );
@@ -3677,8 +3677,8 @@ Int FlatTerrainShaderPixelShader::set(Int pass)
 	W3DShroud *shroud = TheTerrainRenderObject->getShroud();
 	if (shroud) {
 
-		DX8Wrapper::Set_DX8_Texture_Stage_State(curStage,  D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION);
-		DX8Wrapper::Set_DX8_Texture_Stage_State(curStage,  D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT3); 
+		Renderer::Set_Texture_Coord_Source(curStage, RenderTexcoordSource_CameraSpacePosition);
+		Renderer::Set_Texture_Transform_Count(curStage, 3);	// Ronin @bugfix 29/06/2026 DX9: 3, the camera space position is three numbers
 
 		//We need to scale so shroud texel stretches over one full terrain cell.  Each texel
 		//is 1/128 the size of full texture. (assuming 128x128 vid-mem texture).
@@ -3740,7 +3740,7 @@ Int FlatTerrainShaderPixelShader::set(Int pass)
 
 		Renderer::Set_Texture_Coord_Source(curStage, RenderTexcoordSource_CameraSpacePosition);
 		// Two output coordinates are used.
-		DX8Wrapper::Set_DX8_Texture_Stage_State(curStage,  D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT3); 
+		Renderer::Set_Texture_Transform_Count(curStage, 3);	// Ronin @bugfix 29/06/2026 DX9: 3, the camera space position is three numbers
 
 		Renderer::Set_Texture_Address_Mode(curStage, RenderTextureAddress_Wrap, RenderTextureAddress_Wrap);
 		Renderer::Bind_Texture_Raw(curStage, W3DShaderManager::getShaderTexture(2));
@@ -3767,7 +3767,7 @@ Int FlatTerrainShaderPixelShader::set(Int pass)
 
 		Renderer::Set_Texture_Coord_Source(curStage, RenderTexcoordSource_CameraSpacePosition);
 		// Two output coordinates are used.
-		DX8Wrapper::Set_DX8_Texture_Stage_State(curStage,  D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT3); 
+		Renderer::Set_Texture_Transform_Count(curStage, 3);	// Ronin @bugfix 29/06/2026 DX9: 3, the camera space position is three numbers
 
 		Renderer::Set_Texture_Address_Mode(curStage, RenderTextureAddress_Wrap, RenderTextureAddress_Wrap);
 		Renderer::Bind_Texture_Raw(curStage, W3DShaderManager::getShaderTexture(3));

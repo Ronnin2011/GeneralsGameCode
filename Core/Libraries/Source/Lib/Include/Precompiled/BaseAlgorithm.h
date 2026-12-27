@@ -26,8 +26,24 @@
 #error max is defined
 #endif
 
+#if defined(GENONLINE)
+// Ronin @build 27/12/2026 DX9: kept for Generals Online's own lines, as MIN and MAX in BaseMacros.h.
 template <typename NUM>
 inline NUM clamp(NUM lo, NUM val, NUM hi)
+{
+	if (val < lo)
+		return lo;
+	else if (val > hi)
+		return hi;
+	else
+		return val;
+}
+#endif
+
+// Use std::clamp unless high can be below low. This one tests low first, so it returns low when value < low
+// and high otherwise.
+template <typename NUM>
+inline NUM clampLowFirst(NUM val, NUM lo, NUM hi)
 {
 	if (val < lo)
 		return lo;

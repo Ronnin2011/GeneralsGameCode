@@ -556,7 +556,7 @@ static bool Same_Render_State(const RenderStateStruct& a, const RenderStateStruc
 	if (a.shader.Get_Bits()!=b.shader.Get_Bits() || a.material!=b.material || a.material->Get_Lighting())
 		return false;
 
-	for (int i=0;i<DX8Wrapper::Get_Current_Caps()->Get_Max_Textures_Per_Pass();++i) {
+	for (int i=0;i<Renderer::Get_Max_Textures_Per_Pass();++i) {
 		if (a.Textures[i]!=b.Textures[i])
 			return false;
 	}

@@ -826,9 +826,11 @@ protected:
 	Bool m_isShroudedAtStep; ///< shroud state of the last particle step, which the half step reuses
 #endif
 
-
 	// the actual particle system data is inherited from ParticleSystemInfo
 
+private:
+	friend class ParticleSystemManager;
+	std::list<ParticleSystem*>::iterator m_listPosition;
 };
 
 

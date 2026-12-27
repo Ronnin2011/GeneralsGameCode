@@ -4912,7 +4912,7 @@ void PartitionManager::xfer( Xfer *xfer )
 		if(xfer->getXferMode() == XFER_LOAD)
 		{
 			DEBUG_ASSERTCRASH(m_pendingUndoShroudReveals.empty(),
-				("There should be no pending undo shround reveals during loading; check if battle plan bonuses were applied."));
+				("There should be no pending undo shroud reveals during loading; check if battle plan bonuses were applied."));
 
 			// I have to split this up though, since on Load I need to make new instances.
 			for( Int infoIndex = 0; infoIndex < queueSize; infoIndex++ )

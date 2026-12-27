@@ -49,8 +49,8 @@ namespace SkirmishSetupActions
 
 	// Creates (or resets) TheSkirmishGameInfo the same way SkirmishGameOptionsMenu.cpp's
 	// SkirmishGameOptionsMenuInit() does, minus the .wnd gadget setup: local player slot from
-	// SkirmishPreferences, a default AI in slot 1 (see defaultSlot1AIDifficulty()), the preorder
-	// registry flag (see applyPreorderFlag()), saved slot list/map/cash/superweapon prefs, and a
+	// SkirmishPreferences, a default AI in slot 1 (see defaultSlot1AIDifficulty()),
+	// saved slot list/map/cash/superweapon prefs, and a
 	// fresh RNG seed. Called once by a setup screen's show() (widget-agnostic, so RmlUi and any
 	// future front end share it instead of only the .wnd path constructing TheSkirmishGameInfo).
 	// Safe to call with TheSkirmishGameInfo already set (e.g. re-entering setup after a match).
@@ -66,10 +66,6 @@ namespace SkirmishSetupActions
 	// localSlot is the slot built from the preferences (name, color, faction). A slot that is
 	// already the local human keeps its saved color/faction/team/position. No-op if game is null.
 	void restoreLocalSlot( GameInfo *game, const GameSlot &localSlot );
-
-	// Marks slotIndex as a preorder player if the registry's "Preorder" DWORD is non-zero, same as
-	// SkirmishGameOptionsMenuInit(). No-op if game is null.
-	void applyPreorderFlag( GameInfo *game, Int slotIndex );
 
 	// Saves SkirmishPreferences (see persistPreferences()) and frees TheSkirmishGameInfo, same as
 	// the .wnd ButtonExit/Back handler (SkirmishGameOptionsMenu.cpp's GBM_SELECTED case). Does not

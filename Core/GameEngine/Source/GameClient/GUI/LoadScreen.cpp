@@ -1702,7 +1702,7 @@ struct GameSpySlotInfo
 	UnicodeString m_disconnects;
 };
 
-// Name (with Elo in quick match), rank, officers club medal, win/loss and disconnect counts for a slot.
+// Name (with Elo in quick match), rank, win/loss and disconnect counts for a slot.
 static void gatherGameSpySlotInfo( GameInfo *game, GameSpyGameSlot *slot, GameSpySlotInfo &info )
 {
 	// Get the stats for the player
@@ -1732,17 +1732,10 @@ static void gatherGameSpySlotInfo( GameInfo *game, GameSpyGameSlot *slot, GameSp
 	DEBUG_LOG(("LoadScreen - populating info for %ls(%d) - stats returned id %d",
 		slot->getName().str(), slot->getProfileID(), stats.id));
 
-#if defined(GENONLINE)
-	Bool isPreorder = false;
-#else
-	Bool isPreorder = TheGameSpyInfo->didPlayerPreorder(stats.id);
-#endif
 	Int rankPoints = CalculateRank(stats);
 	Int favSide = GetFavoriteSide(stats);
 
-	info.m_medalImage = TheMappedImageCollection->findImageByName("OfficersClubsmall");
-	if (!isPreorder)
-		info.m_medalImage = nullptr;
+	info.m_medalImage = nullptr;	// Ronin @tweak 27/12/2026 DX9: from TSH #3690, the preorder medal is gone
 	info.m_rankImage = LookupSmallRankImage(favSide, rankPoints);
 
 	// pop wins and losses

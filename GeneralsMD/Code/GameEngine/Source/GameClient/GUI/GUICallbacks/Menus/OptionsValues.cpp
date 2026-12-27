@@ -308,7 +308,7 @@ Bool IsOptionsRestrictedContext()
 // Audio
 //-------------------------------------------------------------------------------------------------
 Int GetCurrentMusicVolumePercent(OptionPreferences &pref) { return REAL_TO_INT(pref.getMusicVolume()); }
-Int GetCurrentSFXVolumePercent(OptionPreferences &pref) { return REAL_TO_INT(MAX(pref.getSoundVolume(), pref.get3DSoundVolume())); }
+Int GetCurrentSFXVolumePercent(OptionPreferences &pref) { return REAL_TO_INT(std::max(pref.getSoundVolume(), pref.get3DSoundVolume())); }
 Int GetCurrentVoiceVolumePercent(OptionPreferences &pref) { return REAL_TO_INT(pref.getSpeechVolume()); }
 Int GetCurrentMoneyVolumePercent(OptionPreferences &pref) { return REAL_TO_INT(pref.getMoneyTransactionVolume()); }
 
@@ -324,7 +324,7 @@ void ApplySFXVolumePercent(OptionPreferences &pref, Int percent)
 	Real sound2DVolume = percent / 100.0f;
 	Real sound3DVolume = percent / 100.0f;
 	Real relative2DVolume = TheAudio->getAudioSettings()->m_relative2DVolume;
-	relative2DVolume = MIN(1.0f, MAX(-1.0f, relative2DVolume));
+	relative2DVolume = std::min(1.0f, std::max(-1.0f, relative2DVolume));
 	if (relative2DVolume < 0.0f)
 		sound2DVolume *= 1.0f + relative2DVolume;
 	else
@@ -351,7 +351,7 @@ void ApplyMoneyVolumePercent(OptionPreferences &pref, Int percent)
 Int GetDefaultMusicVolumePercent() { return REAL_TO_INT(TheAudio->getAudioSettings()->m_defaultMusicVolume * 100.0f); }
 Int GetDefaultSFXVolumePercent()
 {
-	return REAL_TO_INT(MAX(TheAudio->getAudioSettings()->m_defaultSoundVolume, TheAudio->getAudioSettings()->m_default3DSoundVolume) * 100.0f);
+	return REAL_TO_INT(std::max(TheAudio->getAudioSettings()->m_defaultSoundVolume, TheAudio->getAudioSettings()->m_default3DSoundVolume) * 100.0f);
 }
 Int GetDefaultVoiceVolumePercent() { return REAL_TO_INT(TheAudio->getAudioSettings()->m_defaultSpeechVolume * 100.0f); }
 

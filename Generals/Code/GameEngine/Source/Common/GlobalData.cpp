@@ -650,6 +650,8 @@ GlobalData::GlobalData()
 	m_vTune = false;
 	m_checkForLeaks = TRUE;
 	m_benchmarkTimer = -1;
+	m_saveAtFrame = 0;
+	m_saveToFile = "commandline.sav";
 	m_allowUnselectableSelection = FALSE;
 	m_disableCameraFade = false;
 	m_disableScriptedInputDisabling = false;
@@ -1478,6 +1480,21 @@ static Bool isValidUserDataLeafName(const AsciiString& name)
 
 AsciiString GlobalData::BuildUserDataPath()
 {
+	// INI first, then registry, then the default
+	AsciiString leafName = m_userDataLeafName;
+	if (!isValidUserDataLeafName(leafName))
+	{
+		if (!GetStringFromRegistry("", "UserDataLeafName", leafName) || !isValidUserDataLeafName(leafName))
+		{
+			leafName = "Command and Conquer Generals Data";
+		}
+	}
+
+	return BuildUserDataPath(leafName.str());
+}
+
+AsciiString GlobalData::BuildUserDataPath(const char* leafName)
+{
 #if defined(_MSC_VER) && (_MSC_VER < 1300)
 	// VC6 lacks FOLDERID_Documents and KF_FLAG_DEFAULT
 	const GUID FOLDERID_Documents = { 0xFDD39AD0, 0x238F, 0x46AF, 0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7 };
@@ -1530,16 +1547,7 @@ AsciiString GlobalData::BuildUserDataPath()
 		if (!myDocumentsDirectory.endsWith("\\"))
 			myDocumentsDirectory.concat('\\');
 
-		// INI first, then registry, then the default
-		AsciiString leafName = m_userDataLeafName;
-		if (!isValidUserDataLeafName(leafName))
-		{
-			if (!GetStringFromRegistry("", "UserDataLeafName", leafName) || !isValidUserDataLeafName(leafName))
-			{
-				leafName = "Command and Conquer Generals Data";
-			}
-		}
-
+		myDocumentsDirectory.concat(leafName);
 		myDocumentsDirectory.concat(leafName);
 
 		if (!myDocumentsDirectory.endsWith("\\"))
