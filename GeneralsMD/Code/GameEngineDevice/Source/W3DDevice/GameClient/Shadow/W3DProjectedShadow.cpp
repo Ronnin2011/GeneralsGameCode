@@ -90,16 +90,13 @@ extern const FrustumClass *shadowCameraFrustum;	//defined in W3DShadow.
 #if defined(GGC_RENDER_BACKEND_BGFX)
 extern DX8VertexBufferClass *shadowVertexBuffer;
 extern DX8IndexBufferClass *shadowIndexBuffer;
-#else
-extern LPDIRECT3DVERTEXBUFFER8 shadowVertexBufferD3D;		///<D3D vertex buffer
-extern LPDIRECT3DINDEXBUFFER8	shadowIndexBufferD3D;	///<D3D index buffer
-#endif
 extern int nShadowVertsInBuf;	//model vetices in vertex buffer
 extern int nShadowStartBatchVertex;
 extern int nShadowIndicesInBuf;	//model vetices in vertex buffer
 extern int nShadowStartBatchIndex;
 extern int SHADOW_VERTEX_SIZE;
 extern int SHADOW_INDEX_SIZE;
+#endif
 
 //Global streaming vertex buffer with x,y,z,u,v type.
 struct SHADOW_DECAL_VERTEX	//vertex structure passed to D3D
@@ -456,10 +453,14 @@ void W3DProjectedShadowManager::updateRenderTargetTextures()
 Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *shadow, AABoxClass &box)
 {
 	static	Matrix4x4 mWorld(true);	//initialize to identity matrix
+#if defined(GGC_RENDER_BACKEND_BGFX)
 	struct SHADOW_VOLUME_VERTEX	//vertex structure passed to D3D
 	{
 		float x,y,z;
 	};
+#else
+	typedef VertexFormatXYZNDUV2 SHADOW_VOLUME_VERTEX;	// Ronin @feature 27/12/2026 DX9: the stock renderer's per-draw buffers' own
+#endif
 
 	Int i,j,k;
 	UnsignedByte alpha[4];
@@ -485,9 +486,7 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 		if (!Renderer::Has_Device() || shadowVertexBuffer == nullptr || shadowIndexBuffer == nullptr)
 			return 0;
 #else
-		LPDIRECT3DDEVICE8 m_pDev=DX8Wrapper::_Get_D3D_Device8();
-
-		if (!m_pDev)	return 0;
+		if (!Renderer::Has_Device())	return 0;
 #endif
 
 		//Get terrain cell index for area with shadow
@@ -524,18 +523,15 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 			VertexBufferClass::AppendLockClass lockVtxBuffer(shadowVertexBuffer,nShadowVertsInBuf,numVerts);
 			pvVertices=(SHADOW_VOLUME_VERTEX *)lockVtxBuffer.Get_Vertex_Array();
 #else
-		if (nShadowVertsInBuf > (SHADOW_VERTEX_SIZE-numVerts))	//check if room for model verts
+		// Ronin @feature 27/12/2026 DX9: the stock renderer's per-draw buffers. A shadow too large for the old ones was not drawn either.
+		Int numIndex=(endX - startX) * (endY-startY)*6;	//6 indices per terrain cell (2 triangles).
+		if (numVerts > 16384 || numIndex > 32768)
+			return 0;
+		DynamicVBAccessClass vb(BUFFER_TYPE_DYNAMIC_DX8, dynamic_fvf_type, (unsigned short)numVerts);
+		DynamicIBAccessClass ib(BUFFER_TYPE_DYNAMIC_DX8, (unsigned short)numIndex);
 		{
-			//flush the buffer by drawing the contents and re-locking again
-			if (shadowVertexBufferD3D->Lock(0,numVerts*sizeof(SHADOW_VOLUME_VERTEX),(void**)&pvVertices,D3DLOCK_DISCARD) != D3D_OK)
-				return 0;
-			nShadowVertsInBuf=0;
-			nShadowStartBatchVertex=0;
-		}
-		else
-		{	if (shadowVertexBufferD3D->Lock(nShadowVertsInBuf*sizeof(SHADOW_VOLUME_VERTEX),numVerts*sizeof(SHADOW_VOLUME_VERTEX), (void**)&pvVertices,D3DLOCK_NOOVERWRITE) != D3D_OK)
-				return 0;
-		}
+			DynamicVBAccessClass::WriteLockClass lockVtxBuffer(&vb);
+			pvVertices=lockVtxBuffer.Get_Formatted_Vertex_Array();
 #endif
 
 		if(pvVertices)
@@ -550,20 +546,19 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 					pvVertices->x=(float)i*MAP_XY_FACTOR;
 					pvVertices->y=ycoord;
 					pvVertices->z=(float)hmap->getHeight(i,j)*MAP_HEIGHT_SCALE;
+#if !defined(GGC_RENDER_BACKEND_BGFX)
+					pvVertices->diffuse=0xffffffff;
+#endif
 					pvVertices++;
 				}
 			}
 		}
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
 		}
-#else
-		shadowVertexBufferD3D->Unlock();
-#endif
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
 		Int numIndex=(endX - startX) * (endY-startY)*6;	//6 indices per terrain cell (2 triangles).
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
 		if (nShadowIndicesInBuf > (SHADOW_INDEX_SIZE-numIndex))	//check if room for model verts
 		{
 			nShadowIndicesInBuf=0;
@@ -574,18 +569,9 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 			IndexBufferClass::AppendLockClass lockIdxBuffer(shadowIndexBuffer,nShadowIndicesInBuf,numIndex);
 			pvIndices=lockIdxBuffer.Get_Index_Array();
 #else
-		if (nShadowIndicesInBuf > (SHADOW_INDEX_SIZE-numIndex))	//check if room for model verts
 		{
-			//flush the buffer by drawing the contents and re-locking again
-			if (shadowIndexBufferD3D->Lock(0,numIndex*sizeof(short),(void**)&pvIndices,D3DLOCK_DISCARD) != D3D_OK)
-				return 0;
-			nShadowIndicesInBuf=0;
-			nShadowStartBatchIndex=0;
-		}
-		else
-		{	if (shadowIndexBufferD3D->Lock(nShadowIndicesInBuf*sizeof(short),numIndex*sizeof(short), (void**)&pvIndices,D3DLOCK_NOOVERWRITE) != D3D_OK)
-				return 0;
-		}
+			DynamicIBAccessClass::WriteLockClass lockIdxBuffer(&ib);
+			pvIndices=lockIdxBuffer.Get_Index_Array();
 #endif
 
 		if(pvIndices)
@@ -634,24 +620,19 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 				}
 		}
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
 		}
 
+		Renderer::Set_Transform(RenderTransform_World, mWorld);
+#if defined(GGC_RENDER_BACKEND_BGFX)
 		Renderer::Set_Index_Buffer(shadowIndexBuffer,nShadowStartBatchVertex);
 
-		Renderer::Set_Transform(RenderTransform_World, mWorld);
-
 		Renderer::Set_Vertex_Buffer(shadowVertexBuffer, 0);
-#else
-		shadowIndexBufferD3D->Unlock();
-
-		m_pDev->SetIndices(shadowIndexBufferD3D); //nShadowStartBatchVertex removed
-
-		m_pDev->SetTransform(D3DTS_WORLD,(_D3DMATRIX *)&mWorld);
-
-		m_pDev->SetStreamSource(0,shadowVertexBufferD3D, 0, sizeof(SHADOW_VOLUME_VERTEX));
-#endif
 		DX8Wrapper::BindLayoutFVF(SHADOW_VOLUME_FVF, "W3DProjectedShadowManager:renderProjectedTerrainShadow");
+#else
+		Renderer::Set_Index_Buffer(ib, 0);
+		Renderer::Set_Vertex_Buffer(vb);
+		Renderer::Apply_Render_State_Changes();	//before the overrides below
+#endif
 		Renderer::Override_Terrain_Blend(false);
 
 		Int numPolys = (endX - startX)*(endY - startY)*2;	//2 triangles per cell
@@ -674,11 +655,11 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 
 		if (Renderer::Is_Triangle_Draw_Enabled())
 		{
-			Debug_Statistics::Record_DX8_Polys_And_Vertices(numPolys,numVerts,ShaderClass::_PresetOpaqueShader);
 #if defined(GGC_RENDER_BACKEND_BGFX)
+			Debug_Statistics::Record_DX8_Polys_And_Vertices(numPolys,numVerts,ShaderClass::_PresetOpaqueShader);
 			Renderer::Draw_Triangles(nShadowStartBatchIndex, numPolys, 0, numVerts);
 #else
-			m_pDev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, nShadowStartBatchVertex, 0, numVerts, nShadowStartBatchIndex, numPolys);
+			Renderer::Draw_Triangles(0, numPolys, 0, numVerts);
 #endif
 		}
 #if defined(GGC_RENDER_BACKEND_BGFX)
@@ -693,11 +674,13 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 //    m_pDev->SetRenderState( D3DRS_ALPHABLENDENABLE, TRUE );
 		Renderer::Set_Lighting_Enable(true);
 
+#if defined(GGC_RENDER_BACKEND_BGFX)
 		nShadowVertsInBuf += numVerts;
 		nShadowStartBatchVertex=nShadowVertsInBuf;
 
 		nShadowIndicesInBuf += numIndex;
 		nShadowStartBatchIndex=nShadowIndicesInBuf;
+#endif
 		return 1;
 	}
 	return 0;
