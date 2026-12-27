@@ -286,95 +286,11 @@ static Int             s_moverDraws  = 0;		// meshes drawn into it this frame
 static float           s_moverToSunT[16];		// resolve c12..c15: screen clip -> sun clip, transposed
 static float           s_moverParams[4];		// resolve c16: x = bound, y = half texel, z = dilation (uv), w = depth bias
 
-// Ronin @diagnostic 27/09/2026 DX9: GPU TIME of postRender and of the mask pass, from timestamp queries read GPU_RING frames
-// later so nothing waits. The game is frame-capped, so fps cannot show what TAA costs. Shown on the [TAA] row.
-enum { GPU_RING = 4, GPU_MARKS = 4 };	// marks: 0 postRender start, 1 mask start, 2 mask end, 3 postRender end
-struct TaaGpuFrame { IDirect3DQuery9 *disjoint; IDirect3DQuery9 *freq; IDirect3DQuery9 *t[GPU_MARKS]; Bool issued; };
-static TaaGpuFrame s_gpu[GPU_RING];
-static Int   s_gpuSlot    = 0;
-static Bool  s_gpuOK      = FALSE;
-static float s_gpuTotalMs = -1.0f;
-static float s_gpuMaskMs  = -1.0f;
+// Ronin @diagnostic 27/09/2026 DX9: GPU TIME of postRender and of the mask pass, read some frames later so nothing waits. The game is
+// frame-capped, so fps cannot show what TAA costs. Shown on the [TAA] row.
+static const R3DPass::TimerSpan GPU_SPANS[2] = { { 0, 3 }, { 1, 2 } };	// marks: 0 postRender start, 1 mask start, 2 mask end, 3 postRender end
+static R3DPass::Timer *s_gpuTimer = NULL;
 static float s_cpuMaskMs  = -1.0f;	// Ronin @diagnostic 13/11/2026 DX9: the mask pass's CPU time, smoothed as the GPU's
-static Bool  s_gpuRemake  = FALSE;	// Ronin @bugfix 07/10/2026 DX9: a device reset dropped them; postRender makes them again
-
-static void gpuRelease(void)
-{
-	for (Int i = 0; i < GPU_RING; ++i)
-	{
-		TaaGpuFrame &f = s_gpu[i];
-		if (f.disjoint != NULL) { f.disjoint->Release(); f.disjoint = NULL; }
-		if (f.freq     != NULL) { f.freq->Release();     f.freq     = NULL; }
-		for (Int m = 0; m < GPU_MARKS; ++m)
-			if (f.t[m] != NULL) { f.t[m]->Release(); f.t[m] = NULL; }
-		f.issued = FALSE;
-	}
-	s_gpuOK = FALSE;
-}
-
-static void gpuCreate(IDirect3DDevice9 *dev)
-{
-	gpuRelease();
-	Bool ok = TRUE;
-	for (Int i = 0; i < GPU_RING && ok; ++i)
-	{
-		TaaGpuFrame &f = s_gpu[i];
-		ok = SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_TIMESTAMPDISJOINT, &f.disjoint)) &&
-			 SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, &f.freq));
-		for (Int m = 0; m < GPU_MARKS && ok; ++m)
-			ok = SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &f.t[m]));
-	}
-	if (ok)
-		s_gpuOK = TRUE;
-	else
-		gpuRelease();		// no timestamp support: the row shows n/a
-}
-
-static void gpuMark(Int m)
-{
-	if (s_gpuOK)
-		s_gpu[s_gpuSlot].t[m]->Issue(D3DISSUE_END);
-}
-
-// Reads this slot's previous frame, if the GPU has finished it, then opens it for this frame.
-static void gpuBegin(void)
-{
-	if (!s_gpuOK)
-		return;
-	TaaGpuFrame &f = s_gpu[s_gpuSlot];
-	if (f.issued)
-	{
-		BOOL   disjoint = TRUE;
-		UINT64 freq = 0, t[GPU_MARKS] = { 0, 0, 0, 0 };
-		Bool   ready = (f.disjoint->GetData(&disjoint, sizeof(disjoint), 0) == S_OK) &&
-					   (f.freq->GetData(&freq, sizeof(freq), 0) == S_OK);
-		for (Int m = 0; m < GPU_MARKS && ready; ++m)
-			ready = (f.t[m]->GetData(&t[m], sizeof(UINT64), 0) == S_OK);
-		if (ready && !disjoint && freq > 0 && t[3] >= t[0] && t[2] >= t[1])
-		{
-			const float total = (float)((double)(t[3] - t[0]) * 1000.0 / (double)freq);
-			const float mask  = (float)((double)(t[2] - t[1]) * 1000.0 / (double)freq);
-			s_gpuTotalMs = (s_gpuTotalMs < 0.0f) ? total : (s_gpuTotalMs * 0.9f + total * 0.1f);
-			s_gpuMaskMs  = (s_gpuMaskMs  < 0.0f) ? mask  : (s_gpuMaskMs  * 0.9f + mask  * 0.1f);
-		}
-		f.issued = FALSE;
-	}
-	f.disjoint->Issue(D3DISSUE_BEGIN);
-	f.t[0]->Issue(D3DISSUE_END);
-}
-
-static void gpuEnd(void)
-{
-	if (!s_gpuOK)
-		return;
-	TaaGpuFrame &f = s_gpu[s_gpuSlot];
-	f.t[3]->Issue(D3DISSUE_END);
-	f.freq->Issue(D3DISSUE_END);
-	f.disjoint->Issue(D3DISSUE_END);
-	f.issued  = TRUE;
-	s_gpuSlot = (s_gpuSlot + 1) % GPU_RING;
-}
-
 
 // Ronin @bugfix 23/09/2026 DX9: the 3D camera, cached in preRender. The view-projection is built from THIS, not
 // read off the device - see the note at the capture site.
@@ -691,8 +607,8 @@ Bool  R3DTaa::getMaskCap(void)        { return s_moverCap; }
 Int   R3DTaa::getShadowMaskDraws(void) { return s_moverOK ? s_moverDraws : -1; }
 void  R3DTaa::getGpuMs(float *total, float *mask)
 {
-	if (total != NULL) *total = s_gpuOK ? s_gpuTotalMs : -1.0f;
-	if (mask  != NULL) *mask  = s_gpuOK ? s_gpuMaskMs  : -1.0f;
+	if (total != NULL) *total = R3DPass::timerMs(s_gpuTimer, 0);
+	if (mask  != NULL) *mask  = R3DPass::timerMs(s_gpuTimer, 1);
 }
 float R3DTaa::getMaskCpuMs(void)      { return s_cpuMaskMs; }
 
@@ -1837,14 +1753,15 @@ static void loadPrograms(void)
 	s_uGlowRect    = R3DPass::createUniform("g_Rect", V, 1);
 }
 
-static void ensureShaders(IDirect3DDevice9 *dev)
+static void ensureShaders(void)
 {
 	if (s_shadersTried)
 		return;
 	s_shadersTried = TRUE;
 
 	loadPrograms();
-	gpuCreate(dev);
+	if (s_gpuTimer == NULL)
+		s_gpuTimer = R3DPass::createTimer(GPU_SPANS, 2);
 }
 
 // Ronin @feature 24/12/2026 DX9: these passes' states and samplers.
@@ -2150,10 +2067,8 @@ static void renderMoverMask(Bool haveDepth)
 // targets are TextureClass, which the texture manager releases and remakes itself; the queries were the one thing left.
 void R3DTaa::releaseResources(void)
 {
-	s_gpuRemake = (s_gpuRemake || s_gpuOK) ? TRUE : FALSE;
-	gpuRelease();
+	R3DPass::releaseTimers();	// Ronin @diagnostic 27/12/2026 DX9: these and the lights'
 	releaseOpaque();		// Ronin @feature 12/10/2026 DX9: a raw default-pool texture: a reset fails while it lives
-	R3DLocalLights::releaseQueries();	// Ronin @diagnostic 20/10/2026 DX9: the lights' GPU timer, likewise
 	R3DLocalLights::releaseShaftBuffers();	// Ronin @feature 22/10/2026 DX9: the sun shafts' raw default-pool buffers
 	R3DLocalLights::releaseRotorTargets();	// Ronin @feature 26/12/2026 DX9: the rotors' shadows' targets, likewise
 	releaseGlow();		// Ronin @feature 18/11/2026 DX9: the glow's raw default-pool targets, likewise
@@ -2196,7 +2111,7 @@ void R3DTaa::shutdown(void)
 	REF_PTR_RELEASE(s_moverZ);
 	s_moverOK     = FALSE;
 	s_moverFailed = FALSE;
-	gpuRelease();
+	R3DPass::releaseTimers();
 	MeshClass::Set_Taa_Mesh_Note_Func(NULL);
 	dropSunCasters();
 	s_shadersTried = FALSE;
@@ -2700,7 +2615,7 @@ static Bool beginHdrAlone(void)
 	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 	if (!s_floatReady || dev == NULL)
 		return FALSE;
-	ensureShaders(dev);
+	ensureShaders();
 	s_viewportOK = SUCCEEDED(dev->GetViewport(&s_viewport)) ? TRUE : FALSE;
 	if (s_resolveProgram == NULL || !s_viewportOK || !W3DShaderManager::canRenderToTexture() ||
 		W3DShaderManager::isRenderingToTexture())
@@ -2775,7 +2690,7 @@ Bool R3DTaa::preRender(const CameraClass &camera)
 	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 	if (dev == NULL)
 		return FALSE;
-	ensureShaders(dev);
+	ensureShaders();
 	if (s_resolveProgram == NULL)
 		return FALSE;
 
@@ -2812,7 +2727,7 @@ void R3DTaa::finishScene(const CameraClass &camera)
 	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
 	if (dev == NULL || W3DShaderManager::isRenderingToTexture())
 		return;		// a script's view filter holds the frame
-	ensureShaders(dev);
+	ensureShaders();
 	R3DPass::FrameInfo frame;
 	if (s_resolveProgram == NULL || !R3DPass::frameInfo(frame))
 		return;
@@ -3454,12 +3369,7 @@ void R3DTaa::postRender(void)
 	WW3D::Get_Render_Target_Resolution(fbW, fbH, bits, windowed);
 	if (fbW <= 0 || fbH <= 0 || vp.Width == 0 || vp.Height == 0)
 		return;
-	if (s_gpuRemake)
-	{
-		s_gpuRemake = FALSE;
-		gpuCreate(dev);
-	}
-	gpuBegin();		// Ronin @diagnostic 27/09/2026 DX9: every return below this point is past gpuEnd
+	R3DPass::beginTimer(s_gpuTimer);		// Ronin @diagnostic 27/09/2026 DX9: every return below this point is past endTimer
 
 	const Bool haveHistory = ensureHistory((UnsignedInt)fbW, (UnsignedInt)fbH);
 
@@ -3549,7 +3459,7 @@ void R3DTaa::postRender(void)
 
 	// Ronin @bugfix 27/09/2026 DX9: the moving-shadow mask - after the velocity pass (it reads the same mover list), before
 	// the resolve reads it. Timed on its own.
-	gpuMark(1);
+	R3DPass::markTimer(s_gpuTimer, 1);
 	LARGE_INTEGER maskStart, maskEnd, maskFreq;		// Ronin @diagnostic 13/11/2026 DX9: its CPU time, beside the GPU's
 	QueryPerformanceCounter(&maskStart);
 	renderMoverMask((depthTex != NULL) ? TRUE : FALSE);
@@ -3561,7 +3471,7 @@ void R3DTaa::postRender(void)
 		const float maskMs = (float)((double)(maskEnd.QuadPart - maskStart.QuadPart) * 1000.0 / (double)maskFreq.QuadPart);
 		s_cpuMaskMs = (s_cpuMaskMs < 0.0f) ? maskMs : (s_cpuMaskMs * 0.9f + maskMs * 0.1f);
 	}
-	gpuMark(2);
+	R3DPass::markTimer(s_gpuTimer, 2);
 	s_shadeNowTex = s_shadeWasTex = NULL;
 	if (s_moverOK && depthTex != NULL)
 		R3DLocalLights::sunShadesForTaa(depthTex, &s_shadeNowTex, &s_shadeWasTex);
@@ -3630,7 +3540,8 @@ void R3DTaa::postRender(void)
 		s_prevVelOK  = s_lastVelOK;
 	}
 
-	gpuEnd();		// Ronin @diagnostic 27/09/2026 DX9: closes gpuBegin's frame
+	R3DPass::markTimer(s_gpuTimer, 3);
+	R3DPass::endTimer(s_gpuTimer);		// Ronin @diagnostic 27/09/2026 DX9: closes beginTimer's frame
 	if (depthTex != NULL && s_camera != NULL && s_debugMode == 0)
 		R3DLocalLights::drawRotorShade(depthTex, *s_camera);		// Ronin @feature 26/12/2026 DX9: after the history, which never sees them
 

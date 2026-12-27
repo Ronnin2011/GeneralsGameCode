@@ -233,4 +233,16 @@ namespace R3DPass
 	// Ronin @feature 26/12/2026 DX9: the indices name vertexCount vertices from firstVertex on.
 	void	drawIndexed(Primitive prim, Int baseVertex, Int vertexCount, Int startIndex, Int primitives, Int firstVertex = 0);
 	void	end(void);
+
+	// Ronin @diagnostic 27/12/2026 DX9: the graphics card's own time between marks of a frame, in a pass or out, read some frames later so nothing
+	// waits. beginTimer sets mark 0. timerMs: a span's milliseconds, eased; -1 = a mark was not set, or the card cannot tell.
+	enum			{ TIMER_MARKS = 5, TIMER_SPANS = 3 };
+	struct Timer;
+	struct TimerSpan	{ Int from; Int to; };
+	Timer	*createTimer(const TimerSpan *spans, Int count);		// once; never freed
+	void	beginTimer(Timer *timer);
+	void	markTimer(Timer *timer, Int mark);						// nothing outside beginTimer .. endTimer
+	void	endTimer(Timer *timer);
+	float	timerMs(const Timer *timer, Int span);
+	void	releaseTimers(void);									// before a device reset, all of them; each comes back at its next begin
 }

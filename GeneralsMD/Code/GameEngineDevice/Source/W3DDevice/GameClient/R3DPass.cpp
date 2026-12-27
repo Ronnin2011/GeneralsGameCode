@@ -946,6 +946,160 @@ void R3DPass::endDepthScene(void)
 	DX8Wrapper::Set_Render_Target((IDirect3DSurface8 *)NULL);
 }
 
+// Ronin @diagnostic 27/12/2026 DX9: a timer has a set of queries for each frame the card may still be working on.
+enum { TIMER_FRAMES = 4, MAX_TIMERS = 4 };
+struct TimerFrame
+{
+	IDirect3DQuery9	*disjoint;							// TRUE = the card changed its clock: the frame's times are worth nothing
+	IDirect3DQuery9	*frequency;
+	IDirect3DQuery9	*marks[R3DPass::TIMER_MARKS];
+	Bool			set[R3DPass::TIMER_MARKS];
+	Bool			issued;
+};
+struct R3DPass::Timer
+{
+	TimerSpan	spans[TIMER_SPANS];
+	Int			spanCount;
+	float		ms[TIMER_SPANS];
+	TimerFrame	frames[TIMER_FRAMES];
+	Int			frame;
+	Bool		made;
+	Bool		tried;			// asked for once; again after releaseTimers
+	Bool		open;			// between beginTimer and endTimer
+};
+static R3DPass::Timer	s_timers[MAX_TIMERS];
+static Int				s_timerCount = 0;
+
+R3DPass::Timer *R3DPass::createTimer(const TimerSpan *spans, Int count)
+{
+	if (s_timerCount >= MAX_TIMERS || count > TIMER_SPANS)
+		return NULL;
+	Timer *t = &s_timers[s_timerCount++];
+	t->spanCount = count;
+	for (Int i = 0; i < count; ++i)
+	{
+		t->spans[i] = spans[i];
+		t->ms[i] = -1.0f;
+	}
+	return t;
+}
+
+static void releaseTimer(R3DPass::Timer &t)
+{
+	for (Int i = 0; i < TIMER_FRAMES; ++i)
+	{
+		TimerFrame &f = t.frames[i];
+		if (f.disjoint != NULL)
+			f.disjoint->Release();
+		if (f.frequency != NULL)
+			f.frequency->Release();
+		for (Int m = 0; m < R3DPass::TIMER_MARKS; ++m)
+			if (f.marks[m] != NULL)
+				f.marks[m]->Release();
+		memset(&f, 0, sizeof(f));
+	}
+	t.made = FALSE;
+	t.open = FALSE;
+}
+
+void R3DPass::releaseTimers(void)
+{
+	for (Int i = 0; i < s_timerCount; ++i)
+	{
+		releaseTimer(s_timers[i]);
+		s_timers[i].tried = FALSE;
+	}
+}
+
+static void makeTimer(R3DPass::Timer &t)
+{
+	IDirect3DDevice9 *dev = device();
+	if (t.tried || dev == NULL)
+		return;
+	t.tried = TRUE;
+	t.made = TRUE;
+	for (Int i = 0; i < TIMER_FRAMES && t.made; ++i)
+	{
+		TimerFrame &f = t.frames[i];
+		t.made = (SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_TIMESTAMPDISJOINT, &f.disjoint)) &&
+				  SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, &f.frequency))) ? TRUE : FALSE;
+		for (Int m = 0; m < R3DPass::TIMER_MARKS && t.made; ++m)
+			t.made = SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &f.marks[m])) ? TRUE : FALSE;
+	}
+	if (!t.made)
+		releaseTimer(t);
+}
+
+// Ronin @diagnostic 27/12/2026 DX9: a frame of TIMER_FRAMES ago into the spans, if the card has finished it; else it is let go.
+static void readTimer(R3DPass::Timer &t, const TimerFrame &f)
+{
+	BOOL disjoint = TRUE;
+	UINT64 frequency = 0, at[R3DPass::TIMER_MARKS] = { 0 };
+	if (f.disjoint->GetData(&disjoint, sizeof(disjoint), 0) != S_OK || f.frequency->GetData(&frequency, sizeof(frequency), 0) != S_OK)
+		return;
+	for (Int m = 0; m < R3DPass::TIMER_MARKS; ++m)
+		if (f.set[m] && f.marks[m]->GetData(&at[m], sizeof(at[m]), 0) != S_OK)
+			return;
+	if (disjoint || frequency == 0)
+		return;
+	for (Int i = 0; i < t.spanCount; ++i)
+	{
+		const Int from = t.spans[i].from, to = t.spans[i].to;
+		if (!f.set[from] || !f.set[to] || at[to] < at[from])
+		{
+			t.ms[i] = -1.0f;
+			continue;
+		}
+		const float ms = (float)((double)(at[to] - at[from]) * 1000.0 / (double)frequency);
+		t.ms[i] = (t.ms[i] < 0.0f) ? ms : (t.ms[i] * 0.9f + ms * 0.1f);
+	}
+}
+
+void R3DPass::beginTimer(Timer *t)
+{
+	if (t == NULL)
+		return;
+	endTimer(t);			// one left open
+	makeTimer(*t);
+	if (!t->made)
+		return;
+	TimerFrame &f = t->frames[t->frame];
+	if (f.issued)
+		readTimer(*t, f);
+	f.issued = FALSE;
+	for (Int m = 0; m < TIMER_MARKS; ++m)
+		f.set[m] = FALSE;
+	f.disjoint->Issue(D3DISSUE_BEGIN);
+	t->open = TRUE;
+	markTimer(t, 0);
+}
+
+void R3DPass::markTimer(Timer *t, Int mark)
+{
+	if (t == NULL || !t->open)
+		return;
+	TimerFrame &f = t->frames[t->frame];
+	f.marks[mark]->Issue(D3DISSUE_END);
+	f.set[mark] = TRUE;
+}
+
+void R3DPass::endTimer(Timer *t)
+{
+	if (t == NULL || !t->open)
+		return;
+	TimerFrame &f = t->frames[t->frame];
+	f.frequency->Issue(D3DISSUE_END);
+	f.disjoint->Issue(D3DISSUE_END);
+	f.issued = TRUE;
+	t->open = FALSE;
+	t->frame = (t->frame + 1) % TIMER_FRAMES;
+}
+
+float R3DPass::timerMs(const Timer *t, Int span)
+{
+	return (t != NULL && t->made) ? t->ms[span] : -1.0f;
+}
+
 // Ronin @feature 23/12/2026 DX9: the states from the device, not the wrapper's cache (that holds a sentinel).
 Bool R3DPass::begin(Bool keepConstants)
 {

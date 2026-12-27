@@ -278,8 +278,7 @@ public:
 		float groundUs;			// ... their check for changed heights (and any rows redone), CPU microseconds
 	};
 	static void getStats(Stats *out);
-	static void releaseQueries(void);		// Ronin @diagnostic 20/10/2026 DX9: the GPU timer's, before a device reset
-	static void releaseShaftBuffers(void);	// Ronin @feature 22/10/2026 DX9: the sun shafts' half-size buffers, likewise
+	static void releaseShaftBuffers(void);	// Ronin @feature 22/10/2026 DX9: the sun shafts' half-size buffers, before a device reset
 };
 
 #endif
