@@ -228,6 +228,9 @@ public:
 	static Bool  beginWaterMask(void);
 	static void  endWaterMask(void);
 	static Bool  getWaterMaskDrawn(void);	// last frame: the water marked itself (else the flat polygons)
+	// Ronin @bugfix 27/12/2026 DX9: the colour of a unit behind a building marks its pixels too (FlatColor_ps COLOR1): inside its pass,
+	// before the draw; the pass's end unbinds it. The building is still, so nothing else tells the history that the colour came or went.
+	static void  markHiddenColor(void);
 	// Ronin @bugfix 09/10/2026 DX9: the local lights mark where a light CHANGED a pixel since last frame (LocalLight_ps COLOR1); the
 	// resolve clamps there. Their second target, cleared once a frame; NULL = no mask wanted (or MSAA).
 	static TextureClass *lightMask(void);

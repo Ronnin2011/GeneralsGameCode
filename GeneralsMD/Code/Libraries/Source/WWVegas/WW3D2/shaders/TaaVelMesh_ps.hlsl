@@ -11,6 +11,7 @@
 //
 // Compile with: fxc /T ps_3_0 /Fo TaaVelMesh.pso TaaVelMesh_ps.hlsl   (pairs with TaaVelMesh.vso)
 
+sampler2D g_Marks : register(s0);   // Ronin @bugfix 27/12/2026 DX9: green = a hidden unit's colour lies here (R3DTaa::markHiddenColor)
 sampler2D g_Depth : register(s2);   // INTZ scene depth, this frame
 
 // Ronin @bugfix 24/09/2026 DX9: c10/c11, NOT c0/c1. This pass runs BEFORE the resolve's pass 1, and the resolve keeps
@@ -21,7 +22,7 @@ float4 g_VpPx  : register(c10);     // x,y = 3D viewport size in px; z = zNear, 
 float4 g_VpUv  : register(c11);     // xy = viewport origin in frame-buffer UV, zw = viewport size in frame-buffer UV
 // Ronin @feature 24/09/2026 DX9: reactive mask. x = alpha out (1 velocity, 0.7 velocity + reactive, 0.4 reactive),
 // y = depth test: 0 two-sided, 1 one-sided (translucent: writes no depth), 2 none (the placement bib quad);
-// z = write zero velocity.
+// z = write zero velocity; w = 1: a moving unit, which marks its colour where it is behind a building.
 float4 g_Kind  : register(c12);
 // Ronin @bugfix 09/10/2026 DX9: this mesh's selection flash (rgb, a = 1 while it flashes), written to a second target when one is
 // bound: the screen copy adds the flash there, after the resolve.
@@ -57,6 +58,15 @@ PS_OUTPUT main(float4 cur : TEXCOORD0, float4 prev : TEXCOORD1)
     // over something else, not part of it. At silhouettes this is also more correct: where the jittered scene shows
     // background, the background owns the pixel.
     float  tolZ    = max(sceneZ * 0.005f, 0.5f);
+    // Ronin @bugfix 27/12/2026 DX9: behind the building that hides it, and its colour lies there: 0.08, a colour that moves with its unit.
+    if (g_Kind.w > 0.5f && fragZ - sceneZ > tolZ)
+    {
+        clip(tex2Dlod(g_Marks, float4(uv, 0.0f, 0.0f)).g - 0.5f);
+        PS_OUTPUT h;
+        h.velocity = float4(128.0f / 255.0f, 128.0f / 255.0f, 0.0f, 0.08f);
+        h.flash    = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        return h;
+    }
     if (g_Kind.y > 1.5f)
         ;		// Ronin @bugfix 26/09/2026 DX9: no test - a flat quad over terrain that need not be flat
     else if (g_Kind.y > 0.5f)
