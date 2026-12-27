@@ -131,7 +131,8 @@ struct TaaMeshSlot { const void *key; Matrix3D prev; UnsignedInt stamp; Unsigned
 struct TaaMeshDraw { MeshClass *mesh; Matrix3D cur; Matrix3D prev; Int kind;
                      const Vector3 *skinCur; const Vector3 *skinPrev;	// skinCur NULL = rigid
                      float flash[4];	// Ronin @bugfix 09/10/2026 DX9: its drawable's selection flash, w = 1 while it flashes
-                     Bool inPlace; };	// Ronin @bugfix 26/12/2026 DX9: a part spinning on an aircraft that hovers still: not in the moving-shadow mask
+                     Bool inPlace;	// Ronin @bugfix 26/12/2026 DX9: a part spinning on an aircraft that hovers still: not in the moving-shadow mask
+                     Bool building; };	// Ronin @bugfix 27/12/2026 DX9: part of a building: drawn after the units it may hide
 // Ronin @feature 24/09/2026 DX9: REACTIVE MASK. What a motion vector cannot describe: a texture scrolling on a still
 // surface (treads, conveyors - the engine's own time-variant mappers) and a MOVING translucent layer (a rotor), which
 // writes no depth. Flagged in the velocity alpha: 0 none, 0.4 reactive, 0.7 velocity + reactive, 1.0 velocity.
@@ -214,6 +215,7 @@ static R3DPass::Program      *s_waterMaskProgram = NULL;	// TaaWaterMask.pso
 static Bool                   s_waterMaskReady = FALSE;	// this frame's target is cleared and may be bound
 static Bool                   s_waterMaskDrawn = FALSE;	// a water draw bound it this frame
 static Bool                   s_waterMaskLast  = FALSE;	// the frame before's, for the panel
+static Bool                   s_hiddenMarkDrawn = FALSE;	// Ronin @bugfix 27/12/2026 DX9: a hidden unit's colour is in its green this frame
 // Ronin @bugfix 09/10/2026 DX9: the local lights' change mask (lightMask). A still pixel under a light that changed had no
 // evidence of change, so its history lagged while every mover's shadow footprint, clamped, showed the light as it is.
 static TextureClass          *s_lightMaskTex   = NULL;
@@ -1402,6 +1404,7 @@ void R3DTaa::noteMesh(MeshClass *mesh)
 		g.skinPrev = NULL;
 		g.flash[0] = g.flash[1] = g.flash[2] = g.flash[3] = 0.0f;
 		g.inPlace = FALSE;
+		g.building = FALSE;
 		++s_reactCount;
 	}
 	if (kind < 0 || s_meshDrawCount >= TAA_MAX_MESH_DRAWS)
@@ -1419,6 +1422,7 @@ void R3DTaa::noteMesh(MeshClass *mesh)
 	d.flash[2] = flash[2];
 	d.flash[3] = flash[3];
 	d.inPlace = inPlace;
+	d.building = (isUnit && topInfo->m_drawable->isKindOf(KINDOF_STRUCTURE)) ? TRUE : FALSE;
 	if (isSkin)
 		++s_skinDrawCount;
 	if (kind != TAA_KIND_VEL && kind != TAA_KIND_STILL && kind != TAA_KIND_VEL_IDLE)
@@ -1488,7 +1492,7 @@ static Bool ensureVelocity(UnsignedInt width, UnsignedInt height)
 static void prepareWaterMask(void)
 {
 	R3DPass::FrameInfo frame;
-	if (!s_waterMask || s_waterMaskProgram == NULL || !R3DPass::twoTargets() || !R3DPass::frameInfo(frame))
+	if (s_waterMaskProgram == NULL || !R3DPass::twoTargets() || !R3DPass::frameInfo(frame))
 		return;
 	if (s_waterMaskTex == NULL || s_waterMaskW != frame.width || s_waterMaskH != frame.height)
 	{
@@ -1508,7 +1512,7 @@ static void prepareWaterMask(void)
 Bool R3DTaa::beginWaterMask(void)
 {
 	R3DPass::FrameInfo frame;
-	if (!s_redirected || !s_waterMaskReady || s_waterMaskTex == NULL || !R3DPass::frameInfo(frame) || frame.multisampled ||
+	if (!s_waterMask || !s_redirected || !s_waterMaskReady || s_waterMaskTex == NULL || !R3DPass::frameInfo(frame) || frame.multisampled ||
 		frame.width != s_waterMaskW || frame.height != s_waterMaskH || !R3DPass::setSecondTarget(s_waterMaskTex, R3DPass::WRITE_RGBA))
 		return FALSE;
 	s_waterMaskDrawn = TRUE;
@@ -1521,6 +1525,18 @@ void R3DTaa::endWaterMask(void)
 }
 
 Bool R3DTaa::getWaterMaskDrawn(void) { return s_waterMaskLast; }
+
+// Ronin @bugfix 27/12/2026 DX9: in the main view only: the water's mirror draws the units again, with the culling inverted.
+void R3DTaa::markHiddenColor(void)
+{
+	R3DPass::FrameInfo frame;
+	if (!s_redirected || !s_waterMaskReady || s_waterMaskTex == NULL || ShaderClass::Is_Backface_Culling_Inverted() ||
+		R3DPass::secondTargetBound() || !R3DPass::frameInfo(frame) || frame.multisampled ||
+		frame.width != s_waterMaskW || frame.height != s_waterMaskH)
+		return;
+	if (R3DPass::setSecondTarget(s_waterMaskTex, R3DPass::WRITE_G))
+		s_hiddenMarkDrawn = TRUE;
+}
 
 // Ronin @feature 18/10/2026 DX9: screen-space reflections - read during this frame's scene, before postRender overwrites the older
 // buffer: the history and depth last written, with their camera; the one before them for the change mask (NULL: every hit marks).
@@ -2026,6 +2042,7 @@ static void noteOffScreenCaster(RenderObjClass *robj, RenderObjClass *top, Bool 
 	d.skinPrev = NULL;
 	d.flash[0] = d.flash[1] = d.flash[2] = d.flash[3] = 0.0f;
 	d.inPlace  = FALSE;
+	d.building = FALSE;
 }
 
 // Ronin @bugfix 27/09/2026 DX9: draws the moving-shadow mask (see s_moverOn) and fills the resolve's c12..c16 for it. Only meshes
@@ -2226,6 +2243,7 @@ void R3DTaa::shutdown(void)
 	s_waterMaskH     = 0;
 	s_waterMaskReady = FALSE;
 	s_waterMaskDrawn = FALSE;
+	s_hiddenMarkDrawn = FALSE;
 }
 
 // Ronin @feature 22/10/2026 DX9: LOCAL CONTRAST's surroundings - the source's luminance as shown, at quarter size, blurred across and down
@@ -2724,6 +2742,7 @@ Bool R3DTaa::preRender(const CameraClass &camera)
 	s_floatNow   = FALSE;		// Ronin @feature 17/10/2026 DX9: float only once a redirect is taken
 	s_waterMaskReady = FALSE;	// Ronin @bugfix 03/10/2026 DX9: set below, once this frame's target is cleared
 	s_waterMaskDrawn = FALSE;
+	s_hiddenMarkDrawn = FALSE;
 	if (!s_active)
 	{
 		s_camera = &camera;		// Ronin @feature 19/10/2026 DX9: for storeLastFrame (screen-space reflections without TAA)
@@ -2875,6 +2894,23 @@ static void drawStreakMarks(const D3DVIEWPORT9 &vvp)
 	R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_LIST, n / 3, verts, sizeof(Vector3));
 }
 
+// Ronin @bugfix 27/12/2026 DX9: what a mesh of each kind writes (TaaVelMesh_ps's g_Kind), rigid or skinned. hidden: it also marks its colour
+// where a building hides it - only a mesh that moves, and never a building's own.
+static void setMeshKind(const TaaMeshDraw &md, Bool hidden)
+{
+	static const float KINDS[7][3] = {
+		{ 1.0f, 0.0f, 0.0f },		// velocity
+		{ 0.7f, 0.0f, 0.0f },		// velocity + reactive
+		{ 0.4f, 0.0f, 1.0f },		// reactive, opaque
+		{ 0.4f, 1.0f, 1.0f },		// reactive, translucent: writes no depth, so one-sided
+		{ 0.15f, 0.0f, 1.0f },	// still: stopped this frame, present but no mover
+		{ 0.3f,  1.0f, 1.0f },		// ghost: moving runtime-translucent, one-sided, reset by the resolve
+		{ 0.92f, 0.0f, 0.0f } };	// Ronin @bugfix 27/09/2026 DX9: idle infantry - velocity, flagged
+	const Bool marks = (hidden && !md.building && (md.kind == TAA_KIND_VEL || md.kind == TAA_KIND_VEL_REACT || md.kind == TAA_KIND_GHOST)) ? TRUE : FALSE;
+	const float kind[4] = { KINDS[md.kind][0], KINDS[md.kind][1], KINDS[md.kind][2], marks ? 1.0f : 0.0f };
+	R3DPass::setUniform(s_uKind, kind, 1);
+}
+
 // Ronin @feature 25/12/2026 DX9: the velocity target of this frame (texW x texH), over `vvp`. Ronin @bugfix 24/09/2026 DX9: the viewport
 // the SCENE drew with, so each velocity texel lines up with the scene and depth texels it describes.
 static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, UnsignedInt texH, const D3DVIEWPORT9 &vvp)
@@ -2897,7 +2933,7 @@ static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, Unsigned
 	R3DPass::setState(COPY_STATE);
 	// Ronin @bugfix 03/10/2026 DX9: the water's own marks, first - as the flat polygons were, so a ship on the
 	// water still overwrites them with its velocity. A 1:1 copy over the scene's viewport.
-	if (s_waterMaskDrawn && s_waterMaskTex != NULL && s_waterMaskProgram != NULL)
+	if ((s_waterMaskDrawn || s_hiddenMarkDrawn) && s_waterMaskTex != NULL && s_waterMaskProgram != NULL)
 	{
 		R3DPass::setProgram(s_waterMaskProgram);
 		R3DPass::setSampler(0, POINT_CLAMP);
@@ -3076,30 +3112,31 @@ static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, Unsigned
 	if (flash)
 		s_flashStamp = s_moverFrame;
 
+	// Ronin @bugfix 27/12/2026 DX9: the hidden units' marks, but not over a flash mask: a unit would cut its building's flash out. The buildings'
+	// moving parts (a factory's door) then draw last, so they keep their own velocity.
+	const Bool hidden = (s_hiddenMarkDrawn && !flash && s_waterMaskTex != NULL) ? TRUE : FALSE;
+	if (hidden)
+	{
+		R3DPass::setSampler(0, POINT_CLAMP);
+		R3DPass::setTexture(0, s_waterMaskTex->Peek_D3D_Texture());
+	}
 	Int boundKind = -1;
-	for (Int k = 0; k < 2 * s_meshDrawCount; ++k)
+	for (Int k = 0; k < (hidden ? 3 : 2) * s_meshDrawCount; ++k)
 	{
 		TaaMeshDraw &md = s_meshDraws[k % s_meshDrawCount];
-		const Bool firstGroup = (md.kind == TAA_KIND_TRANSLUCENT || md.kind == TAA_KIND_GHOST) ? TRUE : FALSE;
-		if (firstGroup != (k < s_meshDrawCount))
+		const Int group = (md.kind == TAA_KIND_TRANSLUCENT || md.kind == TAA_KIND_GHOST) ? 0 : ((hidden && md.building) ? 2 : 1);
+		if (group != k / s_meshDrawCount)
 			continue;
 		if (md.skinCur != NULL)
 			continue;		// skins: their own layout, below
 		MeshModelClass *mdl = md.mesh->Peek_Model();
 		if (mdl == NULL)
 			continue;
-		if (md.kind != boundKind)
+		const Int kindNow = md.kind * 2 + (md.building ? 1 : 0);
+		if (kindNow != boundKind)
 		{
-			static const float kindC12[7][4] = {
-				{ 1.0f, 0.0f, 0.0f, 0.0f },		// velocity
-				{ 0.7f, 0.0f, 0.0f, 0.0f },		// velocity + reactive
-				{ 0.4f, 0.0f, 1.0f, 0.0f },		// reactive, opaque
-				{ 0.4f, 1.0f, 1.0f, 0.0f },		// reactive, translucent: writes no depth, so one-sided
-				{ 0.15f, 0.0f, 1.0f, 0.0f },	// still: stopped this frame, present but no mover
-				{ 0.3f,  1.0f, 1.0f, 0.0f },		// ghost: moving runtime-translucent, one-sided, reset by the resolve
-				{ 0.92f, 0.0f, 0.0f, 0.0f } };	// Ronin @bugfix 27/09/2026 DX9: idle infantry - velocity, flagged
-			R3DPass::setUniform(s_uKind, kindC12[md.kind], 1);
-			boundKind = md.kind;
+			setMeshKind(md, hidden);
+			boundKind = kindNow;
 		}
 		const Int vcount = mdl->Get_Vertex_Count();
 		const Int pcount = mdl->Get_Polygon_Count();
@@ -3148,14 +3185,11 @@ static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, Unsigned
 			const TriIndex *polys = mdl->Get_Polygon_Array();
 			if (vcount <= 0 || pcount <= 0 || vcount > 65535 || polys == NULL)
 				continue;
-			if (md.kind != boundKind)
+			const Int kindNow = md.kind * 2 + (md.building ? 1 : 0);
+			if (kindNow != boundKind)
 			{
-				static const float skinC12[7][4] = {
-					{ 1.0f, 0.0f, 0.0f, 0.0f }, { 0.7f, 0.0f, 0.0f, 0.0f }, { 0.4f, 0.0f, 1.0f, 0.0f },
-					{ 0.4f, 1.0f, 1.0f, 0.0f }, { 0.15f, 0.0f, 1.0f, 0.0f }, { 0.3f, 1.0f, 1.0f, 0.0f },
-					{ 0.92f, 0.0f, 0.0f, 0.0f } };	// as kindC12 above
-				R3DPass::setUniform(s_uKind, skinC12[md.kind], 1);
-				boundKind = md.kind;
+				setMeshKind(md, hidden);
+				boundKind = kindNow;
 			}
 			if (s_skinScratchCap < vcount)
 			{
@@ -3174,6 +3208,8 @@ static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, Unsigned
 			R3DPass::drawIndexedUP(R3DPass::PRIM_TRIANGLE_LIST, vcount, pcount, (const UnsignedShort *)polys, s_skinScratch, sizeof(float) * 6);
 		}
 	}
+	if (hidden)
+		R3DPass::setTexture(0, NULL);
 	drawStreakMarks(vvp);	// Ronin @bugfix 26/12/2026 DX9: last: a streak is seen over whatever moves behind it
 	R3DPass::end();
 }
@@ -3503,7 +3539,7 @@ void R3DTaa::postRender(void)
 	Bool anyDecalMark = FALSE;
 	for (Int d = 0; d < s_decalMarkCount && !anyDecalMark; ++d)
 		anyDecalMark = decalMarkDrawn(s_decalMarks[d]);
-	if (s_velocityOn && (s_meshDrawCount > 0 || cursorBibLive() || s_waterVertCount > 0 || s_waterMaskDrawn || s_vanishCount > 0 || anyDecalMark ||
+	if (s_velocityOn && (s_meshDrawCount > 0 || cursorBibLive() || s_waterVertCount > 0 || s_waterMaskDrawn || s_hiddenMarkDrawn || s_vanishCount > 0 || anyDecalMark ||
 		s_streakCount > 0 || R3DTreadMarks::hasTaaMarks()) && s_velMeshProgram != NULL &&
 		depthTex != NULL && s_curViewProjValid && s_prevViewProjValid && ensureVelocity((UnsignedInt)fbW, (UnsignedInt)fbH))
 	{

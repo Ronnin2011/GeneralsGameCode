@@ -314,9 +314,18 @@ float4 surround(float2 uv)
     return float4(sum, sum, sum, 1.0f);
 }
 
-float4 resolve(float2 uv, out float3 lowBits)
+// Ronin @bugfix 27/12/2026 DX9: the colour of a unit behind a building lies on this pixel (0.06), of one that moved (0.08). Below 0.1:
+// to every other test nothing drew here - it is the building's own still pixel.
+float hiddenKind(float a)
 {
-    lowBits = float3(0.5f, 0.5f, 0.5f);		// no remainder, on every early return
+    return (a > 0.04f && a < 0.095f) ? ((a > 0.07f) ? 2.0f : 1.0f) : 0.0f;
+}
+
+float4 resolve(float2 uv, out float4 lowBits)
+{
+    // Ronin @bugfix 27/12/2026 DX9: w = how much of the picture kept here is a hidden unit's colour (hiddenKind).
+    float hiddenHere = (g_TaaParams.x > 0.0f && g_TaaSharpen.y > 0.5f && hiddenKind(tex2Dlod(g_Velocity, float4(uv, 0.0f, 0.0f)).a) > 0.5f) ? 1.0f : 0.0f;
+    lowBits = float4(0.5f, 0.5f, 0.5f, hiddenHere);		// no remainder, on every early return
     float3 scene = toneCurve(tex2D(g_Scene, uv).rgb);
 
     // No usable history: first frame after a toggle, a resize, a device reset, or a target that could not be made.
@@ -483,8 +492,38 @@ float4 resolve(float2 uv, out float3 lowBits)
     float2 texSize = float2(1.0f / g_TaaParams.y, 1.0f / g_TaaParams.z);
     float3 history = sampleHistoryCatmullRom(histUV, texSize, g_TaaParams.yz);
     // Ronin @bugfix 09/10/2026 DX9: plus its low bits: a remainder of -0.5..+0.5 of one 8-bit step (c6.w). One bilinear tap is enough.
+    float hiddenWas     = hiddenHere;
+    float hiddenChanged = 0.0f;
     if (g_TaaDebug.w > 0.5f)
-        history += (tex2Dlod(g_HistoryLo, float4(histUV, 0.0f, 0.0f)).rgb - 0.5f) * (1.0f / 255.0f);
+    {
+        float4 low = tex2Dlod(g_HistoryLo, float4(histUV, 0.0f, 0.0f));
+        history   += (low.rgb - 0.5f) * (1.0f / 255.0f);
+        // Ronin @bugfix 27/12/2026 DX9: A HIDDEN UNIT'S COLOUR came or went. The wall under it is still, so nothing else said so and the colour
+        // trailed. Not at its outline (the 3x3 is mixed there: the jitter), nor where a still unit's thin part comes and goes with the jitter.
+        hiddenWas = low.a;
+        float off = abs(hiddenWas - hiddenHere);
+        [branch] if (off > 0.08f)
+        {
+            float mixed = 0.0f, moving = 0.0f;
+            if (g_TaaSharpen.y > 0.5f)
+            {
+                [unroll] for (int hy = -1; hy <= 1; ++hy)
+                    [unroll] for (int hx = -1; hx <= 1; ++hx)
+                    {
+                        float2 o   = float2(hx, hy) * g_TaaParams.yz;
+                        float  now = hiddenKind(tex2Dlod(g_Velocity, float4(uv + o, 0.0f, 0.0f)).a);
+                        mixed  = max(mixed, abs(saturate(now) - hiddenHere));
+                        moving = max(moving, now);		// farther out too: at a high frame rate a unit moves in steps of several pixels
+                        moving = max(moving, max(hiddenKind(tex2Dlod(g_Velocity, float4(uv + 4.0f * o, 0.0f, 0.0f)).a),
+                                                 hiddenKind(tex2Dlod(g_Velocity, float4(uv + 9.0f * o, 0.0f, 0.0f)).a)));
+                        if (g_TaaExtra.x > 0.5f)
+                            moving = max(moving, hiddenKind(tex2Dlod(g_VelPrev, float4(camHistUV + 2.0f * o, 0.0f, 0.0f)).a));
+                    }
+            }
+            if (mixed < 0.5f && (off > 0.9f || moving > 1.5f))
+                hiddenChanged = saturate((off - 0.08f) * 4.0f);
+        }
+    }
 
 
 
@@ -840,7 +879,7 @@ float4 resolve(float2 uv, out float3 lowBits)
     // clamp above keeps its ghost: the smeared snowflake. The frame BEFORE effects IS this pixel without it: take that.
     if (effectLeft > 0.0f)
         history = lerp(history, toneCurve(tex2Dlod(g_Opaque, float4(uv, 0.0f, 0.0f)).rgb), effectLeft);
-    float invalid  = saturate(max(max(depthBad, motion), disocc));
+    float invalid  = saturate(max(max(depthBad, motion), max(disocc, hiddenChanged)));
     // Ronin @feature 19/10/2026 DX9: `taa reflmark 2` - where a unit moved through a reflection the pane starts over, as a
     // disocclusion does: the clamp kept its ghost while it was still next to the pixel it left. Fire, lights: clamped only.
     if (g_TaaSharpen.z > 1.5f)
@@ -899,7 +938,8 @@ float4 resolve(float2 uv, out float3 lowBits)
     // Ronin @bugfix 09/10/2026 DX9: the 8-bit value the target will hold, and what rounding it drops - kept for next frame's history.
     float3 full   = saturate(result);
     float3 stored = floor(full * 255.0f + 0.5f) * (1.0f / 255.0f);
-    lowBits       = (full - stored) * 255.0f + 0.5f;
+    lowBits.rgb   = (full - stored) * 255.0f + 0.5f;
+    lowBits.a     = lerp(hiddenHere, hiddenWas, effWeight);		// Ronin @bugfix 27/12/2026 DX9: mixed as the colour was
     return float4(stored, storeAlpha);
 }
 
@@ -918,8 +958,6 @@ PS_OUTPUT main(float2 uv : TEXCOORD0)
         o.low   = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return o;
     }
-    float3 lowBits;
-    o.color = resolve(uv, lowBits);
-    o.low   = float4(lowBits, 0.0f);
+    o.color = resolve(uv, o.low);
     return o;
 }

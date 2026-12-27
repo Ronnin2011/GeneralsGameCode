@@ -12,6 +12,7 @@
 #include "WWMath/vector3.h"
 #include "W3DDevice/GameClient/R3DPass.h"
 #include "W3DDevice/GameClient/R3DStencilShadows.h"
+#include "W3DDevice/GameClient/R3DTaa.h"
 
 static R3DPass::Program		*s_volume = NULL;		// position alone, no colour: the sun map's
 static R3DPass::Program		*s_fill = NULL;
@@ -126,7 +127,7 @@ void R3DStencilShadows::endVolumes(void)
 }
 
 // Ronin @feature 27/12/2026 DX9: one colour (ARGB) over the whole view, wherever the stencil lets it. A pass of its own.
-static void fillView(const R3DPass::State &state, const R3DPass::Stencil &stencil, UnsignedInt color)
+static void fillView(const R3DPass::State &state, const R3DPass::Stencil &stencil, UnsignedInt color, Bool tellTaa)
 {
 	if (s_fill == NULL || !R3DPass::begin())
 		return;
@@ -142,6 +143,8 @@ static void fillView(const R3DPass::State &state, const R3DPass::Stencil &stenci
 		R3DPass::setState(state);
 		R3DPass::setStencil(stencil);
 		R3DPass::setUniform(s_uColor, rgba, 1);
+		if (tellTaa)
+			R3DTaa::markHiddenColor();	// Ronin @bugfix 27/12/2026 DX9: else the colour trailed over the still building as its unit moved on
 		R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_STRIP, 2, quad, sizeof(quad[0]));
 	}
 	R3DPass::end();
@@ -151,19 +154,19 @@ void R3DStencilShadows::darken(UnsignedInt occluderBits, UnsignedInt color)
 {
 	const R3DPass::Stencil shaded = {		// 1 or more in the bits that count
 		R3DPass::CMP_LESS_EQUAL, 1, ~occluderBits & 0xff, 0, R3DPass::STENCIL_KEEP, R3DPass::STENCIL_KEEP, R3DPass::STENCIL_KEEP };
-	fillView(FILL_STATE, shaded, color);
+	fillView(FILL_STATE, shaded, color, FALSE);
 }
 
 void R3DStencilShadows::colorHidden(UnsignedInt stencilBits, UnsignedInt color)
 {
 	const R3DPass::Stencil hidden = {
 		R3DPass::CMP_EQUAL, stencilBits & 0xff, 0xff, 0, R3DPass::STENCIL_KEEP, R3DPass::STENCIL_KEEP, R3DPass::STENCIL_KEEP };
-	fillView(HIDDEN_STATE, hidden, color);
+	fillView(HIDDEN_STATE, hidden, color, TRUE);
 }
 
 void R3DStencilShadows::packHidden(UnsignedInt occluderBits)
 {
 	const R3DPass::Stencil pack = {		// more bits than the building's own: a unit behind it
 		R3DPass::CMP_LESS, OCCLUDER, occluderBits & 0xff, 0xff, R3DPass::STENCIL_REPLACE, R3DPass::STENCIL_REPLACE, R3DPass::STENCIL_ZERO };
-	fillView(PACK_STATE, pack, 0);
+	fillView(PACK_STATE, pack, 0, FALSE);
 }
