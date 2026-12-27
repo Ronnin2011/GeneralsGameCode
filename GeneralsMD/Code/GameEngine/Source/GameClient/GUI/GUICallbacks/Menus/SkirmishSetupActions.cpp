@@ -27,7 +27,6 @@
 #include "Common/Money.h"
 #include "Common/MultiplayerSettings.h"
 #include "Common/RandomValue.h"
-#include "Common/Registry.h"
 #include "Common/SkirmishBattleHonors.h"
 #include "Common/QuotedPrintable.h"
 #include "Common/SkirmishPreferences.h"
@@ -305,17 +304,6 @@ SlotState SkirmishSetupActions::defaultSlot1AIDifficulty()
 	return SLOT_EASY_AI;
 }
 
-void SkirmishSetupActions::applyPreorderFlag( GameInfo *game, Int slotIndex )
-{
-	if( !game )
-		return;
-
-	UnsignedInt isPreorder = 0;
-	GetUnsignedIntFromRegistry( "", "Preorder", isPreorder );
-	if( isPreorder != 0 )
-		game->markPlayerAsPreorder( slotIndex );
-}
-
 void SkirmishSetupActions::restoreLocalSlot( GameInfo *game, const GameSlot &localSlot )
 {
 	if( !game )
@@ -381,8 +369,6 @@ void SkirmishSetupActions::enterSkirmishSetup()
 			slot->setState( SLOT_OPEN );
 	}
 	TheSkirmishGameInfo->setSeed( GetTickCount() );
-
-	applyPreorderFlag( TheSkirmishGameInfo, 0 );
 
 	TheSkirmishGameInfo->setStartingCash( prefs.getStartingCash() );
 	TheSkirmishGameInfo->setSuperweaponRestriction( prefs.getSuperweaponRestricted() ? 1 : 0 );

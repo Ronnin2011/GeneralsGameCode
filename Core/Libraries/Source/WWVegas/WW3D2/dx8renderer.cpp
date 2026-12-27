@@ -69,6 +69,8 @@
 
 #include "mapper.h"
 
+#include <Utility/algorithm_adapter.h>
+
 /*
 ** Global Instance of the DX8MeshRender
 */
@@ -2408,8 +2410,8 @@ unsigned DX8TextureCategoryClass::Add_Mesh(
 						unsigned short idx;
 
 						idx=(unsigned short)(strip[i+1]);
-						vmin=MIN(vmin,idx);
-						vmax=MAX(vmax,idx);
+						vmin=std::min(idx, vmin);
+						vmax=std::max(idx, vmax);
 						*dst_indices++=idx;
 					}
 
@@ -2455,20 +2457,20 @@ unsigned DX8TextureCategoryClass::Add_Mesh(
 					unsigned short idx;
 
 					idx=(unsigned short)(src_indices[i][0]+vertex_offset);
-					vmin=MIN(vmin,idx);
-					vmax=MAX(vmax,idx);
+					vmin=std::min(idx, vmin);
+					vmax=std::max(idx, vmax);
 					*dst_indices++=idx;
 //					WWDEBUG_SAY(("%d, ",idx));
 
 					idx=(unsigned short)(src_indices[i][1]+vertex_offset);
-					vmin=MIN(vmin,idx);
-					vmax=MAX(vmax,idx);
+					vmin=std::min(idx, vmin);
+					vmax=std::max(idx, vmax);
 					*dst_indices++=idx;
 //					WWDEBUG_SAY(("%d, ",idx));
 
 					idx=(unsigned short)(src_indices[i][2]+vertex_offset);
-					vmin=MIN(vmin,idx);
-					vmax=MAX(vmax,idx);
+					vmin=std::min(idx, vmin);
+					vmax=std::max(idx, vmax);
 					*dst_indices++=idx;
 //					WWDEBUG_SAY(("%d",idx));
 				}
@@ -2632,12 +2634,12 @@ void DX8TextureCategoryClass::Render()
 				if (pass == mesh->Peek_Model()->Get_Pass_Count() - 1) {
 					for (i = 0; i < MeshMatDescClass::MAX_TEX_STAGES; i++)
 					{
-						DX8Wrapper::Set_Texture(i, Peek_Texture(i));
+						Renderer::Set_Texture(i, Peek_Texture(i));
 					}
 				}
 				else {
 					for (i = 0; i < MAX_TEXTURE_STAGES; i++) {
-						DX8Wrapper::Set_Texture(i, nullptr);
+						Renderer::Set_Texture(i, nullptr);
 					}
 				}
 				break;
@@ -2645,17 +2647,17 @@ void DX8TextureCategoryClass::Render()
 			case MeshGeometryClass::PRELIT_LIGHTMAP_MULTI_TEXTURE:
 
 				// Disable texturing on all but the zeroth stage of each pass.
-				DX8Wrapper::Set_Texture(0, Peek_Texture(0));
+				Renderer::Set_Texture(0, Peek_Texture(0));
 				for (i = 1; i < MeshMatDescClass::MAX_TEX_STAGES; i++)
 				{
-					DX8Wrapper::Set_Texture(i, nullptr);
+					Renderer::Set_Texture(i, nullptr);
 				}
 				break;
 
 			default:
 				for (i = 0; i < MeshMatDescClass::MAX_TEX_STAGES; i++)
 				{
-					DX8Wrapper::Set_Texture(i, Peek_Texture(i));
+					Renderer::Set_Texture(i, Peek_Texture(i));
 				}
 				break;
 			}

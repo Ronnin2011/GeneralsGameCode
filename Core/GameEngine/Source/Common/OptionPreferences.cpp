@@ -45,6 +45,7 @@
 #include "GameLogic/ScriptEngine.h"
 
 #include "GameNetwork/IPEnumeration.h"
+#include <Utility/algorithm_adapter.h>
 
 OptionPreferences::OptionPreferences()
 {
@@ -251,7 +252,7 @@ Int OptionPreferences::getJpegQuality() const
 	// TheSuperHackers @info bobtista 14/07/2026 Clamp the quality to 50-95: above 95 the file
 	// size increases significantly with no visible benefit, below 50 the image degrades visibly.
 	const Int quality = atoi(it->second.str());
-	return clamp(50, quality, 95);
+	return std::clamp(quality, 50, 95);
 }
 
 Real OptionPreferences::getScrollFactor()
@@ -1090,5 +1091,5 @@ Real OptionPreferences::getGameWindowTransitionSpeedMultiplier() const
 		return 1.0f;
 
 	Real speed = (Real) atof(it->second.str());
-	return clamp(1.0f, speed, 1000.0f);
+	return std::clamp(speed, 1.0f, 1000.0f);
 }

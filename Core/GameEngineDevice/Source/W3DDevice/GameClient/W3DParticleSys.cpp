@@ -38,6 +38,7 @@
 #include "W3DDevice/GameClient/R3DWaterFloat.h"	// Ronin @feature 03/10/2026 DX9: phase 5 - R3DWater_OwnsWake
 #include "WW3D2/camera.h"
 #include "WW3D2/textureatlas.h"
+#include <Utility/algorithm_adapter.h>
 
 
 //------------------------------------------------------------------------------ Performance Timers
@@ -143,8 +144,8 @@ static Vector4 getVertexColor(const RGBColor& color, Real alpha, ParticleSystemI
 		}
 		if (shaderType == ParticleSystemInfo::ALPHA)
 		{
-			alpha = clamp(0.0f, alpha, 1.0f);
-			return Vector4(clamp(0.0f, color.red, 1.0f) * alpha, clamp(0.0f, color.green, 1.0f) * alpha, clamp(0.0f, color.blue, 1.0f) * alpha, alpha);
+			alpha = std::clamp(alpha, 0.0f, 1.0f);
+			return Vector4(std::clamp(color.red, 0.0f, 1.0f) * alpha, std::clamp(color.green, 0.0f, 1.0f) * alpha, std::clamp(color.blue, 0.0f, 1.0f) * alpha, alpha);
 		}
 	}
 

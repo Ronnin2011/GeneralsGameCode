@@ -3873,6 +3873,12 @@ Bool PartitionManager::tryPosition( const Coord3D *center,
 			if( them == options->ignoreObject )
 				continue;  // continue in the object iterator for loop
 
+#if !RETAIL_COMPATIBLE_CRC
+			// TheSuperHackers @bugfix Stubbjax 20/12/2026 Prevent mines from interfering with docking.
+			if (them->isAnyKindOf(options->ignoreKindOfMask))
+				continue;
+#endif
+
 			// relationship checks
 			if( options->relationshipObject )
 			{
@@ -4735,7 +4741,7 @@ void PartitionManager::xfer( Xfer *xfer )
 		if(xfer->getXferMode() == XFER_LOAD)
 		{
 			DEBUG_ASSERTCRASH(m_pendingUndoShroudReveals.empty(),
-				("There should be no pending undo shround reveals during loading; check if battle plan bonuses were applied."));
+				("There should be no pending undo shroud reveals during loading; check if battle plan bonuses were applied."));
 
 			// I have to split this up though, since on Load I need to make new instances.
 			for( Int infoIndex = 0; infoIndex < queueSize; infoIndex++ )
