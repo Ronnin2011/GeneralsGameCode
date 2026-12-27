@@ -203,6 +203,13 @@ if(MSVC)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/WaypointRibbon.pso"
             "${ZEROHOUR_INSTALL_PATH}/shaders/WaypointRibbon.pso"
+        # Ronin @build 27/12/2026 Pictures laid on the ground: ability rings, target marks, blob shadows (R3DDecals).
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/GroundDecal.vso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/GroundDecal.vso"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/GroundDecal.pso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/GroundDecal.pso"
         # Ronin @build 26/12/2026 The helicopters' rotor shadows (R3DLocalLights, dx8instancing).
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/RotorMap.vso"
