@@ -711,8 +711,8 @@ GlobalData::GlobalData()
 	m_maxShellScreens = 0;
 	m_useCloudMap = FALSE;
 	m_use3WayTerrainBlends = 1;
-	// @feature Ronin 28/04/2026 Splat S20-A2d1: per-material splat path is opt-in.
-	m_useS20PerMaterialSplat = FALSE;
+	// Ronin @bugfix 27/12/2026 DX9: on unless Options.ini says no; the 2003 ground does not draw right in this build.
+	m_useS20PerMaterialSplat = TRUE;
 	// @feature Ronin 12/05/2026 Normal-map N6: POM defaults. ON by default -- the visual win
 	// at close camera is large and the cost is bounded (raymarch is faded out beyond
 	// m_terrainPOMFadeEnd, completely skipped if g_normalParams.x == 0 i.e. no _NRM assets).
