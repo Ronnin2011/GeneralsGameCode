@@ -144,6 +144,11 @@ public:
 	Bool getHDR(Bool dflt) const;
 	// Ronin @feature 05/12/2026 DX9: DisplayMode = Fullscreen|Borderless|Windowed as 0, 1, 2, or `dflt` when absent.
 	Int getDisplayMode(Int dflt) const;
+	// Ronin @feature 28/12/2026 DX9: VSync = yes|no and FrameRateLimit = 30 and up|Unlimited (RenderFpsPreset::UncappedFpsValue),
+	// each `dflt` when absent.
+	Bool getVSync(Bool dflt) const;
+	Int getFrameRateLimit(Int dflt) const;
+	void setFrameRateLimit(Int fps);
 
 	Int getParticleCap();
 

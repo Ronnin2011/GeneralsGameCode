@@ -38,6 +38,7 @@ FramePacer::FramePacer()
 	timeBeginPeriod(1);
 
 	m_maxFPS = BaseFps;
+	m_playerMaxFPS = BaseFps;
 	m_logicTimeScaleFPS = LOGICFRAMES_PER_SECOND;
 	m_updateTime = 1.0f / (Real)BaseFps; // initialized to something to avoid division by zero on first use
 	m_logicFramePhase = 1.0f;
@@ -93,6 +94,18 @@ void FramePacer::setFramesPerSecondLimit( Int fps )
 Int FramePacer::getFramesPerSecondLimit()  const
 {
 	return m_maxFPS;
+}
+
+// Ronin @bugfix 28/12/2026 DX9: every game, loaded save and menu starts at the Options' Frame Rate Limit; the scripts' reset put the
+// game data's 30 back, so a loaded save ran at 30 fps where a new match ran free.
+void FramePacer::setPlayerFramesPerSecondLimit( Int fps )
+{
+	m_playerMaxFPS = fps;
+}
+
+Int FramePacer::getPlayerFramesPerSecondLimit() const
+{
+	return m_playerMaxFPS;
 }
 
 void FramePacer::enableFramesPerSecondLimit( Bool enable )

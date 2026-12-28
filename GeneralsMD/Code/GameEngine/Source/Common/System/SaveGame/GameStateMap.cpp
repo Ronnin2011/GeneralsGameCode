@@ -32,6 +32,7 @@
 
 #include "Common/file.h"
 #include "Common/FileSystem.h"
+#include "Common/FramePacer.h"
 #include "Common/GameState.h"
 #include "Common/GameStateMap.h"
 #include "Common/GlobalData.h"
@@ -466,6 +467,8 @@ void GameStateMap::xfer( Xfer *xfer )
 	//
 	if( xfer->getXferMode() == XFER_LOAD )
 	{
+		// Ronin @bugfix 28/12/2026 DX9: a saved game keeps its speed at any frame rate, also when no shell map ran before it
+		TheFramePacer->enableLogicTimeScale( TRUE );
 		TheGameLogic->startNewGame( TRUE );
 	}
 

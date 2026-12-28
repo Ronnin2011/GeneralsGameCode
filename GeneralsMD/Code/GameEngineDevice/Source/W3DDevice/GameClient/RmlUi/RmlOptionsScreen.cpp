@@ -20,6 +20,7 @@
 // the renderer's settings live, as the panel's commands do; after tintinhamans' fork (arctic/go/feat/rmlui).
 #include "W3DDevice/GameClient/RmlUi/RmlOptionsScreen.h"
 
+#include "Common/FramePacer.h"
 #include "Common/FrameRateLimit.h"		// Ronin @feature 04/12/2026 DX9: fillNumbers()' frame rate labels
 #include "Common/GlobalData.h"
 #include "Common/OptionPreferences.h"
@@ -188,6 +189,8 @@ void RmlOptionsScreen::load()
 		c.Bind("latency_shown", &m.latencyShown);
 		c.Bind("player_list_shown", &m.playerListShown);
 		c.Bind("jpeg_quality", &m.jpegQuality);
+		c.Bind("vsync", &m.vsync);					// Ronin @feature 28/12/2026 DX9: Options.ini VSync and FrameRateLimit
+		c.Bind("fps_limit", &m.fpsLimit);
 		c.Bind("text_scale", &m.textScale);
 		c.Bind("transition_speed", &m.transitionSpeed);
 		c.Bind("lan_ip_index", &m.lanIP);
@@ -259,6 +262,8 @@ void RmlOptionsScreen::readCurrent()
 	m.resolution = GetCurrentDisplayModeIndex();
 	m.displayMode = runningDisplayMode();	// Ronin @feature 05/12/2026 DX9: the mode running now (-win can start another than saved)
 	m_displayModeShown = m.displayMode;
+	m.vsync = DX8Wrapper::Get_VSync();		// Ronin @feature 28/12/2026 DX9
+	m.fpsLimit = TheFramePacer->getPlayerFramesPerSecondLimit();
 	m.brightness = GetCurrentBrightnessPercent(pref);
 
 	m.detailLevel = GetCurrentDetailLevel();
@@ -454,6 +459,12 @@ void RmlOptionsScreen::fillChoices()
 	const int wantJpeg = m.jpegQuality, wantTextScale = m.textScale;
 	fillNumbers(m_document, "select_jpeg", { 60, 80, 95 }, wantJpeg, LABEL_QUALITY);
 	fillNumbers(m_document, "select_text_scale", { -100, 80, 90, 100, 110, 120, 130, 140, 150 }, wantTextScale, LABEL_PERCENT);
+	// Ronin @feature 28/12/2026 DX9: the frame rate limits of Ctrl +/- (RenderFpsPreset), Unlimited last
+	const int wantFps = m.fpsLimit;
+	std::vector<int> fps(1, (int)RenderFpsPreset::getPrevFpsValue(0));
+	while (fps.back() != (int)RenderFpsPreset::UncappedFpsValue)
+		fps.push_back((int)RenderFpsPreset::getNextFpsValue(fps.back()));
+	fillNumbers(m_document, "select_fps_limit", fps, wantFps, LABEL_FPS);
 
 	// The lists wrote their passing values into the model on the way: the settings again.
 	m.detailLevel = wantDetail;
@@ -467,6 +478,7 @@ void RmlOptionsScreen::fillChoices()
 	m.playerListSize = wantSizes[4];
 	m.jpegQuality = wantJpeg;
 	m.textScale = wantTextScale;
+	m.fpsLimit = wantFps;
 }
 
 void RmlOptionsScreen::open()
@@ -709,6 +721,20 @@ void RmlOptionsScreen::accept()
 	pref["DX9UseTerrainPOM"] = yesNo(m.pom);
 	pref["ModernUI"] = yesNo(m.modernUI);	// read once at start
 
+	// Ronin @feature 28/12/2026 DX9: the frame rate limit now, never under a match's game speed; VSync with the display reset below
+	if (m.fpsLimit != TheFramePacer->getPlayerFramesPerSecondLimit())
+	{
+		TheFramePacer->setPlayerFramesPerSecondLimit(m.fpsLimit);
+		TheFramePacer->setFramesPerSecondLimit(std::max<int>(m.fpsLimit,
+			TheFramePacer->isLogicTimeScaleEnabled() ? TheFramePacer->getLogicTimeScaleFps() : 0));
+		TheWritableGlobalData->m_useFpsLimit = TRUE;
+	}
+	pref.setFrameRateLimit(m.fpsLimit);
+	const bool vsyncChanged = m.vsync != DX8Wrapper::Get_VSync();
+	if (vsyncChanged)
+		DX8Wrapper::Set_VSync(m.vsync);
+	pref["VSync"] = yesNo(m.vsync);
+
 	// Ronin @feature 05/12/2026 DX9: the display mode first, at the running size (GO's Accept); with the new anti-aliasing
 	const bool modeChanged = m.displayMode != m_displayModeShown && applyDisplayModeChoice();
 	Bool resolutionChanged = FALSE;
@@ -717,7 +743,7 @@ void RmlOptionsScreen::accept()
 		Int w, h;	// Ronin @feature 05/12/2026 DX9: Borderless, once running, moves to the desktop size (the locked list)
 		resolutionChanged = ApplyDisplayMode(pref, runningDisplayMode() == 1 ? desktopModeIndex(w, h) : m.resolution);
 	}
-	if (msaaChanged && !resolutionChanged && !modeChanged)	// a mode change resets the device with the new level already
+	if ((msaaChanged || vsyncChanged) && !resolutionChanged && !modeChanged)	// a mode change resets the device with both already
 		TheDisplay->setDisplayMode(TheDisplay->getWidth(), TheDisplay->getHeight(), TheDisplay->getBitDepth(), TheDisplay->getWindowed());
 	if (textScaleChanged && !resolutionChanged)	// Ronin @feature 04/12/2026 DX9: a mode change rebuilt the screens already
 		RebuildForTextScale();
@@ -770,7 +796,7 @@ void RmlOptionsScreen::act(const Rml::String &what, const Rml::String &arg)
 		accept();
 	else if (what == "cancel")
 		back();
-	else if (what == "defaults")	// what the .wnd's setDefaults() resets; display, detail and the renderer stay
+	else if (what == "defaults")	// what the .wnd's setDefaults() resets, VSync and the frame limit; the display mode, detail and the renderer stay
 	{
 		m.languageFilter = true;
 		ControlValues cv;
@@ -784,6 +810,8 @@ void RmlOptionsScreen::act(const Rml::String &what, const Rml::String &arg)
 		m.sfx = GetDefaultSFXVolumePercent();
 		m.voice = GetDefaultVoiceVolumePercent();
 		m.brightness = 50;
+		m.vsync = true;		// Ronin @feature 28/12/2026 DX9: as GO's defaults
+		m.fpsLimit = (int)RenderFpsPreset::UncappedFpsValue;
 		m_model.DirtyAllVariables();
 	}
 	else if (what == "firewall" && m_pref && !m.restricted)

@@ -33,6 +33,7 @@
 #include "Common/AudioAffect.h"
 #include "Common/ActionManager.h"
 #include "Common/FramePacer.h"
+#include "Common/OptionPreferences.h"
 #include "Common/GameAudio.h"
 #include "Common/GameEngine.h"
 #include "Common/GameType.h"
@@ -199,6 +200,13 @@ bool changeMaxRenderFps(FpsValueChange change)
 
 	TheFramePacer->setFramesPerSecondLimit(maxRenderFps);
 	TheWritableGlobalData->m_useFpsLimit = (maxRenderFps != RenderFpsPreset::UncappedFpsValue);
+#if !defined(GENONLINE)
+	// Ronin @feature 28/12/2026 DX9: the keys change the Options' Frame Rate Limit
+	TheFramePacer->setPlayerFramesPerSecondLimit(maxRenderFps);
+	OptionPreferences pref;
+	pref.setFrameRateLimit(maxRenderFps);
+	pref.write();
+#endif
 
 	UnicodeString message;
 

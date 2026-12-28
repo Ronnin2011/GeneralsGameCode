@@ -86,7 +86,15 @@
 						<div class="opt-text"><div class="opt-label">Screenshot Quality</div><div class="opt-desc">Higher is sharper, and larger on disk.</div></div>
 						<div class="opt-control"><select id="select_jpeg" data-value="jpeg_quality"></select></div>
 					</div>
-					<div id="go_display_rows"></div>
+					<!-- Ronin @feature 28/12/2026 DX9: in both builds: Options.ini VSync and FrameRateLimit, or GO's settings; the list filled in C++ -->
+					<label class="check opt-row opt-check-row">
+						<div class="opt-text"><div class="opt-label">VSync</div><div class="opt-desc">Waits for the monitor refresh before each frame, which stops screen tearing but can add input delay.</div></div>
+						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="vsync"/></div>
+					</label>
+					<div class="opt-row">
+						<div class="opt-text"><div class="opt-label">Frame Rate Limit</div><div class="opt-desc">The most frames the game draws per second.</div></div>
+						<div class="opt-control"><select id="select_fps_limit" data-value="fps_limit"></select></div>
+					</div>
 				</div>
 
 				<!-- Graphics: the detail preset (options filled in C++, RmlOptionsScreen::populateSelectOptions),

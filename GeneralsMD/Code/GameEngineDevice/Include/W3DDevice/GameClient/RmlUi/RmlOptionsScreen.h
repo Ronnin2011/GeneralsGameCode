@@ -77,6 +77,8 @@ private:
 		int resolution = 0;
 		int displayMode = 0;				// Ronin @feature 05/12/2026 DX9: Fullscreen, Borderless, Windowed; the running one
 		int brightness = 50;
+		bool vsync = true;					// Ronin @feature 28/12/2026 DX9: Options.ini VSync and FrameRateLimit
+		int fpsLimit = 1000000;				// RenderFpsPreset's values; UncappedFpsValue for none
 
 		int detailLevel = 0;
 		int textureResolution = 2;

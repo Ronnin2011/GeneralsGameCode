@@ -871,6 +871,7 @@ void W3DDisplay::init()
 #if !defined(GENONLINE)
 		// Ronin @feature 05/12/2026 DX9: Options.ini DisplayMode = Borderless, before the device exists (GO's build: its settings)
 		DX8Wrapper::Set_Borderless(OptionPreferences().getDisplayMode(0) == 1);
+		DX8Wrapper::Set_VSync(OptionPreferences().getVSync(TRUE) != FALSE);	// Ronin @feature 28/12/2026 DX9: Options.ini VSync
 #endif
 		// GenOnline @feature arcticdolphin 01/12/2026 Borderless runs at the desktop resolution of its monitor.
 		if (!TheGlobalData->m_windowed && DX8Wrapper::Is_Borderless())
