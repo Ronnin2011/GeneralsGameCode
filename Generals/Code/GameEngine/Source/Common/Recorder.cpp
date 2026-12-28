@@ -56,6 +56,7 @@
 #if defined(GENONLINE)
 #include "Common/LocalApiLive.h"
 #include "Common/StatsExporter.h"
+#include "GameNetwork/GenOnline/GenOnlineReplayGenerations.h"
 #endif
 #include "Common/version.h"
 #include <Utility/bit_adapter.h>
@@ -1185,6 +1186,13 @@ Bool RecorderClass::replayMatchesGameVersion(AsciiString filename)
 Bool RecorderClass::replayMatchesGameVersion(const ReplayHeader& header)
 {
 	// TheSuperHackers @fix No longer checks the build time here to prevent incorrect Replay playback incompatibility messages when the Replay playback would actually be technically compatible.
+#if defined(GENONLINE)
+	// GenOnline @feature bobtista 19/12/2026 A replay of another release with the same logic generation plays back the same.
+	if (GenOnlineReplayGenerations::SameGeneration(header.exeCRC, header.iniCRC, TheGlobalData->m_exeCRC, TheGlobalData->m_iniCRC))
+	{
+		return true;
+	}
+#endif
 	if (header.versionString != TheVersion->getUnicodeVersion())
 		return false;
 	if (header.versionNumber != TheVersion->getVersionNumber())
@@ -1317,6 +1325,14 @@ Bool RecorderClass::playbackFile(AsciiString filename)
 		tempStr.format("   CRC %8.8X vs %8.8X\n", TheGlobalData->m_iniCRC, header.iniCRC);
 		debugString.concat(tempStr);
 	}
+#if defined(GENONLINE)
+	// GenOnline @feature bobtista 19/12/2026 A replay of another release with the same logic generation plays back the same.
+	if (GenOnlineReplayGenerations::SameGeneration(header.exeCRC, header.iniCRC, TheGlobalData->m_exeCRC, TheGlobalData->m_iniCRC))
+	{
+		exeDifferent = FALSE;
+		iniDifferent = FALSE;
+	}
+#endif
 	DEBUG_ASSERTCRASH(!exeDifferent && !iniDifferent, (debugString.str()));
 #endif
 

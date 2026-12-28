@@ -43,9 +43,7 @@ typedef IDirect3DIndexBuffer9 IDirect3DIndexBuffer8;
 #include "WWLib/always.h"
 #include "WWDebug/wwdebug.h"
 #include "WWMath/sphere.h"
-#if defined(GGC_RENDER_BACKEND_BGFX)
 #include "RenderTypes.h"
-#endif
 
 class DX8Wrapper;
 class SortingRendererClass;
@@ -67,15 +65,9 @@ public:
 	unsigned short Get_Index_Count() const { return index_count; }
 
 	unsigned Type() const { return type; }
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	const unsigned char * Peek_CPU_Buffer_Data() const { return CPUBufferData; }
-	unsigned Get_CPU_Buffer_Size() const { return CPUBufferSize; }
-	bool Has_CPU_Buffer_Data() const { return CPUBufferValid; }
 	RenderResource Get_Backend_Resource() const { return m_backendHandle; }
 	bool Has_Backend_Resource() const { return m_backendHandle != kInvalidRenderResource; }
-	bool Is_Backend_Static_Eligible() const { return m_backendStaticEligible; }
-	void *Lock_CPU_Buffer_Data(unsigned byte_offset, unsigned size);
-#endif
+	void Set_Backend_Resource(RenderResource handle) { m_backendHandle = handle; }
 
 	void Add_Engine_Ref() const;
 	void Release_Engine_Ref() const;
@@ -96,10 +88,8 @@ public:
 	{
 		IndexBufferClass* index_buffer;
 		unsigned short* indices;
-#if defined(GGC_RENDER_BACKEND_BGFX)
 		unsigned AppendStartIndex;
 		unsigned AppendIndexRange;
-#endif
 	public:
 		AppendLockClass(IndexBufferClass* index_buffer,unsigned start_index, unsigned index_range);
 		~AppendLockClass();
@@ -115,15 +105,7 @@ protected:
 	mutable int					engine_refs;
 	unsigned short				index_count;		// number of indices
 	unsigned						type;
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	unsigned char*				CPUBufferData;
-	unsigned						CPUBufferSize;
-	bool							CPUBufferValid;
-	bool							m_backendStaticEligible;
 	RenderResource				m_backendHandle;
-	void Set_Backend_Static_Eligible(bool eligible) { m_backendStaticEligible = eligible; }
-	void Update_CPU_Buffer_Data(unsigned byte_offset, const void * data, unsigned size);
-#endif
 };
 
 
@@ -155,10 +137,8 @@ public:
 
 	unsigned Get_Type() const { return Type; }
 	unsigned short Get_Index_Count() const { return IndexCount; }
-#if defined(GGC_RENDER_BACKEND_BGFX)
 	unsigned short Get_Index_Buffer_Offset() const { return IndexBufferOffset; }
 	IndexBufferClass * Get_Index_Buffer() const { return IndexBuffer; }
-#endif
 
 	// Ronin @bugfix 14/12/2025: Accessors for direct device binding workaround
 	IDirect3DIndexBuffer9* Get_D3D_IB() const;
@@ -176,9 +156,6 @@ public:
 	{
 		DynamicIBAccessClass* DynamicIBAccess;
 		unsigned short* Indices;
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		bool DirectBackendWrite;
-#endif
 	public:
 		WriteLockClass(DynamicIBAccessClass* ib_access);
 		~WriteLockClass();
@@ -214,6 +191,7 @@ public:
 	void Copy(unsigned short* indices,unsigned start_index,unsigned index_count);
 
 	IDirect3DIndexBuffer8* Get_DX8_Index_Buffer()	{ return index_buffer; }
+	void Set_DX8_Index_Buffer(IDirect3DIndexBuffer8* buffer)	{ index_buffer = buffer; }
 
 private:
 	IDirect3DIndexBuffer8*	index_buffer;		// actual dx8 index buffer

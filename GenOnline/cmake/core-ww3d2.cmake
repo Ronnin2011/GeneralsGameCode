@@ -3,6 +3,40 @@ if(NOT RTS_NEEDS_LEGACY_MEDIA)
     list(REMOVE_ITEM WW3D2_SRC soundrobj.cpp soundrobj.h)
 endif()
 
+# Without D3DX the D3DX matrix functions come from D3DXMathBgfx.cpp.
+if(NOT GGC_HAS_D3DX)
+    list(APPEND WW3D2_SRC D3DXMathBgfx.cpp)
+endif()
+
+# Only a build with the D3D8 runtime compiles the D3D8 backend.
+if(NOT GGC_HAS_D3D8)
+    list(REMOVE_ITEM WW3D2_SRC Backend/DX8Backend.cpp)
+endif()
+
+# Every backend except dx8 translates the fixed function state through these API neutral sources.
+if(NOT GGC_RENDER_BACKEND STREQUAL "dx8")
+    list(APPEND WW3D2_SRC
+        FixedFunctionState.cpp
+        FixedFunctionState.h
+        Backend/FixedFunctionTranslation.h
+        Backend/FixedFunctionTranslation.cpp
+    )
+endif()
+
+if(GGC_HAS_BGFX)
+    include(${CMAKE_CURRENT_LIST_DIR}/core-ww3d2-bgfx.cmake)
+endif()
+
+# A multi build forwards each Renderer call to the backend picked at startup.
+if(GGC_RENDER_MULTI_BACKEND)
+    list(APPEND WW3D2_SRC
+        Backend/RendererDispatch.cpp
+        RenderBackend.h
+        RenderBackendFriends.h
+        RendererMethods.inl
+    )
+endif()
+
 # The D3D9Ex render backend translates the D3D8 calls of DX8Wrapper. VC6 builds stay on D3D8.
 # Ronin @feature 02/12/2026 DX9: not in the DX9 fork - DX8Wrapper speaks Direct3D 9Ex itself; borderless is its own (dx8wrapper.cpp).
 #if(NOT IS_VS6_BUILD)
@@ -23,3 +57,6 @@ if(EMSCRIPTEN)
     cmake_language(DEFER CALL target_compile_options corei_ww3d2 INTERFACE -sUSE_FREETYPE=1)
     cmake_language(DEFER CALL target_link_options corei_ww3d2 INTERFACE -sUSE_FREETYPE=1)
 endif()
+
+# The sorting pool batches its depth sorted triangles when GENONLINE_PARTICLE_BATCH is set.
+list(APPEND WW3D2_SRC GenOnlineSortedBatch.cpp GenOnlineSortedBatch.h)

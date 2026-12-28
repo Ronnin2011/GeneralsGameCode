@@ -80,7 +80,6 @@
 #include "GameLogic/Object.h"
 
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
 // GenOnline @feature bobtista 14/12/2026 The shader pipeline fades standing water at the shore by vertex alpha because its destination alpha mask treats mesh rocks as deep water.
 static inline UnsignedInt W3DWater_ScaleDiffuseAlpha(UnsignedInt diffuse, Real scale)
 {
@@ -114,7 +113,6 @@ static inline Real W3DWater_GetShoreAlpha(Real x, Real y, Real waterZ)
 	const Real alpha = WWMath::Clamp(depth / fadeDepth, 0.0f, 1.0f);
 	return alpha * alpha * (3.0f - 2.0f * alpha);
 }
-#endif
 
 #define MIPMAP_BUMP_TEXTURE
 
@@ -263,7 +261,6 @@ void doSkyBoxSet(Bool startDraw)
 
 #define NOISE_REPEAT_FACTOR ((float)(1.0f/(16.0f)))
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
 // GenOnline @feature bobtista 14/12/2026 The bgfx water backend runs the water pixel shader stages from these settings.
 void WaterRenderObjClass::fillWaterDraw(RenderWaterDraw &water)
 {
@@ -282,7 +279,6 @@ void WaterRenderObjClass::fillWaterDraw(RenderWaterDraw &water)
 	water.additive = TheWaterTransparency->m_additiveBlend;
 	water.soft_edge = false;
 }
-#endif
 
 
 struct FlatUniforms { R3DPass::Uniform *wvp, *map; };
@@ -2591,17 +2587,17 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 	Renderer::Set_Transform(RenderTransform_World,tm);	//position the water surface
 	DX8Wrapper::Set_Index_Buffer(ib_access, 0, "1st bind of WaterRenderObjClass::drawRiverWater");
 	Renderer::Set_Vertex_Buffer(vb_access);
-#if defined(GGC_RENDER_BACKEND_BGFX)
 	// GenOnline @feature bobtista 14/12/2026 The bgfx water backend gives rivers the sparkle, noise and edge alpha stages that the legacy pixel shader handles cannot select on bgfx.
 	{
 		RenderWaterDraw water;
 		fillWaterDraw(water);
 		water.surface = RenderWaterSurface_River;
 		water.shroud.texture = nullptr;
-		Renderer::Draw_Water(water, 0, rectangleCount*2, 0, (rectangleCount+1)*2);
-		return;
+		if (Renderer::Draw_Water(water, 0, rectangleCount*2, 0, (rectangleCount+1)*2))
+		{
+			return;
+		}
 	}
-#endif
 	// Ronin @feature 24/12/2026 DX9: both looks draw through R3DPass: their own layout, buffers and states, nothing left bound.
 	if (reflect)
 		drawReflective(vb_access, ib_access, rectangleCount * 2, (rectangleCount + 1) * 2, TRUE, FALSE,
@@ -3896,11 +3892,7 @@ void WaterRenderObjClass::drawTrapezoidWater(Vector3 points[4])
 				wave = (sin(phase) - 1.0f) * amplitude;
 
 				vb->z = (vertex.Z + wave);
-#if defined(GGC_RENDER_BACKEND_BGFX)
 				vb->diffuse = W3DWater_ScaleDiffuseAlpha(customDiffuse, W3DWater_GetShoreAlpha(vertex.X, vertex.Y, vertex.Z));
-#else
-				vb->diffuse = customDiffuse;
-#endif
 				vb->u1 = (vertex.X/waterFactor) + 0.02*cos(11*m_riverVOrigin)*wave;
 				vb->v1 = (vertex.Y/waterFactor) + 0.02*cos(5*m_riverVOrigin)*wave;
 				vb->u2 = vertex.X/BUMP_SIZE;
@@ -3942,11 +3934,7 @@ void WaterRenderObjClass::drawTrapezoidWater(Vector3 points[4])
 				vb->y=vertex.Y;
 				vb->z=vertex.Z;
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
 				vb->diffuse= W3DWater_ScaleDiffuseAlpha(diffuse, W3DWater_GetShoreAlpha(vertex.X, vertex.Y, vertex.Z));
-#else
-				vb->diffuse= diffuse;
-#endif
 				vb->u1=vertex.X*ooWaterFactor + constA*WWMath::Fast_Sin(constC+vertex.X*constD);
 				vb->v1=vertex.Y*ooWaterFactor + constB*WWMath::Fast_Sin(constC+vertex.Y*constD);
 				vb->u2 = vertex.X/BUMP_SIZE;
@@ -3968,17 +3956,17 @@ void WaterRenderObjClass::drawTrapezoidWater(Vector3 points[4])
 	DX8Wrapper::Set_Index_Buffer(ib_access, 0, "WaterRenderObjClass::drawTrapezoidWater");
 	Renderer::Set_Vertex_Buffer(vb_access);
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
 	// GenOnline @feature bobtista 14/12/2026 The bgfx water backend gives standing water the sparkle, noise and shroud stages that the legacy pixel shader handles cannot select on bgfx.
 	{
 		RenderWaterDraw water;
 		fillWaterDraw(water);
 		water.surface = RenderWaterSurface_Standing;
 		water.soft_edge = Renderer::Get_Back_Buffer_Format() == WW3D_FORMAT_A8R8G8B8 && TheGlobalData->m_showSoftWaterEdge && TheWaterTransparency->m_transparentWaterDepth !=0;
-		Renderer::Draw_Water(water, 0, rectangleCount*2, 0, (rectangleCount+1)*2);
-		return;
+		if (Renderer::Draw_Water(water, 0, rectangleCount*2, 0, (rectangleCount+1)*2))
+		{
+			return;
+		}
 	}
-#endif
 	// Ronin @feature 28/09/2026 DX9: WaterType 2 draws the map's water polygons with the reflective WaterSea shaders.
 	const Bool reflect = useReflection();
 	//If video card supports it and it's enabled, feather the water edge using destination alpha

@@ -188,7 +188,15 @@ struct RenderDeviceIdentity
     int pixel_shader_minor;
 };
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
+struct RenderAdapterIdentifier
+{
+    char description[512];
+    char driver[512];
+    unsigned int vendor_id;
+    unsigned int device_id;
+    std::uint64_t driver_version;
+};
+
 struct RenderSortedMaterialSnapshot
 {
     float diffuse[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
@@ -207,7 +215,6 @@ enum RenderSortedDrawFlags
     RenderSortedDraw_Streak = 1 << 1,
     RenderSortedDraw_Mesh = 1 << 2
 };
-#endif
 
 struct RenderSortedBatchState
 {
@@ -217,12 +224,10 @@ struct RenderSortedBatchState
     const Matrix4x4 * world;
     const Matrix4x4 * view;
     RenderLightState lights;
-#if defined(GGC_RENDER_BACKEND_BGFX)
     RenderSortedMaterialSnapshot material_snapshot;
     unsigned int draw_flags;
     std::uint64_t resolved_state;
     bool resolved_state_valid;
-#endif
 };
 
 enum RenderMaterialColorSource
@@ -372,7 +377,7 @@ struct RenderWaterDraw
 // Opaque handle into the backend resource table. An id of 0 is invalid.
 struct RenderResource
 {
-    std::uint64_t id;
+    std::uint32_t id;
 };
 
 inline bool operator==(const RenderResource & a, const RenderResource & b) { return a.id == b.id; }
@@ -398,6 +403,17 @@ struct TextureDesc
     unsigned char mip_count;
     bool is_render_target;
     const MipSlice * mips;
+};
+
+// A mip level opened for CPU access, with a surface field that only the backend uses.
+struct RenderTextureLevel
+{
+    WW3DFormat format;
+    unsigned int width;
+    unsigned int height;
+    unsigned int pitch;
+    unsigned char * data;
+    void * surface;
 };
 
 struct VertexLayoutDesc

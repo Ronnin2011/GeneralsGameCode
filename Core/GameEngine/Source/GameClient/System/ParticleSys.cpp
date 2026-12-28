@@ -50,6 +50,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/TerrainLogic.h"
+#include "WW3D2/Renderer.h"
 
 #include <Utility/algorithm_adapter.h>
 
@@ -2124,8 +2125,7 @@ const ParticleInfo *ParticleSystem::generateParticleInfo( Int particleNum, Int p
 		info.m_vel.z = vr.Z;
 	}
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	if (m_particleAlignment == PARTICLE_ALIGNMENT_XYPLANAR && TheTerrainLogic != nullptr)
+	if (m_particleAlignment == PARTICLE_ALIGNMENT_XYPLANAR && TheTerrainLogic != nullptr && Renderer::Needs_Planar_Particles_On_Water_Surface())
 	{
 		Real waterZ = 0.0f;
 		if (TheTerrainLogic->isUnderwater(info.m_pos.x, info.m_pos.y, &waterZ, nullptr))
@@ -2134,7 +2134,6 @@ const ParticleInfo *ParticleSystem::generateParticleInfo( Int particleNum, Int p
 		}
 	}
 
-#endif
 	info.m_velDamping = m_velDamping.getValue();
 	info.m_angularDamping = m_angularDamping.getValue();
 

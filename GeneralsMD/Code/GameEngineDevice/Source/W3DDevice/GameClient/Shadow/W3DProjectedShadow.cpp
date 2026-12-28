@@ -87,16 +87,6 @@ W3DProjectedShadowManager *TheW3DProjectedShadowManager=nullptr;	//global single
 ProjectedShadowManager	*TheProjectedShadowManager;				//global singleton with simpler interface.
 extern const FrustumClass *shadowCameraFrustum;	//defined in W3DShadow.
 ///@todo: Externs from volumetric shadow renderer - these need to be moved into W3DBufferManager
-#if defined(GGC_RENDER_BACKEND_BGFX)
-extern DX8VertexBufferClass *shadowVertexBuffer;
-extern DX8IndexBufferClass *shadowIndexBuffer;
-extern int nShadowVertsInBuf;	//model vetices in vertex buffer
-extern int nShadowStartBatchVertex;
-extern int nShadowIndicesInBuf;	//model vetices in vertex buffer
-extern int nShadowStartBatchIndex;
-extern int SHADOW_VERTEX_SIZE;
-extern int SHADOW_INDEX_SIZE;
-#endif
 
 //Global streaming vertex buffer with x,y,z,u,v type.
 struct SHADOW_DECAL_VERTEX	//vertex structure passed to D3D
@@ -108,26 +98,6 @@ struct SHADOW_DECAL_VERTEX	//vertex structure passed to D3D
 
 #define SHADOW_DECAL_FVF	D3DFVF_XYZ|D3DFVF_TEX1|D3DFVF_DIFFUSE
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-// TheSuperHackers @bugfix bobtista 04/12/2026 bgfx applies buffer updates before the frame's draws,
-// so the shadow decal pass, the infantry blob pass and the decal list pass each write into their own
-// buffers. Sharing one ring would let a later pass overwrite vertices an earlier draw still reads.
-enum ShadowDecalBufferSet
-{
-	SHADOW_DECAL_BUFFER_SET_SHADOW,
-	SHADOW_DECAL_BUFFER_SET_BLOB,
-	SHADOW_DECAL_BUFFER_SET_DECAL_LIST,
-	SHADOW_DECAL_BUFFER_SET_COUNT
-};
-
-static DX8VertexBufferClass *shadowDecalVertexBufferSet[SHADOW_DECAL_BUFFER_SET_COUNT];
-static DX8IndexBufferClass *shadowDecalIndexBufferSet[SHADOW_DECAL_BUFFER_SET_COUNT];
-static int shadowDecalVertsInBufSet[SHADOW_DECAL_BUFFER_SET_COUNT];
-static int shadowDecalIndicesInBufSet[SHADOW_DECAL_BUFFER_SET_COUNT];
-static int activeShadowDecalBufferSet=SHADOW_DECAL_BUFFER_SET_SHADOW;
-DX8VertexBufferClass *shadowDecalVertexBuffer=nullptr;
-DX8IndexBufferClass *shadowDecalIndexBuffer=nullptr;
-#endif
 int nShadowDecalVertsInBuf=0;	//model vetices in vertex buffer
 int nShadowDecalStartBatchVertex=0;
 int nShadowDecalIndicesInBuf=0;	//model vetices in vertex buffer
@@ -135,53 +105,7 @@ int nShadowDecalStartBatchIndex=0;
 int	nShadowDecalPolysInBatch=0;
 int	nShadowDecalVertsInBatch=0;
 int SHADOW_DECAL_VERTEX_SIZE=32768;
-#if defined(GGC_RENDER_BACKEND_BGFX)
-int SHADOW_DECAL_INDEX_SIZE=65535;
-
-static void resetShadowDecalBufferSets()
-{
-	for (Int i=0; i<SHADOW_DECAL_BUFFER_SET_COUNT; i++)
-	{
-		shadowDecalVertsInBufSet[i]=0xffff;
-		shadowDecalIndicesInBufSet[i]=0xffff;
-	}
-	activeShadowDecalBufferSet=SHADOW_DECAL_BUFFER_SET_SHADOW;
-	shadowDecalVertexBuffer=shadowDecalVertexBufferSet[SHADOW_DECAL_BUFFER_SET_SHADOW];
-	shadowDecalIndexBuffer=shadowDecalIndexBufferSet[SHADOW_DECAL_BUFFER_SET_SHADOW];
-	nShadowDecalVertsInBuf=0xffff;
-	nShadowDecalIndicesInBuf=0xffff;
-	nShadowDecalStartBatchVertex=0;
-	nShadowDecalStartBatchIndex=0;
-	nShadowDecalPolysInBatch=0;
-	nShadowDecalVertsInBatch=0;
-}
-
-///Switches the decal buffer globals to another buffer set. The pending batch must be flushed first.
-static void selectShadowDecalBufferSet(Int bufferSet)
-{
-	if (bufferSet == activeShadowDecalBufferSet)
-	{
-		return;
-	}
-
-	DEBUG_ASSERTCRASH(nShadowDecalPolysInBatch == 0, ("Switching shadow decal buffers with a pending batch"));
-
-	shadowDecalVertsInBufSet[activeShadowDecalBufferSet]=nShadowDecalVertsInBuf;
-	shadowDecalIndicesInBufSet[activeShadowDecalBufferSet]=nShadowDecalIndicesInBuf;
-
-	activeShadowDecalBufferSet=bufferSet;
-	shadowDecalVertexBuffer=shadowDecalVertexBufferSet[bufferSet];
-	shadowDecalIndexBuffer=shadowDecalIndexBufferSet[bufferSet];
-	nShadowDecalVertsInBuf=shadowDecalVertsInBufSet[bufferSet];
-	nShadowDecalIndicesInBuf=shadowDecalIndicesInBufSet[bufferSet];
-	nShadowDecalStartBatchVertex=nShadowDecalVertsInBuf;
-	nShadowDecalStartBatchIndex=nShadowDecalIndicesInBuf;
-	nShadowDecalPolysInBatch=0;
-	nShadowDecalVertsInBatch=0;
-}
-#else
 int SHADOW_DECAL_INDEX_SIZE=65536;
-#endif
 
 
 class W3DShadowTexture;	//forward reference
@@ -373,50 +297,15 @@ Bool W3DProjectedShadowManager::ReAcquireResources()
 			m_dynamicRenderTarget=Renderer::Create_Render_Target (DEFAULT_RENDER_TARGET_WIDTH, DEFAULT_RENDER_TARGET_HEIGHT);
 	}
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	for (Int i=0; i<SHADOW_DECAL_BUFFER_SET_COUNT; i++)
-	{
-		DEBUG_ASSERTCRASH(shadowDecalIndexBufferSet[i] == nullptr && shadowDecalVertexBufferSet[i] == nullptr, ("ReAcquireResources not released in W3DProjectedShadowManager"));
-
-		if (shadowDecalIndexBufferSet[i] == nullptr)
-		{
-			shadowDecalIndexBufferSet[i]=NEW_REF(DX8IndexBufferClass,(static_cast<unsigned short>(SHADOW_DECAL_INDEX_SIZE),DX8IndexBufferClass::USAGE_DYNAMIC));
-			if (shadowDecalIndexBufferSet[i] == nullptr)
-				return FALSE;
-		}
-
-		if (shadowDecalVertexBufferSet[i] == nullptr)
-		{
-			shadowDecalVertexBufferSet[i]=NEW_REF(DX8VertexBufferClass,(SHADOW_DECAL_FVF,static_cast<unsigned short>(SHADOW_DECAL_VERTEX_SIZE),DX8VertexBufferClass::USAGE_DYNAMIC));
-			if (shadowDecalVertexBufferSet[i] == nullptr)
-				return FALSE;
-		}
-	}
-
-	resetShadowDecalBufferSets();
-
-	return TRUE;
-#else
 	R3DDecals::acquireResources();	// Ronin @feature 27/12/2026 DX9: the program; the batch is plain memory
 	return TRUE;
-#endif
 }
 
 void W3DProjectedShadowManager::ReleaseResources()
 {
 	invalidateCachedLightPositions();	//textures need to be updated
 	REF_PTR_RELEASE(m_dynamicRenderTarget);	//need to create a new render target
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	for (Int i=0; i<SHADOW_DECAL_BUFFER_SET_COUNT; i++)
-	{
-		REF_PTR_RELEASE(shadowDecalIndexBufferSet[i]);
-		REF_PTR_RELEASE(shadowDecalVertexBufferSet[i]);
-	}
-	shadowDecalIndexBuffer=nullptr;
-	shadowDecalVertexBuffer=nullptr;
-#else
 	R3DDecals::releaseResources();	// Ronin @feature 27/12/2026 DX9: before a device reset
-#endif
 }
 
 void W3DProjectedShadowManager::invalidateCachedLightPositions()
@@ -453,14 +342,7 @@ void W3DProjectedShadowManager::updateRenderTargetTextures()
 Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *shadow, AABoxClass &box)
 {
 	static	Matrix4x4 mWorld(true);	//initialize to identity matrix
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	struct SHADOW_VOLUME_VERTEX	//vertex structure passed to D3D
-	{
-		float x,y,z;
-	};
-#else
 	typedef VertexFormatXYZNDUV2 SHADOW_VOLUME_VERTEX;	// Ronin @feature 27/12/2026 DX9: the stock renderer's per-draw buffers' own
-#endif
 
 	Int i,j,k;
 	UnsignedByte alpha[4];
@@ -482,12 +364,7 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 		Real mapScaleInv=1.0f/MAP_XY_FACTOR;
 		SHADOW_VOLUME_VERTEX* pvVertices;
 		UnsignedShort *pvIndices;
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		if (!Renderer::Has_Device() || shadowVertexBuffer == nullptr || shadowIndexBuffer == nullptr)
-			return 0;
-#else
 		if (!Renderer::Has_Device())	return 0;
-#endif
 
 		//Get terrain cell index for area with shadow
 		Int startX=REAL_TO_INT_FLOOR(((cx - dx)*mapScaleInv));
@@ -509,20 +386,6 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 
 		Int numVerts = vertsPerRow *vertsPerColumn;	//number of terrain vertices
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		if (numVerts > SHADOW_VERTEX_SIZE || (endX - startX) * (endY-startY)*6 > SHADOW_INDEX_SIZE)
-			return 0;
-
-		if (nShadowVertsInBuf > (SHADOW_VERTEX_SIZE-numVerts))	//check if room for model verts
-		{
-			nShadowVertsInBuf=0;
-			nShadowStartBatchVertex=0;
-		}
-
-		{
-			VertexBufferClass::AppendLockClass lockVtxBuffer(shadowVertexBuffer,nShadowVertsInBuf,numVerts);
-			pvVertices=(SHADOW_VOLUME_VERTEX *)lockVtxBuffer.Get_Vertex_Array();
-#else
 		// Ronin @feature 27/12/2026 DX9: the stock renderer's per-draw buffers. A shadow too large for the old ones was not drawn either.
 		Int numIndex=(endX - startX) * (endY-startY)*6;	//6 indices per terrain cell (2 triangles).
 		if (numVerts > 16384 || numIndex > 32768)
@@ -532,7 +395,6 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 		{
 			DynamicVBAccessClass::WriteLockClass lockVtxBuffer(&vb);
 			pvVertices=lockVtxBuffer.Get_Formatted_Vertex_Array();
-#endif
 
 		if(pvVertices)
 		{
@@ -546,9 +408,7 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 					pvVertices->x=(float)i*MAP_XY_FACTOR;
 					pvVertices->y=ycoord;
 					pvVertices->z=(float)hmap->getHeight(i,j)*MAP_HEIGHT_SCALE;
-#if !defined(GGC_RENDER_BACKEND_BGFX)
 					pvVertices->diffuse=0xffffffff;
-#endif
 					pvVertices++;
 				}
 			}
@@ -556,23 +416,9 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 
 		}
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		Int numIndex=(endX - startX) * (endY-startY)*6;	//6 indices per terrain cell (2 triangles).
-
-		if (nShadowIndicesInBuf > (SHADOW_INDEX_SIZE-numIndex))	//check if room for model verts
-		{
-			nShadowIndicesInBuf=0;
-			nShadowStartBatchIndex=0;
-		}
-
-		{
-			IndexBufferClass::AppendLockClass lockIdxBuffer(shadowIndexBuffer,nShadowIndicesInBuf,numIndex);
-			pvIndices=lockIdxBuffer.Get_Index_Array();
-#else
 		{
 			DynamicIBAccessClass::WriteLockClass lockIdxBuffer(&ib);
 			pvIndices=lockIdxBuffer.Get_Index_Array();
-#endif
 
 		if(pvIndices)
 		{
@@ -623,16 +469,9 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 		}
 
 		Renderer::Set_Transform(RenderTransform_World, mWorld);
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		Renderer::Set_Index_Buffer(shadowIndexBuffer,nShadowStartBatchVertex);
-
-		Renderer::Set_Vertex_Buffer(shadowVertexBuffer, 0);
-		DX8Wrapper::BindLayoutFVF(SHADOW_VOLUME_FVF, "W3DProjectedShadowManager:renderProjectedTerrainShadow");
-#else
 		Renderer::Set_Index_Buffer(ib, 0);
 		Renderer::Set_Vertex_Buffer(vb);
 		Renderer::Apply_Render_State_Changes();	//before the overrides below
-#endif
 		Renderer::Override_Terrain_Blend(false);
 
 		Int numPolys = (endX - startX)*(endY - startY)*2;	//2 triangles per cell
@@ -655,18 +494,8 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 
 		if (Renderer::Is_Triangle_Draw_Enabled())
 		{
-#if defined(GGC_RENDER_BACKEND_BGFX)
-			Debug_Statistics::Record_DX8_Polys_And_Vertices(numPolys,numVerts,ShaderClass::_PresetOpaqueShader);
-			Renderer::Draw_Triangles(nShadowStartBatchIndex, numPolys, 0, numVerts);
-#else
 			Renderer::Draw_Triangles(0, numPolys, 0, numVerts);
-#endif
 		}
-#if defined(GGC_RENDER_BACKEND_BGFX)
-
-		Renderer::Set_Vertex_Buffer(nullptr, 0);
-		Renderer::Set_Index_Buffer(nullptr, 0);
-#endif
 
 		Renderer::Set_Alpha_Test_Enable(false);	//should reject background pixels
 		Renderer::Override_Alpha_Test(false, 0, RenderCompare_Always);
@@ -674,13 +503,6 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 //    m_pDev->SetRenderState( D3DRS_ALPHABLENDENABLE, TRUE );
 		Renderer::Set_Lighting_Enable(true);
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		nShadowVertsInBuf += numVerts;
-		nShadowStartBatchVertex=nShadowVertsInBuf;
-
-		nShadowIndicesInBuf += numIndex;
-		nShadowStartBatchIndex=nShadowIndicesInBuf;
-#endif
 		return 1;
 	}
 	return 0;
@@ -838,116 +660,12 @@ void W3DProjectedShadowManager::flushDecals(W3DShadowTexture *texture, ShadowTyp
 		return;
 	}
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	static	Matrix4x4 mWorld(true);	//initialize to identity matrix
-	if (!Renderer::Has_Device() || shadowDecalVertexBuffer == nullptr || shadowDecalIndexBuffer == nullptr)
-		return;	//no device to render
-
-	VertexMaterialClass *vmat=VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
-	Renderer::Set_Material(vmat);
-	REF_PTR_RELEASE(vmat);
-	Renderer::Set_Texture(0,texture->getTexture());
-
-	// Ronin @bugfix DX9: raw device SetRenderState calls elsewhere (e.g.
-	// FlatTerrainShaderPixelShader::set disabling ALPHABLENDENABLE) leave the device
-	// out of sync with the wrapper's shader tracking. Without this, Set_Shader() below
-	// early-outs on the unchanged multiplicative shader, shader.Apply() is skipped, and
-	// the decal draws OPAQUE -> white squares under trees. Force a re-apply.
-	ShaderClass::Invalidate();
-	Renderer::Set_Texture_Clamp_Mode(0, true, true);
-
-//	DX8Wrapper::Set_Shader(ShaderClass::_PresetOpaqueShader);	//good for debugging, draws without alpha
-	switch (type)
-	{
-		case SHADOW_DECAL:
-			Renderer::Set_Shader(ShaderClass::_PresetMultiplicativeShader);
-			break;
-		case SHADOW_ALPHA_DECAL:
-			Renderer::Set_Shader(ShaderClass::_PresetAlphaShader);
-			break;
-		case SHADOW_ADDITIVE_DECAL:
-			Renderer::Set_Shader(ShaderClass::_PresetAdditiveShader);
-			break;
-	}
-
-//	DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHAREF,0x60);
-//	DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHAFUNC,D3DCMP_GREATEREQUAL);
-	//_PresetAlphaSpriteShader
-
-	Renderer::Apply_Render_State_Changes();	//force update of view and projection matrices
-
-//Alpha Blended Shadows
-//	m_pDev->SetRenderState( D3DRS_SRCBLEND,  D3DBLEND_SRCALPHA );
-//	m_pDev->SetRenderState( D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA  );
-/*	UnsignedInt color=TheW3DShadowManager->getShadowColor();
-	m_pDev->SetRenderState( D3DRS_TEXTUREFACTOR, 0xff000000 | color);
-	m_pDev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
-	m_pDev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-	m_pDev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_TFACTOR);
-
-	m_pDev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-	m_pDev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-	m_pDev->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_TFACTOR);
-*/
-
-
-	Renderer::Set_Index_Buffer(shadowDecalIndexBuffer,nShadowDecalStartBatchVertex);
-	Renderer::Set_Transform(RenderTransform_World, mWorld);
-
-	Renderer::Set_Vertex_Buffer(shadowDecalVertexBuffer, 0);
-	DX8Wrapper::BindLayoutFVF(SHADOW_DECAL_FVF, "W3DProjectedShadowManager:flushDecals");
-
-//Hard Shadows using stencil
-/*	m_pDev->SetRenderState( D3DRS_SRCBLEND,  D3DBLEND_ZERO);
-	m_pDev->SetRenderState( D3DRS_DESTBLEND, D3DBLEND_ONE );
-	m_pDev->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE);	//should reject background pixels
-	m_pDev->SetRenderState( D3DRS_STENCILENABLE, TRUE );
-*/
-/*	m_pDev->SetRenderState( D3DRS_STENCILFUNC,     D3DCMP_ALWAYS );
-	m_pDev->SetRenderState( D3DRS_STENCILREF,      0x1 );
-	m_pDev->SetRenderState( D3DRS_STENCILMASK,     0xffffffff );
-	m_pDev->SetRenderState( D3DRS_STENCILWRITEMASK,0xffffffff );
-	m_pDev->SetRenderState( D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP );
-	m_pDev->SetRenderState( D3DRS_STENCILFAIL,  D3DSTENCILOP_KEEP );
-	m_pDev->SetRenderState( D3DRS_STENCILPASS,  D3DSTENCILOP_INCR );
-*/
-//m_pDev->SetRenderState( D3DRS_ALPHABLENDENABLE, FALSE );	//useful to see bounds
-
-	if (Renderer::Is_Triangle_Draw_Enabled())
-	{
-		Debug_Statistics::Record_DX8_Polys_And_Vertices(nShadowDecalPolysInBatch,nShadowDecalVertsInBatch,ShaderClass::_PresetOpaqueShader);
-		Renderer::Set_Projected_Decal_Mode(GetProjectedDecalMode(texture, type));
-		Renderer::Draw_Triangles(nShadowDecalStartBatchIndex, nShadowDecalPolysInBatch, 0, nShadowDecalVertsInBatch);
-		Renderer::Set_Projected_Decal_Mode(RenderProjectedDecal_None);
-	}
-
-	Renderer::Set_Vertex_Buffer(nullptr, 0);
-	Renderer::Set_Index_Buffer(nullptr, 0);
-
-//	m_pDev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);	//should reject background pixels
-//	m_pDev->SetRenderState( D3DRS_STENCILENABLE, FALSE );
-//m_pDev->SetRenderState( D3DRS_ALPHABLENDENABLE, TRUE );
-
-
-	//Restore multiplicative sprite shader
-//	m_pDev->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_SRCCOLOR);	//restore W3D state
-//	m_pDev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO);
-
-/*	m_pDev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
-	m_pDev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-	m_pDev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_CURRENT);
-	m_pDev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-	m_pDev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-	m_pDev->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_CURRENT);
-*/
-#else
 	// Ronin @feature 27/12/2026 DX9: the pass layer sets the whole state itself. Nothing is left in the batch.
 	if (Renderer::Is_Triangle_Draw_Enabled())
 		R3DDecals::draw(texture->getTexture(), (type & SHADOW_ALPHA_DECAL) ? R3DDecals::KIND_ALPHA :
 			((type & SHADOW_ADDITIVE_DECAL) ? R3DDecals::KIND_ADDITIVE : R3DDecals::KIND_MULTIPLY), nShadowDecalVertsInBatch, nShadowDecalPolysInBatch);
 	nShadowDecalVertsInBuf=0;
 	nShadowDecalIndicesInBuf=0;
-#endif
 	nShadowDecalStartBatchVertex=nShadowDecalVertsInBuf;
 	nShadowDecalStartBatchIndex=nShadowDecalIndicesInBuf;
 	nShadowDecalPolysInBatch=0;	//reset number of polys in texture batch
@@ -1002,12 +720,6 @@ void W3DProjectedShadowManager::queueDecal(W3DProjectedShadow *shadow)
 	if (TheTerrainRenderObject)
 	{
 		if (!Renderer::Has_Device())	return;	//no D3D Device to render
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		if (shadowDecalVertexBuffer == nullptr || shadowDecalIndexBuffer == nullptr)
-		{
-			return;
-		}
-#endif
 
 		WorldHeightMap *hmap=TheTerrainRenderObject->getMap();
 		borderSize=hmap->getBorderSizeInline();
@@ -1196,31 +908,11 @@ void W3DProjectedShadowManager::queueDecal(W3DProjectedShadow *shadow)
 		SHADOW_DECAL_VERTEX* pvVertices;
 		UnsignedShort *pvIndices;
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		if (numVerts > SHADOW_DECAL_VERTEX_SIZE || numIndex > SHADOW_DECAL_INDEX_SIZE)
-			return;
-
-		if (nShadowDecalVertsInBuf > (SHADOW_DECAL_VERTEX_SIZE-numVerts))	//check if room for model verts
-		{
-			//flush the buffer by drawing the contents and start again at the beginning
-			flushDecals(shadow->m_shadowTexture[0], shadow->m_type);
-
-			nShadowDecalStartBatchVertex=0;
-			nShadowDecalPolysInBatch=0;	//reset number of polys in texture batch
-			nShadowDecalVertsInBatch=0;
-			nShadowDecalVertsInBuf=0;
-		}
-
-		{
-			VertexBufferClass::AppendLockClass lockVtxBuffer(shadowDecalVertexBuffer,nShadowDecalVertsInBuf,numVerts);
-			pvVertices=(SHADOW_DECAL_VERTEX *)lockVtxBuffer.Get_Vertex_Array();
-#else
 		// Ronin @feature 27/12/2026 DX9: the batch is in memory; what is in it is drawn first when this decal has no room left.
 		if (nShadowDecalVertsInBatch+numVerts > SHADOW_DECAL_VERTEX_SIZE || nShadowDecalPolysInBatch*3+numIndex > SHADOW_DECAL_INDEX_SIZE)
 			flushDecals(shadow->m_shadowTexture[0], shadow->m_type);
 		pvVertices=(SHADOW_DECAL_VERTEX *)R3DDecals::vertices()+nShadowDecalVertsInBatch;
 		pvIndices=R3DDecals::indices()+nShadowDecalPolysInBatch*3;
-#endif
 
 		//code to deal with rotated shadows based on sun direction, fix this later.  For now shadow rotates with object rotation.
 		//shadow->m_shadowTexture[0]->getDecalUVAxis(&uVector,&vVector);
@@ -1276,24 +968,6 @@ void W3DProjectedShadowManager::queueDecal(W3DProjectedShadow *shadow)
 			}
 		}
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		}
-
-		if (nShadowDecalIndicesInBuf > (SHADOW_DECAL_INDEX_SIZE-numIndex))	//check if room for model verts
-		{
-			//flush the buffer by drawing the contents and start again at the beginning
-			flushDecals(shadow->m_shadowTexture[0], shadow->m_type);
-
-			nShadowDecalStartBatchIndex=0;
-			nShadowDecalPolysInBatch=0;	//reset number of polys in texture batch
-			nShadowDecalVertsInBatch=0;
-			nShadowDecalIndicesInBuf=0;
-		}
-
-		{
-			IndexBufferClass::AppendLockClass lockIdxBuffer(shadowDecalIndexBuffer,nShadowDecalIndicesInBuf,numIndex);
-			pvIndices=lockIdxBuffer.Get_Index_Array();
-#endif
 
 		if(pvIndices)
 		{
@@ -1325,9 +999,6 @@ void W3DProjectedShadowManager::queueDecal(W3DProjectedShadow *shadow)
 			}
 		}
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		}
-#endif
 
 		Int numPolys = (endX - startX)*(endY - startY)*2;	//2 triangles per cell
 		nShadowDecalPolysInBatch += numPolys;
@@ -1350,147 +1021,6 @@ TODO: Too much clipping.  Need to check terrain heights at all 4 corners and adj
 ///@todo: We should have a pre-made static filled index buffer since we always send down 2 triangles.
 void W3DProjectedShadowManager::queueSimpleDecal(W3DProjectedShadow *shadow)
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	// TheSuperHackers @bugfix bobtista 04/12/2026 Default infantry blob shadows are routed here on bgfx.
-	// The quad is draped over the terrain by pinning each corner to its own ground height, so it does
-	// not sink into slopes, and the vertex color is set so the shader does not read garbage.
-	Vector3 objPos;
-	Matrix3D objXform;
-	Vector3 uVector,vVector;
-	Coord3D normal;
-	Coord3D cornerNormal;
-
-	if (TheTerrainRenderObject == nullptr)
-	{
-		return;
-	}
-	if (!Renderer::Has_Device() || shadowDecalVertexBuffer == nullptr || shadowDecalIndexBuffer == nullptr)
-	{
-		return;
-	}
-
-	objPos=shadow->m_robj->Get_Position();
-	objXform=shadow->m_robj->Get_Transform();
-	Real groundHeight=TheTerrainRenderObject->getHeightMapHeight(objPos.X, objPos.Y, &normal);
-	Vector3 groundNormal(normal.x,normal.y,normal.z);
-	groundNormal.Normalize();
-
-	//Find new tu vector parallel to terrain by projecting existing x_vector onto
-	//terrain normal and subtracting the result.
-	uVector=objXform.Get_X_Vector();
-	Real uVectorAlongNormal = Vector3::Dot_Product(uVector,groundNormal);
-	uVector -= uVectorAlongNormal * groundNormal;
-	uVector.Normalize();
-	//Find new tv vector parallel to terrain by crossing new tu vector with terrain normal.
-	Vector3::Cross_Product(uVector,groundNormal,&vVector);
-	vVector.Normalize();
-
-	const Real sizeX = (Real)fabs(shadow->m_decalSizeX);
-	const Real sizeY = (Real)fabs(shadow->m_decalSizeY);
-
-	Int numVerts = 4;	//number of decal vertices
-	Int numIndex = 6;	//(2 triangles).
-
-	if (nShadowDecalVertsInBuf > (SHADOW_DECAL_VERTEX_SIZE-numVerts))	//check if room for model verts
-	{
-		//flush the buffer by drawing the contents and start again at the beginning
-		flushDecals(shadow->m_shadowTexture[0], shadow->m_type);
-
-		nShadowDecalStartBatchVertex=0;
-		nShadowDecalPolysInBatch=0;	//reset number of polys in texture batch
-		nShadowDecalVertsInBatch=0;
-		nShadowDecalVertsInBuf=0;
-	}
-
-	objPos.Z=groundHeight;	//force decal to ground level
-	objPos += groundNormal * 1.0f;	//offset decal slightly above terrain to reduce z-fighting.
-
-	{
-		VertexBufferClass::AppendLockClass lockVtxBuffer(shadowDecalVertexBuffer,nShadowDecalVertsInBuf,numVerts);
-		SHADOW_DECAL_VERTEX *pvVertices=(SHADOW_DECAL_VERTEX *)lockVtxBuffer.Get_Vertex_Array();
-
-		if (pvVertices)
-		{
-			//Top-left
-			Vector3 vertex = objPos + vVector * sizeY * -0.5f - uVector * sizeX * 0.5f;
-			vertex.Z = TheTerrainRenderObject->getHeightMapHeight(vertex.X, vertex.Y, &cornerNormal) + 1.0f;
-			pvVertices->x=vertex.X;
-			pvVertices->y=vertex.Y;
-			pvVertices->z=vertex.Z;
-			pvVertices->diffuse=0xffffffff;
-			pvVertices->u=0.0f;
-			pvVertices->v=0.0f;
-			pvVertices++;
-
-			//Bottom-left
-			vertex += vVector * sizeY;
-			vertex.Z = TheTerrainRenderObject->getHeightMapHeight(vertex.X, vertex.Y, &cornerNormal) + 1.0f;
-			pvVertices->x=vertex.X;
-			pvVertices->y=vertex.Y;
-			pvVertices->z=vertex.Z;
-			pvVertices->diffuse=0xffffffff;
-			pvVertices->u=0.0f;
-			pvVertices->v=1.0f;
-			pvVertices++;
-
-			//Bottom-right
-			vertex += uVector * sizeX;
-			vertex.Z = TheTerrainRenderObject->getHeightMapHeight(vertex.X, vertex.Y, &cornerNormal) + 1.0f;
-			pvVertices->x=vertex.X;
-			pvVertices->y=vertex.Y;
-			pvVertices->z=vertex.Z;
-			pvVertices->diffuse=0xffffffff;
-			pvVertices->u=1.0f;
-			pvVertices->v=1.0f;
-			pvVertices++;
-
-			//Top-right
-			vertex -= vVector * sizeY;
-			vertex.Z = TheTerrainRenderObject->getHeightMapHeight(vertex.X, vertex.Y, &cornerNormal) + 1.0f;
-			pvVertices->x=vertex.X;
-			pvVertices->y=vertex.Y;
-			pvVertices->z=vertex.Z;
-			pvVertices->diffuse=0xffffffff;
-			pvVertices->u=1.0f;
-			pvVertices->v=0.0f;
-			pvVertices++;
-		}
-	}
-
-	if (nShadowDecalIndicesInBuf > (SHADOW_DECAL_INDEX_SIZE-numIndex))	//check if room for model verts
-	{
-		//flush the buffer by drawing the contents and start again at the beginning
-		flushDecals(shadow->m_shadowTexture[0],shadow->m_type);
-
-		nShadowDecalStartBatchIndex=0;
-		nShadowDecalPolysInBatch=0;	//reset number of polys in texture batch
-		nShadowDecalVertsInBatch=0;
-		nShadowDecalIndicesInBuf=0;
-	}
-
-	{
-		IndexBufferClass::AppendLockClass lockIdxBuffer(shadowDecalIndexBuffer,nShadowDecalIndicesInBuf,numIndex);
-		UnsignedShort *pvIndices=lockIdxBuffer.Get_Index_Array();
-
-		if (pvIndices)
-		{
-			pvIndices[0]=nShadowDecalVertsInBatch;
-			pvIndices[1]=nShadowDecalVertsInBatch+1;
-			pvIndices[2]=nShadowDecalVertsInBatch+2;
-			pvIndices[3]=nShadowDecalVertsInBatch;
-			pvIndices[4]=nShadowDecalVertsInBatch+2;
-			pvIndices[5]=nShadowDecalVertsInBatch+3;
-		}
-	}
-
-	Int numPolys = 2;	//2 triangles per decal
-	nShadowDecalPolysInBatch += numPolys;
-
-	nShadowDecalVertsInBuf += numVerts;
-	nShadowDecalVertsInBatch += numVerts;
-
-	nShadowDecalIndicesInBuf += numIndex;
-#else
 	Vector3 objPos;
 	Matrix3D   objXform;
 	Vector3 uVector,vVector;
@@ -1499,12 +1029,6 @@ void W3DProjectedShadowManager::queueSimpleDecal(W3DProjectedShadow *shadow)
 	if (TheTerrainRenderObject)
 	{
 		if (!Renderer::Has_Device())	return;	//no D3D Device to render
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		if (shadowDecalVertexBuffer == nullptr || shadowDecalIndexBuffer == nullptr)
-		{
-			return;
-		}
-#endif
 
 		objPos=shadow->m_robj->Get_Position();
 		objXform=shadow->m_robj->Get_Transform();
@@ -1595,7 +1119,6 @@ void W3DProjectedShadowManager::queueSimpleDecal(W3DProjectedShadow *shadow)
 		return;
 	}
 
-#endif
 }
 
 void W3DProjectedShadowManager::prepareShadows()
@@ -1640,9 +1163,6 @@ Int W3DProjectedShadowManager::renderShadows(RenderInfoClass & rinfo)
 	//new dynamic VB each frame - so we force a DISCARD by overflowing the counter.
 	nShadowDecalVertsInBuf = 0xffff;
 	nShadowDecalIndicesInBuf = 0xffff;
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	resetShadowDecalBufferSets();
-#endif
 
 #if defined(GENONLINE)
 	if (TheGlobalData->drawsShadowDecals())
@@ -1674,29 +1194,11 @@ Int W3DProjectedShadowManager::renderShadows(RenderInfoClass & rinfo)
 						lastShadowDecalTexture=shadow->m_shadowTexture[0];
 						lastShadowType=shadow->m_type;
 					}
-#if defined(GGC_RENDER_BACKEND_BGFX)
-					// TheSuperHackers @bugfix bobtista 04/12/2026 Default infantry blob shadows are tiny. Projected
-					// onto the heightmap they cover a cell or two and flicker with zoom, so bgfx draws them as
-					// draped quads from their own buffers. The batch was flushed above when the texture changed.
-					const Bool isBlobShadowDecal = GetProjectedDecalMode(shadow->m_shadowTexture[0], shadow->m_type) == RenderProjectedDecal_BlobShadow;
-					selectShadowDecalBufferSet(isBlobShadowDecal ? SHADOW_DECAL_BUFFER_SET_BLOB : SHADOW_DECAL_BUFFER_SET_SHADOW);
-#endif
 					///@todo: may need to fix this if shadows are large enough to be seen while object is not visible
 					if (shadow->m_robj->Is_Really_Visible())
 					{
-#if defined(GGC_RENDER_BACKEND_BGFX)
-						if (isBlobShadowDecal)
-						{
-							queueSimpleDecal(shadow);
-						}
-						else
-						{
-							queueDecal(shadow);
-						}
-#else
 						//queueSimpleDecal(shadow);
 						queueDecal(shadow);	//only draw shadow if casting object is visible
-#endif
 						projectionCount++;
 					}
 					continue;
@@ -1787,9 +1289,6 @@ Int W3DProjectedShadowManager::renderShadows(RenderInfoClass & rinfo)
 	}
 	if (m_decalList)
 	{
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		selectShadowDecalBufferSet(SHADOW_DECAL_BUFFER_SET_DECAL_LIST);
-#endif
 		//keep track of active decal texture so we can render all decals at once.
 		W3DShadowTexture *lastShadowDecalTexture=nullptr;
 		ShadowType lastShadowType = SHADOW_NONE;
@@ -2074,18 +1573,8 @@ W3DProjectedShadow* W3DProjectedShadowManager::addShadow(RenderObjClass *robj, S
 	Char texture_name[ARRAY_SIZE(shadowInfo->m_ShadowName)];
 
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	// TheSuperHackers @bugfix bobtista 04/12/2026 bgfx has no shadow render target. The default infantry
-	// blob decal uses a premade texture, so it does not need one.
-	const Bool canUseStaticDecalWithoutRenderTarget = shadowInfo != nullptr
-		&& shadowInfo->m_type == SHADOW_DECAL
-		&& IsDefaultInfantryBlobShadowName(shadowInfo->m_ShadowName);
-	if ((!m_dynamicRenderTarget && !canUseStaticDecalWithoutRenderTarget) || !robj || !TheGlobalData->m_useShadowDecals)
-		return nullptr;	//right now we require hardware render-to-texture support
-#else
 	if (!m_dynamicRenderTarget || !robj || !TheGlobalData->m_useShadowDecals)
 		return nullptr;	//right now we require hardware render-to-texture support
-#endif
 
 
 	if (shadowInfo)

@@ -211,6 +211,11 @@ public:
                                          unsigned int size_bytes);
     static void Begin_Sorted_Batch_Pass();
     static void End_Sorted_Batch_Pass();
+#if defined(GENONLINE)
+    // GenOnline @performance bobtista 22/12/2026 Sorted triangle batching queries.
+    static bool Get_Sorted_Reorder_Projection(Matrix4x4 & projection);
+    static void Get_Sorted_Reorder_Node(unsigned int draw_flags, TextureBaseClass * texture, bool & screen_box, bool & additive);
+#endif
     static void Apply_Sorted_Batch_State(const RenderBackendSortedBatchState & state);
     static void Set_Point_Group_Render_Active(bool active);
     static void Set_Streak_Render_Active(bool active);
@@ -489,8 +494,12 @@ public:
     // Transitional: populate m_backendHandle on owner-backed wrapper
     // resources. See IRenderBackend.h for context.
     static RenderResource Register_Texture_Resource(TextureBaseClass * tex);
-    static RenderResource Register_Vertex_Buffer_Resource(VertexBufferClass * vb);
-    static RenderResource Register_Index_Buffer_Resource(IndexBufferClass * ib);
+    static RenderResource Register_Vertex_Buffer_Resource(VertexBufferClass * vb, bool static_eligible = false);
+    static RenderResource Register_Index_Buffer_Resource(IndexBufferClass * ib, bool static_eligible = false);
+    static void * Lock_Vertex_Buffer_CPU_Copy(VertexBufferClass * vb, unsigned int byte_offset, unsigned int size);
+    static void Update_Vertex_Buffer_CPU_Copy(VertexBufferClass * vb, unsigned int byte_offset, const void * data, unsigned int size);
+    static void * Lock_Index_Buffer_CPU_Copy(IndexBufferClass * ib, unsigned int byte_offset, unsigned int size);
+    static void Update_Index_Buffer_CPU_Copy(IndexBufferClass * ib, unsigned int byte_offset, const void * data, unsigned int size);
 
     static void Apply_Render_State_Changes() {}
     static void Set_Pixel_Shader_Constant(int reg, const void * data, int count) {}

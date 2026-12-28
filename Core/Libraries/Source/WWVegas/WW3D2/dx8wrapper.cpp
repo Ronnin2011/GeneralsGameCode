@@ -114,7 +114,7 @@ const char* DXGetErrorString9A(HRESULT hr)
 #include <Utility/algorithm_adapter.h>
 
 #if defined(GENONLINE)
-#if defined(GGC_RENDER_BACKEND_BGFX)
+#if !defined(GGC_HAS_D3D8)
 // TheSuperHackers @build bobtista 05/12/2026 bgfx builds link no D3D9 translation layer. Only the borderless choice is kept.
 static bool GenOnlineBgfxBorderless = false;
 static void GenOnlineD3D8To9SetOptions(bool enabled, bool borderless) { GenOnlineBgfxBorderless = borderless; }
@@ -4515,7 +4515,7 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
 	bool rendertarget
 )
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
+#if !defined(GGC_HAS_D3DX)
 	// TheSuperHackers @build bobtista 05/12/2026 bgfx builds have no D3D device and link no D3DX.
 	return nullptr;
 #else
@@ -4647,7 +4647,7 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
 	MipCountType mip_level_count
 )
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
+#if !defined(GGC_HAS_D3DX)
 	// TheSuperHackers @build bobtista 05/12/2026 bgfx builds have no D3D device and link no D3DX.
 	return nullptr;
 #else
@@ -4698,7 +4698,7 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_Texture
 	D3DPOOL pool
 )
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
+#if !defined(GGC_HAS_D3DX)
 	// TheSuperHackers @build bobtista 05/12/2026 bgfx builds have no D3D device and link no D3DX.
 	return nullptr;
 #else
@@ -4744,12 +4744,10 @@ IDirect3DTexture8 * DX8Wrapper::_Create_DX8_ZTexture
 	D3DPOOL pool
 )
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
 	if (D3DDevice == nullptr)
 	{
 		return nullptr;
 	}
-#endif
 	DX8_THREAD_ASSERT();
 	DX8_Assert();
 	IDirect3DTexture8* texture = nullptr;
@@ -4833,7 +4831,7 @@ IDirect3DCubeTexture8* DX8Wrapper::_Create_DX8_Cube_Texture
 	bool rendertarget
 )
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
+#if !defined(GGC_HAS_D3DX)
 	// TheSuperHackers @build bobtista 05/12/2026 bgfx builds have no D3D device and link no D3DX.
 	return nullptr;
 #else
@@ -4986,7 +4984,7 @@ IDirect3DVolumeTexture8* DX8Wrapper::_Create_DX8_Volume_Texture
 	D3DPOOL pool
 )
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
+#if !defined(GGC_HAS_D3DX)
 	// TheSuperHackers @build bobtista 05/12/2026 bgfx builds have no D3D device and link no D3DX.
 	return nullptr;
 #else
@@ -5069,12 +5067,10 @@ IDirect3DVolumeTexture8* DX8Wrapper::_Create_DX8_Volume_Texture
 
 IDirect3DSurface8 * DX8Wrapper::_Create_DX8_Surface(unsigned int width, unsigned int height, WW3DFormat format)
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
 	if (D3DDevice == nullptr)
 	{
 		return nullptr;
 	}
-#endif
 	DX8_THREAD_ASSERT();
 	DX8_Assert();
 
@@ -5090,7 +5086,7 @@ IDirect3DSurface8 * DX8Wrapper::_Create_DX8_Surface(unsigned int width, unsigned
 
 IDirect3DSurface8 * DX8Wrapper::_Create_DX8_Surface(const char *filename_)
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
+#if !defined(GGC_HAS_D3DX)
 	// TheSuperHackers @build bobtista 05/12/2026 bgfx builds have no D3D device and link no D3DX.
 	return nullptr;
 #else
@@ -5358,12 +5354,10 @@ void DX8Wrapper::Set_Light_Environment(LightEnvironmentClass* light_env)
 
 IDirect3DSurface8 * DX8Wrapper::_Get_DX8_Front_Buffer()
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
 	if (D3DDevice == nullptr)
 	{
 		return nullptr;
 	}
-#endif
 	DX8_THREAD_ASSERT();
 	D3DDISPLAYMODE mode;
 
@@ -5379,12 +5373,10 @@ IDirect3DSurface8 * DX8Wrapper::_Get_DX8_Front_Buffer()
 
 SurfaceClass * DX8Wrapper::_Get_DX8_Back_Buffer(unsigned int num)
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
 	if (D3DDevice == nullptr)
 	{
 		return nullptr;
 	}
-#endif
 	DX8_THREAD_ASSERT();
 
 	IDirect3DSurface8 * bb;
@@ -5925,12 +5917,10 @@ void DX8Wrapper::Flush_DX8_Resource_Manager(unsigned int bytes)
 
 unsigned int DX8Wrapper::Get_Free_Texture_RAM()
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
 	if (D3DDevice == nullptr)
 	{
 		return 0;
 	}
-#endif
 	DX8_Assert();
 	DX8_RECORD_DX8_CALLS();
 	return DX8Wrapper::_Get_D3D_Device8()->GetAvailableTextureMem();

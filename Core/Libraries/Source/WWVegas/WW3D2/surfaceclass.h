@@ -59,16 +59,13 @@ typedef IDirect3DSurface9 IDirect3DSurface8;
 #endif // DX8_TO_DX9_TYPEDEFS_DEFINED
 
 #include "ww3dformat.h"
-#if defined(GGC_RENDER_BACKEND_BGFX)
+#include "RenderBackendFriends.h"
 #include <vector>
-#endif
 
 class Vector2i;
 class Vector3;
 class TextureBaseClass;
-#if defined(GGC_RENDER_BACKEND_BGFX)
 class TextureClass;
-#endif
 
 /*************************************************************************
 **                             SurfaceClass
@@ -172,7 +169,6 @@ class SurfaceClass : public RefCountClass
 
 		WW3DFormat Get_Surface_Format() const { return SurfaceFormat; }
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
 		struct SurfaceImageData
 		{
 			WW3DFormat Format;
@@ -182,18 +178,12 @@ class SurfaceClass : public RefCountClass
 			std::vector<unsigned char> Data;
 		};
 
-		const SurfaceImageData *Get_CPU_Surface_Image() const { return ImageData.Data.empty() ? nullptr : &ImageData; }
+		const SurfaceImageData *Get_CPU_Surface_Image() const;
 		void Copy(const unsigned char *other, unsigned pitch);
 		void Attach_Texture_Level_Owner(TextureClass *texture, unsigned level);
-#endif
 
 #if defined(GENONLINE)
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		bool Is_Valid() const { return !ImageData.Data.empty(); }
-#else
-		// Check if the underlying D3D surface is valid
-		bool Is_Valid() const { return D3DSurface != NULL; }
-#endif
+		bool Is_Valid() const;
 
 #endif
 	private:
@@ -211,14 +201,11 @@ class SurfaceClass : public RefCountClass
 		unsigned int ShadowLevel;
 		bool ShadowPeeked;
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		SurfaceClass(const SurfaceImageData &image);
-		void Allocate_CPU_Surface(unsigned width, unsigned height, WW3DFormat format);
+		// GenOnline @tweak bobtista 22/12/2026 The render backend keeps the state it needs beyond the D3D surface behind this pointer.
+		void *BackendSurface;
 
-		SurfaceImageData ImageData;
-		bool CPULockActive;
-		TextureClass *TextureOwner;
-		unsigned TextureOwnerLevel;
-#endif
+		SurfaceClass(const SurfaceImageData &image);
 	friend class TextureClass;
+	friend class Renderer;
+	GGC_RENDER_BACKEND_FRIENDS
 };

@@ -21,6 +21,7 @@
 // are one-line trampolines to the existing DX8Wrapper static API.
 
 #include "WW3D2/Renderer.h"
+#include "WW3D2/RenderBackend.h"
 
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/formconv.h"
@@ -30,15 +31,28 @@
 #include "Lib/BaseType.h"
 #include "dx8fvf.h"
 #include "texture.h"
+#include "missingtexture.h"
+#include "dx8texman.h"
+#include "textureloader.h"
+#include "WWLib/thread.h"
 #include "WWMath/matrix4.h"
 #include "WWMath/matrix3d.h"
 #include "WW3D2/light.h"
 #include "surfaceclass.h"
+#include "WWMath/vector2i.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <d3dx9math.h>	// Ronin @build 14/12/2026 DX9: upstream includes d3dx8math.h
+#include <d3dx9tex.h>	// Ronin @build 28/12/2026 DX9: the surface and texture copies, moved here by GO
+
+void Convert_Pixel(Vector3 &rgb, const SurfaceClass::SurfaceDescription &sd, const unsigned char * pixel);
+unsigned int CalculateSurfaceSize(const D3DSURFACE_DESC& desc);	// texture.cpp
+#if defined(GENONLINE)
+// Ronin @build 14/12/2026 DX9: no d3d8to9 layer on our D3D9 device; its log throttle, as dx8wrapper.cpp stubs it
+static bool GenOnlineD3D8To9ShouldLogFailure(unsigned int count) { return count <= 32 || count % 256 == 0; }
+#endif
 
 static unsigned To_D3D_Texcoord_Index(RenderTexcoordSource source)
 {
@@ -433,7 +447,7 @@ static DWORD GetScreenQuadFVF(bool use_second_uv)
 static bool Initialized = false;
 static bool Lite = false;
 
-bool Renderer::Init(void * window, bool lite)
+bool DX8_RENDERER::Init(void * window, bool lite)
 {
     WWASSERT(!Initialized);
     if (Initialized)
@@ -453,7 +467,7 @@ bool Renderer::Init(void * window, bool lite)
     return true;
 }
 
-void Renderer::Shutdown()
+void DX8_RENDERER::Shutdown()
 {
     if (Initialized && !Lite)
     {
@@ -462,149 +476,154 @@ void Renderer::Shutdown()
     Initialized = false;
 }
 
-bool Renderer::Is_Initialized()
+bool DX8_RENDERER::Is_Initialized()
 {
     return DX8Wrapper::Is_Initted();
 }
 
-int Renderer::Get_Render_Device_Count()
+int DX8_RENDERER::Get_Render_Device_Count()
 {
     return DX8Wrapper::Get_Render_Device_Count();
 }
 
-int Renderer::Get_Render_Device()
+int DX8_RENDERER::Get_Render_Device()
 {
     return DX8Wrapper::Get_Render_Device();
 }
 
-const char * Renderer::Get_Render_Device_Name(int device_index)
+const char * DX8_RENDERER::Get_Render_Device_Name(int device_index)
 {
     return DX8Wrapper::Get_Render_Device_Name(device_index);
 }
 
-void Renderer::Get_Device_Resolution(int & width, int & height, int & bits, bool & windowed)
+void DX8_RENDERER::Get_Device_Resolution(int & width, int & height, int & bits, bool & windowed)
 {
     DX8Wrapper::Get_Device_Resolution(width, height, bits, windowed);
 }
 
-void Renderer::Get_Render_Target_Resolution(int & width, int & height, int & bits, bool & windowed)
+void DX8_RENDERER::Get_Render_Target_Resolution(int & width, int & height, int & bits, bool & windowed)
 {
     DX8Wrapper::Get_Render_Target_Resolution(width, height, bits, windowed);
 }
 
-int Renderer::Get_Device_Resolution_Width()
+int DX8_RENDERER::Get_Device_Resolution_Width()
 {
     return DX8Wrapper::Get_Device_Resolution_Width();
 }
 
-int Renderer::Get_Device_Resolution_Height()
+int DX8_RENDERER::Get_Device_Resolution_Height()
 {
     return DX8Wrapper::Get_Device_Resolution_Height();
 }
 
-bool Renderer::Is_Windowed()
+bool DX8_RENDERER::Is_Windowed()
 {
     return DX8Wrapper::Is_Windowed();
 }
 
-int Renderer::Get_Texture_Bitdepth()
+int DX8_RENDERER::Get_Texture_Bitdepth()
 {
     return DX8Wrapper::Get_Texture_Bitdepth();
 }
 
-int Renderer::Get_Swap_Interval()
+int DX8_RENDERER::Get_Swap_Interval()
 {
     return DX8Wrapper::Get_Swap_Interval();
 }
 
-bool Renderer::Has_Stencil()
+bool DX8_RENDERER::Has_Stencil()
 {
     return DX8Wrapper::Has_Stencil();
 }
 
-WW3DFormat Renderer::Get_Back_Buffer_Format()
+WW3DFormat DX8_RENDERER::Get_Back_Buffer_Format()
 {
     return DX8Wrapper::getBackBufferFormat();
 }
 
-SurfaceClass * Renderer::Get_Back_Buffer(unsigned int num)
+SurfaceClass * DX8_RENDERER::Get_Back_Buffer(unsigned int num)
 {
     return DX8Wrapper::_Get_DX8_Back_Buffer(num);
 }
 
-bool Renderer::Supports_Texture_Format(WW3DFormat format)
+bool DX8_RENDERER::Supports_Texture_Format(WW3DFormat format)
 {
     return DX8Wrapper::Get_Current_Caps()->Support_Texture_Format(format);
 }
 
-bool Renderer::Supports_DXTC()
+bool DX8_RENDERER::Supports_DXTC()
 {
     return DX8Wrapper::Get_Current_Caps()->Support_DXTC();
 }
 
-bool Renderer::Supports_Dot3()
+bool DX8_RENDERER::Supports_Cube_And_Volume_Textures()
+{
+    return true;
+}
+
+bool DX8_RENDERER::Supports_Dot3()
 {
     return DX8Wrapper::Get_Current_Caps()->Support_Dot3();
 }
 
-bool Renderer::Supports_Point_Sprites()
+bool DX8_RENDERER::Supports_Point_Sprites()
 {
     return DX8Wrapper::Get_Current_Caps()->Support_PointSprites();
 }
 
-bool Renderer::Supports_NPatches()
+bool DX8_RENDERER::Supports_NPatches()
 {
     return DX8Wrapper::Get_Current_Caps()->Support_NPatches();
 }
 
-bool Renderer::Supports_Bump_Envmap()
+bool DX8_RENDERER::Supports_Bump_Envmap()
 {
     return DX8Wrapper::Get_Current_Caps()->Support_Bump_Envmap();
 }
 
-bool Renderer::Supports_Bump_Envmap_Luminance()
+bool DX8_RENDERER::Supports_Bump_Envmap_Luminance()
 {
     return DX8Wrapper::Get_Current_Caps()->Support_Bump_Envmap_Luminance();
 }
 
-bool Renderer::Supports_ZBias()
+bool DX8_RENDERER::Supports_ZBias()
 {
     return DX8Wrapper::Get_Current_Caps()->Support_ZBias();
 }
 
-int Renderer::Get_Max_Textures_Per_Pass()
+int DX8_RENDERER::Get_Max_Textures_Per_Pass()
 {
     return DX8Wrapper::Get_Current_Caps()->Get_Max_Textures_Per_Pass();
 }
 
-void Renderer::Set_Gamma(float gamma, float bright, float contrast, bool calibrate, bool uselimit)
+void DX8_RENDERER::Set_Gamma(float gamma, float bright, float contrast, bool calibrate, bool uselimit)
 {
     DX8Wrapper::Set_Gamma(gamma, bright, contrast, calibrate, uselimit);
 }
 
-void Renderer::Begin_Scene()
+void DX8_RENDERER::Begin_Scene()
 {
     DX8Wrapper::Begin_Scene();
 }
 
-void Renderer::End_Scene(bool flip_frame)
+void DX8_RENDERER::End_Scene(bool flip_frame)
 {
     DX8Wrapper::End_Scene(flip_frame);
 }
 
-void Renderer::Flip_To_Primary()
+void DX8_RENDERER::Flip_To_Primary()
 {
     DX8Wrapper::Flip_To_Primary();
 }
 
-void Renderer::Clear(bool clear_color, bool clear_z_stencil,
+void DX8_RENDERER::Clear(bool clear_color, bool clear_z_stencil,
                      const Vector3 & color,
                      float dest_alpha, float z, unsigned int stencil)
 {
     DX8Wrapper::Clear(clear_color, clear_z_stencil, color, dest_alpha, z, stencil);
 }
 
-void Renderer::Set_Viewport(const RenderViewport & viewport)
+void DX8_RENDERER::Set_Viewport(const RenderViewport & viewport)
 {
     D3DVIEWPORT8 vp;
     vp.X      = viewport.x;
@@ -616,329 +635,334 @@ void Renderer::Set_Viewport(const RenderViewport & viewport)
     DX8Wrapper::Set_Viewport(&vp);
 }
 
-void Renderer::Invalidate_Cached_Render_States()
+void DX8_RENDERER::Invalidate_Cached_Render_States()
 {
     DX8Wrapper::Invalidate_Cached_Render_States();
 }
 
-void Renderer::Set_Render_Target_With_Z(TextureClass * texture, ZTextureClass * ztexture)
+void DX8_RENDERER::Set_Render_Target_With_Z(TextureClass * texture, ZTextureClass * ztexture)
 {
     DX8Wrapper::Set_Render_Target_With_Z(texture, ztexture);
 }
 
-void Renderer::Set_Default_Render_Target()
+void DX8_RENDERER::Set_Default_Render_Target()
 {
     DX8Wrapper::Set_Render_Target(static_cast<IDirect3DSurface8 *>(nullptr));
 }
 
-TextureClass * Renderer::Create_Render_Target(int width, int height, WW3DFormat format)
+TextureClass * DX8_RENDERER::Create_Render_Target(int width, int height, WW3DFormat format)
 {
     return DX8Wrapper::Create_Render_Target(width, height, format);
 }
 
-bool Renderer::Is_Render_To_Texture()
+bool DX8_RENDERER::Is_Render_To_Texture()
 {
     return DX8Wrapper::Is_Render_To_Texture();
 }
 
-void Renderer::Set_Shader(const ShaderClass & shader)
+void DX8_RENDERER::Set_Shader(const ShaderClass & shader)
 {
     DX8Wrapper::Set_Shader(shader);
 }
 
-void Renderer::Set_Material(const VertexMaterialClass * material)
+void DX8_RENDERER::Set_Material(const VertexMaterialClass * material)
 {
     DX8Wrapper::Set_Material(material);
 }
 
-void Renderer::Set_Texture(unsigned stage, TextureBaseClass * texture)
+void DX8_RENDERER::Set_Texture(unsigned stage, TextureBaseClass * texture)
 {
     DX8Wrapper::Set_Texture(stage, texture);
 }
 
-void Renderer::Apply_Render_State_Changes()
+void DX8_RENDERER::Apply_Render_State_Changes()
 {
     DX8Wrapper::Apply_Render_State_Changes();
 }
 
-void Renderer::Set_Fill_Mode(RenderFillMode mode)
+void DX8_RENDERER::Set_Fill_Mode(RenderFillMode mode)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_FILLMODE, To_D3D_Fill_Mode(mode));
 }
 
-void Renderer::Set_Color_Write_Mask(RenderColorWriteMask mask)
+void DX8_RENDERER::Set_Color_Write_Mask(RenderColorWriteMask mask)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, To_D3D_Color_Write_Mask(mask));
 }
 
-void Renderer::Set_Alpha_Blend_Enable(bool enable)
+void DX8_RENDERER::Set_Alpha_Blend_Enable(bool enable)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHABLENDENABLE, enable ? TRUE : FALSE);
 }
 
-void Renderer::Set_Blend_Factors(RenderBlend src, RenderBlend dest)
+void DX8_RENDERER::Set_Blend_Factors(RenderBlend src, RenderBlend dest)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_SRCBLEND, To_D3D_Blend(src));
     DX8Wrapper::Set_DX8_Render_State(D3DRS_DESTBLEND, To_D3D_Blend(dest));
 }
 
-void Renderer::Set_Blend_Op(RenderBlendOp op)
+void DX8_RENDERER::Set_Blend_Op(RenderBlendOp op)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_BLENDOP, To_D3D_Blend_Op(op));
 }
 
-void Renderer::Set_Depth_Compare(RenderCompare compare)
+void DX8_RENDERER::Set_Depth_Compare(RenderCompare compare)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC, To_D3D_Compare(compare));
 }
 
-void Renderer::Set_Depth_Test_Enable(bool enable)
+void DX8_RENDERER::Set_Depth_Test_Enable(bool enable)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_ZENABLE, enable ? TRUE : FALSE);
 }
 
-void Renderer::Set_Depth_Write_Enable(bool enable)
+void DX8_RENDERER::Set_Depth_Write_Enable(bool enable)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_ZWRITEENABLE, enable ? TRUE : FALSE);
 }
 
-void Renderer::Set_Stencil_Enable(bool enable)
+void DX8_RENDERER::Set_Stencil_Enable(bool enable)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_STENCILENABLE, enable ? TRUE : FALSE);
 }
 
-void Renderer::Set_Stencil_Compare(RenderCompare compare)
+void DX8_RENDERER::Set_Stencil_Compare(RenderCompare compare)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_STENCILFUNC, To_D3D_Compare(compare));
 }
 
-void Renderer::Set_Stencil_Ref(unsigned ref)
+void DX8_RENDERER::Set_Stencil_Ref(unsigned ref)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_STENCILREF, ref);
 }
 
-void Renderer::Set_Stencil_Mask(unsigned mask)
+void DX8_RENDERER::Set_Stencil_Mask(unsigned mask)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_STENCILMASK, mask);
 }
 
-void Renderer::Set_Stencil_Write_Mask(unsigned mask)
+void DX8_RENDERER::Set_Stencil_Write_Mask(unsigned mask)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_STENCILWRITEMASK, mask);
 }
 
-void Renderer::Set_Stencil_Fail_Op(RenderStencilOp op)
+void DX8_RENDERER::Set_Stencil_Fail_Op(RenderStencilOp op)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_STENCILFAIL, To_D3D_Stencil_Op(op));
 }
 
-void Renderer::Set_Stencil_ZFail_Op(RenderStencilOp op)
+void DX8_RENDERER::Set_Stencil_ZFail_Op(RenderStencilOp op)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_STENCILZFAIL, To_D3D_Stencil_Op(op));
 }
 
-void Renderer::Set_Stencil_Pass_Op(RenderStencilOp op)
+void DX8_RENDERER::Set_Stencil_Pass_Op(RenderStencilOp op)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_STENCILPASS, To_D3D_Stencil_Op(op));
 }
 
-void Renderer::Set_Alpha_Test_Enable(bool enable)
+void DX8_RENDERER::Set_Alpha_Test_Enable(bool enable)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHATESTENABLE, enable ? TRUE : FALSE);
 }
 
-void Renderer::Set_Alpha_Test_Compare(RenderCompare compare)
+void DX8_RENDERER::Set_Alpha_Test_Compare(RenderCompare compare)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHAFUNC, To_D3D_Compare(compare));
 }
 
-void Renderer::Set_Alpha_Test_Reference(unsigned ref)
+void DX8_RENDERER::Set_Alpha_Test_Reference(unsigned ref)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHAREF, ref);
 }
 
-void Renderer::Set_Vertex_Buffer(const VertexBufferClass * vb, unsigned stream)
+void DX8_RENDERER::Set_Vertex_Buffer(const VertexBufferClass * vb, unsigned stream)
 {
     DX8Wrapper::Set_Vertex_Buffer(vb, stream);
 }
 
-void Renderer::Set_Vertex_Buffer(const DynamicVBAccessClass & vba)
+void DX8_RENDERER::Set_Vertex_Buffer(const DynamicVBAccessClass & vba)
 {
     DX8Wrapper::Set_Vertex_Buffer(vba);
 }
 
-void Renderer::Set_Index_Buffer(const IndexBufferClass * ib, unsigned int index_base_offset)
+void DX8_RENDERER::Set_Index_Buffer(const IndexBufferClass * ib, unsigned int index_base_offset)
 {
     DX8Wrapper::Set_Index_Buffer(ib, check_cast<unsigned short>(index_base_offset));
 }
 
-void Renderer::Set_Index_Buffer(const DynamicIBAccessClass & iba, unsigned int index_base_offset)
+void DX8_RENDERER::Set_Index_Buffer(const DynamicIBAccessClass & iba, unsigned int index_base_offset)
 {
     DX8Wrapper::Set_Index_Buffer(iba, check_cast<unsigned short>(index_base_offset));
 }
 
-void Renderer::Set_Index_Buffer_Index_Offset(unsigned offset)
+void DX8_RENDERER::Set_Index_Buffer_Index_Offset(unsigned offset)
 {
     // Ronin @build 14/12/2026 DX9: the DX8 meaning, the base vertex index (DrawIndexedPrimitive's in D3D9)
     DX8Wrapper::Set_Base_Vertex_Index(offset);
 }
 
-void Renderer::Draw_Triangles(unsigned int buffer_type, unsigned int start_index, unsigned int polygon_count,
+void DX8_RENDERER::Draw_Triangles(unsigned int buffer_type, unsigned int start_index, unsigned int polygon_count,
                               unsigned int min_vertex_index, unsigned int vertex_count)
 {
     DX8Wrapper::Draw_Triangles(buffer_type, check_cast<unsigned short>(start_index), check_cast<unsigned short>(polygon_count),
                                check_cast<unsigned short>(min_vertex_index), check_cast<unsigned short>(vertex_count));
 }
 
-void Renderer::Draw_Triangles(unsigned int start_index, unsigned int polygon_count,
+void DX8_RENDERER::Draw_Triangles(unsigned int start_index, unsigned int polygon_count,
                               unsigned int min_vertex_index, unsigned int vertex_count)
 {
     DX8Wrapper::Draw_Triangles(check_cast<unsigned short>(start_index), check_cast<unsigned short>(polygon_count),
                                check_cast<unsigned short>(min_vertex_index), check_cast<unsigned short>(vertex_count));
 }
 
-void Renderer::Draw_Strip(unsigned int start_index, unsigned int polygon_count,
+void DX8_RENDERER::Draw_Strip(unsigned int start_index, unsigned int polygon_count,
                           unsigned int min_vertex_index, unsigned int vertex_count)
 {
     DX8Wrapper::Draw_Strip(check_cast<unsigned short>(start_index), check_cast<unsigned short>(polygon_count),
                            check_cast<unsigned short>(min_vertex_index), check_cast<unsigned short>(vertex_count));
 }
 
-void Renderer::Set_Transform(RenderTransform transform, const Matrix4x4 & m)
+void DX8_RENDERER::Set_Transform(RenderTransform transform, const Matrix4x4 & m)
 {
     DX8Wrapper::Set_Transform(To_D3D_Transform(transform), m);
 }
 
-void Renderer::Set_Transform(RenderTransform transform, const Matrix3D & m)
+void DX8_RENDERER::Set_Transform(RenderTransform transform, const Matrix3D & m)
 {
     DX8Wrapper::Set_Transform(To_D3D_Transform(transform), m);
 }
 
-void Renderer::Set_Texture_Transform(unsigned stage, const Matrix4x4 & m)
+void DX8_RENDERER::Set_Texture_Transform(unsigned stage, const Matrix4x4 & m)
 {
     WWASSERT(stage < MAX_TEXTURE_STAGES);
     DX8Wrapper::Set_Transform(static_cast<D3DTRANSFORMSTATETYPE>(D3DTS_TEXTURE0 + stage), m);
 }
 
-void Renderer::Set_Texture_Coord_Source(unsigned stage, RenderTexcoordSource source, unsigned uv_array_index)
+void DX8_RENDERER::Set_Texture_Coord_Source(unsigned stage, RenderTexcoordSource source, unsigned uv_array_index)
 {
     WWASSERT(stage < MAX_TEXTURE_STAGES);
     DX8Wrapper::Set_DX8_Texture_Stage_State(stage, D3DTSS_TEXCOORDINDEX, To_D3D_Texcoord_Index(source) | uv_array_index);
 }
 
-void Renderer::Set_Texture_Transform_Count(unsigned stage, unsigned coord_count)
+void DX8_RENDERER::Set_Texture_Transform_Count(unsigned stage, unsigned coord_count)
 {
     WWASSERT(stage < MAX_TEXTURE_STAGES);
     DX8Wrapper::Set_DX8_Texture_Stage_State(stage, D3DTSS_TEXTURETRANSFORMFLAGS, To_D3D_Texture_Transform_Flags(coord_count));
 }
 
-void Renderer::Get_Transform(RenderTransform transform, Matrix4x4 & m)
+void DX8_RENDERER::Get_Transform(RenderTransform transform, Matrix4x4 & m)
 {
     DX8Wrapper::Get_Transform(To_D3D_Transform(transform), m);
 }
 
-void Renderer::Set_World_Identity()
+void DX8_RENDERER::Set_World_Identity()
 {
     DX8Wrapper::Set_World_Identity();
 }
 
-void Renderer::Set_View_Identity()
+void DX8_RENDERER::Set_View_Identity()
 {
     DX8Wrapper::Set_View_Identity();
 }
 
-void Renderer::Set_Projection_Transform_With_Z_Bias(const Matrix4x4 & matrix, float znear, float zfar)
+void DX8_RENDERER::Set_Projection_Transform_With_Z_Bias(const Matrix4x4 & matrix, float znear, float zfar)
 {
     DX8Wrapper::Set_Projection_Transform_With_Z_Bias(matrix, znear, zfar);
 }
 
-void Renderer::Set_Ambient(const Vector3 & color)
+void DX8_RENDERER::Set_Ambient(const Vector3 & color)
 {
     DX8Wrapper::Set_Ambient(color);
 }
 
-void Renderer::Set_Light_Environment(LightEnvironmentClass * light_env)
+void DX8_RENDERER::Set_Ambient_Render_State(const Vector3 & color)
+{
+    DX8Wrapper::Set_DX8_Render_State(D3DRS_AMBIENT, DX8Wrapper::Convert_Color(color, 0.0f));
+}
+
+void DX8_RENDERER::Set_Light_Environment(LightEnvironmentClass * light_env)
 {
     DX8Wrapper::Set_Light_Environment(light_env);
 }
 
-void Renderer::Set_Light(unsigned index, const LightClass & light)
+void DX8_RENDERER::Set_Light(unsigned index, const LightClass & light)
 {
     DX8Wrapper::Set_Light(index, light);
 }
 
-void Renderer::Clear_Light(unsigned index)
+void DX8_RENDERER::Clear_Light(unsigned index)
 {
     DX8Wrapper::Set_Light(index, nullptr);
 }
 
-void Renderer::Set_Fog(bool enable, const Vector3 & color, float start, float end)
+void DX8_RENDERER::Set_Fog(bool enable, const Vector3 & color, float start, float end)
 {
     DX8Wrapper::Set_Fog(enable, color, start, end);
 }
 
 
-bool Renderer::Set_Render_Device(const char * dev_name, int width, int height, int bits, int windowed, bool resize_window)
+bool DX8_RENDERER::Set_Render_Device(const char * dev_name, int width, int height, int bits, int windowed, bool resize_window)
 {
     return DX8Wrapper::Set_Render_Device(dev_name, width, height, bits, windowed, resize_window);
 }
 
-bool Renderer::Set_Render_Device(int dev, int width, int height, int bits, int windowed, bool resize_window, bool reset_device, bool restore_assets)
+bool DX8_RENDERER::Set_Render_Device(int dev, int width, int height, int bits, int windowed, bool resize_window, bool reset_device, bool restore_assets)
 {
     return DX8Wrapper::Set_Render_Device(dev, width, height, bits, windowed, resize_window, reset_device, restore_assets);
 }
 
-bool Renderer::Set_Any_Render_Device()
+bool DX8_RENDERER::Set_Any_Render_Device()
 {
     return DX8Wrapper::Set_Any_Render_Device();
 }
 
-bool Renderer::Set_Next_Render_Device()
+bool DX8_RENDERER::Set_Next_Render_Device()
 {
     return DX8Wrapper::Set_Next_Render_Device();
 }
 
-bool Renderer::Toggle_Windowed()
+bool DX8_RENDERER::Toggle_Windowed()
 {
     return DX8Wrapper::Toggle_Windowed();
 }
 
-const RenderDeviceDescClass & Renderer::Get_Render_Device_Desc(int deviceidx)
+const RenderDeviceDescClass & DX8_RENDERER::Get_Render_Device_Desc(int deviceidx)
 {
     return DX8Wrapper::Get_Render_Device_Desc(deviceidx);
 }
 
-bool Renderer::Set_Device_Resolution(int width, int height, int bits, int windowed, bool resize_window)
+bool DX8_RENDERER::Set_Device_Resolution(int width, int height, int bits, int windowed, bool resize_window)
 {
     return DX8Wrapper::Set_Device_Resolution(width, height, bits, windowed, resize_window);
 }
 
-bool Renderer::Registry_Save_Render_Device(const char * sub_key)
+bool DX8_RENDERER::Registry_Save_Render_Device(const char * sub_key)
 {
     return DX8Wrapper::Registry_Save_Render_Device(sub_key);
 }
 
-bool Renderer::Registry_Save_Render_Device(const char * sub_key, int device, int width, int height, int depth, bool windowed, int texture_depth)
+bool DX8_RENDERER::Registry_Save_Render_Device(const char * sub_key, int device, int width, int height, int depth, bool windowed, int texture_depth)
 {
     return DX8Wrapper::Registry_Save_Render_Device(sub_key, device, width, height, depth, windowed, texture_depth);
 }
 
-bool Renderer::Registry_Load_Render_Device(const char * sub_key, bool resize_window)
+bool DX8_RENDERER::Registry_Load_Render_Device(const char * sub_key, bool resize_window)
 {
     return DX8Wrapper::Registry_Load_Render_Device(sub_key, resize_window);
 }
 
-bool Renderer::Registry_Load_Render_Device(const char * sub_key, char * device, int device_len, int & width, int & height, int & depth, int & windowed, int & texture_depth)
+bool DX8_RENDERER::Registry_Load_Render_Device(const char * sub_key, char * device, int device_len, int & width, int & height, int & depth, int & windowed, int & texture_depth)
 {
     return DX8Wrapper::Registry_Load_Render_Device(sub_key, device, device_len, width, height, depth, windowed, texture_depth);
 }
 
-void Renderer::Set_Swap_Interval(int swap)
+void DX8_RENDERER::Set_Swap_Interval(int swap)
 {
     DX8Wrapper::Set_Swap_Interval(swap);
 }
 
-RenderDeviceStatus Renderer::Get_Device_Status()
+RenderDeviceStatus DX8_RENDERER::Get_Device_Status()
 {
     IDirect3DDevice8 * device = DX8Wrapper::_Get_D3D_Device8();
     if (device == nullptr) {
@@ -955,34 +979,34 @@ RenderDeviceStatus Renderer::Get_Device_Status()
     return RenderDeviceStatus_Ok;
 }
 
-bool Renderer::Has_Device()
+bool DX8_RENDERER::Has_Device()
 {
     return DX8Wrapper::_Get_D3D_Device8() != nullptr;
 }
 
-bool Renderer::Is_Device_Lost()
+bool DX8_RENDERER::Is_Device_Lost()
 {
     IDirect3DDevice8 * device = DX8Wrapper::_Get_D3D_Device8();
     return device != nullptr && device->TestCooperativeLevel() != D3D_OK;
 }
 
-bool Renderer::Is_Device_Ready()
+bool DX8_RENDERER::Is_Device_Ready()
 {
     IDirect3DDevice8 * device = DX8Wrapper::_Get_D3D_Device8();
     return device != nullptr && device->TestCooperativeLevel() == D3D_OK;
 }
 
-void Renderer::Reset_Device()
+void DX8_RENDERER::Reset_Device()
 {
     DX8Wrapper::Reset_Device();
 }
 
-void Renderer::Set_Device_Cleanup_Hook(DX8_CleanupHook * hook)
+void DX8_RENDERER::Set_Device_Cleanup_Hook(DX8_CleanupHook * hook)
 {
     DX8Wrapper::SetCleanupHook(hook);
 }
 
-void Renderer::Set_MSAA_Mode(RenderMSAAMode mode)
+void DX8_RENDERER::Set_MSAA_Mode(RenderMSAAMode mode)
 {
     // Ronin @build 14/12/2026 DX9: our sample-count level, checked at the next device reset
     switch (mode) {
@@ -1005,7 +1029,7 @@ void Renderer::Set_MSAA_Mode(RenderMSAAMode mode)
     }
 }
 
-RenderMSAAMode Renderer::Get_MSAA_Mode()
+RenderMSAAMode DX8_RENDERER::Get_MSAA_Mode()
 {
     switch (static_cast<D3DMULTISAMPLE_TYPE>(DX8Wrapper::Get_Anti_Aliasing_Level())) {	// Ronin @build 14/12/2026 DX9: a level is its sample count
     default:
@@ -1023,7 +1047,7 @@ RenderMSAAMode Renderer::Get_MSAA_Mode()
     }
 }
 
-bool Renderer::Get_Device_Identity(RenderDeviceIdentity & identity)
+bool DX8_RENDERER::Get_Device_Identity(RenderDeviceIdentity & identity)
 {
     const DX8Caps * caps = DX8Wrapper::Get_Current_Caps();
     if (caps == nullptr)
@@ -1052,7 +1076,7 @@ bool Renderer::Get_Device_Identity(RenderDeviceIdentity & identity)
     return true;
 }
 
-bool Renderer::Capture_Back_Buffer_Image(unsigned int num, RenderImage & image)
+bool DX8_RENDERER::Capture_Back_Buffer_Image(unsigned int num, RenderImage & image)
 {
     image = RenderImage();
 
@@ -1097,12 +1121,12 @@ bool Renderer::Capture_Back_Buffer_Image(unsigned int num, RenderImage & image)
     return true;
 }
 
-void Renderer::Set_Texture_Bitdepth(int bitdepth)
+void DX8_RENDERER::Set_Texture_Bitdepth(int bitdepth)
 {
     DX8Wrapper::Set_Texture_Bitdepth(bitdepth);
 }
 
-bool Renderer::Supports_Texture_Filter(RenderTextureFilterCapability capability)
+bool DX8_RENDERER::Supports_Texture_Filter(RenderTextureFilterCapability capability)
 {
     const auto * caps = DX8Wrapper::Get_Current_Caps();
     if (caps == nullptr)
@@ -1128,7 +1152,7 @@ bool Renderer::Supports_Texture_Filter(RenderTextureFilterCapability capability)
     }
 }
 
-bool Renderer::Supports_Texture_Op(RenderTextureOpCapability capability)
+bool DX8_RENDERER::Supports_Texture_Op(RenderTextureOpCapability capability)
 {
     const auto * caps = DX8Wrapper::Get_Current_Caps();
     if (caps == nullptr)
@@ -1174,13 +1198,13 @@ bool Renderer::Supports_Texture_Op(RenderTextureOpCapability capability)
     }
 }
 
-bool Renderer::Supports_Fog()
+bool DX8_RENDERER::Supports_Fog()
 {
     const auto * caps = DX8Wrapper::Get_Current_Caps();
     return caps != nullptr && caps->Is_Fog_Allowed();
 }
 
-bool Renderer::Is_Legacy_Voodoo3()
+bool DX8_RENDERER::Is_Legacy_Voodoo3()
 {
     const auto * caps = DX8Wrapper::Get_Current_Caps();
     return caps != nullptr
@@ -1188,23 +1212,23 @@ bool Renderer::Is_Legacy_Voodoo3()
         && caps->Get_Device() == DX8Caps::DEVICE_3DFX_VOODOO_3;
 }
 
-int Renderer::Get_Max_Texture_Size()
+int DX8_RENDERER::Get_Max_Texture_Size()
 {
     const D3DCAPS9 & caps = DX8Wrapper::Get_Current_Caps()->Get_DX8_Caps();
     return (int)std::min(caps.MaxTextureWidth, caps.MaxTextureHeight);
 }
 
-void Renderer::Begin_Device_Statistics()
+void DX8_RENDERER::Begin_Device_Statistics()
 {
     DX8Wrapper::Begin_Statistics();
 }
 
-void Renderer::End_Device_Statistics()
+void DX8_RENDERER::End_Device_Statistics()
 {
     DX8Wrapper::End_Statistics();
 }
 
-bool Renderer::Initialize_View_Capture(RenderViewCapture kind)
+bool DX8_RENDERER::Initialize_View_Capture(RenderViewCapture kind)
 {
     DX8ViewCaptureState * state = GetViewCaptureState(kind);
     if (state == nullptr) {
@@ -1262,7 +1286,7 @@ bool Renderer::Initialize_View_Capture(RenderViewCapture kind)
     return true;
 }
 
-void Renderer::Release_View_Capture(RenderViewCapture kind)
+void DX8_RENDERER::Release_View_Capture(RenderViewCapture kind)
 {
     DX8ViewCaptureState * state = GetViewCaptureState(kind);
     if (state != nullptr) {
@@ -1270,13 +1294,13 @@ void Renderer::Release_View_Capture(RenderViewCapture kind)
     }
 }
 
-bool Renderer::Supports_View_Capture(RenderViewCapture kind)
+bool DX8_RENDERER::Supports_View_Capture(RenderViewCapture kind)
 {
     const DX8ViewCaptureState * state = GetViewCaptureState(kind);
     return state != nullptr && state->newRenderSurface != nullptr && state->oldDepthSurface != nullptr;
 }
 
-bool Renderer::Begin_View_Capture(RenderViewCapture kind)
+bool DX8_RENDERER::Begin_View_Capture(RenderViewCapture kind)
 {
     DX8ViewCaptureState * state = GetViewCaptureState(kind);
     if (state == nullptr || state->active || state->newRenderSurface == nullptr || state->oldDepthSurface == nullptr) {
@@ -1303,7 +1327,7 @@ bool Renderer::Begin_View_Capture(RenderViewCapture kind)
     return true;
 }
 
-bool Renderer::End_View_Capture(RenderViewCapture kind)
+bool DX8_RENDERER::End_View_Capture(RenderViewCapture kind)
 {
     DX8ViewCaptureState * state = GetViewCaptureState(kind);
     if (state == nullptr || !state->active) {
@@ -1340,19 +1364,19 @@ bool Renderer::End_View_Capture(RenderViewCapture kind)
     return true;
 }
 
-bool Renderer::Is_View_Capture_Active(RenderViewCapture kind)
+bool DX8_RENDERER::Is_View_Capture_Active(RenderViewCapture kind)
 {
     const DX8ViewCaptureState * state = GetViewCaptureState(kind);
     return state != nullptr && state->active;
 }
 
-bool Renderer::Has_View_Capture(RenderViewCapture kind)
+bool DX8_RENDERER::Has_View_Capture(RenderViewCapture kind)
 {
     const DX8ViewCaptureState * state = GetViewCaptureState(kind);
     return state != nullptr && state->renderTexture != nullptr;
 }
 
-bool Renderer::Bind_View_Capture_Texture(RenderViewCapture kind, unsigned int stage)
+bool DX8_RENDERER::Bind_View_Capture_Texture(RenderViewCapture kind, unsigned int stage)
 {
     DX8ViewCaptureState * state = GetViewCaptureState(kind);
     if (state == nullptr || state->renderTexture == nullptr) {
@@ -1363,7 +1387,7 @@ bool Renderer::Bind_View_Capture_Texture(RenderViewCapture kind, unsigned int st
     return true;
 }
 
-bool Renderer::Draw_View_Capture_Quad(RenderViewCapture kind,
+bool DX8_RENDERER::Draw_View_Capture_Quad(RenderViewCapture kind,
                                         const RenderScreenVertex * vertices,
                                         unsigned int vertex_count,
                                         bool use_second_uv)
@@ -1416,7 +1440,7 @@ bool DX8Wrapper::Remake_View_Capture_Texture(D3DFORMAT format)
     return true;
 }
 
-bool Renderer::Draw_Screen_Quad(const RenderScreenVertex * vertices,
+bool DX8_RENDERER::Draw_Screen_Quad(const RenderScreenVertex * vertices,
                                   unsigned int vertex_count,
                                   bool use_second_uv)
 {
@@ -1435,7 +1459,7 @@ bool Renderer::Draw_Screen_Quad(const RenderScreenVertex * vertices,
     return hr == S_OK;
 }
 
-void Renderer::Apply_Sorted_Batch_State(const RenderSortedBatchState & state)
+void DX8_RENDERER::Apply_Sorted_Batch_State(const RenderSortedBatchState & state)
 {
     if (state.shader != nullptr)
     {
@@ -1511,22 +1535,36 @@ void Renderer::Apply_Sorted_Batch_State(const RenderSortedBatchState & state)
     }
 }
 
-void Renderer::Restore_Legacy_Render_State_For_Sorted_Draw(const RenderStateStruct & state)
+void DX8_RENDERER::Restore_Legacy_Render_State_For_Sorted_Draw(const RenderStateStruct & state)
 {
     DX8Wrapper::Set_Render_State(state);
 }
 
-void Renderer::Capture_Legacy_Render_State_For_Sorted_Draw(RenderStateStruct & state)
+void DX8_RENDERER::Capture_Legacy_Render_State_For_Sorted_Draw(RenderStateStruct & state)
 {
     DX8Wrapper::Get_Render_State(state);
 }
 
-void Renderer::Release_Legacy_Render_State_For_Sorted_Draw()
+void DX8_RENDERER::Release_Legacy_Render_State_For_Sorted_Draw()
 {
     DX8Wrapper::Release_Render_State();
 }
 
-void Renderer::Apply_Material_State(const RenderMaterialState & material)
+void DX8_RENDERER::Capture_Sorted_Batch_Snapshot(RenderSortedBatchState & state, const RenderStateStruct & render_state)
+{
+}
+
+bool DX8_RENDERER::Sorted_Render_States_Match(const RenderStateStruct & a, const RenderStateStruct & b)
+{
+    return true;
+}
+
+bool DX8_RENDERER::Sorted_Batch_Snapshots_Match(const RenderSortedBatchState & a, const RenderSortedBatchState & b)
+{
+    return true;
+}
+
+void DX8_RENDERER::Apply_Material_State(const RenderMaterialState & material)
 {
     D3DMATERIAL9 dx_material;
     memcpy(&dx_material.Diffuse, material.diffuse, sizeof(dx_material.Diffuse));
@@ -1543,7 +1581,7 @@ void Renderer::Apply_Material_State(const RenderMaterialState & material)
     DX8Wrapper::Set_DX8_Material(&dx_material);
 }
 
-void Renderer::Set_Material_Color_Source(RenderMaterialColorSource ambient_source,
+void DX8_RENDERER::Set_Material_Color_Source(RenderMaterialColorSource ambient_source,
                                            RenderMaterialColorSource diffuse_source,
                                            RenderMaterialColorSource emissive_source)
 {
@@ -1552,24 +1590,29 @@ void Renderer::Set_Material_Color_Source(RenderMaterialColorSource ambient_sourc
     DX8Wrapper::Set_DX8_Render_State(D3DRS_EMISSIVEMATERIALSOURCE, To_D3D_Material_Color_Source(emissive_source));
 }
 
-void Renderer::Bind_Texture_Immediate(unsigned int stage, TextureBaseClass * texture)
+void DX8_RENDERER::Bind_Texture_Immediate(unsigned int stage, TextureBaseClass * texture)
 {
     IDirect3DBaseTexture8 * raw = (texture != nullptr) ? texture->Peek_D3D_Base_Texture() : nullptr;
     DX8Wrapper::Set_DX8_Texture(stage, raw);
 }
 
-void Renderer::Bind_Texture_Raw(unsigned int stage, TextureBaseClass * texture)
+void DX8_RENDERER::Bind_Texture_Raw(unsigned int stage, TextureBaseClass * texture)
 {
     IDirect3DBaseTexture8 * raw = (texture != nullptr) ? texture->Peek_D3D_Base_Texture() : nullptr;
     DX8Wrapper::_Get_D3D_Device8()->SetTexture(stage, raw);
 }
 
-void Renderer::Set_Normalize_Normals(bool enable)
+void DX8_RENDERER::Bind_Depth_Texture(unsigned int stage, ZTextureClass * texture)
+{
+    DX8Wrapper::Set_DX8_Texture(stage, texture->Peek_D3D_Base_Texture());
+}
+
+void DX8_RENDERER::Set_Normalize_Normals(bool enable)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_NORMALIZENORMALS, enable ? TRUE : FALSE);
 }
 
-void Renderer::Show_Hardware_Cursor(bool show)
+void DX8_RENDERER::Show_Hardware_Cursor(bool show)
 {
     IDirect3DDevice8 * pDev = DX8Wrapper::_Get_D3D_Device8();
     if (pDev != nullptr)
@@ -1578,7 +1621,7 @@ void Renderer::Show_Hardware_Cursor(bool show)
     }
 }
 
-void Renderer::Set_Hardware_Cursor_Image(int hotspot_x, int hotspot_y, SurfaceClass * surface)
+void DX8_RENDERER::Set_Hardware_Cursor_Image(int hotspot_x, int hotspot_y, SurfaceClass * surface)
 {
     IDirect3DDevice8 * pDev = DX8Wrapper::_Get_D3D_Device8();
     if (pDev != nullptr)
@@ -1587,7 +1630,7 @@ void Renderer::Set_Hardware_Cursor_Image(int hotspot_x, int hotspot_y, SurfaceCl
     }
 }
 
-void Renderer::Set_Hardware_Cursor_Position(int x, int y)
+void DX8_RENDERER::Set_Hardware_Cursor_Position(int x, int y)
 {
     IDirect3DDevice8 * pDev = DX8Wrapper::_Get_D3D_Device8();
     if (pDev != nullptr)
@@ -1596,17 +1639,562 @@ void Renderer::Set_Hardware_Cursor_Position(int x, int y)
     }
 }
 
-void Renderer::Set_Z_Bias(int bias)
+void DX8_RENDERER::Create_Surface(SurfaceClass & surface, unsigned int width, unsigned int height, WW3DFormat format)
+{
+    surface.D3DSurface = DX8Wrapper::_Create_DX8_Surface(width, height, format);
+}
+
+void DX8_RENDERER::Load_Surface(SurfaceClass & surface, const char * filename)
+{
+    surface.D3DSurface = DX8Wrapper::_Create_DX8_Surface(filename);
+    SurfaceClass::SurfaceDescription desc;
+    surface.Get_Description(desc);
+    surface.SurfaceFormat=desc.Format;
+}
+
+void DX8_RENDERER::Release_Surface(SurfaceClass & surface)
+{
+    if (surface.D3DSurface) {
+        surface.D3DSurface->Release();
+        surface.D3DSurface = nullptr;
+    }
+}
+
+void DX8_RENDERER::Attach_Surface(SurfaceClass & surface, IDirect3DSurface8 * d3d_surface)
+{
+    surface.Detach ();
+    surface.D3DSurface = d3d_surface;
+
+    //
+    //	Lock a reference onto the object
+    //
+    if (surface.D3DSurface != nullptr) {
+        surface.D3DSurface->AddRef ();
+    }
+}
+
+void DX8_RENDERER::Detach_Surface(SurfaceClass & surface)
+{
+    //
+    //	Release the hold we have on the D3D object
+    //
+    if (surface.D3DSurface != nullptr) {
+        surface.D3DSurface->Release ();
+    }
+
+    surface.D3DSurface = nullptr;
+}
+
+bool DX8_RENDERER::Is_Surface_Valid(const SurfaceClass & surface)
+{
+    return surface.D3DSurface != NULL;
+}
+
+void DX8_RENDERER::Get_Surface_Description(SurfaceClass & surface, WW3DFormat & format, unsigned int & width, unsigned int & height)
+{
+#if defined(GENONLINE)
+    // Check if the D3D surface is valid before attempting to get description
+    if (surface.D3DSurface == NULL) {
+        format = WW3D_FORMAT_UNKNOWN;
+        height = 0;
+        width = 0;
+        return;
+    }
+
+#endif
+    D3DSURFACE_DESC d3d_desc;
+    ::ZeroMemory(&d3d_desc, sizeof(D3DSURFACE_DESC));
+    DX8_ErrorCode(surface.D3DSurface->GetDesc(&d3d_desc));
+    format = D3DFormat_To_WW3DFormat(d3d_desc.Format);
+    height = d3d_desc.Height;
+    width = d3d_desc.Width;
+}
+
+void * DX8_RENDERER::Lock_Surface(SurfaceClass & surface, int * pitch)
+{
+    D3DLOCKED_RECT lock_rect;
+    ::ZeroMemory(&lock_rect, sizeof(D3DLOCKED_RECT));
+    DX8_ErrorCode(surface.D3DSurface->LockRect(&lock_rect, nullptr, 0));
+    *pitch = lock_rect.Pitch;
+    return static_cast<SurfaceClass::LockedSurfacePtr>(lock_rect.pBits);
+}
+
+void * DX8_RENDERER::Lock_Surface(SurfaceClass & surface, int * pitch, const Vector2i & min, const Vector2i & max)
+{
+    D3DLOCKED_RECT lock_rect;
+    ::ZeroMemory(&lock_rect, sizeof(D3DLOCKED_RECT));
+
+    RECT rect;
+    rect.left = min.I;
+    rect.top = min.J;
+    rect.right = max.I;
+    rect.bottom = max.J;
+    DX8_ErrorCode(surface.D3DSurface->LockRect(&lock_rect, &rect, 0));
+
+    *pitch = lock_rect.Pitch;
+    return static_cast<SurfaceClass::LockedSurfacePtr>(lock_rect.pBits);
+}
+
+void DX8_RENDERER::Unlock_Surface(SurfaceClass & surface)
+{
+#if defined(GENONLINE)
+    // Check if the D3D surface is valid before attempting to unlock
+    if (surface.D3DSurface == NULL) {
+        return;
+    }
+#endif
+    DX8_ErrorCode(surface.D3DSurface->UnlockRect());
+    surface.Mark_Shadow_Written(nullptr);	// Ronin @feature 08/11/2026 DX9Ex: a lock may have written the copy
+}
+
+void DX8_RENDERER::Clear_Surface(SurfaceClass & surface)
+{
+#if defined(GENONLINE)
+    // Check if the D3D surface is valid
+    if (surface.D3DSurface == NULL) {
+        return;
+    }
+
+#endif
+    SurfaceClass::SurfaceDescription sd;
+    surface.Get_Description(sd);
+
+    // size of each pixel in bytes
+    unsigned int size=::Get_Bytes_Per_Pixel(sd.Format);
+
+    D3DLOCKED_RECT lock_rect;
+    ::ZeroMemory(&lock_rect, sizeof(D3DLOCKED_RECT));
+    DX8_ErrorCode(surface.D3DSurface->LockRect(&lock_rect,nullptr,0));
+    unsigned int i;
+    unsigned char *mem=(unsigned char *) lock_rect.pBits;
+
+    for (i=0; i<sd.Height; i++)
+    {
+        memset(mem,0,size*sd.Width);
+        mem+=lock_rect.Pitch;
+    }
+
+    DX8_ErrorCode(surface.D3DSurface->UnlockRect());
+    surface.Mark_Shadow_Written(nullptr);	// Ronin @feature 08/11/2026 DX9Ex
+}
+
+void DX8_RENDERER::Copy_Surface_Bytes(SurfaceClass & surface, const unsigned char * other)
+{
+#if defined(GENONLINE)
+    // Check if the D3D surface is valid
+    if (surface.D3DSurface == NULL) {
+        return;
+    }
+
+#endif
+    SurfaceClass::SurfaceDescription sd;
+    surface.Get_Description(sd);
+
+    // size of each pixel in bytes
+    unsigned int size=::Get_Bytes_Per_Pixel(sd.Format);
+
+    D3DLOCKED_RECT lock_rect;
+    ::ZeroMemory(&lock_rect, sizeof(D3DLOCKED_RECT));
+    DX8_ErrorCode(surface.D3DSurface->LockRect(&lock_rect,nullptr,0));
+    unsigned int i;
+    unsigned char *mem=(unsigned char *) lock_rect.pBits;
+
+    for (i=0; i<sd.Height; i++)
+    {
+        memcpy(mem,&other[i*sd.Width*size],size*sd.Width);
+        mem+=lock_rect.Pitch;
+    }
+
+    DX8_ErrorCode(surface.D3DSurface->UnlockRect());
+    surface.Mark_Shadow_Written(nullptr);	// Ronin @feature 08/11/2026 DX9Ex
+}
+
+void DX8_RENDERER::Copy_Surface_Bytes(SurfaceClass & surface, const Vector2i & min, const Vector2i & max, const unsigned char * other)
+{
+#if defined(GENONLINE)
+    // Check if the D3D surface is valid
+    if (surface.D3DSurface == NULL) {
+        return;
+    }
+
+#endif
+    SurfaceClass::SurfaceDescription sd;
+    surface.Get_Description(sd);
+
+    // size of each pixel in bytes
+    unsigned int size=::Get_Bytes_Per_Pixel(sd.Format);
+
+    D3DLOCKED_RECT lock_rect;
+    ::ZeroMemory(&lock_rect, sizeof(D3DLOCKED_RECT));
+    RECT rect;
+    rect.left=min.I;
+    rect.right=max.I;
+    rect.top=min.J;
+    rect.bottom=max.J;
+    DX8_ErrorCode(surface.D3DSurface->LockRect(&lock_rect,&rect,0));
+    int i;
+    unsigned char *mem=(unsigned char *) lock_rect.pBits;
+    int dx=max.I-min.I;
+
+    for (i=min.J; i<max.J; i++)
+    {
+        memcpy(mem,&other[(i*sd.Width+min.I)*size],size*dx);
+        mem+=lock_rect.Pitch;
+    }
+
+    DX8_ErrorCode(surface.D3DSurface->UnlockRect());
+    surface.Mark_Shadow_Written(&rect);	// Ronin @feature 08/11/2026 DX9Ex
+}
+
+unsigned char * DX8_RENDERER::Create_Surface_Copy(SurfaceClass & surface, int * width, int * height, int * size, bool flip)
+{
+#if defined(GENONLINE)
+    // Check if the D3D surface is valid
+    if (surface.D3DSurface == NULL) {
+        *width = 0;
+        *height = 0;
+        *size = 0;
+        return NULL;
+    }
+
+#endif
+    SurfaceClass::SurfaceDescription sd;
+    surface.Get_Description(sd);
+
+    // size of each pixel in bytes
+    unsigned int mysize=::Get_Bytes_Per_Pixel(sd.Format);
+
+    *width=sd.Width;
+    *height=sd.Height;
+    *size=mysize;
+
+    unsigned char *other=W3DNEWARRAY unsigned char [sd.Height*sd.Width*mysize];
+
+    D3DLOCKED_RECT lock_rect;
+    ::ZeroMemory(&lock_rect, sizeof(D3DLOCKED_RECT));
+    DX8_ErrorCode(surface.D3DSurface->LockRect(&lock_rect,nullptr,D3DLOCK_READONLY));
+    unsigned int i;
+    unsigned char *mem=(unsigned char *) lock_rect.pBits;
+
+    for (i=0; i<sd.Height; i++)
+    {
+        if (flip)
+        {
+            memcpy(&other[(sd.Height-i-1)*sd.Width*mysize],mem,mysize*sd.Width);
+        } else
+        {
+            memcpy(&other[i*sd.Width*mysize],mem,mysize*sd.Width);
+        }
+        mem+=lock_rect.Pitch;
+    }
+
+    DX8_ErrorCode(surface.D3DSurface->UnlockRect());
+
+    return other;
+}
+
+void DX8_RENDERER::Copy_Surface_Rect(SurfaceClass & surface, unsigned int dstx, unsigned int dsty, unsigned int srcx, unsigned int srcy,
+                                 unsigned int width, unsigned int height, const SurfaceClass * other)
+{
+#if defined(GENONLINE)
+    // Check if either D3D surface is invalid
+    if (surface.D3DSurface == NULL || other->D3DSurface == NULL) {
+        return;
+    }
+
+#endif
+    SurfaceClass::SurfaceDescription sd,osd;
+    surface.Get_Description(sd);
+    const_cast <SurfaceClass*>(other)->Get_Description(osd);
+
+    RECT src;
+    src.left=srcx;
+    src.right=srcx+width;
+    src.top=srcy;
+    src.bottom=srcy+height;
+
+    if (src.right>int(osd.Width)) src.right=int(osd.Width);
+    if (src.bottom>int(osd.Height)) src.bottom=int(osd.Height);
+
+    // Ronin @feature 08/11/2026 DX9Ex: only the copied cell uploads (the particle atlas fills its pages this way).
+    RECT written;
+    if (sd.Format==osd.Format && sd.Width==osd.Width && sd.Height==osd.Height)
+    {
+        POINT dst;
+        dst.x=dstx;
+        dst.y=dsty;
+        DX8Wrapper::_Copy_DX8_Rects(other->D3DSurface,&src,1,surface.D3DSurface,&dst);
+        written.left=dstx;
+        written.top=dsty;
+        written.right=dstx+(src.right-src.left);
+        written.bottom=dsty+(src.bottom-src.top);
+    }
+    else
+    {
+        RECT dest;
+        dest.left=dstx;
+        dest.right=dstx+width;
+        dest.top=dsty;
+        dest.bottom=dsty+height;
+
+        if (dest.right>int(sd.Width)) dest.right=int(sd.Width);
+        if (dest.bottom>int(sd.Height)) dest.bottom=int(sd.Height);
+
+        DX8_ErrorCode(D3DXLoadSurfaceFromSurface(surface.D3DSurface,nullptr,&dest,other->D3DSurface,nullptr,&src,D3DX_FILTER_NONE,0));
+        written=dest;
+    }
+    surface.Mark_Shadow_Written(&written);
+}
+
+void DX8_RENDERER::Stretch_Copy_Surface(SurfaceClass & surface, unsigned int dstx, unsigned int dsty, unsigned int dstwidth, unsigned int dstheight,
+                                    unsigned int srcx, unsigned int srcy, unsigned int srcwidth, unsigned int srcheight, const SurfaceClass * other)
+{
+#if defined(GENONLINE)
+    // Check if either D3D surface is invalid
+    if (surface.D3DSurface == NULL || other->D3DSurface == NULL) {
+        return;
+    }
+
+#endif
+    SurfaceClass::SurfaceDescription sd,osd;
+    surface.Get_Description(sd);
+    const_cast <SurfaceClass*>(other)->Get_Description(osd);
+
+    RECT src;
+    src.left=srcx;
+    src.right=srcx+srcwidth;
+    src.top=srcy;
+    src.bottom=srcy+srcheight;
+
+    RECT dest;
+    dest.left=dstx;
+    dest.right=dstx+dstwidth;
+    dest.top=dsty;
+    dest.bottom=dsty+dstheight;
+
+    DX8_ErrorCode(D3DXLoadSurfaceFromSurface(surface.D3DSurface,nullptr,&dest,other->D3DSurface,nullptr,&src,D3DX_FILTER_TRIANGLE ,0));
+    surface.Mark_Shadow_Written(&dest);	// Ronin @feature 08/11/2026 DX9Ex
+}
+
+void DX8_RENDERER::Find_Surface_Bounding_Box(SurfaceClass & surface, Vector2i * min, Vector2i * max)
+{
+#if defined(GENONLINE)
+    // Check if the D3D surface is valid
+    if (surface.D3DSurface == NULL) {
+        return;
+    }
+
+#endif
+    SurfaceClass::SurfaceDescription sd;
+    surface.Get_Description(sd);
+
+    WWASSERT(Has_Alpha(sd.Format));
+
+    int alphabits=Alpha_Bits(sd.Format);
+    int mask=0;
+    switch (alphabits)
+    {
+    case 1: mask=1;
+        break;
+    case 4: mask=0xf;
+        break;
+    case 8: mask=0xff;
+        break;
+    }
+
+    D3DLOCKED_RECT lock_rect;
+    ::ZeroMemory(&lock_rect, sizeof(D3DLOCKED_RECT));
+    RECT rect;
+    ::ZeroMemory(&rect, sizeof(RECT));
+
+    rect.bottom=max->J;
+    rect.top=min->J;
+    rect.left=min->I;
+    rect.right=max->I;
+
+    DX8_ErrorCode(surface.D3DSurface->LockRect(&lock_rect,&rect,D3DLOCK_READONLY));
+
+    int x,y;
+    unsigned int size=::Get_Bytes_Per_Pixel(sd.Format);
+    Vector2i realmin=*max;
+    Vector2i realmax=*min;
+
+    // the assumption here is that whenever a pixel has alpha it's in the MSB
+    for (y = min->J; y < max->J; y++) {
+        for (x = min->I; x < max->I; x++) {
+
+            // HY - this is not endian safe
+            unsigned char *alpha=(unsigned char*) ((uintptr_t)lock_rect.pBits+(y-min->J)*lock_rect.Pitch+(x-min->I)*size);
+            unsigned char myalpha=alpha[size-1];
+            myalpha=(myalpha>>(8-alphabits)) & mask;
+            if (myalpha) {
+                realmin.I = MIN(realmin.I, x);
+                realmax.I = MAX(realmax.I, x);
+                realmin.J = MIN(realmin.J, y);
+                realmax.J = MAX(realmax.J, y);
+            }
+        }
+    }
+
+    DX8_ErrorCode(surface.D3DSurface->UnlockRect());
+
+    *max=realmax;
+    *min=realmin;
+}
+
+bool DX8_RENDERER::Is_Surface_Transparent_Column(SurfaceClass & surface, unsigned int column)
+{
+#if defined(GENONLINE)
+    // Check if the D3D surface is valid
+    if (surface.D3DSurface == NULL) {
+        return true;
+    }
+
+#endif
+    SurfaceClass::SurfaceDescription sd;
+    surface.Get_Description(sd);
+
+    WWASSERT(column<sd.Width);
+    WWASSERT(Has_Alpha(sd.Format));
+
+    int alphabits=Alpha_Bits(sd.Format);
+    int mask=0;
+    switch (alphabits)
+    {
+    case 1: mask=1;
+        break;
+    case 4: mask=0xf;
+        break;
+    case 8: mask=0xff;
+        break;
+    }
+
+    unsigned int size=::Get_Bytes_Per_Pixel(sd.Format);
+
+    D3DLOCKED_RECT lock_rect;
+    ::ZeroMemory(&lock_rect, sizeof(D3DLOCKED_RECT));
+    RECT rect;
+    ::ZeroMemory(&rect, sizeof(RECT));
+
+    rect.bottom=sd.Height;
+    rect.top=0;
+    rect.left=column;
+    rect.right=column+1;
+
+    DX8_ErrorCode(surface.D3DSurface->LockRect(&lock_rect,&rect,D3DLOCK_READONLY));
+
+    int y;
+
+    // the assumption here is that whenever a pixel has alpha it's in the MSB
+    for (y = 0; y < (int) sd.Height; y++)
+    {
+        // HY - this is not endian safe
+        unsigned char *alpha=(unsigned char*) ((uintptr_t)lock_rect.pBits+y*lock_rect.Pitch);
+        unsigned char myalpha=alpha[size-1];
+        myalpha=(myalpha>>(8-alphabits)) & mask;
+        if (myalpha) {
+            DX8_ErrorCode(surface.D3DSurface->UnlockRect());
+            return false;
+        }
+    }
+
+    DX8_ErrorCode(surface.D3DSurface->UnlockRect());
+    return true;
+}
+
+bool DX8_RENDERER::Is_Surface_Monochrome(SurfaceClass & surface)
+{
+#if defined(GENONLINE)
+    // Check if the D3D surface is valid
+    if (surface.D3DSurface == NULL) {
+        return false;
+    }
+
+#endif
+    unsigned int x,y;
+    SurfaceClass::SurfaceDescription sd;
+    surface.Get_Description(sd);
+    bool is_compressed = false;
+
+    switch (sd.Format)
+    {
+        // these formats are always monochrome
+        case WW3D_FORMAT_A8L8:
+        case WW3D_FORMAT_A8:
+        case WW3D_FORMAT_L8:
+        case WW3D_FORMAT_A4L4:
+            return true;
+        break;
+        // these formats cannot be determined to be monochrome or not
+        case WW3D_FORMAT_UNKNOWN:
+        case WW3D_FORMAT_A8P8:
+        case WW3D_FORMAT_P8:
+        case WW3D_FORMAT_U8V8:		// Bumpmap
+        case WW3D_FORMAT_L6V5U5:	// Bumpmap
+        case WW3D_FORMAT_X8L8V8U8:	// Bumpmap
+            return false;
+        break;
+        // these formats need decompression first
+        case WW3D_FORMAT_DXT1:
+        case WW3D_FORMAT_DXT2:
+        case WW3D_FORMAT_DXT3:
+        case WW3D_FORMAT_DXT4:
+        case WW3D_FORMAT_DXT5:
+            is_compressed = true;
+        break;
+    }
+
+    // if it's in some compressed texture format, be sure to decompress first
+    if (is_compressed) {
+        WW3DFormat new_format = Get_Valid_Texture_Format(sd.Format, false);
+        SurfaceClass *new_surf = NEW_REF( SurfaceClass, (sd.Width, sd.Height, new_format) );
+        new_surf->Copy(0, 0, 0, 0, sd.Width, sd.Height, &surface);
+        bool result = new_surf->Is_Monochrome();
+        REF_PTR_RELEASE(new_surf);
+        return result;
+    }
+
+    int pitch,size;
+
+    size=::Get_Bytes_Per_Pixel(sd.Format);
+    unsigned char *bits=(unsigned char*) surface.Lock(&pitch);
+
+    Vector3 rgb;
+    bool mono=true;
+
+    for (y=0; y<sd.Height; y++)
+    {
+        for (x=0; x<sd.Width; x++)
+        {
+            Convert_Pixel(rgb,sd,&bits[x*size]);
+            mono&=(rgb.X==rgb.Y);
+            mono&=(rgb.X==rgb.Z);
+            mono&=(rgb.Z==rgb.Y);
+            if (!mono)
+            {
+                surface.Unlock();
+                return false;
+            }
+        }
+        bits+=pitch;
+    }
+
+    surface.Unlock();
+
+    return true;
+}
+
+void DX8_RENDERER::Set_Z_Bias(int bias)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_ZBIAS, static_cast<unsigned>(bias));
 }
 
-void Renderer::Set_Shade_Mode(RenderShade mode)
+void DX8_RENDERER::Set_Shade_Mode(RenderShade mode)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_SHADEMODE, To_D3D_Shade_Mode(mode));
 }
 
-RenderColorWriteMask Renderer::Get_Color_Write_Mask()
+RenderColorWriteMask DX8_RENDERER::Get_Color_Write_Mask()
 {
     IDirect3DDevice8 * device = DX8Wrapper::_Get_D3D_Device8();
     if (device != nullptr)
@@ -1620,7 +2208,7 @@ RenderColorWriteMask Renderer::Get_Color_Write_Mask()
     return DX8Wrapper::Get_DX8_Render_State(D3DRS_COLORWRITEENABLE);
 }
 
-bool Renderer::Supports_Color_Write_Mask()
+bool DX8_RENDERER::Supports_Color_Write_Mask()
 {
     if (!DX8Wrapper::Get_Current_Caps()) {
         return false;
@@ -1628,51 +2216,51 @@ bool Renderer::Supports_Color_Write_Mask()
     return (DX8Wrapper::Get_Current_Caps()->Get_DX8_Caps().PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) != 0;
 }
 
-void Renderer::Set_Lighting_Enable(bool enable)
+void DX8_RENDERER::Set_Lighting_Enable(bool enable)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_LIGHTING, enable ? TRUE : FALSE);
 }
 
-void Renderer::Set_Texture_Factor(unsigned argb)
+void DX8_RENDERER::Set_Texture_Factor(unsigned argb)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_TEXTUREFACTOR, argb);
 }
 
-void Renderer::Set_Projected_Texture_Transform_Count(unsigned stage, unsigned coord_count)
+void DX8_RENDERER::Set_Projected_Texture_Transform_Count(unsigned stage, unsigned coord_count)
 {
     const unsigned flags = coord_count == 0 ? D3DTTFF_DISABLE : coord_count;
     DX8Wrapper::Set_DX8_Texture_Stage_State(stage, D3DTSS_TEXTURETRANSFORMFLAGS, flags | D3DTTFF_PROJECTED);
 }
 
-void Renderer::Set_Texture_Address_U(unsigned stage, RenderTextureAddress u)
+void DX8_RENDERER::Set_Texture_Address_U(unsigned stage, RenderTextureAddress u)
 {
     DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_ADDRESSU, To_D3D_Texture_Address(u));
 }
 
-void Renderer::Set_Texture_Address_V(unsigned stage, RenderTextureAddress v)
+void DX8_RENDERER::Set_Texture_Address_V(unsigned stage, RenderTextureAddress v)
 {
     DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_ADDRESSV, To_D3D_Texture_Address(v));
 }
 
-void Renderer::Set_Texture_Address_Mode(unsigned stage, RenderTextureAddress u, RenderTextureAddress v)
+void DX8_RENDERER::Set_Texture_Address_Mode(unsigned stage, RenderTextureAddress u, RenderTextureAddress v)
 {
     DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_ADDRESSU, To_D3D_Texture_Address(u));
     DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_ADDRESSV, To_D3D_Texture_Address(v));
 }
 
-void Renderer::Set_Texture_Address_Mode(unsigned stage, RenderTextureAddress u, RenderTextureAddress v, RenderTextureAddress w)
+void DX8_RENDERER::Set_Texture_Address_Mode(unsigned stage, RenderTextureAddress u, RenderTextureAddress v, RenderTextureAddress w)
 {
     DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_ADDRESSU, To_D3D_Texture_Address(u));
     DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_ADDRESSV, To_D3D_Texture_Address(v));
     DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_ADDRESSW, To_D3D_Texture_Address(w));
 }
 
-void Renderer::Set_Texture_Border_Color(unsigned stage, unsigned argb)
+void DX8_RENDERER::Set_Texture_Border_Color(unsigned stage, unsigned argb)
 {
     DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_BORDERCOLOR, argb);
 }
 
-void Renderer::Set_Texture_Sample_Filter(unsigned stage,
+void DX8_RENDERER::Set_Texture_Sample_Filter(unsigned stage,
                                            RenderTextureFilter min_filter,
                                            RenderTextureFilter mag_filter,
                                            RenderTextureFilter mip_filter)
@@ -1682,7 +2270,7 @@ void Renderer::Set_Texture_Sample_Filter(unsigned stage,
     DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_MIPFILTER, To_D3D_Texture_Filter(mip_filter));
 }
 
-void Renderer::Set_Texture_Min_Mag_Filter(unsigned stage,
+void DX8_RENDERER::Set_Texture_Min_Mag_Filter(unsigned stage,
                                             RenderTextureFilter min_filter,
                                             RenderTextureFilter mag_filter)
 {
@@ -1690,17 +2278,17 @@ void Renderer::Set_Texture_Min_Mag_Filter(unsigned stage,
     DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_MAGFILTER, To_D3D_Texture_Filter(mag_filter));
 }
 
-void Renderer::Set_Texture_Mip_Filter(unsigned stage, RenderTextureFilter mip_filter)
+void DX8_RENDERER::Set_Texture_Mip_Filter(unsigned stage, RenderTextureFilter mip_filter)
 {
     DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_MIPFILTER, To_D3D_Texture_Filter(mip_filter));
 }
 
-void Renderer::Set_Texture_Max_Anisotropy(unsigned stage, unsigned max_anisotropy)
+void DX8_RENDERER::Set_Texture_Max_Anisotropy(unsigned stage, unsigned max_anisotropy)
 {
     DX8Wrapper::Set_DX8_Sampler_State(stage, D3DSAMP_MAXANISOTROPY, max_anisotropy);
 }
 
-void Renderer::Set_Texture_Bump_Env_Matrix(unsigned stage,
+void DX8_RENDERER::Set_Texture_Bump_Env_Matrix(unsigned stage,
                                              float m00,
                                              float m01,
                                              float m10,
@@ -1712,17 +2300,17 @@ void Renderer::Set_Texture_Bump_Env_Matrix(unsigned stage,
     DX8Wrapper::Set_DX8_Texture_Stage_State(stage, D3DTSS_BUMPENVMAT11, FloatAsDword(m11));
 }
 
-void Renderer::Set_Texture_Color_Operation(unsigned stage, RenderTextureOp op)
+void DX8_RENDERER::Set_Texture_Color_Operation(unsigned stage, RenderTextureOp op)
 {
     DX8Wrapper::Set_DX8_Texture_Stage_State(stage, D3DTSS_COLOROP, To_D3D_Texture_Op(op));
 }
 
-void Renderer::Set_Texture_Alpha_Operation(unsigned stage, RenderTextureOp op)
+void DX8_RENDERER::Set_Texture_Alpha_Operation(unsigned stage, RenderTextureOp op)
 {
     DX8Wrapper::Set_DX8_Texture_Stage_State(stage, D3DTSS_ALPHAOP, To_D3D_Texture_Op(op));
 }
 
-void Renderer::Set_Texture_Color_Argument(unsigned stage,
+void DX8_RENDERER::Set_Texture_Color_Argument(unsigned stage,
                                             unsigned argument_index,
                                             RenderTextureArg arg)
 {
@@ -1739,7 +2327,7 @@ void Renderer::Set_Texture_Color_Argument(unsigned stage,
     DX8Wrapper::Set_DX8_Texture_Stage_State(stage, states[argument_index], To_D3D_Texture_Arg(arg));
 }
 
-void Renderer::Set_Texture_Alpha_Argument(unsigned stage,
+void DX8_RENDERER::Set_Texture_Alpha_Argument(unsigned stage,
                                             unsigned argument_index,
                                             RenderTextureArg arg)
 {
@@ -1756,82 +2344,82 @@ void Renderer::Set_Texture_Alpha_Argument(unsigned stage,
     DX8Wrapper::Set_DX8_Texture_Stage_State(stage, states[argument_index], To_D3D_Texture_Arg(arg));
 }
 
-void Renderer::Set_Cull_Mode(RenderCull mode)
+void DX8_RENDERER::Set_Cull_Mode(RenderCull mode)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_CULLMODE, static_cast<unsigned>(mode));
 }
 
-RenderCull Renderer::Get_Cull_Mode()
+RenderCull DX8_RENDERER::Get_Cull_Mode()
 {
     return static_cast<RenderCull>(DX8Wrapper::Get_DX8_Render_State(D3DRS_CULLMODE));
 }
 
-void Renderer::Set_Point_Sprite_Enable(bool enable)
+void DX8_RENDERER::Set_Point_Sprite_Enable(bool enable)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_POINTSPRITEENABLE, enable ? TRUE : FALSE);
 }
 
-void Renderer::Set_Point_Scale_Enable(bool enable)
+void DX8_RENDERER::Set_Point_Scale_Enable(bool enable)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_POINTSCALEENABLE, enable ? TRUE : FALSE);
 }
 
-void Renderer::Set_Point_Size(float size, float min_size, float max_size)
+void DX8_RENDERER::Set_Point_Size(float size, float min_size, float max_size)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_POINTSIZE, FloatAsDword(size));
     DX8Wrapper::Set_DX8_Render_State(D3DRS_POINTSIZE_MIN, FloatAsDword(min_size));
     DX8Wrapper::Set_DX8_Render_State(D3DRS_POINTSIZE_MAX, FloatAsDword(max_size));
 }
 
-void Renderer::Set_Point_Scale(float a, float b, float c)
+void DX8_RENDERER::Set_Point_Scale(float a, float b, float c)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_POINTSCALE_A, FloatAsDword(a));
     DX8Wrapper::Set_DX8_Render_State(D3DRS_POINTSCALE_B, FloatAsDword(b));
     DX8Wrapper::Set_DX8_Render_State(D3DRS_POINTSCALE_C, FloatAsDword(c));
 }
 
-void Renderer::Set_Fog_Enable(bool enable)
+void DX8_RENDERER::Set_Fog_Enable(bool enable)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_FOGENABLE, enable ? TRUE : FALSE);
 }
 
-bool Renderer::Get_Fog_Enable()
+bool DX8_RENDERER::Get_Fog_Enable()
 {
     return DX8Wrapper::Get_Fog_Enable();
 }
 
-void Renderer::Set_Fog_Color(unsigned argb)
+void DX8_RENDERER::Set_Fog_Color(unsigned argb)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_FOGCOLOR, argb);
 }
 
-unsigned Renderer::Get_Fog_Color()
+unsigned DX8_RENDERER::Get_Fog_Color()
 {
     return DX8Wrapper::Get_Fog_Color();
 }
 
-void Renderer::Set_Specular_Enable(bool enable)
+void DX8_RENDERER::Set_Specular_Enable(bool enable)
 {
     DX8Wrapper::Set_DX8_Render_State(D3DRS_SPECULARENABLE, enable ? TRUE : FALSE);
 }
 
-void Renderer::Set_Patch_Segments(float level)
+void DX8_RENDERER::Set_Patch_Segments(float level)
 {
     // Ronin @build 14/12/2026 DX9: no patch segments render state in D3D9
     (void)level;
 }
 
-bool Renderer::Is_Triangle_Draw_Enabled()
+bool DX8_RENDERER::Is_Triangle_Draw_Enabled()
 {
     return DX8Wrapper::_Is_Triangle_Draw_Enabled();
 }
 
-void Renderer::Set_Triangle_Draw_Enabled(bool enable)
+void DX8_RENDERER::Set_Triangle_Draw_Enabled(bool enable)
 {
     DX8Wrapper::_Enable_Triangle_Draw(enable);
 }
 
-bool Renderer::Create_Vertex_Shader(const unsigned int * declaration,
+bool DX8_RENDERER::Create_Vertex_Shader(const unsigned int * declaration,
                                       const unsigned int * shader,
                                       unsigned int usage,
                                       DWORD * handle)
@@ -1849,7 +2437,7 @@ bool Renderer::Create_Vertex_Shader(const unsigned int * declaration,
     return false;
 }
 
-bool Renderer::Create_Pixel_Shader(const unsigned int * shader,
+bool DX8_RENDERER::Create_Pixel_Shader(const unsigned int * shader,
                                      DWORD * handle)
 {
     if (handle == nullptr) {
@@ -1867,13 +2455,13 @@ bool Renderer::Create_Pixel_Shader(const unsigned int * shader,
     return true;
 }
 
-void Renderer::Delete_Vertex_Shader(DWORD vertex_shader)
+void DX8_RENDERER::Delete_Vertex_Shader(DWORD vertex_shader)
 {
     // Ronin @build 14/12/2026 DX9: Create_Vertex_Shader makes none on D3D9, and FVF handles hold no object
     (void)vertex_shader;
 }
 
-void Renderer::Delete_Pixel_Shader(DWORD pixel_shader)
+void DX8_RENDERER::Delete_Pixel_Shader(DWORD pixel_shader)
 {
     // Ronin @build 14/12/2026 DX9: a handle is the shader's pointer
     if (pixel_shader != 0) {
@@ -1881,52 +2469,120 @@ void Renderer::Delete_Pixel_Shader(DWORD pixel_shader)
     }
 }
 
-void Renderer::Set_Vertex_Shader(DWORD vertex_shader)
+void DX8_RENDERER::Set_Vertex_Shader(DWORD vertex_shader)
 {
     DX8Wrapper::Set_Vertex_Shader(static_cast<DWORD>(vertex_shader));
 }
 
-void Renderer::Set_Pixel_Shader(DWORD pixel_shader)
+void DX8_RENDERER::Set_Pixel_Shader(DWORD pixel_shader)
 {
     DX8Wrapper::Set_Pixel_Shader(static_cast<DWORD>(pixel_shader));
 }
 
-void Renderer::Set_Pixel_Shader_Raw(DWORD pixel_shader)
+void DX8_RENDERER::Set_Pixel_Shader_Raw(DWORD pixel_shader)
 {
     DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(reinterpret_cast<IDirect3DPixelShader9 *>(static_cast<DWORD_PTR>(pixel_shader)));	// Ronin @build 14/12/2026 DX9: a handle is the shader's pointer
 }
 
-void Renderer::Set_Vertex_Shader_Constant(int reg, const void * data, int count)
+void DX8_RENDERER::Set_Vertex_Shader_Constant(int reg, const void * data, int count)
 {
     DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstantF(reg, static_cast<const float *>(data), count);	// Ronin @build 14/12/2026 DX9: float constants
 }
 
-void Renderer::Set_Pixel_Shader_Constant(int reg, const void * data, int count)
+void DX8_RENDERER::Set_Pixel_Shader_Constant(int reg, const void * data, int count)
 {
     DX8Wrapper::_Get_D3D_Device8()->SetPixelShaderConstantF(reg, static_cast<const float *>(data), count);	// Ronin @build 14/12/2026 DX9: float constants
 }
 
-bool Renderer::Has_Shader_Pipeline()
+void DX8_RENDERER::Set_Legacy_Render_State(unsigned state, unsigned value)
+{
+    DX8Wrapper::Set_DX8_Render_State(static_cast<D3DRENDERSTATETYPE>(state), value);
+}
+
+void DX8_RENDERER::Set_Legacy_Texture_Stage_State(unsigned stage, unsigned state, unsigned value)
+{
+    DX8Wrapper::Set_DX8_Texture_Stage_State(stage, static_cast<D3DTEXTURESTAGESTATETYPE>(state), value);
+}
+
+void DX8_RENDERER::Set_Legacy_Transform(unsigned transform, const _D3DMATRIX & m)
+{
+    DX8Wrapper::_Set_DX8_Transform(static_cast<D3DTRANSFORMSTATETYPE>(transform), m);
+}
+
+void DX8_RENDERER::Get_Legacy_Transform(unsigned transform, _D3DMATRIX & m)
+{
+    DX8Wrapper::_Get_DX8_Transform(static_cast<D3DTRANSFORMSTATETYPE>(transform), m);
+}
+
+void DX8_RENDERER::Set_Render_State_Raw(unsigned state, unsigned value)
+{
+    DX8Wrapper::_Get_D3D_Device8()->SetRenderState(static_cast<D3DRENDERSTATETYPE>(state), value);
+}
+
+void DX8_RENDERER::Record_Main_Thread()
+{
+}
+
+unsigned DX8_RENDERER::Get_Main_Thread_ID()
+{
+    return DX8Wrapper::_Get_Main_Thread_ID();
+}
+
+unsigned DX8_RENDERER::Get_Render_State_Raw(unsigned state)
+{
+    DWORD value;
+    DX8Wrapper::_Get_D3D_Device8()->GetRenderState(static_cast<D3DRENDERSTATETYPE>(state), &value);
+    return value;
+}
+
+void DX8_RENDERER::Set_Texture_Stage_State_Raw(unsigned stage, unsigned state, unsigned value)
+{
+    DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(stage, static_cast<D3DTEXTURESTAGESTATETYPE>(state), value);
+}
+
+void DX8_RENDERER::Set_Transform_Raw(RenderTransform transform, const Matrix4x4 & m)
+{
+    D3DMATRIX dxm = To_D3DMATRIX(m);
+    DX8Wrapper::_Get_D3D_Device8()->SetTransform(To_D3D_Transform(transform), &dxm);
+}
+
+void DX8_RENDERER::Set_Transform_Raw(RenderTransform transform, const Matrix3D & m)
+{
+    D3DMATRIX dxm = To_D3DMATRIX(m);
+    DX8Wrapper::_Get_D3D_Device8()->SetTransform(To_D3D_Transform(transform), &dxm);
+}
+
+bool DX8_RENDERER::Has_Shader_Pipeline()
 {
     return false;
 }
 
-bool Renderer::Supports_Hardware_Transform_And_Lighting()
+bool DX8_RENDERER::Supports_Hardware_Transform_And_Lighting()
 {
     return DX8Wrapper::Get_Current_Caps()->Support_TnL();
 }
 
-bool Renderer::Supports_Instancing()
+bool DX8_RENDERER::Supports_Instancing()
 {
     return false;
 }
 
-bool Renderer::Requires_Delayed_Object_Shroud_Pass()
+bool DX8_RENDERER::Requires_Delayed_Object_Shroud_Pass()
 {
     return false;
 }
 
-RenderTextureLimits Renderer::Get_Texture_Limits()
+bool DX8_RENDERER::Needs_Thin_Strip_UV_Fixup()
+{
+    return false;
+}
+
+unsigned int DX8_RENDERER::Get_Default_Skin_Diffuse()
+{
+    return 0;
+}
+
+RenderTextureLimits DX8_RENDERER::Get_Texture_Limits()
 {
     const D3DCAPS9 & caps = DX8Wrapper::Get_Current_Caps()->Get_DX8_Caps();
     RenderTextureLimits limits;
@@ -1937,306 +2593,1481 @@ RenderTextureLimits Renderer::Get_Texture_Limits()
     return limits;
 }
 
-void Renderer::Draw_Screen_Multiply_Quad(unsigned color, int x, int y, int width, int height)
+void DX8_RENDERER::Draw_Screen_Multiply_Quad(unsigned color, int x, int y, int width, int height)
 {
 }
 
-bool Renderer::Capture_Back_Buffer_RGBA(unsigned int display_width, unsigned int display_height, unsigned int image_size,
+bool DX8_RENDERER::Capture_Back_Buffer_RGBA(unsigned int display_width, unsigned int display_height, unsigned int image_size,
                                         unsigned char * output_pixels, unsigned int output_capacity,
                                         unsigned int * output_width, unsigned int * output_height)
 {
     return false;
 }
 
-bool Renderer::Request_Native_Screen_Shot(const char * path)
+bool DX8_RENDERER::Request_Native_Screen_Shot(const char * path)
 {
     return false;
 }
 
-bool Renderer::Request_Screen_Shot_Pixels(ScreenShotPixelsCallback callback, void * context)
+bool DX8_RENDERER::Request_Screen_Shot_Pixels(ScreenShotPixelsCallback callback, void * context)
 {
     return false;
 }
 
-void Renderer::Begin_Effect_Overlay()
+void DX8_RENDERER::Begin_Effect_Overlay()
 {
 }
 
-void Renderer::End_Effect_Overlay()
+void DX8_RENDERER::End_Effect_Overlay()
 {
 }
 
-bool Renderer::Begin_Smudge_Distortion(float tactical_width_fraction, float tactical_height_fraction)
+bool DX8_RENDERER::Begin_Smudge_Distortion(float tactical_width_fraction, float tactical_height_fraction)
 {
     return false;
 }
 
-void Renderer::End_Smudge_Distortion()
+void DX8_RENDERER::End_Smudge_Distortion()
 {
 }
 
-void Renderer::Begin_Water_Overlay()
+void DX8_RENDERER::Begin_Water_Overlay()
 {
 }
 
-void Renderer::End_Water_Overlay()
+void DX8_RENDERER::End_Water_Overlay()
 {
 }
 
-void Renderer::Set_Grayscale_Mode(bool enable)
+void DX8_RENDERER::Set_Grayscale_Mode(bool enable)
 {
 }
 
-void Renderer::Copy_Render_Target_To_Texture(TextureClass * dst_texture, TextureClass * src_render_target)
+bool DX8_RENDERER::Supports_Asm_Pixel_Shaders()
+{
+    return true;
+}
+
+unsigned int DX8_RENDERER::Road_Texture_Mip_Levels()
+{
+    // Ronin @bugfix 13/12/2026 DX9: every mip level - a 2048 HD road stopped at its 512 level under MIP_LEVELS_3.
+    return MIP_LEVELS_ALL;
+}
+
+bool DX8_RENDERER::Supports_Water_Reflection()
+{
+    return true;
+}
+
+bool DX8_RENDERER::Supports_Smudge_Distortion()
+{
+    return false;
+}
+
+bool DX8_RENDERER::Supports_Native_Screen_Shot()
+{
+    return false;
+}
+
+void DX8_RENDERER::Set_Present_Device_Options(bool d3d9ex, bool borderless)
+{
+#if defined(GENONLINE)
+    DX8Wrapper::Set_GenOnline_Render_Backend(d3d9ex, borderless);
+#endif
+}
+
+void DX8_RENDERER::Set_Present_Borderless(bool borderless)
+{
+#if defined(GENONLINE)
+    DX8Wrapper::Set_GenOnline_Borderless(borderless);
+#endif
+}
+
+bool DX8_RENDERER::Is_Present_Borderless()
+{
+#if defined(GENONLINE)
+    return DX8Wrapper::Is_GenOnline_Borderless();
+#else
+    return false;
+#endif
+}
+
+void DX8_RENDERER::Set_Present_VSync(bool vsync)
+{
+#if defined(GENONLINE)
+    DX8Wrapper::Set_GenOnline_VSync(vsync);
+#endif
+}
+
+bool DX8_RENDERER::Is_Present_VSync()
+{
+    return static_cast<long>(DX8Wrapper::Get_Swap_Interval()) != (long)D3DPRESENT_INTERVAL_IMMEDIATE;
+}
+
+void DX8_RENDERER::Set_Present_MSAA_Level(unsigned int level)
+{
+#if defined(GENONLINE)
+    DX8Wrapper::Set_GenOnline_MSAA(static_cast<D3DMULTISAMPLE_TYPE>(level));
+#endif
+}
+
+bool DX8_RENDERER::Is_Present_D3D8_Fallback()
+{
+#if defined(GENONLINE)
+    return DX8Wrapper::Is_GenOnline_D3D8_Fallback();
+#else
+    return false;
+#endif
+}
+
+bool DX8_RENDERER::Supports_Windowed_Gamma()
+{
+#if defined(GENONLINE)
+    return DX8Wrapper::Is_GenOnline_Shader_Gamma();
+#else
+    return false;
+#endif
+}
+
+void DX8_RENDERER::Copy_Render_Target_To_Texture(TextureClass * dst_texture, TextureClass * src_render_target)
 {
 }
 
-void Renderer::Begin_Sorted_Batch_Pass()
+void DX8_RENDERER::Copy_Surface(SurfaceClass * dst_surface, SurfaceClass * src_surface, unsigned int width, unsigned int height)
+{
+    DX8Wrapper::_Copy_DX8_Rects(src_surface->Peek_D3D_Surface(), nullptr, 0, dst_surface->Peek_D3D_Surface(), nullptr);
+}
+
+void DX8_RENDERER::Begin_Sorted_Batch_Pass()
 {
 }
 
-void Renderer::End_Sorted_Batch_Pass()
+void DX8_RENDERER::End_Sorted_Batch_Pass()
 {
 }
 
-void Renderer::Set_Mesh_Render_Active(bool active)
+#if defined(GENONLINE)
+// GenOnline @performance bobtista 22/12/2026 D3D draws every sorted node with its captured view and world and the current projection.
+bool DX8_RENDERER::Get_Sorted_Reorder_Projection(Matrix4x4 & projection)
+{
+    Get_Transform(RenderTransform_Projection, projection);
+    return true;
+}
+
+void DX8_RENDERER::Get_Sorted_Reorder_Node(const RenderSortedBatchState & state, bool & screen_box, bool & additive)
+{
+    screen_box = true;
+    additive = true;
+}
+#endif
+
+void DX8_RENDERER::Set_Mesh_Render_Active(bool active)
 {
 }
 
-void Renderer::Set_Point_Group_Render_Active(bool active)
+void DX8_RENDERER::Set_Point_Group_Render_Active(bool active)
 {
 }
 
-void Renderer::Set_Streak_Render_Active(bool active)
+void DX8_RENDERER::Set_Streak_Render_Active(bool active)
 {
 }
 
-bool Renderer::Submit_Rigid_Packet(int index_base_offset, unsigned int start_index, unsigned int primitive_count,
+bool DX8_RENDERER::Submit_Rigid_Packet(int index_base_offset, unsigned int start_index, unsigned int primitive_count,
                                    unsigned int min_vertex_index, unsigned int vertex_count, bool triangle_strip)
 {
     return false;
 }
 
-bool Renderer::Begin_Instanced_Batch(unsigned int max_instances)
+bool DX8_RENDERER::Begin_Instanced_Batch(unsigned int max_instances)
 {
     return false;
 }
 
-void Renderer::Add_Instance(const Matrix3D & world)
+void DX8_RENDERER::Add_Instance(const Matrix3D & world)
 {
 }
 
-void Renderer::Submit_Instanced_Batch(unsigned int start_index, unsigned int polygon_count,
+void DX8_RENDERER::Submit_Instanced_Batch(unsigned int start_index, unsigned int polygon_count,
                                       unsigned int min_vertex_index, unsigned int vertex_count)
 {
 }
 
-void Renderer::Draw_Terrain(const RenderTerrainDraw & terrain, VertexBufferClass * const * vertex_buffers, unsigned int vertex_buffer_count,
+void DX8_RENDERER::Draw_Terrain(const RenderTerrainDraw & terrain, VertexBufferClass * const * vertex_buffers, unsigned int vertex_buffer_count,
                             unsigned int polygon_count, unsigned int vertex_count)
 {
 }
 
-void Renderer::Draw_Road(const RenderRoadDraw & road, unsigned int start_index, unsigned int polygon_count,
+void DX8_RENDERER::Draw_Road(const RenderRoadDraw & road, unsigned int start_index, unsigned int polygon_count,
                          unsigned int min_vertex_index, unsigned int vertex_count)
 {
 }
 
-void Renderer::Create_Effect_Resources(bool allow_pixel_shaders)
+void DX8_RENDERER::Create_Effect_Resources(bool allow_pixel_shaders)
 {
 }
 
-void Renderer::Release_Effect_Resources()
+void DX8_RENDERER::Release_Effect_Resources()
 {
 }
 
-void Renderer::Draw_Water(const RenderWaterDraw & water, unsigned int start_index, unsigned int polygon_count,
+bool DX8_RENDERER::Draw_Water(const RenderWaterDraw & water, unsigned int start_index, unsigned int polygon_count,
                           unsigned int min_vertex_index, unsigned int vertex_count)
 {
+    return false;
 }
 
-void Renderer::Set_Projected_Decal_Mode(RenderProjectedDecal mode)
+void DX8_RENDERER::Set_Projected_Decal_Mode(RenderProjectedDecal mode)
 {
 }
 
-void Renderer::Set_Shadow_Volume_Shader_Active(bool active)
+void DX8_RENDERER::Set_Shadow_Volume_Shader_Active(bool active)
 {
 }
 
-void Renderer::Apply_Stencil_Shadow_Darken(unsigned shadow_color, unsigned stencil_read_mask, unsigned stencil_ref,
+void DX8_RENDERER::Apply_Stencil_Shadow_Darken(unsigned shadow_color, unsigned stencil_read_mask, unsigned stencil_ref,
                                            int x, int y, int width, int height)
 {
 }
 
-void Renderer::Set_Texture_Clamp_Mode(unsigned stage, bool clamp_u, bool clamp_v)
+void DX8_RENDERER::Set_Texture_Clamp_Mode(unsigned stage, bool clamp_u, bool clamp_v)
 {
 }
 
-void Renderer::Clear_Texture_Transform(unsigned stage)
+void DX8_RENDERER::Clear_Texture_Transform(unsigned stage)
 {
 }
 
-void Renderer::Set_World_Texture_Projection(unsigned stage, const RenderWorldProjection & projection)
+void DX8_RENDERER::Set_World_Texture_Projection(unsigned stage, const RenderWorldProjection & projection)
 {
 }
 
-void Renderer::Clear_Texture_Projection(unsigned stage)
+void DX8_RENDERER::Clear_Texture_Projection(unsigned stage)
 {
 }
 
-void Renderer::Override_Terrain_Blend(bool enable)
+void DX8_RENDERER::Override_Terrain_Blend(bool enable)
 {
 }
 
-void Renderer::Override_Alpha_Blend_Enable(bool enable)
+void DX8_RENDERER::Override_Alpha_Blend_Enable(bool enable)
 {
 }
 
-void Renderer::Override_Blend(RenderBlend src, RenderBlend dest)
+void DX8_RENDERER::Override_Blend(RenderBlend src, RenderBlend dest)
 {
 }
 
-void Renderer::Override_Alpha_Test(bool enable, unsigned ref, RenderCompare compare)
+void DX8_RENDERER::Override_Alpha_Test(bool enable, unsigned ref, RenderCompare compare)
 {
 }
 
-void Renderer::Override_Texcoord_Index(unsigned stage, unsigned uv_index)
+void DX8_RENDERER::Override_Texcoord_Index(unsigned stage, unsigned uv_index)
 {
 }
 
-void Renderer::Set_Shroud_Texture_Pass_Active(bool active, unsigned stage)
+void DX8_RENDERER::Set_Shroud_Texture_Pass_Active(bool active, unsigned stage)
 {
 }
 
-void Renderer::Set_Shroud_Texture_Params(float offset_x, float offset_y, float scale_x, float scale_y)
+void DX8_RENDERER::Set_Shroud_Texture_Params(float offset_x, float offset_y, float scale_x, float scale_y)
 {
 }
 
-void Renderer::Set_Object_Shroud_Texture_Pass_Active(bool active)
+void DX8_RENDERER::Set_Object_Shroud_Texture_Pass_Active(bool active)
 {
 }
 
-void Renderer::Set_Object_Shroud_Alpha_Mask_Texture(TextureBaseClass * texture)
+void DX8_RENDERER::Set_Object_Shroud_Alpha_Mask_Texture(TextureBaseClass * texture)
 {
 }
 
-void Renderer::Capture_Shroud_Texture(TextureClass * dst_texture, const void * pixel_data, unsigned dst_width, unsigned dst_height,
+void DX8_RENDERER::Capture_Shroud_Texture(TextureClass * dst_texture, const void * pixel_data, unsigned dst_width, unsigned dst_height,
                                       unsigned src_width, unsigned src_height, unsigned src_x, unsigned src_y,
                                       unsigned dst_x, unsigned dst_y, unsigned pitch, WW3DFormat format, unsigned border_pixel)
 {
 }
 
-void Renderer::Set_Cloud_Shadow_Params(bool enable, float scroll_x, float scroll_y, float stretch, TextureClass * cloud_texture)
+void DX8_RENDERER::Set_Cloud_Shadow_Params(bool enable, float scroll_x, float scroll_y, float stretch, TextureClass * cloud_texture)
 {
 }
 
-void Renderer::Set_Tree_Vertex_Shader_Active(bool active)
+void DX8_RENDERER::Set_Tree_Vertex_Shader_Active(bool active)
 {
 }
 
-void Renderer::Set_Tree_Shader_Constants(const float sway_table[11][4], const float shroud_offset[4], const float shroud_scale[4])
+void DX8_RENDERER::Set_Tree_Texture_Coords()
+{
+    DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+    DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1);
+    DX8Wrapper::_Get_D3D_Device8()->SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+}
+
+void DX8_RENDERER::Set_Tree_Shader_Constants(const float sway_table[11][4], const float shroud_offset[4], const float shroud_scale[4])
 {
 }
 
-bool Renderer::Load_Legacy_Shader(const char * path, const unsigned int * declaration, unsigned int usage, RenderShaderKind kind, DWORD * handle)
+bool DX8_RENDERER::Load_Legacy_Shader(const char * path, const unsigned int * declaration, unsigned int usage, RenderShaderKind kind, DWORD * handle)
 {
     return false;
 }
 
-void Renderer::Invalidate_Cached_Texture(TextureBaseClass * texture)
+void DX8_RENDERER::Invalidate_Cached_Texture(TextureBaseClass * texture)
 {
 }
 
-void Renderer::Release_Cached_Texture(TextureBaseClass * texture)
+void DX8_RENDERER::Release_Cached_Texture(TextureBaseClass * texture)
 {
 }
 
-RenderResource Renderer::Create_Texture(const TextureDesc & desc)
-{
-    return kInvalidRenderResource;
-}
-
-RenderResource Renderer::Register_Texture_Resource(TextureBaseClass * texture)
+RenderResource DX8_RENDERER::Create_Texture(const TextureDesc & desc)
 {
     return kInvalidRenderResource;
 }
 
-RenderResource Renderer::Register_Vertex_Buffer_Resource(VertexBufferClass * vb)
+void DX8_RENDERER::Create_Vertex_Buffer(DX8VertexBufferClass * vb, unsigned int usage)
 {
-    return kInvalidRenderResource;
+    unsigned usage_flags=
+        D3DUSAGE_WRITEONLY|
+        ((usage&DX8VertexBufferClass::USAGE_DYNAMIC) ? D3DUSAGE_DYNAMIC : 0)|
+        ((usage&DX8VertexBufferClass::USAGE_NPATCHES) ? D3DUSAGE_NPATCHES : 0)|
+        ((usage&DX8VertexBufferClass::USAGE_SOFTWAREPROCESSING) ? D3DUSAGE_SOFTWAREPROCESSING : 0);
+    // New Code
+    if (!Supports_Hardware_Transform_And_Lighting())
+    {
+        usage_flags|=D3DUSAGE_SOFTWAREPROCESSING;
+    }
+
+    IDirect3DVertexBuffer8 * vertex_buffer = nullptr;
+    HRESULT ret=DX8Wrapper::_Get_D3D_Device8()->CreateVertexBuffer(
+        vb->FVF_Info().Get_FVF_Size()*vb->Get_Vertex_Count(),
+        usage_flags,
+        vb->FVF_Info().Get_FVF(),
+        (usage&DX8VertexBufferClass::USAGE_DYNAMIC) ? D3DPOOL_DEFAULT : DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, nullptr),	// Ronin @feature 08/11/2026 DX9Ex: default pool on 9Ex
+        &vertex_buffer,
+        nullptr);  // DX9: pSharedHandle
+    if (SUCCEEDED(ret))
+    {
+        vb->Set_DX8_Vertex_Buffer(vertex_buffer);
+        return;
+    }
+
+    WWDEBUG_SAY(("Vertex buffer creation failed, trying to release assets..."));
+
+    // Vertex buffer creation failed, so try releasing least used textures and flushing the mesh cache.
+
+    // Free all textures that haven't been used in the last 5 seconds
+    TextureClass::Invalidate_Old_Unused_Textures(5000);
+
+    // Invalidate the mesh cache
+    WW3D::_Invalidate_Mesh_Cache();
+
+    //@todo: Find some way to invalidate the textures too
+    // Ronin @build 27/10/2025 DX9: Removed - ResourceManagerDiscardBytes doesn't exist in DX9
+    // ret = DX8Wrapper::_Get_D3D_Device8()->ResourceManagerDiscardBytes(0);
+
+    // Try again...
+    ret=DX8Wrapper::_Get_D3D_Device8()->CreateVertexBuffer(
+        vb->FVF_Info().Get_FVF_Size()*vb->Get_Vertex_Count(),
+        usage_flags,
+        vb->FVF_Info().Get_FVF(),
+        (usage&DX8VertexBufferClass::USAGE_DYNAMIC) ? D3DPOOL_DEFAULT : DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, nullptr),	// Ronin @feature 08/11/2026 DX9Ex: default pool on 9Ex
+        &vertex_buffer,
+        nullptr);  // DX9: pSharedHandle
+    vb->Set_DX8_Vertex_Buffer(vertex_buffer);
+
+    if (SUCCEEDED(ret))
+    {
+        WWDEBUG_SAY(("...Vertex buffer creation successful"));
+    }
+
+    // If it still fails it is fatal
+    DX8_ErrorCode(ret);
+
+    /* Old Code
+    DX8CALL(CreateVertexBuffer(
+        FVF_Info().Get_FVF_Size()*VertexCount,
+        usage_flags,
+        FVF_Info().Get_FVF(),
+        (usage&USAGE_DYNAMIC) ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED,
+        &VertexBuffer));
+    */
 }
 
-RenderResource Renderer::Register_Index_Buffer_Resource(IndexBufferClass * ib)
+void DX8_RENDERER::Release_Vertex_Buffer(DX8VertexBufferClass * vb)
 {
-    return kInvalidRenderResource;
+    vb->Get_DX8_Vertex_Buffer()->Release();
 }
 
-void Renderer::Destroy_Resource(RenderResource resource)
+void DX8_RENDERER::Create_Index_Buffer(DX8IndexBufferClass * ib, unsigned int usage)
+{
+    unsigned usage_flags=
+        D3DUSAGE_WRITEONLY|
+        ((usage&DX8IndexBufferClass::USAGE_DYNAMIC) ? D3DUSAGE_DYNAMIC : 0)|
+        ((usage&DX8IndexBufferClass::USAGE_NPATCHES) ? D3DUSAGE_NPATCHES : 0)|
+        ((usage&DX8IndexBufferClass::USAGE_SOFTWAREPROCESSING) ? D3DUSAGE_SOFTWAREPROCESSING : 0);
+    if (!Supports_Hardware_Transform_And_Lighting())
+    {
+        usage_flags|=D3DUSAGE_SOFTWAREPROCESSING;
+    }
+
+    IDirect3DIndexBuffer8 * index_buffer = nullptr;
+    HRESULT ret=DX8Wrapper::_Get_D3D_Device8()->CreateIndexBuffer(
+        sizeof(WORD)*ib->Get_Index_Count(),
+        usage_flags,
+        D3DFMT_INDEX16,
+        (usage&DX8IndexBufferClass::USAGE_DYNAMIC) ? D3DPOOL_DEFAULT : DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, nullptr),	// Ronin @feature 08/11/2026 DX9Ex: default pool on 9Ex
+        &index_buffer,
+        nullptr);  // DX9: pSharedHandle
+
+    if (SUCCEEDED(ret))
+    {
+        ib->Set_DX8_Index_Buffer(index_buffer);
+        return;
+    }
+
+    WWDEBUG_SAY(("Index buffer creation failed, trying to release assets..."));
+
+    // Index buffer creation failed, so try releasing least used textures and flushing the mesh cache.
+
+    // Free all textures that haven't been used in the last 5 seconds
+    TextureClass::Invalidate_Old_Unused_Textures(5000);
+
+    // Invalidate the mesh cache
+    WW3D::_Invalidate_Mesh_Cache();
+
+    // Try again...
+    ret=DX8Wrapper::_Get_D3D_Device8()->CreateIndexBuffer(
+        sizeof(WORD)*ib->Get_Index_Count(),
+        usage_flags,
+        D3DFMT_INDEX16,
+        (usage&DX8IndexBufferClass::USAGE_DYNAMIC) ? D3DPOOL_DEFAULT : DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, nullptr),	// Ronin @feature 08/11/2026 DX9Ex: default pool on 9Ex
+        &index_buffer,
+        nullptr);  // DX9: pSharedHandle
+    ib->Set_DX8_Index_Buffer(index_buffer);
+
+    if (SUCCEEDED(ret))
+    {
+        WWDEBUG_SAY(("...Index buffer creation successful"));
+    }
+
+    // If it still fails it is fatal
+    DX8_ErrorCode(ret);
+}
+
+void DX8_RENDERER::Release_Index_Buffer(DX8IndexBufferClass * ib)
+{
+    ib->Get_DX8_Index_Buffer()->Release();
+}
+
+void DX8_RENDERER::Destroy_Resource(RenderResource resource)
 {
 }
 
-bool Renderer::Requires_Legacy_Buffer_Resources()
+bool DX8_RENDERER::Requires_Legacy_Buffer_Resources()
 {
     return true;
 }
 
-void Renderer::Set_Sorted_Texture_Array_Page(int page)
+void DX8_RENDERER::Release_Texture(TextureBaseClass * texture)
 {
 }
 
-bool Renderer::Submit_Sorted_Packet(const RenderSortedBatchState & packet, unsigned int start_index, unsigned int polygon_count,
+void DX8_RENDERER::Invalidate_Texture(TextureBaseClass * texture)
+{
+}
+
+bool DX8_RENDERER::Has_Texture_Data(TextureBaseClass * texture)
+{
+    return texture->Peek_D3D_Base_Texture() != nullptr;
+}
+
+bool DX8_RENDERER::Is_Missing_Texture(TextureBaseClass * texture)
+{
+    bool flag = false;
+    IDirect3DBaseTexture8 *missing_texture = MissingTexture::_Get_Missing_Texture();
+
+    if (texture->D3DTexture == missing_texture)
+    {
+        flag = true;
+    }
+
+    if (missing_texture)
+    {
+        missing_texture->Release();
+    }
+
+    return flag;
+}
+
+unsigned int DX8_RENDERER::Get_Texture_Priority(TextureBaseClass * texture)
+{
+    if (!texture->D3DTexture)
+    {
+        WWASSERT_PRINT(0, "Get_Priority: D3DTexture is null!");
+        return 0;
+    }
+
+    return texture->D3DTexture->GetPriority();
+}
+
+unsigned int DX8_RENDERER::Set_Texture_Priority(TextureBaseClass * texture, unsigned int priority)
+{
+    if (!texture->D3DTexture)
+    {
+        WWASSERT_PRINT(0, "Set_Priority: D3DTexture is null!");
+        return 0;
+    }
+
+    return texture->D3DTexture->SetPriority(priority);
+}
+
+SurfaceClass * DX8_RENDERER::Get_Texture_Surface_Level(const TextureClass * texture, unsigned int level)
+{
+    // Ronin @feature 08/11/2026 DX9Ex: under pool emulation the CPU works on the system-memory copy - there even while a reset
+    // has no default-pool texture, and taking it uploads nothing. The surface queues the upload. A loaded file reads its again.
+    const_cast<TextureClass *>(texture)->Reload_With_Shadow();
+    IDirect3DTexture8 *source = (texture->Peek_Shadow_Texture() != nullptr) ? texture->Peek_Shadow_Texture() : texture->Peek_D3D_Texture();
+    if (!source)
+    {
+        WWASSERT_PRINT(0, "Get_Surface_Level: D3DTexture is null!");
+        return nullptr;
+    }
+
+    IDirect3DSurface8 *d3d_surface = nullptr;
+    DX8_ErrorCode(source->GetSurfaceLevel(level, &d3d_surface));
+    SurfaceClass *surface = new SurfaceClass(d3d_surface);
+    d3d_surface->Release();
+    if (texture->Peek_Shadow_Texture() != nullptr) surface->Set_Shadow_Owner(const_cast<TextureClass *>(texture), level);
+
+    return surface;
+}
+
+bool DX8_RENDERER::Get_Texture_Level_Description(const TextureClass * texture, unsigned int level, WW3DFormat & format, unsigned int & width, unsigned int & height)
+{
+    // Ronin @feature 08/11/2026 DX9Ex: from the D3D texture: a description needs no copy (Get_Texture_Surface_Level reads one).
+    D3DSURFACE_DESC desc;
+    if (texture->Peek_D3D_Texture() == nullptr || FAILED(texture->Peek_D3D_Texture()->GetLevelDesc(level, &desc)))
+    {
+        return false;
+    }
+    format = D3DFormat_To_WW3DFormat(desc.Format);
+    width = desc.Width;
+    height = desc.Height;
+    return true;
+}
+
+unsigned DX8_RENDERER::Get_Texture_Memory_Usage(const TextureClass * texture)
+{
+    int size=0;
+    if (!texture->Peek_D3D_Texture())
+    {
+        return 0;
+    }
+    for (unsigned i=0;i<texture->Peek_D3D_Texture()->GetLevelCount();++i)
+    {
+        D3DSURFACE_DESC desc;
+        DX8_ErrorCode(texture->Peek_D3D_Texture()->GetLevelDesc(i,&desc));
+        size+=CalculateSurfaceSize(desc);	// D3D9 describes no size
+    }
+    return size;
+}
+
+void DX8_RENDERER::Create_Procedural_Texture(TextureClass * texture, bool rendertarget)
+{
+    unsigned width=texture->Get_Width();
+    unsigned height=texture->Get_Height();
+    WW3DFormat format=texture->Get_Texture_Format();
+    MipCountType mip_level_count=texture->MipLevelCount;
+    TextureBaseClass::PoolType pool=texture->Get_Pool();
+
+    D3DPOOL d3dpool=(D3DPOOL)0;
+    switch(pool)
+    {
+    case TextureBaseClass::POOL_DEFAULT: d3dpool=D3DPOOL_DEFAULT; break;
+    case TextureBaseClass::POOL_MANAGED: d3dpool=D3DPOOL_MANAGED; break;
+    case TextureBaseClass::POOL_SYSTEMMEM: d3dpool=D3DPOOL_SYSTEMMEM; break;
+    default: WWASSERT(0);
+    }
+
+    // Ronin @feature 08/11/2026 DX9Ex: pool emulation - a managed texture becomes a system-memory copy and its default-pool texture.
+    if (pool==TextureBaseClass::POOL_MANAGED && !rendertarget && TextureBaseClass::Is_Pool_Emulation())
+    {
+        IDirect3DTexture8 *sysmem=DX8Wrapper::_Create_DX8_Texture(width, height, format, mip_level_count, D3DPOOL_SYSTEMMEM, false);
+        IDirect3DTexture8 *video=TextureBaseClass::Create_Video_Copy(sysmem);
+        if (video != nullptr)
+        {
+            texture->Poke_Texture(video);
+            texture->Attach_Shadow(sysmem);
+        }
+        if (sysmem != nullptr) sysmem->Release();
+    }
+
+    if (!texture->Has_Shadow())
+    {
+        texture->Poke_Texture
+        (
+            DX8Wrapper::_Create_DX8_Texture
+            (
+                width,
+                height,
+                format,
+                mip_level_count,
+                d3dpool,
+                rendertarget
+            )
+        );
+    }
+
+    if (pool==TextureBaseClass::POOL_DEFAULT)
+    {
+        texture->Set_Dirty();
+        DX8TextureTrackerClass *track=new DX8TextureTrackerClass
+        (
+            width,
+            height,
+            format,
+            mip_level_count,
+            texture,
+            rendertarget
+        );
+        DX8TextureManagerClass::Add(track);
+    }
+}
+
+void DX8_RENDERER::Create_Texture_From_Surface(TextureClass * texture, SurfaceClass * surface)
+{
+    MipCountType mip_level_count=texture->MipLevelCount;
+
+    // Ronin @feature 08/11/2026 DX9Ex: pool emulation - as above (the team colours are made this way).
+    if (TextureBaseClass::Is_Pool_Emulation())
+    {
+        IDirect3DTexture8 *sysmem=DX8Wrapper::_Create_DX8_Texture(surface->Peek_D3D_Surface(), mip_level_count, D3DPOOL_SYSTEMMEM);
+        IDirect3DTexture8 *video=TextureBaseClass::Create_Video_Copy(sysmem);
+        if (video != nullptr)
+        {
+            texture->Poke_Texture(video);
+            texture->Attach_Shadow(sysmem);
+        }
+        if (sysmem != nullptr) sysmem->Release();
+    }
+
+    if (!texture->Has_Shadow())
+    {
+        texture->Poke_Texture
+        (
+            DX8Wrapper::_Create_DX8_Texture
+            (
+                surface->Peek_D3D_Surface(),
+                mip_level_count
+            )
+        );
+    }
+}
+
+void DX8_RENDERER::Create_Depth_Texture(ZTextureClass * texture)
+{
+    unsigned width=texture->Get_Width();
+    unsigned height=texture->Get_Height();
+    WW3DZFormat zformat=texture->Get_Texture_Format();
+    MipCountType mip_level_count=texture->MipLevelCount;
+    TextureBaseClass::PoolType pool=texture->Get_Pool();
+
+    D3DPOOL d3dpool=(D3DPOOL)0;
+    switch (pool)
+    {
+    case TextureBaseClass::POOL_DEFAULT: d3dpool=D3DPOOL_DEFAULT; break;
+    case TextureBaseClass::POOL_MANAGED: d3dpool=D3DPOOL_MANAGED; break;
+    case TextureBaseClass::POOL_SYSTEMMEM: d3dpool=D3DPOOL_SYSTEMMEM; break;
+    default: WWASSERT(0);
+    }
+
+    texture->Poke_Texture
+    (
+        DX8Wrapper::_Create_DX8_ZTexture
+        (
+            width,
+            height,
+            zformat,
+            mip_level_count,
+            d3dpool
+        )
+    );
+
+    if (pool==TextureBaseClass::POOL_DEFAULT)
+    {
+        texture->Set_Dirty();
+        DX8ZTextureTrackerClass *track=new DX8ZTextureTrackerClass
+        (
+            width,
+            height,
+            zformat,
+            mip_level_count,
+            texture
+        );
+        DX8TextureManagerClass::Add(track);
+    }
+}
+
+void DX8_RENDERER::Create_Cube_Texture(CubeTextureClass * texture, bool rendertarget)
+{
+    unsigned width=texture->Get_Width();
+    unsigned height=texture->Get_Height();
+    WW3DFormat format=texture->Get_Texture_Format();
+    MipCountType mip_level_count=texture->MipLevelCount;
+    TextureBaseClass::PoolType pool=texture->Get_Pool();
+
+    D3DPOOL d3dpool=(D3DPOOL)0;
+    switch(pool)
+    {
+    case TextureBaseClass::POOL_DEFAULT: d3dpool=D3DPOOL_DEFAULT; break;
+    case TextureBaseClass::POOL_MANAGED: d3dpool=D3DPOOL_MANAGED; break;
+    case TextureBaseClass::POOL_SYSTEMMEM: d3dpool=D3DPOOL_SYSTEMMEM; break;
+    default: WWASSERT(0);
+    }
+
+    texture->Poke_Texture
+    (
+        DX8Wrapper::_Create_DX8_Cube_Texture
+        (
+            width,
+            height,
+            format,
+            mip_level_count,
+            d3dpool,
+            rendertarget
+        )
+    );
+
+    if (pool==TextureBaseClass::POOL_DEFAULT)
+    {
+        texture->Set_Dirty();
+        DX8TextureTrackerClass *track=new DX8TextureTrackerClass
+        (
+            width,
+            height,
+            format,
+            mip_level_count,
+            texture,
+            rendertarget
+        );
+        DX8TextureManagerClass::Add(track);
+    }
+}
+
+void DX8_RENDERER::Create_Volume_Texture(VolumeTextureClass * texture, unsigned int depth, bool rendertarget)
+{
+    unsigned width=texture->Get_Width();
+    unsigned height=texture->Get_Height();
+    WW3DFormat format=texture->Get_Texture_Format();
+    MipCountType mip_level_count=texture->MipLevelCount;
+    TextureBaseClass::PoolType pool=texture->Get_Pool();
+
+    D3DPOOL d3dpool=(D3DPOOL)0;
+    switch(pool)
+    {
+    case TextureBaseClass::POOL_DEFAULT: d3dpool=D3DPOOL_DEFAULT; break;
+    case TextureBaseClass::POOL_MANAGED: d3dpool=D3DPOOL_MANAGED; break;
+    case TextureBaseClass::POOL_SYSTEMMEM: d3dpool=D3DPOOL_SYSTEMMEM; break;
+    default: WWASSERT(0);
+    }
+
+    texture->Poke_Texture
+    (
+        DX8Wrapper::_Create_DX8_Volume_Texture
+        (
+            width,
+            height,
+            depth,
+            format,
+            mip_level_count,
+            d3dpool
+        )
+    );
+
+    if (pool==TextureBaseClass::POOL_DEFAULT)
+    {
+        texture->Set_Dirty();
+        DX8TextureTrackerClass *track=new DX8TextureTrackerClass
+        (
+            width,
+            height,
+            format,
+            mip_level_count,
+            texture,
+            rendertarget
+        );
+        DX8TextureManagerClass::Add(track);
+    }
+}
+
+void DX8_RENDERER::Load_Texture_Thumbnail(TextureBaseClass * tc)
+{
+    // load thumbnail texture
+    IDirect3DTexture8 *d3d_texture = TextureLoader::Load_Thumbnail(tc->Get_Full_Path(),tc->Get_HSV_Shift());
+
+    // apply thumbnail to texture
+    if (tc->Get_Asset_Type()==TextureBaseClass::TEX_REGULAR)
+    {
+        tc->Apply_New_Surface(d3d_texture, false);
+    }
+
+    // release our reference to thumbnail texture
+    d3d_texture->Release();
+    d3d_texture = nullptr;
+}
+
+bool DX8_RENDERER::Begin_Texture_Load(TextureLoadTaskClass * task, unsigned int mip_level_count)
+{
+    task->D3DTexture = DX8Wrapper::_Create_DX8_Texture
+    (
+        task->Width,
+        task->Height,
+        task->Format,
+        (MipCountType)mip_level_count,
+        TextureBaseClass::Is_Pool_Emulation() ? D3DPOOL_SYSTEMMEM : D3DPOOL_MANAGED	// Ronin @feature 08/11/2026 DX9Ex: pool emulation
+    );
+
+    // Texture creation can fail, e.g. when out of memory
+    return task->D3DTexture != nullptr;
+}
+
+bool DX8_RENDERER::Has_Texture_Load_Target(TextureLoadTaskClass * task)
+{
+    return task->Peek_D3D_Texture() != nullptr;
+}
+
+void DX8_RENDERER::Lock_Texture_Load(TextureLoadTaskClass * task)
+{
+    task->MipLevelCount = task->D3DTexture->GetLevelCount();
+
+    for (unsigned int i = 0; i < task->MipLevelCount; ++i)
+    {
+        D3DLOCKED_RECT locked_rect;
+        DX8_ErrorCode
+        (
+            task->Peek_D3D_Texture()->LockRect
+            (
+                i,
+                &locked_rect,
+                nullptr,
+                0
+            )
+        );
+        task->LockedSurfacePtr[i] = (unsigned char *)locked_rect.pBits;
+        task->LockedSurfacePitch[i] = locked_rect.Pitch;
+    }
+}
+
+void DX8_RENDERER::Unlock_Texture_Load(TextureLoadTaskClass * task)
+{
+    for (unsigned int i = 0; i < task->MipLevelCount; ++i)
+    {
+        if (task->LockedSurfacePtr[i])
+        {
+            WWASSERT(ThreadClass::_Get_Current_Thread_ID() == DX8Wrapper::_Get_Main_Thread_ID());
+            DX8_ErrorCode(task->Peek_D3D_Texture()->UnlockRect(i));
+        }
+        task->LockedSurfacePtr[i] = nullptr;
+    }
+}
+
+void DX8_RENDERER::Apply_Texture_Load(TextureLoadTaskClass * task, bool initialize)
+{
+    WWASSERT(task->D3DTexture);
+
+    // Verify that none of the mip levels are locked
+    for (unsigned i=0;i<task->MipLevelCount;++i)
+    {
+        WWASSERT(task->LockedSurfacePtr[i]==nullptr);
+    }
+
+    // Ronin @feature 08/11/2026 DX9Ex: pool emulation - the loaded system-memory texture becomes the copy of a default-pool one.
+    D3DSURFACE_DESC desc;
+    if (task->D3DTexture->GetType() == D3DRTYPE_TEXTURE && task->Texture->Get_Asset_Type() == TextureBaseClass::TEX_REGULAR &&
+        SUCCEEDED(task->Peek_D3D_Texture()->GetLevelDesc(0, &desc)) && desc.Pool == D3DPOOL_SYSTEMMEM)
+    {
+        IDirect3DTexture8 *video = TextureBaseClass::Create_Video_Copy(task->Peek_D3D_Texture());
+        if (video != nullptr)
+        {
+            task->Texture->Apply_New_Surface(video, initialize);
+            // Ronin @feature 08/11/2026 DX9Ex: a file is not written after loading: no copy, unless the CPU asked to
+            // read it (TextureBaseClass::Reload_With_Shadow). The reset tracker either way.
+            if (task->Texture->KeepShadow)
+                task->Texture->Attach_Shadow(task->Peek_D3D_Texture());
+            else
+                task->Texture->Track_Video_Copy();
+            video->Release();
+        }
+        else
+        {
+            IDirect3DTexture8 *missing = MissingTexture::_Get_Missing_Texture();
+            task->Texture->Apply_New_Surface(missing, initialize);
+            missing->Release();
+        }
+        task->D3DTexture->Release();
+        task->D3DTexture = nullptr;
+        return;
+    }
+
+    task->Texture->Apply_New_Surface(task->D3DTexture, initialize);
+
+    task->D3DTexture->Release();
+    task->D3DTexture = nullptr;
+}
+
+void DX8_RENDERER::Load_Missing_Texture(TextureLoadTaskClass * task)
+{
+#if defined(GENONLINE)
+    // GenOnline @feature arcticdolphin 02/12/2026 The release log names the textures that show the missing texture instead.
+    static unsigned failures = 0;
+    if (GenOnlineD3D8To9ShouldLogFailure(++failures))
+    {
+        DX8Wrapper::GenOnline_Log("[RENDER] texture %s shows the missing texture (failure %u)", task->Texture != nullptr ? task->Texture->Get_Full_Path().str() : "?", failures);
+    }
+#endif
+
+    task->D3DTexture = MissingTexture::_Get_Missing_Texture();
+}
+
+void DX8_RENDERER::Release_Texture_Load(TextureLoadTaskClass * task)
+{
+}
+
+bool DX8_RENDERER::Lock_Texture_Level(TextureClass * texture, unsigned int level, RenderTextureLevel & data)
+{
+    IDirect3DSurface8 * surface_level = nullptr;
+    D3DSURFACE_DESC surface_desc;
+    D3DLOCKED_RECT locked_rect;
+    DX8_ErrorCode(texture->Peek_Lockable_Texture()->GetSurfaceLevel(level, &surface_level));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
+    DX8_ErrorCode(surface_level->GetDesc(&surface_desc));
+    DX8_ErrorCode(surface_level->LockRect(&locked_rect, nullptr, 0));
+    data.format = D3DFormat_To_WW3DFormat(surface_desc.Format);
+    data.width = surface_desc.Width;
+    data.height = surface_desc.Height;
+    data.pitch = locked_rect.Pitch;
+    data.data = static_cast<unsigned char *>(locked_rect.pBits);
+    data.surface = surface_level;
+    return true;
+}
+
+void DX8_RENDERER::Unlock_Texture_Level(TextureClass * texture, unsigned int level, RenderTextureLevel & data)
+{
+    IDirect3DSurface8 * surface_level = static_cast<IDirect3DSurface8 *>(data.surface);
+    surface_level->UnlockRect();
+    surface_level->Release();
+    data.data = nullptr;
+    data.surface = nullptr;
+}
+
+bool DX8_RENDERER::Get_Texture_Level_Data(const TextureClass * texture, unsigned int level, RenderTextureLevel & data)
+{
+    return false;
+}
+
+unsigned int DX8_RENDERER::Get_Texture_Level_Count(const TextureClass * texture)
+{
+    if (texture->Peek_D3D_Texture() == nullptr)
+    {
+        return 0;
+    }
+    return texture->Peek_D3D_Texture()->GetLevelCount();
+}
+
+bool DX8_RENDERER::Generate_Texture_Mip_Levels(TextureClass * texture)
+{
+    DX8_ErrorCode(D3DXFilterTexture(texture->Peek_Lockable_Texture(), nullptr, 0, D3DX_FILTER_BOX));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
+    return true;
+}
+
+void DX8_RENDERER::Share_Texture_Data(TextureClass * texture, TextureClass * source)
+{
+    texture->Share_D3D_Texture(source);	// Ronin @feature 08/11/2026 DX9Ex: followed when a reset recreates it
+}
+
+bool DX8_RENDERER::Supports_Texture_Level_Copy(const TextureClass * texture)
+{
+    return texture->Peek_D3D_Texture() != nullptr;
+}
+
+void DX8_RENDERER::Invalidate_Texture_Name(TextureBaseClass * texture)
+{
+}
+
+bool DX8_RENDERER::Describe_Texture_Level(TextureClass * texture, unsigned int level, RenderTextureLevel & data)
+{
+    IDirect3DSurface8 * surface_level = nullptr;
+    D3DSURFACE_DESC surface_desc;
+    DX8_ErrorCode(texture->Peek_Lockable_Texture()->GetSurfaceLevel(level, &surface_level));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
+    DX8_ErrorCode(surface_level->GetDesc(&surface_desc));
+    data.format = D3DFormat_To_WW3DFormat(surface_desc.Format);
+    data.width = surface_desc.Width;
+    data.height = surface_desc.Height;
+    data.pitch = 0;
+    data.data = nullptr;
+    data.surface = surface_level;
+    return true;
+}
+
+void DX8_RENDERER::Lock_Described_Texture_Level(TextureClass * texture, unsigned int level, RenderTextureLevel & data)
+{
+    IDirect3DSurface8 * surface_level = static_cast<IDirect3DSurface8 *>(data.surface);
+    D3DLOCKED_RECT locked_rect;
+    DX8_ErrorCode(surface_level->LockRect(&locked_rect, nullptr, 0));
+    data.pitch = locked_rect.Pitch;
+    data.data = static_cast<unsigned char *>(locked_rect.pBits);
+}
+
+void DX8_RENDERER::Release_Described_Texture_Level(TextureClass * texture, unsigned int level, RenderTextureLevel & data)
+{
+    IDirect3DSurface8 * surface_level = static_cast<IDirect3DSurface8 *>(data.surface);
+    surface_level->Release();
+    data.data = nullptr;
+    data.surface = nullptr;
+}
+
+void DX8_RENDERER::Abandon_Described_Texture_Level(TextureClass * texture, unsigned int level, RenderTextureLevel & data)
+{
+    // GenOnline @tweak bobtista 22/12/2026 The original updateFlat keeps the surface reference on its size mismatch return.
+    data.surface = nullptr;
+}
+
+bool DX8_RENDERER::Lock_Texture_Level_Then_Describe(TextureClass * texture, unsigned int level, RenderTextureLevel & data)
+{
+    IDirect3DSurface8 * surface_level = nullptr;
+    D3DSURFACE_DESC surface_desc;
+    D3DLOCKED_RECT locked_rect;
+    DX8_ErrorCode(texture->Peek_Lockable_Texture()->GetSurfaceLevel(level, &surface_level));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
+    DX8_ErrorCode(surface_level->LockRect(&locked_rect, nullptr, 0));
+    DX8_ErrorCode(surface_level->GetDesc(&surface_desc));
+    data.format = D3DFormat_To_WW3DFormat(surface_desc.Format);
+    data.width = surface_desc.Width;
+    data.height = surface_desc.Height;
+    data.pitch = locked_rect.Pitch;
+    data.data = static_cast<unsigned char *>(locked_rect.pBits);
+    data.surface = surface_level;
+    return true;
+}
+
+void DX8_RENDERER::Unlock_Texture_Level_Checked(TextureClass * texture, unsigned int level, RenderTextureLevel & data)
+{
+    IDirect3DSurface8 * surface_level = static_cast<IDirect3DSurface8 *>(data.surface);
+    DX8_ErrorCode(surface_level->UnlockRect());
+    surface_level->Release();
+    data.data = nullptr;
+    data.surface = nullptr;
+}
+
+void DX8_RENDERER::Set_Texture_LOD(TextureClass * texture, unsigned int lod)
+{
+    if (texture->Peek_D3D_Texture())
+    {
+        texture->Peek_D3D_Texture()->SetLOD(lod);
+    }
+}
+
+void DX8_RENDERER::Set_Texture_LOD_Checked(TextureClass * texture, unsigned int lod)
+{
+    if (texture->Peek_D3D_Texture())
+    {
+        DX8_ErrorCode(texture->Peek_D3D_Texture()->SetLOD(lod));
+    }
+}
+
+void DX8_RENDERER::Set_Sorted_Texture_Array_Page(int page)
+{
+}
+
+bool DX8_RENDERER::Submit_Sorted_Packet(const RenderSortedBatchState & packet, unsigned int start_index, unsigned int polygon_count,
                                     unsigned int vertex_count, int array_page)
 {
     return false;
 }
 
-void Renderer::Submit_Sorted_Draw(const DynamicVBAccessClass & dyn_vb, const DynamicIBAccessClass & dyn_ib,
+void DX8_RENDERER::Submit_Sorted_Draw(const DynamicVBAccessClass & dyn_vb, const DynamicIBAccessClass & dyn_ib,
                                   unsigned int polygon_count, unsigned int vertex_count)
 {
 }
 
-void Renderer::Upload_Vertex_Buffer_Data(const VertexBufferClass * vb, const void * data, unsigned int size_bytes)
+void * DX8_RENDERER::Lock_Vertex_Buffer(VertexBufferClass * vb, unsigned int flags)
+{
+    unsigned char * vertices = nullptr;
+    DX8_Assert();
+    DX8_ErrorCode(static_cast<DX8VertexBufferClass*>(vb)->Get_DX8_Vertex_Buffer()->Lock(
+        0,
+        0,
+        (void**)&vertices,
+        flags));	//flags
+    return vertices;
+}
+
+void * DX8_RENDERER::Lock_Vertex_Buffer_Range(VertexBufferClass * vb, unsigned int start_vertex, unsigned int vertex_count, unsigned int flags)
+{
+    unsigned char * vertices = nullptr;
+    DX8_Assert();
+    DX8_ErrorCode(static_cast<DX8VertexBufferClass*>(vb)->Get_DX8_Vertex_Buffer()->Lock(
+        start_vertex*vb->FVF_Info().Get_FVF_Size(),
+        vertex_count*vb->FVF_Info().Get_FVF_Size(),
+        (void**)&vertices,
+        flags));
+    return vertices;
+}
+
+// GenOnline @fix bobtista 23/12/2026 Water tracks skip a strip when the lock fails, so a failed lock returns null without the error assert.
+void * DX8_RENDERER::Try_Lock_Vertex_Buffer_Range(VertexBufferClass * vb, unsigned int start_vertex, unsigned int vertex_count, unsigned int flags)
+{
+    unsigned char * vertices = nullptr;
+    if (static_cast<DX8VertexBufferClass*>(vb)->Get_DX8_Vertex_Buffer()->Lock(
+        start_vertex*vb->FVF_Info().Get_FVF_Size(),
+        vertex_count*vb->FVF_Info().Get_FVF_Size(),
+        (void**)&vertices,
+        flags) != D3D_OK)
+    {
+        return nullptr;
+    }
+    return vertices;
+}
+
+void DX8_RENDERER::Unlock_Vertex_Buffer(VertexBufferClass * vb, void * vertices)
+{
+    if (vb->Type() == BUFFER_TYPE_DX8)
+    {
+        DX8_Assert();
+        DX8_ErrorCode(static_cast<DX8VertexBufferClass*>(vb)->Get_DX8_Vertex_Buffer()->Unlock());
+    }
+}
+
+void DX8_RENDERER::Unlock_Vertex_Buffer_Range(VertexBufferClass * vb, void * vertices, unsigned int start_vertex, unsigned int vertex_count)
+{
+    Unlock_Vertex_Buffer(vb, vertices);
+}
+
+void * DX8_RENDERER::Lock_Index_Buffer(IndexBufferClass * ib, unsigned int flags)
+{
+    unsigned char * indices = nullptr;
+    DX8_Assert();
+    DX8_ErrorCode(static_cast<DX8IndexBufferClass*>(ib)->Get_DX8_Index_Buffer()->Lock(
+        0,
+        ib->Get_Index_Count()*sizeof(WORD),
+        (void**)&indices,
+        flags));
+    return indices;
+}
+
+void * DX8_RENDERER::Lock_Index_Buffer_Range(IndexBufferClass * ib, unsigned int start_index, unsigned int index_count, unsigned int flags)
+{
+    unsigned char * indices = nullptr;
+    DX8_Assert();
+    DX8_ErrorCode(static_cast<DX8IndexBufferClass*>(ib)->Get_DX8_Index_Buffer()->Lock(
+        start_index*sizeof(unsigned short),
+        index_count*sizeof(unsigned short),
+        (void**)&indices,
+        flags));
+    return indices;
+}
+
+void DX8_RENDERER::Unlock_Index_Buffer(IndexBufferClass * ib, void * indices)
+{
+    if (ib->Type() == BUFFER_TYPE_DX8)
+    {
+        DX8_Assert();
+        DX8_ErrorCode(static_cast<DX8IndexBufferClass*>(ib)->Get_DX8_Index_Buffer()->Unlock());
+    }
+}
+
+void DX8_RENDERER::Unlock_Index_Buffer_Range(IndexBufferClass * ib, void * indices, unsigned int start_index, unsigned int index_count)
+{
+    Unlock_Index_Buffer(ib, indices);
+}
+
+void * DX8_RENDERER::Lock_Dynamic_Vertex_Buffer(const DynamicVBAccessClass * vba)
+{
+    unsigned char * vertices = nullptr;
+    DX8_Assert();
+    // Lock with discard contents if the buffer offset is zero
+    DX8_ErrorCode(static_cast<DX8VertexBufferClass*>(vba->Get_Vertex_Buffer())->Get_DX8_Vertex_Buffer()->Lock(
+        vba->Get_Vertex_Buffer_Offset()*vba->Get_Vertex_Buffer()->FVF_Info().Get_FVF_Size(),
+        vba->Get_Vertex_Count()*vba->Get_Vertex_Buffer()->FVF_Info().Get_FVF_Size(),
+        (void**)&vertices,
+        D3DLOCK_NOSYSLOCK | (!vba->Get_Vertex_Buffer_Offset() ? D3DLOCK_DISCARD : D3DLOCK_NOOVERWRITE)));
+    return vertices;
+}
+
+void DX8_RENDERER::Unlock_Dynamic_Vertex_Buffer(const DynamicVBAccessClass * vba, void * vertices)
+{
+    DX8_Assert();
+    DX8_ErrorCode(static_cast<DX8VertexBufferClass*>(vba->Get_Vertex_Buffer())->Get_DX8_Vertex_Buffer()->Unlock());
+}
+
+void * DX8_RENDERER::Lock_Dynamic_Index_Buffer(const DynamicIBAccessClass * iba)
+{
+    unsigned char * indices = nullptr;
+    DX8_Assert();
+    DX8_ErrorCode(
+        static_cast<DX8IndexBufferClass*>(iba->Get_Index_Buffer())->Get_DX8_Index_Buffer()->Lock(
+        iba->Get_Index_Buffer_Offset()*sizeof(WORD),
+        iba->Get_Index_Count()*sizeof(WORD),
+        (void**)&indices,
+        !iba->Get_Index_Buffer_Offset() ? D3DLOCK_DISCARD : D3DLOCK_NOOVERWRITE));
+    return indices;
+}
+
+void DX8_RENDERER::Unlock_Dynamic_Index_Buffer(const DynamicIBAccessClass * iba, void * indices)
+{
+    DX8_Assert();
+    DX8_ErrorCode(static_cast<DX8IndexBufferClass*>(iba->Get_Index_Buffer())->Get_DX8_Index_Buffer()->Unlock());
+}
+
+void DX8_RENDERER::Upload_Vertex_Buffer_Sub_Range(const VertexBufferClass * vb, const void * data, unsigned int start_vertex, unsigned int size_bytes)
 {
 }
 
-void Renderer::Upload_Index_Buffer_Data(const IndexBufferClass * ib, const void * data, unsigned int size_bytes)
-{
-}
-
-void Renderer::Upload_Vertex_Buffer_Sub_Range(const VertexBufferClass * vb, const void * data, unsigned int start_vertex, unsigned int size_bytes)
-{
-}
-
-void Renderer::Upload_Index_Buffer_Sub_Range(const IndexBufferClass * ib, const void * data, unsigned int start_index, unsigned int size_bytes)
-{
-}
-
-void Renderer::Capture_Dynamic_Vertex_Data(const DynamicVBAccessClass * vba, const void * data, unsigned int size_bytes)
-{
-}
-
-void Renderer::Capture_Dynamic_Index_Data(const DynamicIBAccessClass * iba, const void * data, unsigned int size_bytes)
-{
-}
-
-void * Renderer::Begin_Dynamic_Vertex_Write(const DynamicVBAccessClass * vba, unsigned int size_bytes)
-{
-    return nullptr;
-}
-
-void Renderer::End_Dynamic_Vertex_Write(const DynamicVBAccessClass * vba, const void * data, unsigned int size_bytes)
-{
-}
-
-void * Renderer::Begin_Dynamic_Index_Write(const DynamicIBAccessClass * iba, unsigned int size_bytes)
-{
-    return nullptr;
-}
-
-void Renderer::End_Dynamic_Index_Write(const DynamicIBAccessClass * iba, const void * data, unsigned int size_bytes)
-{
-}
-
-bool Renderer::Needs_Closed_Shadow_Volumes()
+bool DX8_RENDERER::Needs_Closed_Shadow_Volumes()
 {
     return false;
+}
+
+bool DX8_RENDERER::Is_Shadow_Caster_Pass_Active()
+{
+    return false;
+}
+
+bool DX8_RENDERER::Is_Shadow_Caster_Only_Enabled()
+{
+    return false;
+}
+
+void DX8_RENDERER::Set_Shadow_Caster_Only(bool enable)
+{
+}
+
+bool DX8_RENDERER::Is_Rotor_Blur_Texture(TextureBaseClass * texture)
+{
+    return false;
+}
+
+bool DX8_RENDERER::Get_Sun_Shadow_Cull_Sphere(float * center3, float * radius)
+{
+    return false;
+}
+
+bool DX8_RENDERER::Get_Sun_Shadow_Reach(const float * center3, float radius, float * reach_center3, float * reach_radius)
+{
+    return false;
+}
+
+void DX8_RENDERER::Set_Shadow_Caster_Pass_Active(bool active)
+{
+}
+
+void DX8_RENDERER::Set_Point_Shadow_Light_Query(RenderPointShadowLightQuery query)
+{
+}
+
+static IDirect3DVertexBuffer8 * ShadowRingVertexBuffers[RenderShadowRing_Count];
+static IDirect3DIndexBuffer8 * ShadowRingIndexBuffers[RenderShadowRing_Count];
+static IDirect3DVertexBuffer8 * ShadowVolumeStream;
+static unsigned ShadowBaseVertex;	// Ronin @build 28/12/2026 DX9: for Draw_Triangles_Raw
+
+void DX8_RENDERER::Get_Shadow_Ring_Capacity(RenderShadowRing ring, int & vertex_count, int & index_count)
+{
+    if (ring == RenderShadowRing_Volume)
+    {
+        vertex_count = 4096;
+        index_count = 8192;
+    }
+    else
+    {
+        vertex_count = 32768;
+        index_count = 65536;
+    }
+}
+
+bool DX8_RENDERER::Create_Shadow_Ring(RenderShadowRing ring, unsigned fvf, unsigned vertex_size, unsigned vertex_count, unsigned index_count)
+{
+    IDirect3DDevice8 * device = DX8Wrapper::_Get_D3D_Device8();
+
+    if (FAILED(device->CreateIndexBuffer
+    (
+        index_count*sizeof(WORD),
+        D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC,
+        D3DFMT_INDEX16,
+        D3DPOOL_DEFAULT,
+        &ShadowRingIndexBuffers[ring],
+        nullptr
+    )))
+    {
+        return false;
+    }
+
+    if (ShadowRingVertexBuffers[ring] == nullptr)
+    {
+        if (FAILED(device->CreateVertexBuffer
+        (
+            vertex_count*vertex_size,
+            D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC,
+            0,
+            D3DPOOL_DEFAULT,
+            &ShadowRingVertexBuffers[ring],
+            nullptr
+        )))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void DX8_RENDERER::Release_Shadow_Ring(RenderShadowRing ring)
+{
+    if (ShadowRingIndexBuffers[ring])
+    {
+        ShadowRingIndexBuffers[ring]->Release();
+    }
+    if (ShadowRingVertexBuffers[ring])
+    {
+        ShadowRingVertexBuffers[ring]->Release();
+    }
+    ShadowRingIndexBuffers[ring] = nullptr;
+    ShadowRingVertexBuffers[ring] = nullptr;
+}
+
+bool DX8_RENDERER::Has_Shadow_Ring(RenderShadowRing ring)
+{
+    return ShadowRingVertexBuffers[ring] != nullptr && ShadowRingIndexBuffers[ring] != nullptr;
+}
+
+bool DX8_RENDERER::Shadow_Ring_Fits(RenderShadowRing ring, int vertex_count, int index_count)
+{
+    return true;
+}
+
+bool DX8_RENDERER::Needs_Shadow_Decal_Sets()
+{
+    return false;
+}
+
+void DX8_RENDERER::Select_Shadow_Decal_Set(RenderShadowDecalSet set)
+{
+}
+
+bool DX8_RENDERER::Lock_Shadow_Ring_Vertices(RenderShadowRing ring, unsigned first, unsigned count, unsigned vertex_size, bool discard, void ** vertices)
+{
+    return ShadowRingVertexBuffers[ring]->Lock(first*vertex_size, count*vertex_size, vertices,
+        discard ? D3DLOCK_DISCARD : D3DLOCK_NOOVERWRITE) == D3D_OK;
+}
+
+void DX8_RENDERER::Unlock_Shadow_Ring_Vertices(RenderShadowRing ring)
+{
+    ShadowRingVertexBuffers[ring]->Unlock();
+}
+
+bool DX8_RENDERER::Lock_Shadow_Ring_Indices(RenderShadowRing ring, unsigned first, unsigned count, bool discard, unsigned short ** indices)
+{
+    return ShadowRingIndexBuffers[ring]->Lock(first*sizeof(short), count*sizeof(short), reinterpret_cast<void **>(indices),
+        discard ? D3DLOCK_DISCARD : D3DLOCK_NOOVERWRITE) == D3D_OK;
+}
+
+void DX8_RENDERER::Unlock_Shadow_Ring_Indices(RenderShadowRing ring)
+{
+    ShadowRingIndexBuffers[ring]->Unlock();
+}
+
+void DX8_RENDERER::Set_Shadow_Ring_Indices(RenderShadowRing ring, unsigned base_vertex)
+{
+    // Ronin @build 28/12/2026 DX9: the base vertex index goes with the draw (Draw_Triangles_Raw)
+    DX8Wrapper::_Get_D3D_Device8()->SetIndices(ShadowRingIndexBuffers[ring]);
+    ShadowBaseVertex = base_vertex;
+}
+
+void DX8_RENDERER::Set_Shadow_Ring_Stream(RenderShadowRing ring, unsigned vertex_size)
+{
+    DX8Wrapper::_Get_D3D_Device8()->SetStreamSource(0, ShadowRingVertexBuffers[ring], 0, vertex_size);
+}
+
+void DX8_RENDERER::Set_Shadow_Ring_Stream_Cached(RenderShadowRing ring, unsigned vertex_size)
+{
+    if (ShadowRingVertexBuffers[ring] != ShadowVolumeStream)
+    {
+        DX8Wrapper::_Get_D3D_Device8()->SetStreamSource(0, ShadowRingVertexBuffers[ring], 0, vertex_size);
+        ShadowVolumeStream = ShadowRingVertexBuffers[ring];
+    }
+}
+
+void DX8_RENDERER::Reset_Shadow_Volume_Stream()
+{
+    ShadowVolumeStream = nullptr;
+}
+
+void DX8_RENDERER::Set_Shadow_Volume_Stream(DX8VertexBufferClass * vb)
+{
+    if (vb->Get_DX8_Vertex_Buffer() != ShadowVolumeStream)
+    {
+        ShadowVolumeStream = vb->Get_DX8_Vertex_Buffer();
+        DX8Wrapper::_Get_D3D_Device8()->SetStreamSource(0, ShadowVolumeStream, 0, vb->FVF_Info().Get_FVF_Size());
+    }
+}
+
+void DX8_RENDERER::Set_Shadow_Volume_Buffers(DX8VertexBufferClass * vb, DX8IndexBufferClass * ib, unsigned base_vertex)
+{
+    DX8Wrapper::_Get_D3D_Device8()->SetIndices(ib->Get_DX8_Index_Buffer());
+    ShadowBaseVertex = base_vertex;
+}
+
+void DX8_RENDERER::Draw_Triangles_Raw(unsigned start_index, unsigned polygon_count, unsigned min_vertex_index, unsigned vertex_count)
+{
+    DX8Wrapper::_Get_D3D_Device8()->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, static_cast<INT>(ShadowBaseVertex), min_vertex_index, vertex_count, start_index, polygon_count);
+}
+
+void DX8_RENDERER::Unbind_Shadow_Buffers()
+{
+}
+
+bool DX8_RENDERER::Supports_Draped_Blob_Shadows()
+{
+    return false;
+}
+
+bool DX8_RENDERER::Supports_Superweapon_Lighting()
+{
+    return false;
+}
+
+bool DX8_RENDERER::Supports_Sun_Shadow_Map()
+{
+    return false;
+}
+
+bool DX8_RENDERER::Supports_Scene_Post_Process()
+{
+    return false;
+}
+
+bool DX8_RENDERER::Supports_Anisotropy_Level()
+{
+    return true;
+}
+
+bool DX8_RENDERER::Supports_Screen_Shot_Pixels()
+{
+    return false;
+}
+
+bool DX8_RENDERER::Needs_Planar_Particles_On_Water_Surface()
+{
+    return false;
+}
+
+bool DX8_RENDERER::Get_Adapter_Identifier(RenderAdapterIdentifier & adapter)
+{
+    const D3DADAPTER_IDENTIFIER9 & identifier = DX8Wrapper::Get_Current_Adapter_Identifier();
+    static_assert(sizeof(adapter.description) == sizeof(identifier.Description), "The adapter description sizes differ.");
+    static_assert(sizeof(adapter.driver) == sizeof(identifier.Driver), "The adapter driver sizes differ.");
+    memcpy(adapter.description, identifier.Description, sizeof(adapter.description));
+    memcpy(adapter.driver, identifier.Driver, sizeof(adapter.driver));
+    adapter.vendor_id = identifier.VendorId;
+    adapter.device_id = identifier.DeviceId;
+    adapter.driver_version = static_cast<std::uint64_t>(identifier.DriverVersion.QuadPart);
+    return true;
 }

@@ -183,7 +183,8 @@ void GenOnlineStartPatchCheck()
     // GenOnline @feature arcticdolphin 09/11/2026 One sign-in dialog shows every step of the Online path, without its layout the message boxes and the sign-in screen stay.
     GOSignInDialogOpen();
 
-#if defined(_WIN32)
+// A native ARM64 build keeps the logic floats of the Windows release, and an emulated x86 build reports an Intel processor here.
+#if defined(_WIN32) && !defined(_M_ARM64)
     SYSTEM_INFO SystemInfo;
     GetSystemInfo(&SystemInfo);
 
@@ -226,7 +227,8 @@ void GenOnlineStartPatchCheck()
         std::string pluginPath = std::format("plugins/{}/{}", strPlugin.c_str(), GenOnlinePluginPlatform::ModuleFileName(strPlugin).c_str());
 
 		UnicodeString strErrorMssage;
-        strErrorMssage.format(L"Failed to load the AntiCheat plugin from path: %hs. Please make sure the plugin is installed correctly.", pluginPath.c_str());
+        strErrorMssage.format(L"Failed to load the AntiCheat plugin from path: %hs. Reason: %hs. Please make sure the plugin is installed correctly.",
+            pluginPath.c_str(), GenOnlinePluginHost::GetPluginLoadError().c_str());
 
         showOnlineError(TheGameText->fetchOrSubstitute("GUI:ACErrorHeader", L"AntiCheat Error"),
 			strErrorMssage,

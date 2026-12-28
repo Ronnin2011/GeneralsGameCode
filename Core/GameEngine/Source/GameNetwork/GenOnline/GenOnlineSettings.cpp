@@ -15,6 +15,7 @@
 #include "GameNetwork/GenOnline/GenOnlineAuth.h"
 #include "Common/GlobalData.h"
 #include "GameLogic/GameLogic.h"
+#include "WW3D2/Renderer.h"
 
 #define SETTINGS_KEY_CAMERA "camera"
 #define SETTINGS_KEY_CAMERA_MIN_HEIGHT "min_height"
@@ -93,6 +94,9 @@
 
 #define SETTINGS_KEY_MAPS "maps"
 #define SETTINGS_KEY_MAPS_FAVOURITES "favourites"
+
+#define SETTINGS_KEY_LAUNCHER "launcher"
+#define SETTINGS_KEY_LAUNCHER_RELAUNCH "relaunch"
 
 #define SETTINGS_KEY_DATA "data"
 #define SETTINGS_KEY_DATA_INCLUDE "include"
@@ -296,6 +300,17 @@ void GenOnlineSettings::Load(void)
 	}
 	m_OverlayKeysJSON = overlayKeys.dump();
 
+	// launcher.relaunch says the launcher starts the game again on GenOnlineRelaunch::ExitCode, so only an overlay of that launcher may set it.
+	m_Launcher_Relaunch = false;
+	if (overlayKeys.contains(SETTINGS_KEY_LAUNCHER) && overlayKeys[SETTINGS_KEY_LAUNCHER].is_object())
+	{
+		const nlohmann::json& launcherSettings = overlayKeys[SETTINGS_KEY_LAUNCHER];
+		if (launcherSettings.contains(SETTINGS_KEY_LAUNCHER_RELAUNCH) && launcherSettings[SETTINGS_KEY_LAUNCHER_RELAUNCH].is_boolean())
+		{
+			m_Launcher_Relaunch = launcherSettings[SETTINGS_KEY_LAUNCHER_RELAUNCH].get<bool>();
+		}
+	}
+
 	bool bApplyDefaults = false;
 
 	{
@@ -433,7 +448,10 @@ void GenOnlineSettings::Load(void)
 				if (renderSettings.contains(SETTINGS_KEY_RENDER_BACKEND) && renderSettings[SETTINGS_KEY_RENDER_BACKEND].is_string())
 				{
 					const std::string backend = renderSettings[SETTINGS_KEY_RENDER_BACKEND].get<std::string>();
-					m_Render_Backend = backend == "d3d8" ? backend : std::string("d3d9ex");
+					if (!GenOnlineRenderBackends::FromName(backend, m_Render_Backend))
+					{
+						m_Render_Backend = GenOnlineRenderBackends::Default;
+					}
 				}
 
 				if (renderSettings.contains(SETTINGS_KEY_RENDER_FULLSCREEN_MODE) && renderSettings[SETTINGS_KEY_RENDER_FULLSCREEN_MODE].is_string())
@@ -744,7 +762,7 @@ void GenOnlineSettings::Load(void)
 		m_Render_Fxaa = false;
 		m_Render_Sharpen = false;
 		m_Render_VSync = GenOnlineClientOptions::VSyncDefault;
-		m_Render_Backend = "d3d9ex";
+		m_Render_Backend = GenOnlineRenderBackends::Default;
 		m_Render_FullscreenMode = "borderless";
 		m_Chat_LifeSeconds = 30;
 
@@ -771,6 +789,12 @@ void GenOnlineSettings::Load(void)
 
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "[Settings] settings.client.json is not usable (a value cannot be read), using the defaults this session and leaving the file untouched");
 		return;
+	}
+
+	if (!Render_Backend_Available(m_Render_Backend))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[Settings] render.backend is %s, which this build does not have, so it runs %s this session and keeps the setting",
+			GenOnlineRenderBackends::Name(m_Render_Backend), GenOnlineRenderBackends::Name(Render_RunningBackend()));
 	}
 
 	// The first save writes every setting, which fills the keys the file does not have yet.
@@ -977,7 +1001,7 @@ bool GenOnlineSettings::Save()
 					{SETTINGS_KEY_RENDER_UNLIT_PLAYER_COLORS, m_Render_UnlitPlayerColors},
 					{SETTINGS_KEY_RENDER_FXAA, m_Render_Fxaa},
 					{SETTINGS_KEY_RENDER_SHARPEN, m_Render_Sharpen},
-					{SETTINGS_KEY_RENDER_BACKEND, m_Render_Backend},
+					{SETTINGS_KEY_RENDER_BACKEND, GenOnlineRenderBackends::Name(m_Render_Backend)},
 					{SETTINGS_KEY_RENDER_FULLSCREEN_MODE, m_Render_FullscreenMode},
 				}
 		},
@@ -1216,11 +1240,7 @@ void GenOnlineSettings::Maps_PruneFavourites(const std::set<std::string>& existi
 // Superweapon effects option. Only bgfx renders them, so other builds report them off.
 static int superweaponEffectsEnabled()
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	return GenOnlineServicesManager::Settings.Graphics_SuperweaponEffects() ? 1 : 0;
-#else
-	return 0;
-#endif
+	return Renderer::Supports_Superweapon_Lighting() && GenOnlineServicesManager::Settings.Graphics_SuperweaponEffects() ? 1 : 0;
 }
 
 extern "C" int GGC_GetBgfxDynamicLightShadowsEnabled()
@@ -1237,8 +1257,8 @@ extern "C" int GGC_GetPCannonEnhancedEnabled()
 // original 3D and 2D shadows, so the stencil shadows are off while it is on.
 extern "C" int GGC_GetBgfxShadowMapEnabled()
 {
-#if defined(GGC_RENDER_BACKEND_BGFX) && RTS_ZEROHOUR
-	return GenOnlineServicesManager::Settings.Graphics_SunShadows() ? 1 : 0;
+#if RTS_ZEROHOUR
+	return Renderer::Supports_Sun_Shadow_Map() && GenOnlineServicesManager::Settings.Graphics_SunShadows() ? 1 : 0;
 #else
 	return 0;
 #endif
@@ -1256,9 +1276,9 @@ extern "C" void GGC_GetBgfxPostProcessParams(float * params)
 	{
 		return;
 	}
-#if defined(GGC_RENDER_BACKEND_BGFX) && RTS_ZEROHOUR
-	const bool sharpen = GenOnlineServicesManager::Settings.Graphics_Sharpen();
-	const bool fxaa = GenOnlineServicesManager::Settings.Graphics_Fxaa();
+#if RTS_ZEROHOUR
+	const bool sharpen = Renderer::Supports_Scene_Post_Process() && GenOnlineServicesManager::Settings.Graphics_Sharpen();
+	const bool fxaa = Renderer::Supports_Scene_Post_Process() && GenOnlineServicesManager::Settings.Graphics_Fxaa();
 #else
 	const bool sharpen = false;
 	const bool fxaa = false;

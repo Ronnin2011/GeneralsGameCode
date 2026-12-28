@@ -380,10 +380,8 @@ protected:
 	void fillWaterSea(WaterSeaInputs &in, IDirect3DBaseTexture9 *water, IDirect3DBaseTexture9 *edge, Real edgeScaleU, Bool riverShroud, Bool standing);
 	void drawReflective(const DynamicVBAccessClass &vb, const DynamicIBAccessClass &ib, Int primitives, Int vertexCount,
 		Bool river, Bool softEdge, UnsignedInt &draws, UnsignedInt &psDraws);
-#if defined(GGC_RENDER_BACKEND_BGFX)
 	// GenOnline @feature bobtista 14/12/2026 Fills the textures and settings shared by the bgfx water draws.
 	void fillWaterDraw(RenderWaterDraw &water);
-#endif
 
 	// snapshot methods for save/load
 	virtual void crc( Xfer *xfer ) override;

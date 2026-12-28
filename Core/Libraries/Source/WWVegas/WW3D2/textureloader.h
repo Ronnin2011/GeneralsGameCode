@@ -40,11 +40,13 @@
 #include <d3d9.h>  // Native DX9
 #include "WWLib/always.h"
 #include "texture.h"
+#include "RenderBackendFriends.h"
 
 class StringClass;
 
 class TextureLoadTaskClass;
 class TextureLoadTaskListClass;
+struct RenderTextureStaging;
 
 class TextureLoader
 {
@@ -63,14 +65,6 @@ public:
 		const StringClass& filename,
 		WW3DFormat surface_format,		// Pass WW3D_FORMAT_UNKNOWN if you don't care
 		bool allow_compression);
-
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	static bool Load_Surface_Image_Immediate(
-		const StringClass& filename,
-		WW3DFormat surface_format,
-		bool allow_compression,
-		SurfaceClass::SurfaceImageData &image);
-#endif
 
 	static void	Request_Thumbnail(TextureBaseClass* tc);
 
@@ -256,14 +250,9 @@ class TextureLoadTaskClass : public TextureLoadTaskListNodeClass
 
 		void						Apply							(bool initialize);
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-		void						Allocate_CPU_Texture_Staging();
-		void						Commit_CPU_Texture_Staging(bool initialize);
-		void						Apply_CPU_Missing_Texture(bool initialize);
-
-		bool						UseCPUTextureSnapshotStaging;
-		std::vector<TextureBaseClass::TextureMipSnapshot> StagedCPUTextureMips;
-#endif
+		friend class Renderer;
+		GGC_RENDER_BACKEND_FRIENDS
+		RenderTextureStaging*	Staging;
 
 		TextureBaseClass*		Texture;
 		IDirect3DBaseTexture8*	D3DTexture;

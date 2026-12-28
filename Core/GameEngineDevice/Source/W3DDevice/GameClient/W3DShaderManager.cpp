@@ -931,16 +931,10 @@ Bool ScreenMotionBlurFilter::postRender(FilterModes mode, Coord2D &scrollDelta,B
 			v[i].v0 = ((v[i].v0-center.y)*factor) + center.y;
 		}
 	}
-#if defined(GGC_RENDER_BACKEND_BGFX)
+	// @bugfix Ronin 17/01/2026 Route through wrapper to keep texture-stage tracking coherent in DX9
 	Renderer::Set_Texture_Alpha_Argument(0, 1, RenderTextureArg_Current);
 	Renderer::Set_Texture_Alpha_Argument(0, 2, RenderTextureArg_Texture);
 	Renderer::Set_Texture_Alpha_Operation(0, RenderTextureOp_SelectArg1);
-#else
-	// @bugfix Ronin 17/01/2026 Route through wrapper to keep texture-stage tracking coherent in DX9
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0, D3DTSS_ALPHAARG1, D3DTA_CURRENT);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0, D3DTSS_ALPHAARG2, D3DTA_TEXTURE);
-	DX8Wrapper::Set_DX8_Texture_Stage_State(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-#endif
 	if (!Renderer::Draw_View_Capture_Quad(RenderViewCapture_Tactical, v, 4, false))
 	{
 		reset();
@@ -2076,7 +2070,7 @@ Int CloudTextureShader::init()
 Int CloudTextureShader::set(Int stage)
 {
 	D3DXMATRIX curView;
-	DX8Wrapper::_Get_DX8_Transform(D3DTS_VIEW, curView);
+	Renderer::Get_Legacy_Transform(D3DTS_VIEW, curView);
 
 	D3DXMATRIX inv;
 	float det;
@@ -2158,10 +2152,12 @@ Int RoadShaderPixelShader::shutdown()
 
 Int RoadShaderPixelShader::init()
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	roadShader2Stage.init();
-	return FALSE;
-#else
+	if (!Renderer::Supports_Asm_Pixel_Shaders())
+	{
+		roadShader2Stage.init();
+		return FALSE;
+	}
+
 	Int res;
 
 	//this shader will also use the 2Stage shader for some of the passes so initialize it too.
@@ -2193,7 +2189,6 @@ Int RoadShaderPixelShader::init()
 		}
 	}
 	return FALSE;
-#endif
 }
 
 Int RoadShaderPixelShader::set(Int pass)
@@ -2530,10 +2525,8 @@ void W3DShaderManager::init()
 		Renderer::Initialize_View_Capture(RenderViewCapture_Tactical);
 	}
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
 	// GenOnline @feature bobtista 14/12/2026 The bgfx water draws need the water pixel shader modes created up front.
-	Renderer::Create_Effect_Resources(getChipset() >= DC_GENERIC_PIXEL_SHADER_1_1);
-#endif
+	Renderer::Create_Effect_Resources(res >= DC_GENERIC_PIXEL_SHADER_1_1);
 
 	W3DShaderInterface **shaders;
 
@@ -2570,10 +2563,8 @@ void W3DShaderManager::shutdown()
 	m_renderingToTexture = false;
 	m_currentShader = ST_INVALID;
 	m_currentFilter = FT_NULL_FILTER;
-#if defined(GGC_RENDER_BACKEND_BGFX)
 	// GenOnline @feature bobtista 14/12/2026 Releases the water pixel shader modes created in init.
 	Renderer::Release_Effect_Resources();
-#endif
 	//release any assets associated with a shader (vertex/pixel shaders, textures, etc.)
 	Int i = 0;
 	for (; i < W3DShaderManager::ST_MAX; i++) {
@@ -2665,7 +2656,6 @@ static RenderWorldProjection getCloudProjection()
 	return projection;
 }
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
 // GenOnline @feature bobtista 14/12/2026 Gives the bgfx water draw the terrain shroud texture and its world projection.
 RenderShroud W3DShaderManager::getShroud()
 {
@@ -2686,7 +2676,6 @@ RenderShroud W3DShaderManager::getShroud()
 	}
 	return shroud;
 }
-#endif
 
 RenderGroundMaps W3DShaderManager::getGroundMaps(TextureClass *cloudTexture, TextureClass *lightMapTexture)
 {
@@ -3787,11 +3776,7 @@ Int FlatTerrainShaderPixelShader::set(Int pass)
 	}else if (curStage==4) {
 		DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(m_dwBaseNoise2PixelShader);
 	}
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	Renderer::Set_Alpha_Blend_Enable(false);
-#else
-	DX8Wrapper::_Get_D3D_Device8()->SetRenderState(D3DRS_ALPHABLENDENABLE, false);
-#endif
+	Renderer::Set_Render_State_Raw(D3DRS_ALPHABLENDENABLE, false);
 	Renderer::Apply_Render_State_Changes();
 	Renderer::Bind_Texture_Raw(curStage, W3DShaderManager::getShaderTexture(3));
 	return TRUE;

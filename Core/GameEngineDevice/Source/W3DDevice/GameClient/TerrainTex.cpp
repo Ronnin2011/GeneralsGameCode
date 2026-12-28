@@ -57,9 +57,7 @@
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/Renderer.h"
 #include "d3dx9tex.h"
-#if defined(GGC_RENDER_BACKEND_BGFX)
 #include "WW3D2/formconv.h"
-#endif
 
 /******************************************************************************
 						TerrainTextureClass
@@ -110,35 +108,25 @@ int TerrainTextureClass::update(WorldHeightMap* htMap)
 
 int TerrainTextureClass::update(WorldHeightMap* htMap, Int texturePage)
 {
-	IDirect3DSurface8* surface_level;
 	D3DSURFACE_DESC surface_desc;
 	D3DLOCKED_RECT locked_rect;
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	MutableTextureMipView mip = Begin_Mip_Write(0);
-	if (!mip.Is_Valid())
+	RenderTextureLevel mip;
+	if (!Renderer::Describe_Texture_Level(this, 0, mip))
 	{
 		return 0;
 	}
-	surface_level = nullptr;
-	surface_desc.Format = WW3DFormat_To_D3DFormat(mip.Format);
-	surface_desc.Width = mip.Width;
-	surface_desc.Height = mip.Height;
-	locked_rect.pBits = mip.Data;
-	locked_rect.Pitch = mip.Pitch;
+	surface_desc.Format = WW3DFormat_To_D3DFormat(mip.format);
+	surface_desc.Width = mip.width;
+	surface_desc.Height = mip.height;
 	if (surface_desc.Width < TEXTURE_WIDTH)
 	{
-		return 0;
-	}
-#else
-	DX8_ErrorCode(Peek_Lockable_Texture()->GetSurfaceLevel(0, &surface_level));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
-	DX8_ErrorCode(surface_level->GetDesc(&surface_desc));
-	if (surface_desc.Width < TEXTURE_WIDTH) {
-		surface_level->Release();
+		Renderer::Release_Described_Texture_Level(this, 0, mip);
 		return 0;
 	}
 
-	DX8_ErrorCode(surface_level->LockRect(&locked_rect, nullptr, 0));
-#endif
+	Renderer::Lock_Described_Texture_Level(this, 0, mip);
+	locked_rect.pBits = mip.data;
+	locked_rect.Pitch = mip.pitch;
 
 #ifdef RTS_DEBUG
 	DEBUG_ASSERTCRASH((Int)surface_desc.Width >= TEXTURE_WIDTH, ("Bitmap too small."));
@@ -214,17 +202,11 @@ int TerrainTextureClass::update(WorldHeightMap* htMap, Int texturePage)
 			}
 		}
 	}
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	End_Mip_Write(0);
-	Generate_Mip_Levels();
-#else
-	surface_level->UnlockRect();
-	surface_level->Release();
-	DX8_ErrorCode(D3DXFilterTexture(Peek_Lockable_Texture(), nullptr, 0, D3DX_FILTER_BOX));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
+	Renderer::Unlock_Texture_Level(this, 0, mip);
+	Renderer::Generate_Texture_Mip_Levels(this);
 	if (WW3D::Get_Texture_Reduction()) {
-		Peek_D3D_Texture()->SetLOD(WW3D::Get_Texture_Reduction());
+		Renderer::Set_Texture_LOD(this, WW3D::Get_Texture_Reduction());
 	}
-#endif
 	return(surface_desc.Height);
 }
 
@@ -390,9 +372,7 @@ int TerrainTextureClass::update(WorldHeightMap *htMap)
 //=============================================================================
 void TerrainTextureClass::setLOD(Int LOD)
 {
-#if !defined(GGC_RENDER_BACKEND_BGFX)
-	if (Peek_D3D_Texture()) Peek_D3D_Texture()->SetLOD(LOD);
-#endif
+	Renderer::Set_Texture_LOD(this, LOD);
 }
 //=============================================================================
 // TerrainTextureClass::update
@@ -405,34 +385,26 @@ Bool TerrainTextureClass::updateFlat(WorldHeightMap *htMap, Int xCell, Int yCell
 {
 	// D3DTexture is our texture;
 
-	IDirect3DSurface8 *surface_level;
 	D3DSURFACE_DESC surface_desc;
 	D3DLOCKED_RECT locked_rect;
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	MutableTextureMipView mip = Begin_Mip_Write(0);
-	if (!mip.Is_Valid())
+	RenderTextureLevel mip;
+	if (!Renderer::Describe_Texture_Level(this, 0, mip))
 	{
 		return 0;
 	}
-	surface_level = nullptr;
-	surface_desc.Format = WW3DFormat_To_D3DFormat(mip.Format);
-	surface_desc.Width = mip.Width;
-	surface_desc.Height = mip.Height;
-	locked_rect.pBits = mip.Data;
-	locked_rect.Pitch = mip.Pitch;
-#else
-	DX8_ErrorCode(Peek_Lockable_Texture()->GetSurfaceLevel(0, &surface_level));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
-	DX8_ErrorCode(surface_level->GetDesc(&surface_desc));
-#endif
+	surface_desc.Format = WW3DFormat_To_D3DFormat(mip.format);
+	surface_desc.Width = mip.width;
+	surface_desc.Height = mip.height;
 	DEBUG_ASSERTCRASH((Int)surface_desc.Width == cellWidth*pixelsPerCell, ("Bitmap too small."));
 	DEBUG_ASSERTCRASH((Int)surface_desc.Height == cellWidth*pixelsPerCell, ("Bitmap too small."));
 	if (surface_desc.Width != cellWidth*pixelsPerCell) {
+		Renderer::Abandon_Described_Texture_Level(this, 0, mip);
 		return false;
 	}
 
-#if !defined(GGC_RENDER_BACKEND_BGFX)
-	DX8_ErrorCode(surface_level->LockRect(&locked_rect, nullptr, 0));
-#endif
+	Renderer::Lock_Described_Texture_Level(this, 0, mip);
+	locked_rect.pBits = mip.data;
+	locked_rect.Pitch = mip.pitch;
 
 
 	if (surface_desc.Format == D3DFMT_A1R5G5B5) {
@@ -467,14 +439,8 @@ Bool TerrainTextureClass::updateFlat(WorldHeightMap *htMap, Int xCell, Int yCell
 		}
 	}
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	End_Mip_Write(0);
-	Generate_Mip_Levels();
-#else
-	surface_level->UnlockRect();
-	surface_level->Release();
-	DX8_ErrorCode(D3DXFilterTexture(Peek_Lockable_Texture(), nullptr, 0, D3DX_FILTER_BOX));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
-#endif
+	Renderer::Unlock_Texture_Level(this, 0, mip);
+	Renderer::Generate_Texture_Mip_Levels(this);
 	return(surface_desc.Height);
 }
 
@@ -538,14 +504,9 @@ AlphaTerrainTextureClass::AlphaTerrainTextureClass( TextureClass *pBaseTex ):
 	TextureClass(8, 8,
 		WW3D_FORMAT_A1R5G5B5, MIP_LEVELS_1 )
 {
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	std::vector<TextureMipSnapshot> mips = pBaseTex->Get_CPU_Texture_Mips();
-	Set_CPU_Texture_Snapshot(std::move(mips));
-#else
 	// Attach the base texture's d3d texture.
 	// Ronin @feature 08/11/2026 DX9Ex: shared, so a reset under pool emulation hands over the base's new one.
-	Share_D3D_Texture(pBaseTex);
-#endif
+	Renderer::Share_Texture_Data(this, pBaseTex);
 }
 
 
@@ -826,26 +787,18 @@ int AlphaEdgeTextureClass::update(WorldHeightMap* htMap)
 
 int AlphaEdgeTextureClass::update(WorldHeightMap* htMap, Int texturePage)
 {
-	IDirect3DSurface8* surface_level;
 	D3DSURFACE_DESC surface_desc;
 	D3DLOCKED_RECT locked_rect;
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	MutableTextureMipView mip = Begin_Mip_Write(0);
-	if (!mip.Is_Valid())
+	RenderTextureLevel mip;
+	if (!Renderer::Lock_Texture_Level_Then_Describe(this, 0, mip))
 	{
 		return 0;
 	}
-	surface_level = nullptr;
-	surface_desc.Format = WW3DFormat_To_D3DFormat(mip.Format);
-	surface_desc.Width = mip.Width;
-	surface_desc.Height = mip.Height;
-	locked_rect.pBits = mip.Data;
-	locked_rect.Pitch = mip.Pitch;
-#else
-	DX8_ErrorCode(Peek_Lockable_Texture()->GetSurfaceLevel(0, &surface_level));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
-	DX8_ErrorCode(surface_level->LockRect(&locked_rect, nullptr, 0));
-	DX8_ErrorCode(surface_level->GetDesc(&surface_desc));
-#endif
+	surface_desc.Format = WW3DFormat_To_D3DFormat(mip.format);
+	surface_desc.Width = mip.width;
+	surface_desc.Height = mip.height;
+	locked_rect.pBits = mip.data;
+	locked_rect.Pitch = mip.pitch;
 
 	if (surface_desc.Format == D3DFMT_A8R8G8B8) {
 		Int cellX, cellY;
@@ -899,15 +852,9 @@ int AlphaEdgeTextureClass::update(WorldHeightMap* htMap, Int texturePage)
 			}
 		}
 	}
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	End_Mip_Write(0);
-	Generate_Mip_Levels();
-#else
-	surface_level->UnlockRect();
-	surface_level->Release();
-	DX8_ErrorCode(D3DXFilterTexture(Peek_Lockable_Texture(), nullptr, 0, D3DX_FILTER_BOX));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
-#endif
-	return surface_desc.Height;
+	Renderer::Unlock_Texture_Level(this, 0, mip);
+	Renderer::Generate_Texture_Mip_Levels(this);
+	return(surface_desc.Height);
 }
 
 void AlphaEdgeTextureClass::Apply(unsigned int stage)

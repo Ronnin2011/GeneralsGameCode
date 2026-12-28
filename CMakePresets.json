@@ -246,6 +246,19 @@
             }
         },
         {
+            "name": "win32-vcpkg-multi",
+            "inherits": "win32-vcpkg",
+            "displayName": "Windows 32bit VCPKG Release (D3D9Ex and bgfx)",
+            "description": "Zero Hour game only, with the D3D9Ex and bgfx DX11 backends in one exe that picks one at startup",
+            "cacheVariables": {
+                "GGC_RENDER_BACKEND": "multi",
+                "GGC_BGFX_RENDERER": "dx11",
+                "RTS_BUILD_GENERALS": "OFF",
+                "RTS_BUILD_GENERALS_TOOLS": "OFF",
+                "RTS_BUILD_ZEROHOUR_TOOLS": "OFF"
+            }
+        },
+        {
             "name": "win64-vcpkg-bgfx-sdl3",
             "inherits": "default-vcpkg",
             "displayName": "Windows 64bit VCPKG Release (bgfx, SDL3)",
@@ -273,6 +286,19 @@
                 "jetbrains.com/clion": {
                     "toolchain": "Visual Studio"
                 }
+            }
+        },
+        {
+            "name": "win-arm64-vcpkg-bgfx-sdl3",
+            "inherits": "win64-vcpkg-bgfx-sdl3",
+            "displayName": "Windows ARM64 VCPKG Release (bgfx, SDL3)",
+            "description": "Zero Hour game only for Windows on Arm, with bgfx DX11, SDL3, OpenAL Soft and FFmpeg.",
+            "architecture": {
+                "value": "ARM64",
+                "strategy": "external"
+            },
+            "cacheVariables": {
+                "VCPKG_TARGET_TRIPLET": "arm64-windows-static-md"
             }
         },
         {
@@ -506,10 +532,25 @@
             "targets": ["z_generals"]
         },
         {
+            "name": "win32-vcpkg-multi",
+            "configurePreset": "win32-vcpkg-multi",
+            "displayName": "Build Windows 32bit VCPKG Release (D3D9Ex and bgfx)",
+            "description": "Build Windows 32bit VCPKG Release (D3D9Ex and bgfx)",
+            "configuration": "Release"
+        },
+        {
             "name": "win64-vcpkg-bgfx-sdl3",
             "configurePreset": "win64-vcpkg-bgfx-sdl3",
             "displayName": "Build Windows 64bit VCPKG Release (bgfx, SDL3)",
             "description": "Build Windows 64bit VCPKG Release (bgfx, SDL3)",
+            "configuration": "Release",
+            "targets": ["z_generals"]
+        },
+        {
+            "name": "win-arm64-vcpkg-bgfx-sdl3",
+            "configurePreset": "win-arm64-vcpkg-bgfx-sdl3",
+            "displayName": "Build Windows ARM64 VCPKG Release (bgfx, SDL3)",
+            "description": "Build Windows ARM64 VCPKG Release (bgfx, SDL3)",
             "configuration": "Release",
             "targets": ["z_generals"]
         },
@@ -644,6 +685,14 @@
                 "GAME_EXECUTABLE": "C:/Program Files (x86)/Steam/steamapps/common/Command & Conquer Generals - Zero Hour/generalszh.exe",
                 "GAME_ARGS": "-win -quickstart -xres 1280 -yres 720"
             }
+        },
+        {
+            "name": "win32-vcpkg-multi",
+            "inherits": "default",
+            "configurePreset": "win32-vcpkg-multi",
+            "displayName": "Test Windows 32bit VCPKG Release (D3D9Ex and bgfx)",
+            "description": "Test Windows 32bit VCPKG Release (D3D9Ex and bgfx)",
+            "configuration": "Release"
         }
     ],
     "workflowPresets": [
@@ -800,6 +849,19 @@
                 {
                     "type": "build",
                     "name": "win32-vcpkg-bgfx-sdl3"
+                }
+            ]
+        },
+        {
+            "name": "win32-vcpkg-multi",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "win32-vcpkg-multi"
+                },
+                {
+                    "type": "build",
+                    "name": "win32-vcpkg-multi"
                 }
             ]
         },

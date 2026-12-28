@@ -97,10 +97,8 @@ enum
 #include "WW3D2/mesh.h"
 #include "WW3D2/meshmdl.h"
 #include "d3dx9tex.h"
-#include <algorithm>
-#if defined(GGC_RENDER_BACKEND_BGFX)
 #include "WW3D2/formconv.h"
-#endif
+#include <algorithm>
 
 
 // If TEST_AND_BLEND is defined, it will do an alpha test and blend.  Otherwise just alpha test. jba. [5/30/2003]
@@ -145,27 +143,18 @@ int W3DTreeBuffer::W3DTreeTextureClass::update(W3DTreeBuffer *buffer)
 	Get_Filter().Set_U_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
 	Get_Filter().Set_V_Addr_Mode(TextureFilterClass::TEXTURE_ADDRESS_CLAMP);
 
-	IDirect3DSurface8 *surface_level;
 	D3DSURFACE_DESC surface_desc;
 	D3DLOCKED_RECT locked_rect;
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	MutableTextureMipView mip = Begin_Mip_Write(0);
-	if (!mip.Is_Valid())
+	RenderTextureLevel mip;
+	if (!Renderer::Lock_Texture_Level(this, 0, mip))
 	{
 		return 0;
 	}
-	surface_level = nullptr;
-	surface_desc.Format = WW3DFormat_To_D3DFormat(mip.Format);
-	surface_desc.Width = mip.Width;
-	surface_desc.Height = mip.Height;
-	locked_rect.pBits = mip.Data;
-	locked_rect.Pitch = mip.Pitch;
-#else
-	DX8_ErrorCode(Peek_Lockable_Texture()->GetSurfaceLevel(0, &surface_level));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
-	DX8_ErrorCode(surface_level->GetDesc(&surface_desc));
-
-	DX8_ErrorCode(surface_level->LockRect(&locked_rect, nullptr, 0));
-#endif
+	surface_desc.Format = WW3DFormat_To_D3DFormat(mip.format);
+	surface_desc.Width = mip.width;
+	surface_desc.Height = mip.height;
+	locked_rect.pBits = mip.data;
+	locked_rect.Pitch = mip.pitch;
 
 	Int tilePixelExtent = TILE_PIXEL_EXTENT;
 //	Int numRows = surface_desc.Height/(tilePixelExtent+TILE_OFFSET);
@@ -214,17 +203,11 @@ int W3DTreeBuffer::W3DTreeTextureClass::update(W3DTreeBuffer *buffer)
 		}
 
 	}
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	End_Mip_Write(0);
-	Generate_Mip_Levels();
-#else
-	DX8_ErrorCode(surface_level->UnlockRect());
-	surface_level->Release();
-	DX8_ErrorCode(D3DXFilterTexture(Peek_Lockable_Texture(), nullptr, (UINT)0, D3DX_FILTER_BOX));	// Ronin @feature 08/11/2026 DX9Ex: the lockable copy
+	Renderer::Unlock_Texture_Level_Checked(this, 0, mip);
+	Renderer::Generate_Texture_Mip_Levels(this);
 	if (WW3D::Get_Texture_Reduction()) {
-		DX8_ErrorCode(Peek_D3D_Texture()->SetLOD((DWORD)WW3D::Get_Texture_Reduction()));
+		Renderer::Set_Texture_LOD_Checked(this, WW3D::Get_Texture_Reduction());
 	}
-#endif
 	return(surface_desc.Height);
 }
 
@@ -320,16 +303,12 @@ ShaderClass ShaderClass::_PresetAlpha2DShader(SC_ALPHA_2D);
 //         Private Functions
 //-----------------------------------------------------------------------------
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-extern "C" int GGC_GetBgfxSunShadowCullBox(float * center3, float * radius);
-extern "C" int GGC_GetBgfxSunShadowReach(const float * center3, float radius, float * reachCenter3, float * reachRadius);
-
 // GenOnline @bugfix bobtista 16/12/2026 An off camera tree inside the sun shadow cull sphere stays visible so its shadow reaches the visible ground.
 static Bool isInSunShadowCull(const SphereClass &bounds, const CameraClass *camera)
 {
 	float center[3] = { 0.0f, 0.0f, 0.0f };
 	float radius = 0.0f;
-	if (GGC_GetBgfxSunShadowCullBox(center, &radius) == 0 || radius <= 0.0f)
+	if (!Renderer::Get_Sun_Shadow_Cull_Sphere(center, &radius) || radius <= 0.0f)
 	{
 		return false;
 	}
@@ -345,13 +324,12 @@ static Bool isInSunShadowCull(const SphereClass &bounds, const CameraClass *came
 	const float casterCenter[3] = { bounds.Center.X, bounds.Center.Y, bounds.Center.Z };
 	float reachCenter[3];
 	float reachRadius = 0.0f;
-	if (GGC_GetBgfxSunShadowReach(casterCenter, bounds.Radius, reachCenter, &reachRadius) == 0)
+	if (!Renderer::Get_Sun_Shadow_Reach(casterCenter, bounds.Radius, reachCenter, &reachRadius))
 	{
 		return true;
 	}
 	return !camera->Cull_Sphere(SphereClass(Vector3(reachCenter[0], reachCenter[1], reachCenter[2]), reachRadius));
 }
-#endif
 
 //=============================================================================
 // W3DTreeBuffer::cull
@@ -402,12 +380,10 @@ void W3DTreeBuffer::cull(const CameraClass * camera)
 			mirrored.Center.Z = 2.0f * TheWaterMirror.level - mirrored.Center.Z;
 			visible = !camera->Cull_Sphere(mirrored);
 		}
-#if defined(GGC_RENDER_BACKEND_BGFX)
 		if (!visible)
 		{
 			visible = isInSunShadowCull(m_trees[curTree].bounds, camera);
 		}
-#endif
 		if (visible != m_trees[curTree].visible) {
 			m_trees[curTree].visible=visible;
 			m_anythingChanged = true;

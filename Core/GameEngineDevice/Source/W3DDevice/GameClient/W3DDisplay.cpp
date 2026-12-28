@@ -107,6 +107,7 @@ static void drawFramerateBar();
 #include "WWLib/registry.h"
 #include "WW3D2/ww3d.h"
 #include "WW3D2/Renderer.h"
+#include "WW3D2/RenderBackend.h"
 #include "WW3D2/predlod.h"
 #include "WW3D2/part_emt.h"
 #include "WW3D2/part_ldr.h"
@@ -647,13 +648,18 @@ struct OptionsResolution { int w; int h; };
 
 extern SDL_Window *TheSDL3Window;
 
-// Sizes a window in game resolution units. On Linux the window has SDL_WINDOW_HIGH_PIXEL_DENSITY, so on a scaled
+#if defined(__APPLE__)
+// GenOnline @bugfix bobtista 23/12/2026 Set by the main menu while it follows a resized window, so a mode change from the options always applies.
+Bool TheGameFollowsWindowSize = FALSE;
+#endif
+
+// Sizes a window in game resolution units. On Linux and macOS the window has SDL_WINDOW_HIGH_PIXEL_DENSITY, so on a scaled
 // desktop the game resolution is the window size in pixels and SDL takes the size in points: divide by the density.
 // Elsewhere everything stays in points. SDL rounds, so read the real size back with GetGameWindowSize.
 static void SetGameWindowSize(int pixelW, int pixelH)
 {
 	float density = 1.0f;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	const float windowDensity = SDL_GetWindowPixelDensity(TheSDL3Window);
 	if (windowDensity > 0.0f)
 	{
@@ -665,7 +671,7 @@ static void SetGameWindowSize(int pixelW, int pixelH)
 
 static void GetGameWindowSize(int *w, int *h)
 {
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	SDL_GetWindowSizeInPixels(TheSDL3Window, w, h);
 #else
 	SDL_GetWindowSize(TheSDL3Window, w, h);
@@ -683,7 +689,7 @@ static void LogGameWindow(const char *what, int gameW, int gameH)
 		(SDL_GetWindowFlags(TheSDL3Window) & SDL_WINDOW_FULLSCREEN) != 0 ? 1 : 0);
 }
 
-// The desktop size in game resolution units (pixels on Linux, points elsewhere).
+// The desktop size in game resolution units (pixels on Linux and macOS, points elsewhere).
 static bool GetGameDesktopSize(int *w, int *h)
 {
 	const SDL_DisplayMode *desktop = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(TheSDL3Window));
@@ -692,7 +698,7 @@ static bool GetGameDesktopSize(int *w, int *h)
 		return false;
 	}
 	float density = 1.0f;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	density = desktop->pixel_density > 0.0f ? desktop->pixel_density : 1.0f;
 #endif
 	*w = (int)std::lround(desktop->w * density);
@@ -708,7 +714,7 @@ static void SetGameFullscreenMode(int &xres, int &yres)
 	const SDL_DisplayID display = SDL_GetDisplayForWindow(TheSDL3Window);
 	SDL_DisplayMode mode;
 	bool isDesktopSize = false;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 	// The native size in pixels is the desktop itself; a mode search would match it in points. The other
 	// modes report a density of 1 (Wayland emulates them), so they are searched with the size as it is.
 	int desktopW = 0;
@@ -721,6 +727,14 @@ static void SetGameFullscreenMode(int &xres, int &yres)
 	}
 	else if (SDL_GetClosestFullscreenDisplayMode(display, xres, yres, 0.0f, false, &mode))
 	{
+#if defined(__APPLE__)
+		// GenOnline @bugfix bobtista 22/12/2026 A display mode switch during the exit from a fullscreen Space leaves the window smaller than the display, so the window leaves the Space first.
+		if ((SDL_GetWindowFlags(TheSDL3Window) & SDL_WINDOW_FULLSCREEN) != 0 && SDL_GetWindowFullscreenMode(TheSDL3Window) == nullptr)
+		{
+			SDL_SetWindowFullscreen(TheSDL3Window, false);
+			SDL_SyncWindow(TheSDL3Window);
+		}
+#endif
 		SDL_SetWindowFullscreenMode(TheSDL3Window, &mode);
 		xres = (int)std::lround(mode.w * mode.pixel_density);
 		yres = (int)std::lround(mode.h * mode.pixel_density);
@@ -888,11 +902,9 @@ void W3DDisplay::getDisplayModeDescription(Int modeIndex, Int *xres, Int *yres, 
 
 void W3DDisplay::setGamma(Real gamma, Real bright, Real contrast, Bool calibrate)
 {
-#if defined(GENONLINE) && defined(GGC_RENDER_BACKEND_BGFX)
-	// GenOnline @bugfix bobtista 13/12/2026 The bgfx backend changes only the game picture, so a window takes the brightness too.
-#elif defined(GENONLINE)
+#if defined(GENONLINE)
 	// GenOnline @bugfix arcticdolphin 07/12/2026 The D3D9Ex backend changes only the game picture, so a window takes the brightness too.
-	if (m_windowed && !DX8Wrapper::Is_GenOnline_Shader_Gamma())
+	if (m_windowed && !Renderer::Supports_Windowed_Gamma())
 		return;
 #else
 	if (m_windowed)
@@ -946,31 +958,39 @@ Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt
 	const UnsignedInt oldBitDepth = getBitDepth();
 	const Bool oldWindowed = getWindowed();
 	const bool oldBorderless = DX8Wrapper::Is_Borderless_Running();	// Ronin @feature 05/12/2026 DX9: put back if the change fails
-#if defined(GENONLINE) && !defined(GGC_RENDER_BACKEND_BGFX)
+#if defined(GENONLINE)
 	// GenOnline @feature arcticdolphin 01/12/2026 The fullscreen mode of settings.client.json comes with every mode change, so it can change while running.
-	DX8Wrapper::Set_GenOnline_Borderless(GenOnlineServicesManager::Settings.Render_UseBorderless());
+	Renderer::Set_Present_Borderless(GenOnlineServicesManager::Settings.Render_UseBorderless());
 	// GenOnline @feature arcticdolphin 03/12/2026 A change of the vsync setting reaches the running device through this reset.
-	DX8Wrapper::Set_GenOnline_VSync(GenOnlineServicesManager::Settings.Graphics_VSync());
+	Renderer::Set_Present_VSync(GenOnlineServicesManager::Settings.Graphics_VSync());
 	// GenOnline @feature arcticdolphin 09/12/2026 A change of the antialiasing level reaches the running device through this reset.
-	DX8Wrapper::Set_GenOnline_MSAA(static_cast<D3DMULTISAMPLE_TYPE>(TheGlobalData->m_antiAliasLevel));
+	Renderer::Set_Present_MSAA_Level(TheGlobalData->m_antiAliasLevel);
 	TheWritableGlobalData->m_antiAliasLevel = static_cast<UnsignedInt>(DX8Wrapper::Get_Anti_Aliasing_Level());	// Ronin @build 14/12/2026 DX9: our AA level
-#elif defined(GENONLINE)
-	// GenOnline @bugfix bobtista 13/12/2026 The vsync and antialiasing options reach the bgfx device through this mode change.
-	WW3D::Set_Ext_Swap_Interval(GenOnlineServicesManager::Settings.Graphics_VSync() ? 1 : 0);
-	WW3D::Set_MSAA_Mode(static_cast<WW3D::MultiSampleModeEnum>(TheGlobalData->m_antiAliasLevel));
-	TheWritableGlobalData->m_antiAliasLevel = static_cast<UnsignedInt>(WW3D::Get_MSAA_Mode());
 #endif
 
 #if defined(SAGE_USE_SDL3)
 	extern SDL_Window *TheSDL3Window;
 	if (TheSDL3Window != nullptr)
 	{
-		if (windowed)
+#if defined(__APPLE__)
+		// GenOnline @bugfix bobtista 22/12/2026 A window that already has the size stays as it is, because the green button puts a windowed game into fullscreen and the code below takes it out again.
+		int currentW = 0;
+		int currentH = 0;
+		GetGameWindowSize(&currentW, &currentH);
+		const bool keepWindow = TheGameFollowsWindowSize && currentW == (int)xres && currentH == (int)yres;
+#else
+		const bool keepWindow = false;
+#endif
+		if (keepWindow)
+		{
+			SDL_SyncWindow(TheSDL3Window);
+		}
+		else if (windowed)
 		{
 			SDL_SetWindowFullscreen(TheSDL3Window, false);
 			SetGameWindowSize((int)xres, (int)yres);
 			SDL_SyncWindow(TheSDL3Window);
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 			// the pixel size after rounding through points is the size bgfx renders, so the game uses it
 			int realW = 0;
 			int realH = 0;
@@ -1002,7 +1022,7 @@ Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt
 #endif
 			{
 				SetGameFullscreenMode(modeW, modeH);
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 				// the size of the mode SDL switches to is the size bgfx renders, so the game uses it
 				xres = (UnsignedInt)modeW;
 				yres = (UnsignedInt)modeH;
@@ -1208,6 +1228,45 @@ static void genOnlineRenderLog(const char *line)
 }
 
 #endif
+#if defined(GGC_RENDER_MULTI_BACKEND)
+// GenOnline @feature bobtista 22/12/2026 A bgfx that cannot create its Direct3D 11 device runs D3D9Ex for this session and keeps render.backend.
+static void genOnlineSelectRenderBackend()
+{
+	GenOnlineRenderBackend backend = GenOnlineServicesManager::Settings.Render_RunningBackend();
+	if (backend == GenOnlineRenderBackend::Bgfx && !Renderer_Bgfx_Preflight())
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[RENDER] bgfx found no Direct3D 11 device of feature level 11_0, so this session runs d3d9ex and keeps render.backend");
+		backend = GenOnlineRenderBackend::D3D9Ex;
+	}
+	Renderer_Select_Backend(backend == GenOnlineRenderBackend::Bgfx ? Renderer_Bgfx_Backend() : Renderer_DX8_Backend());
+	GenOnlineServicesManager::Settings.Render_SetSessionBackend(backend);
+}
+
+// GenOnline @feature bobtista 22/12/2026 A bgfx that fails to start retries with D3D9Ex and the present options it needs.
+static Bool genOnlineRetryRenderWithD3D9Ex()
+{
+	GenOnlineSettings &settings = GenOnlineServicesManager::Settings;
+	if (settings.Render_RunningBackend() != GenOnlineRenderBackend::Bgfx)
+	{
+		return FALSE;
+	}
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "[RENDER] bgfx failed to start, so this session runs d3d9ex and keeps render.backend");
+	Renderer_Select_Backend(Renderer_DX8_Backend());
+	settings.Render_SetSessionBackend(GenOnlineRenderBackend::D3D9Ex);
+	GenOnlineServicesManager::TagRenderBackend();
+	Renderer::Set_Present_Device_Options(settings.Render_UseD3D9Ex(), settings.Render_UseBorderless());
+	Renderer::Set_Present_VSync(settings.Graphics_VSync());
+	if (!TheGlobalData->m_windowed && Renderer::Is_Present_Borderless())
+	{
+		MONITORINFO monitor = {sizeof(MONITORINFO)};
+		::GetMonitorInfo(::MonitorFromWindow(ApplicationHWnd, MONITOR_DEFAULTTOPRIMARY), &monitor);
+		TheWritableGlobalData->m_xResolution = monitor.rcMonitor.right - monitor.rcMonitor.left;
+		TheWritableGlobalData->m_yResolution = monitor.rcMonitor.bottom - monitor.rcMonitor.top;
+	}
+	return WW3D::Init( ApplicationHWnd ) == WW3D_ERROR_OK;
+}
+
+#endif
 void W3DDisplay::init()
 {
 
@@ -1225,6 +1284,13 @@ void W3DDisplay::init()
 		return;
 
 	}
+#if defined(GGC_RENDER_MULTI_BACKEND)
+	// GenOnline @feature bobtista 22/12/2026 The render backend is picked before any backend work, and a headless run stays on the D3D8 backend.
+	if (!TheGlobalData->m_headless)
+	{
+		genOnlineSelectRenderBackend();
+	}
+#endif
 	// Override the W3D File system
 	TheW3DFileSystem = NEW W3DFileSystem;
 
@@ -1304,11 +1370,11 @@ void W3DDisplay::init()
 		// GenOnline @feature arcticdolphin 02/12/2026 Render backend lines go to the release log, so a tester log shows device and texture failures.
 		DX8Wrapper::Set_GenOnline_Log(genOnlineRenderLog);
 #endif
-#if defined(GENONLINE) && !defined(GGC_RENDER_BACKEND_BGFX)
+#if defined(GENONLINE)
 		// GenOnline @feature arcticdolphin 22/11/2026 The render settings of settings.client.json pick the Direct3D backend before it starts.
-		DX8Wrapper::Set_GenOnline_Render_Backend(GenOnlineServicesManager::Settings.Render_UseD3D9Ex(), GenOnlineServicesManager::Settings.Render_UseBorderless());
+		Renderer::Set_Present_Device_Options(GenOnlineServicesManager::Settings.Render_UseD3D9Ex(), GenOnlineServicesManager::Settings.Render_UseBorderless());
 		// GenOnline @feature arcticdolphin 03/12/2026 The vsync setting of settings.client.json is in place before the first device is created.
-		DX8Wrapper::Set_GenOnline_VSync(GenOnlineServicesManager::Settings.Graphics_VSync());
+		Renderer::Set_Present_VSync(GenOnlineServicesManager::Settings.Graphics_VSync());
 #else
 		// Ronin @feature 05/12/2026 DX9: Options.ini DisplayMode = Borderless, before the device exists (GO's build: its settings)
 		DX8Wrapper::Set_Borderless(OptionPreferences().getDisplayMode(0) == 1);
@@ -1321,19 +1387,20 @@ void W3DDisplay::init()
 			TheWritableGlobalData->m_xResolution = monitor.rcMonitor.right - monitor.rcMonitor.left;
 			TheWritableGlobalData->m_yResolution = monitor.rcMonitor.bottom - monitor.rcMonitor.top;
 		}
-#if defined(GENONLINE) && defined(GGC_RENDER_BACKEND_BGFX)
-		// GenOnline @bugfix bobtista 13/12/2026 The vsync setting is in place before the bgfx device starts, which takes it in its init flags.
-		WW3D::Set_Ext_Swap_Interval(GenOnlineServicesManager::Settings.Graphics_VSync() ? 1 : 0);
-#endif
 #if defined(SAGE_USE_SDL3)
 		// TheSuperHackers @bugfix bobtista 04/12/2026 The bgfx backend takes the SDL window. ApplicationHWnd is the native window on Windows and null when headless.
 		extern SDL_Window *TheSDL3Window;
 		if (WW3D::Init( ApplicationHWnd != nullptr ? (void *)TheSDL3Window : nullptr ) != WW3D_ERROR_OK)
+#elif defined(GGC_RENDER_MULTI_BACKEND)
+		if (WW3D::Init( ApplicationHWnd ) != WW3D_ERROR_OK && !genOnlineRetryRenderWithD3D9Ex())
 #else
 		if (WW3D::Init( ApplicationHWnd ) != WW3D_ERROR_OK)
 #endif
 			throw ERROR_INVALID_D3D;	//failed to initialize.  User probably doesn't have DX 8.1
 
+#if defined(GGC_RENDER_MULTI_BACKEND)
+genOnlineRenderSetup:
+#endif
 		WW3D::Set_Prelit_Mode( WW3D::PRELIT_MODE_LIGHTMAP_MULTI_PASS );
 		WW3D::Set_Collision_Box_Display_Mask(0x00);	///<set to 0xff to make collision boxes visible
 		WW3D::Enable_Static_Sort_Lists(true);
@@ -1437,11 +1504,11 @@ void W3DDisplay::init()
 					SDL_SetWindowPosition(TheSDL3Window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
 					SDL_SyncWindow(TheSDL3Window);
 				}
-#if !defined(__linux__)
+#if !defined(__linux__) && !defined(__APPLE__)
 				else
 #endif
 				{
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 					// Fullscreen starts at the desktop size; switch to the saved resolution when it is another one,
 					// or the choice from the options never survives a restart.
 					int startW = 0, startH = 0;
@@ -1451,6 +1518,15 @@ void W3DDisplay::init()
 #if defined(GENONLINE)
 					// GenOnline @bugfix bobtista 13/12/2026 Borderless stays at the desktop size it starts at.
 					keepDesktop = GenOnlineServicesManager::Settings.Render_UseBorderless();
+#endif
+#if defined(__APPLE__)
+					// GenOnline @feature bobtista 22/12/2026 The desktop size needs no switch, and the fullscreen window is smaller than it on a display with a camera housing.
+					int desktopW = 0;
+					int desktopH = 0;
+					if (GetGameDesktopSize(&desktopW, &desktopH) && desktopW == (int)getWidth() && desktopH == (int)getHeight())
+					{
+						keepDesktop = true;
+					}
 #endif
 					if (!TheGlobalData->m_windowed && !keepDesktop && getWidth() > 0 && getHeight() > 0
 						&& ((int)getWidth() != startW || (int)getHeight() != startH))
@@ -1491,11 +1567,33 @@ void W3DDisplay::init()
 				getBitDepth(),
 				getWindowed(),
 				true );
+#if defined(GGC_RENDER_MULTI_BACKEND)
+			if (renderDeviceError != WW3D_ERROR_OK && GenOnlineServicesManager::Settings.Render_RunningBackend() == GenOnlineRenderBackend::Bgfx)
+			{
+				break;
+			}
+#endif
 
 			++attempt;
 		}
 		while (attempt < 3 && renderDeviceError != WW3D_ERROR_OK);
 
+#if defined(GGC_RENDER_MULTI_BACKEND)
+		// GenOnline @fix bobtista 23/12/2026 A bgfx device that fails to start shuts WW3D down and runs the display setup again with D3D9Ex.
+		if (renderDeviceError != WW3D_ERROR_OK && GenOnlineServicesManager::Settings.Render_RunningBackend() == GenOnlineRenderBackend::Bgfx)
+		{
+			m_2DRender->Reset();
+			delete m_2DRender;
+			m_2DRender = nullptr;
+			WW3D::Shutdown();
+			if (!genOnlineRetryRenderWithD3D9Ex())
+			{
+				WWMath::Shutdown();
+				throw ERROR_INVALID_D3D;
+			}
+			goto genOnlineRenderSetup;
+		}
+#endif
 		if (renderDeviceError != WW3D_ERROR_OK)
 		{
 #else
@@ -2965,12 +3063,7 @@ AGAIN:
 #if defined(GENONLINE)
 				// Sorted geometry is drawn here so that only the Present below is timed as a wait.
 				SortingRendererClass::Flush();
-#if defined(GGC_RENDER_BACKEND_BGFX)
-				// GenOnline @bugfix bobtista 13/12/2026 The bgfx swap interval is 0 without vsync, not the D3D immediate constant.
-				AdaptiveQuality::get().notePresentMode(WW3D::Is_Windowed(), WW3D::Get_Ext_Swap_Interval() != 0);
-#else
-				AdaptiveQuality::get().notePresentMode(WW3D::Is_Windowed(), WW3D::Get_Ext_Swap_Interval() != (long)D3DPRESENT_INTERVAL_IMMEDIATE);
-#endif
+				AdaptiveQuality::get().notePresentMode(WW3D::Is_Windowed(), Renderer::Is_Present_VSync());
 				const long long presentStart = AdaptiveQuality::now();
 #endif
 				// render is all done!

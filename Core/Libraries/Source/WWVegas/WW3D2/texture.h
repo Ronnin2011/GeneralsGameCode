@@ -66,10 +66,8 @@ typedef IDirect3DSurface9 IDirect3DSurface8;
 #include "WWLib/wwstring.h"
 #include "WWMath/vector3.h"
 #include "texturefilter.h"
-#if defined(GGC_RENDER_BACKEND_BGFX)
 #include "RenderTypes.h"
-#include <vector>
-#endif
+#include "RenderBackendFriends.h"
 
 class DX8Wrapper;
 class TextureLoader;
@@ -86,6 +84,8 @@ class TextureBaseClass : public RefCountClass
 	friend class DX8TextureTrackerClass;  //(gth) so it can call Poke_Texture,
 	friend class DX8ZTextureTrackerClass;
 	friend class DX8ShadowTextureTrackerClass;
+	friend class Renderer;
+	GGC_RENDER_BACKEND_FRIENDS
 
 public:
 
@@ -120,11 +120,7 @@ public:
 
 	// Names
 	void	Set_Texture_Name(const char * name);
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	void	Set_Full_Path(const char * path)			{ FullPath = path; NameFlags = 0; }
-#else
-	void	Set_Full_Path(const char * path)			{ FullPath = path; }
-#endif
+	void	Set_Full_Path(const char * path);
 	const StringClass& Get_Texture_Name() const		{ return Name; }
 	const StringClass& Get_Full_Path() const			{ if (FullPath.Is_Empty ()) return Name; return FullPath; }
 
@@ -236,30 +232,10 @@ public:
 	// Show `source`'s D3D texture (held), followed when a reset under the emulation recreates it.
 	void Share_D3D_Texture(TextureBaseClass *source);
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	struct TextureMipSnapshot
-	{
-		unsigned Width;
-		unsigned Height;
-		unsigned Pitch;
-		WW3DFormat Format;
-		std::vector<unsigned char> Data;
-	};
-
-	const std::vector<TextureMipSnapshot>& Get_CPU_Texture_Mips() const { return CPUTextureMips; }
-	bool Has_CPU_Texture_Mips() const { return !CPUTextureMips.empty(); }
-	void Release_CPU_Texture_Mips();
-	unsigned Get_CPU_Texture_Revision() const { return CPUTextureRevision; }
-	bool Has_Compatibility_Texture() const { return false; }
 	bool Is_Render_Target() const { return IsRenderTarget; }
-	void Mark_Missing_Texture(bool missing) { IsMissingTexture = missing; }
 	RenderResource Get_Backend_Resource() const { return m_backendHandle; }
 	bool Has_Backend_Resource() const { return m_backendHandle != kInvalidRenderResource; }
 	void Set_Backend_Resource(RenderResource handle) { m_backendHandle = handle; }
-	// GenOnline @performance bobtista 16/12/2026 The bgfx backend caches its texture name checks here because they run on every draw.
-	unsigned Get_Name_Flags() const { return NameFlags; }
-	void Set_Name_Flags(unsigned flags) { NameFlags = flags; }
-#endif
 
 protected:
 
@@ -280,20 +256,8 @@ protected:
 	void Reload_With_Shadow();
 	void Track_Video_Copy();
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	void Set_CPU_Texture_Snapshot(std::vector<TextureMipSnapshot> &&mips);
-	void Update_CPU_Texture_Mip_Snapshot(unsigned int level, TextureMipSnapshot &&mip);
-	std::vector<TextureMipSnapshot>& Mutable_CPU_Texture_Mips() { return CPUTextureMips; }
-	void Mark_CPU_Texture_Mips_Changed();
-	void Release_Backend_Texture();
-
-	std::vector<TextureMipSnapshot> CPUTextureMips;
-	unsigned CPUTextureRevision;
 	RenderResource m_backendHandle;
 	bool IsRenderTarget;
-	bool IsMissingTexture;
-	unsigned NameFlags;
-#endif
 
 	bool Initialized;
 
@@ -447,46 +411,12 @@ public:
 	TextureClass*	NormalMapCache = nullptr;
 	bool			NormalMapLooked = false;
 	virtual ~TextureClass() override { if (NormalMapCache != nullptr) NormalMapCache->Release_Ref(); }
-
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	struct TextureAtlasRegion
-	{
-		unsigned X;
-		unsigned Y;
-		unsigned Width;
-		unsigned Height;
-	};
-
-	struct MutableTextureMipView
-	{
-		MutableTextureMipView() : Format(WW3D_FORMAT_UNKNOWN), Width(0), Height(0), Pitch(0), Data(nullptr) {}
-		WW3DFormat Format;
-		unsigned Width;
-		unsigned Height;
-		unsigned Pitch;
-		unsigned char *Data;
-		bool Is_Valid() const { return Data != nullptr; }
-	};
-
-	void Clear_Atlas_Regions() { AtlasRegions.clear(); }
-	void Copy_Atlas_Regions_From(const TextureClass *source);
-	void Add_Atlas_Region(unsigned x, unsigned y, unsigned width, unsigned height);
-	bool Has_Atlas_Regions() const { return !AtlasRegions.empty(); }
-	const std::vector<TextureAtlasRegion>& Get_Atlas_Regions() const { return AtlasRegions; }
-
-	MutableTextureMipView Begin_Mip_Write(unsigned int level = 0);
-	void End_Mip_Write(unsigned int level = 0);
 	void Update_Surface_Level_From_Surface(unsigned int level, const SurfaceClass::SurfaceImageData &image);
-	bool Generate_Mip_Levels();
-	unsigned int Get_Level_Count() const;
-#endif
 
 protected:
 
-#if defined(GGC_RENDER_BACKEND_BGFX)
-	friend class TextureLoadTaskClass;
-	std::vector<TextureAtlasRegion> AtlasRegions;
-#endif
+	friend class Renderer;
+	GGC_RENDER_BACKEND_FRIENDS
 
 	WW3DFormat				TextureFormat;
 

@@ -13,11 +13,28 @@ and borderless windowed without a restart.
 
 | Key | Values | Default | Effect |
 | --- | --- | --- | --- |
-| `render.backend` | `"d3d9ex"`, `"d3d8"` | `"d3d9ex"` | `d3d9ex` uses the linked translation layer. `d3d8` loads the system `d3d8.dll` as the retail game does. |
+| `render.backend` | `"d3d9ex"`, `"d3d8"`, `"bgfx"` | `"d3d9ex"` | `d3d9ex` uses the linked translation layer. `d3d8` loads the system `d3d8.dll` as the retail game does. `bgfx` uses the bgfx renderer of a bgfx build. |
 | `render.fullscreen_mode` | `"borderless"`, `"exclusive"` | `"borderless"` | `borderless` shows fullscreen as a borderless window over the monitor. `exclusive` switches the display mode. Only the `d3d9ex` backend has borderless, the `d3d8` backend always runs exclusive fullscreen. |
 
 An unknown value falls back to the default and the next save writes the default back. Windowed mode (`-win`) is not affected
 by `fullscreen_mode`.
+
+Every build knows every `backend` value, but a build runs only the backends it has. The Direct3D builds have `d3d9ex` and
+`d3d8`, a bgfx build has `bgfx`. A build without the stored backend runs its own (`d3d9ex` in a Direct3D build, `bgfx` in a
+bgfx build) for that session, logs one `[Settings]` line, and saves the stored value back unchanged. So the Generals game
+never resets a `bgfx` value that the Zero Hour game uses.
+
+## Renderer option
+
+The Renderer row on the Display page of the Options menu lists Direct3D 9Ex and bgfx, as far as the running build
+has them, and writes `render.backend`. A build with one backend shows it disabled. A change applies at the next start.
+The row does not offer Direct3D 8, because the system runtime fails to start on many machines. A `d3d8` value set by
+hand still works and shows in the row while it runs.
+
+After a change the game asks to restart when the launcher passed `{"launcher":{"relaunch":true}}` in its `-settings`
+overlay and no match is running. Yes quits the game with exit code `0x474F` (18255), and the launcher starts it again.
+Without that key, or in a match, the game tells the player to start it again by hand. `launcher.relaunch` is read only
+from a `-settings` overlay and never saved.
 
 ```json
 {

@@ -32,6 +32,9 @@
 #include "Common/GameEngine.h"
 #include "Common/ReplaySimulation.h"
 #include "ICU/IcuLoader.h"
+#if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineRelaunch.h"
+#endif
 
 
 /**
@@ -71,6 +74,13 @@ Int GameMain()
 		{
 			DEBUG_LOG(("Command line save at frame %d did not happen", TheGlobalData->m_saveAtFrame));
 			exitcode = 1;
+		}
+#endif
+#if defined(GENONLINE)
+		// GenOnline @feature bobtista 21/12/2026 A renderer change in the options menu asks the launcher to start the game again.
+		if (GenOnlineRelaunch::isRelaunchRequested())
+		{
+			exitcode = GenOnlineRelaunch::ExitCode;
 		}
 #endif
 	}

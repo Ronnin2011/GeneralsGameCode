@@ -16,6 +16,7 @@ list(APPEND GAMEENGINE_SRC
     Include/Common/AdaptiveQualityModel.h
     Include/Common/ExceptionDetails.h
     Include/Common/AdaptiveQualityPower.h
+    Include/Common/GenOnlineStaticDetailLevel.h
     Include/Common/GOUIColors.h
     Include/Common/StatsExporter.h
     Include/Common/MatchEvents.h
@@ -182,6 +183,7 @@ list(APPEND GAMEENGINE_SRC
     Include/GameNetwork/GenOnline/GenOnlineAnticheatKind.h
     Include/GameNetwork/GenOnline/GenOnlineAuth.h
     Include/GameNetwork/GenOnline/GenOnlineReleaseBuild.h
+    Include/GameNetwork/GenOnline/GenOnlineReplayGenerations.h
     Include/GameNetwork/GenOnline/GenOnlineInit.h
     Include/GameNetwork/GenOnline/GenOnlineCRuntimeFailureHandlers.h
     Include/GameNetwork/GenOnline/GenOnlineLobbyInterface.h
@@ -197,6 +199,7 @@ list(APPEND GAMEENGINE_SRC
     Include/GameNetwork/GenOnline/GenOnlineSocialInterface.h
     Include/GameNetwork/GenOnline/GenOnlineMatchmakingInterface.h
     Include/GameNetwork/GenOnline/GenOnlineBotRunner.h
+    Include/GameNetwork/GenOnline/GenOnlineRelaunch.h
     Include/GameNetwork/GenOnline/GenOnlineClientDescription.h
     Include/GameNetwork/GenOnline/GenOnlineClientFile.h
     Include/GameNetwork/GenOnline/GenOnlineGameFolder.h
@@ -204,6 +207,7 @@ list(APPEND GAMEENGINE_SRC
     Include/GameNetwork/GenOnline/GenOnlineCrashReport.h
     Include/GameNetwork/GenOnline/GenOnlineGameplayFixes.h
     Include/GameNetwork/GenOnline/GenOnlinePluginRoles.h
+    Include/GameNetwork/GenOnline/GenOnlineRenderBackend.h
     Include/GameNetwork/GenOnline/GenOnlineSettings.h
     Include/GameNetwork/GenOnline/HTTP/HTTPManager.h
     Include/GameNetwork/GenOnline/HTTP/HTTPRequest.h
@@ -263,6 +267,7 @@ list(APPEND GAMEENGINE_SRC
     Source/GameNetwork/GenOnline/GenOnlineAnticheatKind.cpp
     Source/GameNetwork/GenOnline/GenOnlineAuth.cpp
     Source/GameNetwork/GenOnline/GenOnlineReleaseBuild.cpp
+    Source/GameNetwork/GenOnline/GenOnlineReplayGenerations.cpp
     Source/GameNetwork/GenOnline/GenOnlineSignIn.cpp
     Source/GameNetwork/GenOnline/GenOnlineAccounts.cpp
     Source/GameNetwork/GenOnline/GenOnlineQRCode.cpp
@@ -277,6 +282,7 @@ list(APPEND GAMEENGINE_SRC
     Source/GameNetwork/GenOnline/GenOnlineSocialInterface.cpp
     Source/GameNetwork/GenOnline/GenOnlineMatchmakingInterface.cpp
     Source/GameNetwork/GenOnline/GenOnlineBotRunner.cpp
+    Source/GameNetwork/GenOnline/GenOnlineRelaunch.cpp
     Source/GameNetwork/GenOnline/GenOnlineTransport.cpp
     Source/GameNetwork/GenOnline/Provider/GenOnlineGameHooks.cpp
     Source/GameNetwork/GenOnline/Provider/GenOnlineNetworkOverlay.cpp
@@ -324,6 +330,11 @@ endif()
 genonline_platform_sources(GenOnlineCRuntimeFailureHandlers GAMEENGINE_SRC
     ADAPTER Win32 Source/GameNetwork/GenOnline/GenOnlineCRuntimeFailureHandlersWin32.cpp
     ADAPTER Null Source/GameNetwork/GenOnline/GenOnlineCRuntimeFailureHandlersNull.cpp
+)
+
+genonline_platform_sources(GenOnlineStaticDetailLevel GAMEENGINE_SRC
+    ADAPTER VideoChip Source/Common/GenOnlineStaticDetailLevelVideoChip.cpp
+    ADAPTER Null Source/Common/GenOnlineStaticDetailLevelNull.cpp
 )
 
 macro(genonline_core_gameengine_targets)

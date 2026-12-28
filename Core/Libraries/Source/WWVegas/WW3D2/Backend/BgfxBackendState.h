@@ -241,7 +241,7 @@ struct BgfxUniforms
     // TheSuperHackers @performance bobtista 15/06/2026 Packed per-draw material block.
     // The individual uMat*/uTss*/uTex*Transform*/uZBias etc. handles below are uploaded
     // through this single array uniform (one setUniform/draw instead of ~24) to cut
-    // submit-thread CPU cost. Slot order is MaterialUniformSlot in BgfxBackend.cpp.
+    // submit-thread CPU cost. Slot order is MaterialUniformSlot in FixedFunctionTranslation.h.
     bgfx::UniformHandle uMaterial    = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle uMatDiffuse  = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle uMatAmbient  = BGFX_INVALID_HANDLE;
@@ -752,13 +752,17 @@ struct BgfxResourceEntry
     // the static vb/ib; when a re-upload hash-matches the GPU copy the recreate is skipped.
     uint64_t vbContentHash;
     uint64_t ibContentHash;
+    unsigned char * cpuData;
+    uint32_t cpuSize;
+    bool cpuValid;
+    bool staticEligible;
 };
 
 struct BgfxResourceRegistry
 {
     // id 0 is reserved for kInvalidRenderResource. Allocate starting at 1.
-    std::unordered_map<uint64_t, BgfxResourceEntry> table;
-    uint64_t next_id;
+    std::unordered_map<uint32_t, BgfxResourceEntry> table;
+    uint32_t next_id;
 };
 
 extern BgfxResourceRegistry g_resourceRegistry;
