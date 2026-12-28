@@ -270,7 +270,8 @@ Object* PointDefenseLaserUpdate::scanClosestTarget()
 
 	for( Object *other = iter->first(); other; other = iter->next() )
 	{
-#if !RETAIL_COMPATIBLE_CRC
+		// Ronin @bugfix 27/12/2026 DX9: off for Generals Online until its own client has TSH #3820, or online matches go out of sync.
+#if !RETAIL_COMPATIBLE_CRC && !defined(GENONLINE)
 		// TheSuperHackers @bugfix Stubbjax 19/12/2026 Prevent attempting to target dead units.
 		if (other->isEffectivelyDead())
 		{
