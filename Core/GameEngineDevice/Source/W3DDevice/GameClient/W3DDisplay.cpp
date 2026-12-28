@@ -108,6 +108,9 @@ static void drawFramerateBar();
 #include "WW3D2/ww3d.h"
 #include "WW3D2/Renderer.h"
 #include "WW3D2/RenderBackend.h"
+#if defined(GGC_HAS_D3D12)
+#include "WW3D2/Backend/R3DBackend12.h"	// Ronin @feature 28/12/2026 DX12
+#endif
 #include "WW3D2/predlod.h"
 #include "WW3D2/part_emt.h"
 #include "WW3D2/part_ldr.h"
@@ -1229,16 +1232,31 @@ static void genOnlineRenderLog(const char *line)
 
 #endif
 #if defined(GGC_RENDER_MULTI_BACKEND)
+// Ronin @feature 28/12/2026 DX12: the renderer this exe has beside Direct3D 9Ex; both fall back to it the same way
+#if defined(GGC_HAS_D3D12)
+static const GenOnlineRenderBackend genOnlineSecondBackend = GenOnlineRenderBackend::D3D12;
+static bool genOnlineSecondPreflight()
+{
+	const bool runs = Renderer_D3D12_Preflight();
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "[RENDER] Direct3D 12: %s", Renderer_D3D12_Status());
+	return runs;
+}
+static RenderBackend *genOnlineSecondRenderer() { return Renderer_D3D12_Backend(); }
+#else
+static const GenOnlineRenderBackend genOnlineSecondBackend = GenOnlineRenderBackend::Bgfx;
+static bool genOnlineSecondPreflight() { return Renderer_Bgfx_Preflight(); }
+static RenderBackend *genOnlineSecondRenderer() { return Renderer_Bgfx_Backend(); }
+#endif
 // GenOnline @feature bobtista 22/12/2026 A bgfx that cannot create its Direct3D 11 device runs D3D9Ex for this session and keeps render.backend.
 static void genOnlineSelectRenderBackend()
 {
 	GenOnlineRenderBackend backend = GenOnlineServicesManager::Settings.Render_RunningBackend();
-	if (backend == GenOnlineRenderBackend::Bgfx && !Renderer_Bgfx_Preflight())
+	if (backend == genOnlineSecondBackend && !genOnlineSecondPreflight())
 	{
-		NetworkLog(ELogVerbosity::LOG_RELEASE, "[RENDER] bgfx found no Direct3D 11 device of feature level 11_0, so this session runs d3d9ex and keeps render.backend");
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[RENDER] %s found no device of feature level 11_0, so this session runs d3d9ex and keeps render.backend", GenOnlineRenderBackends::Name(backend));
 		backend = GenOnlineRenderBackend::D3D9Ex;
 	}
-	Renderer_Select_Backend(backend == GenOnlineRenderBackend::Bgfx ? Renderer_Bgfx_Backend() : Renderer_DX8_Backend());
+	Renderer_Select_Backend(backend == genOnlineSecondBackend ? genOnlineSecondRenderer() : Renderer_DX8_Backend());
 	GenOnlineServicesManager::Settings.Render_SetSessionBackend(backend);
 }
 
@@ -1246,11 +1264,11 @@ static void genOnlineSelectRenderBackend()
 static Bool genOnlineRetryRenderWithD3D9Ex()
 {
 	GenOnlineSettings &settings = GenOnlineServicesManager::Settings;
-	if (settings.Render_RunningBackend() != GenOnlineRenderBackend::Bgfx)
+	if (settings.Render_RunningBackend() != genOnlineSecondBackend)
 	{
 		return FALSE;
 	}
-	NetworkLog(ELogVerbosity::LOG_RELEASE, "[RENDER] bgfx failed to start, so this session runs d3d9ex and keeps render.backend");
+	NetworkLog(ELogVerbosity::LOG_RELEASE, "[RENDER] %s failed to start, so this session runs d3d9ex and keeps render.backend", GenOnlineRenderBackends::Name(genOnlineSecondBackend));
 	Renderer_Select_Backend(Renderer_DX8_Backend());
 	settings.Render_SetSessionBackend(GenOnlineRenderBackend::D3D9Ex);
 	GenOnlineServicesManager::TagRenderBackend();
@@ -1568,7 +1586,7 @@ genOnlineRenderSetup:
 				getWindowed(),
 				true );
 #if defined(GGC_RENDER_MULTI_BACKEND)
-			if (renderDeviceError != WW3D_ERROR_OK && GenOnlineServicesManager::Settings.Render_RunningBackend() == GenOnlineRenderBackend::Bgfx)
+			if (renderDeviceError != WW3D_ERROR_OK && GenOnlineServicesManager::Settings.Render_RunningBackend() == genOnlineSecondBackend)
 			{
 				break;
 			}
@@ -1580,7 +1598,7 @@ genOnlineRenderSetup:
 
 #if defined(GGC_RENDER_MULTI_BACKEND)
 		// GenOnline @fix bobtista 23/12/2026 A bgfx device that fails to start shuts WW3D down and runs the display setup again with D3D9Ex.
-		if (renderDeviceError != WW3D_ERROR_OK && GenOnlineServicesManager::Settings.Render_RunningBackend() == GenOnlineRenderBackend::Bgfx)
+		if (renderDeviceError != WW3D_ERROR_OK && GenOnlineServicesManager::Settings.Render_RunningBackend() == genOnlineSecondBackend)
 		{
 			m_2DRender->Reset();
 			delete m_2DRender;

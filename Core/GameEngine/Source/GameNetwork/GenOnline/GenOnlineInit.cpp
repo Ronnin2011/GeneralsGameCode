@@ -2426,6 +2426,11 @@ void GenOnlineServicesManager::TagRenderBackend()
 	{
 		fallback = "d3d9ex_d3d8";
 	}
+	// Ronin @feature 28/12/2026 DX12: a stored d3d12 that this PC or this exe does not run
+	else if (Settings.Render_Backend() == GenOnlineRenderBackend::D3D12 && running != GenOnlineRenderBackend::D3D12)
+	{
+		fallback = "d3d12_d3d9ex";
+	}
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "[Session] Render backend: %s, fallback: %s", GenOnlineRenderBackends::Name(running), fallback);
 
 	if (!IsSentryActive())

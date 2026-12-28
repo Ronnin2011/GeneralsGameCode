@@ -2,12 +2,13 @@
 #   dx8  - DirectX 8 backend. Default.
 #   bgfx - bgfx backend. Requires a modern toolchain.
 #   multi - Both backends in one 32 bit Windows Zero Hour exe, which picks one at startup.
+#   d3d12 - Ronin @build 28/12/2026 DX12: Direct3D 9Ex and Direct3D 12 in one exe, picked at startup the same way.
 
-set(GGC_RENDER_BACKEND "dx8" CACHE STRING "Render backend for WW3D2: dx8, bgfx or multi")
-set_property(CACHE GGC_RENDER_BACKEND PROPERTY STRINGS dx8 bgfx multi)
+set(GGC_RENDER_BACKEND "dx8" CACHE STRING "Render backend for WW3D2: dx8, bgfx, multi or d3d12")
+set_property(CACHE GGC_RENDER_BACKEND PROPERTY STRINGS dx8 bgfx multi d3d12)
 
-if(NOT GGC_RENDER_BACKEND STREQUAL "dx8" AND NOT GGC_RENDER_BACKEND STREQUAL "bgfx" AND NOT GGC_RENDER_BACKEND STREQUAL "multi")
-    message(FATAL_ERROR "Invalid GGC_RENDER_BACKEND: '${GGC_RENDER_BACKEND}'. Must be one of: dx8, bgfx, multi.")
+if(NOT GGC_RENDER_BACKEND STREQUAL "dx8" AND NOT GGC_RENDER_BACKEND STREQUAL "bgfx" AND NOT GGC_RENDER_BACKEND STREQUAL "multi" AND NOT GGC_RENDER_BACKEND STREQUAL "d3d12")
+    message(FATAL_ERROR "Invalid GGC_RENDER_BACKEND: '${GGC_RENDER_BACKEND}'. Must be one of: dx8, bgfx, multi, d3d12.")
 endif()
 
 message(STATUS "WW3D2 render backend: ${GGC_RENDER_BACKEND}")
@@ -20,6 +21,14 @@ if(GGC_RENDER_BACKEND STREQUAL "bgfx")
     add_compile_definitions(GGC_HAS_BGFX=1)
 elseif(GGC_RENDER_BACKEND STREQUAL "multi")
     include(${CMAKE_SOURCE_DIR}/GenOnline/cmake/render-multi-backend.cmake)
+elseif(GGC_RENDER_BACKEND STREQUAL "d3d12")
+    # Ronin @build 28/12/2026 DX12: the dispatcher of "multi" with Direct3D 12 in bgfx's place; d3d12.dll loads at run time
+    set(GGC_HAS_D3D8 ON)
+    set(GGC_HAS_D3DX ON)
+    set(GGC_HAS_BGFX OFF)
+    set(GGC_HAS_D3D12 ON)
+    set(GGC_RENDER_MULTI_BACKEND ON)
+    add_compile_definitions(GGC_HAS_D3D8=1 GGC_HAS_D3DX=1 GGC_HAS_D3D12=1 GGC_RENDER_MULTI_BACKEND=1)
 else()
     set(GGC_HAS_D3D8 ON)
     set(GGC_HAS_D3DX ON)

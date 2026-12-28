@@ -7,6 +7,7 @@ enum class GenOnlineRenderBackend
 	D3D9Ex,
 	D3D8,
 	Bgfx,
+	D3D12,	// Ronin @feature 28/12/2026 DX12
 };
 
 namespace GenOnlineRenderBackends
@@ -24,6 +25,11 @@ namespace GenOnlineRenderBackends
 #else
 	constexpr bool HasBgfx = false;
 #endif
+#if defined(GGC_HAS_D3D12)	// Ronin @feature 28/12/2026 DX12
+	constexpr bool HasD3D12 = true;
+#else
+	constexpr bool HasD3D12 = false;
+#endif
 
 	inline const char* Name(GenOnlineRenderBackend backend)
 	{
@@ -33,6 +39,8 @@ namespace GenOnlineRenderBackends
 			return "d3d8";
 		case GenOnlineRenderBackend::Bgfx:
 			return "bgfx";
+		case GenOnlineRenderBackend::D3D12:
+			return "d3d12";
 		case GenOnlineRenderBackend::D3D9Ex:
 		default:
 			return "d3d9ex";
@@ -42,7 +50,7 @@ namespace GenOnlineRenderBackends
 	// Returns false for a name no exe knows and leaves backend unchanged.
 	inline bool FromName(const std::string& name, GenOnlineRenderBackend& backend)
 	{
-		for (GenOnlineRenderBackend known : { GenOnlineRenderBackend::D3D9Ex, GenOnlineRenderBackend::D3D8, GenOnlineRenderBackend::Bgfx })
+		for (GenOnlineRenderBackend known : { GenOnlineRenderBackend::D3D9Ex, GenOnlineRenderBackend::D3D8, GenOnlineRenderBackend::Bgfx, GenOnlineRenderBackend::D3D12 })
 		{
 			if (name == Name(known))
 			{
@@ -64,6 +72,8 @@ namespace GenOnlineRenderBackends
 			return false;	// Ronin @build 28/12/2026 DX9: this engine is native Direct3D 9, so a stored "d3d8" runs D3D9Ex
 		case GenOnlineRenderBackend::Bgfx:
 			return HasBgfx;
+		case GenOnlineRenderBackend::D3D12:
+			return HasD3D12;
 		}
 		return false;
 	}

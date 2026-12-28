@@ -37,7 +37,8 @@ public:
 #undef GGC_RENDERER_METHOD
 };
 
-class DX8RenderBackend final : public RenderBackend
+// Ronin @build 28/12/2026 DX12: not final: the Direct3D 12 renderer builds on it (R3DBackend12.h)
+class DX8RenderBackend : public RenderBackend
 {
 public:
 #define GGC_RENDERER_METHOD(return_type, name, parameters, arguments) return_type name parameters override;
@@ -45,6 +46,7 @@ public:
 #undef GGC_RENDERER_METHOD
 };
 
+#if defined(GGC_HAS_BGFX)	// Ronin @build 28/12/2026 DX12: a d3d12 build has the dispatcher without bgfx
 class BgfxRenderBackend final : public RenderBackend
 {
 public:
@@ -52,13 +54,21 @@ public:
 #include "WW3D2/RendererMethods.inl"
 #undef GGC_RENDERER_METHOD
 };
+#endif
 
 RenderBackend * Renderer_Active_Backend();
 void Renderer_Select_Backend(RenderBackend * backend);
 RenderBackend * Renderer_DX8_Backend();
+#if defined(GGC_HAS_BGFX)
 RenderBackend * Renderer_Bgfx_Backend();
 // Whether the bgfx renderer of this build can create its device, checked before the bgfx backend is picked.
 bool Renderer_Bgfx_Preflight();
+#endif
+#if defined(GGC_HAS_D3D12)
+// Ronin @build 28/12/2026 DX12: the Direct3D 12 renderer, and whether this PC can run it
+RenderBackend * Renderer_D3D12_Backend();
+bool Renderer_D3D12_Preflight();
+#endif
 
 #define DX8_RENDERER DX8RenderBackend
 #define BGFX_RENDERER BgfxRenderBackend

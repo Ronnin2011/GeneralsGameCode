@@ -24,7 +24,9 @@
 
 // The D3D8 backend runs until startup picks one, so tools, headless runs and calls before the pick reach a backend.
 static DX8RenderBackend DX8Instance;
+#if defined(GGC_HAS_BGFX)	// Ronin @build 28/12/2026 DX12: a d3d12 build has no bgfx
 static BgfxRenderBackend BgfxInstance;
+#endif
 static RenderBackend * ActiveBackend = &DX8Instance;
 
 RenderBackend * Renderer_DX8_Backend()
@@ -32,6 +34,7 @@ RenderBackend * Renderer_DX8_Backend()
     return &DX8Instance;
 }
 
+#if defined(GGC_HAS_BGFX)
 RenderBackend * Renderer_Bgfx_Backend()
 {
     return &BgfxInstance;
@@ -72,6 +75,7 @@ bool Renderer_Bgfx_Preflight()
     return true;
 #endif
 }
+#endif
 
 RenderBackend * Renderer_Active_Backend()
 {
@@ -80,7 +84,7 @@ RenderBackend * Renderer_Active_Backend()
 
 void Renderer_Select_Backend(RenderBackend * backend)
 {
-#if defined(GENONLINE)
+#if defined(GENONLINE) && defined(GGC_HAS_BGFX)
     // The D3D9Ex layer starts on and borderless, and DX8Wrapper places the window by it, while the bgfx build sees it off.
     if (backend == &BgfxInstance)
     {

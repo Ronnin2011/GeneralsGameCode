@@ -14,7 +14,8 @@ if(NOT GGC_HAS_D3D8)
 endif()
 
 # Every backend except dx8 translates the fixed function state through these API neutral sources.
-if(NOT GGC_RENDER_BACKEND STREQUAL "dx8")
+# Ronin @build 28/12/2026 DX12: d3d12 keeps the D3D9 state mirror, so it needs none of them
+if(NOT GGC_RENDER_BACKEND STREQUAL "dx8" AND NOT GGC_RENDER_BACKEND STREQUAL "d3d12")
     list(APPEND WW3D2_SRC
         FixedFunctionState.cpp
         FixedFunctionState.h
@@ -25,6 +26,11 @@ endif()
 
 if(GGC_HAS_BGFX)
     include(${CMAKE_CURRENT_LIST_DIR}/core-ww3d2-bgfx.cmake)
+endif()
+
+# Ronin @build 28/12/2026 DX12: the Direct3D 12 renderer
+if(GGC_HAS_D3D12)
+    list(APPEND WW3D2_SRC Backend/R3DBackend12.cpp Backend/R3DBackend12.h)
 endif()
 
 # A multi build forwards each Renderer call to the backend picked at startup.

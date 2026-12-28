@@ -19,7 +19,7 @@
 #pragma once
 
 #if defined(GGC_RENDER_MULTI_BACKEND)
-#define GGC_RENDER_BACKEND_FRIENDS friend class DX8RenderBackend; friend class BgfxRenderBackend;
+#define GGC_RENDER_BACKEND_FRIENDS friend class DX8RenderBackend; friend class BgfxRenderBackend; friend class R3DBackend12;	// Ronin @build 28/12/2026 DX12
 #else
 #define GGC_RENDER_BACKEND_FRIENDS
 #endif
