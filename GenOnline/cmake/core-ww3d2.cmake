@@ -30,7 +30,13 @@ endif()
 
 # Ronin @build 28/12/2026 DX12: the Direct3D 12 renderer
 if(GGC_HAS_D3D12)
-    list(APPEND WW3D2_SRC Backend/R3DBackend12.cpp Backend/R3DBackend12.h)
+    list(APPEND WW3D2_SRC
+        Backend/R3DBackend12.cpp
+        Backend/R3DBackend12.h
+        Backend/R3DDevice12.cpp
+        Backend/R3DDevice12.h
+        Backend/R3DPresent12.h
+    )
 endif()
 
 # A multi build forwards each Renderer call to the backend picked at startup.
