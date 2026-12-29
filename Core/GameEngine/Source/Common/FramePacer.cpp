@@ -144,7 +144,15 @@ Bool FramePacer::isActualFramesPerSecondLimitEnabled() const
 
 Int FramePacer::getActualFramesPerSecondLimit() const
 {
-	return isActualFramesPerSecondLimitEnabled() ? getFramesPerSecondLimit() : RenderFpsPreset::UncappedFpsValue;
+	Int fps = isActualFramesPerSecondLimitEnabled() ? getFramesPerSecondLimit() : RenderFpsPreset::UncappedFpsValue;
+
+	// Ronin @feature 29/12/2026 DX9: pages without a battle behind them (statistics, credits, menus with the shell map off) draw at 60 at most
+	if (TheGameLogic != nullptr && !TheGameLogic->isInGame())
+	{
+		fps = std::min<Int>(fps, 60);
+	}
+
+	return fps;
 }
 
 Real FramePacer::getUpdateTime()  const
