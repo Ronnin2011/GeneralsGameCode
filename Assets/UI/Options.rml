@@ -65,7 +65,11 @@
 							</select>
 						</div>
 					</div>
-					<div id="go_aspect_rows"></div>
+					<!-- Ronin @feature 29/12/2026 DX12: the renderer, saved for the next start; the list filled in C++ with the ones this exe has -->
+					<div class="opt-row" data-class-disabled="!renderer_choice">
+						<div class="opt-text"><div class="opt-label">Renderer</div><div class="opt-desc">The graphics interface the game draws with. A change takes effect when the game starts again.<span data-if="renderer_now != ''"> Running now: {{renderer_now}}.</span></div></div>
+						<div class="opt-control"><select id="select_renderer" data-value="renderer" data-attrif-disabled="!renderer_choice"></select></div>
+					</div>
 					<!-- Ronin @feature 29/12/2026 DX9: filters the resolutions, not saved; Borderless shows the desktop's, locked -->
 					<div class="opt-row" data-class-disabled="restricted || display_mode == 1">
 						<div class="opt-text"><div class="opt-label">Aspect Ratio</div><div class="opt-desc">Shows the resolutions of this shape. In fullscreen the graphics driver decides between black bars and stretching.</div></div>

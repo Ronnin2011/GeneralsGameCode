@@ -7,7 +7,8 @@ The game draws its ground, water, shadows, lights and effects with the shader fi
 
 ## 1. One file, two codes
 
-The game can run on two renderers, and each file holds the code for both:
+The game can run on two renderers (Options > Display > Renderer, or `Renderer = DX9` / `Renderer = DX12` in Options.ini without
+Generals Online), and each file holds the code for both:
 
 | renderer | reads |
 |---|---|
@@ -15,7 +16,7 @@ The game can run on two renderers, and each file holds the code for both:
 | Direct3D 12 | shader model 5 code, stored in the same file as a comment, which Direct3D 9 skips |
 
 A file straight from `fxc /T ps_3_0` holds the first only. It works on Direct3D 9. On Direct3D 12 everything that shader
-would draw is missing, and the session log says so:
+would draw is missing, and the log says so (Generals Online's session log, or `d3d12_log.txt` beside Options.ini):
 
 ```
 [RENDER] d3d12: a shader file has no Direct3D 12 code in it (...); what it draws is missing
