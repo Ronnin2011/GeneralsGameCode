@@ -225,7 +225,7 @@ namespace
 				TextureClass* candidate = am->Get_Texture("TSCloudMed.tga", MIP_LEVELS_ALL);
 				if (candidate != nullptr) {
 					candidate->Init();
-					if (!candidate->Is_Missing_Texture() && candidate->Peek_D3D_Texture() != nullptr) {
+					if (!candidate->Is_Missing_Texture() && R3DPass::peekTexture(candidate) != nullptr) {
 						s_rigidCloudTexture = candidate;
 					}
 					else {
@@ -349,7 +349,7 @@ static unsigned g_SR_LastFrame      = 0xFFFFFFFFu;
 static bool     s_statsRolledOutside = false;
 
 // Ronin @feature 12/08/2026 DX9: §29 phase 2 — shadow map pushed down from R3DShadowMap.
-static IDirect3DBaseTexture9* s_shadowMapTex   = nullptr;
+static R3DPass::Texture*      s_shadowMapTex   = nullptr;
 static float                  s_shadowLightVP[16] = { 0 };
 static float                  s_shadowTexelOfs  = 0.0f;
 static float                  s_shadowDepthBias = 0.0f;
@@ -359,26 +359,26 @@ static float                  s_shadowDepthBias = 0.0f;
 static float                  s_shadowLightDir[3] = { 0.0f, 0.0f, -1.0f };
 static float                  s_shadowTexelWorld  = 0.0f;
 // Ronin @feature 09/09/2026 DX9: §29i.3 step 2. FAR cascade state, same channel.
-static IDirect3DBaseTexture9* s_shadowMapTexFar     = nullptr;
+static R3DPass::Texture*      s_shadowMapTexFar     = nullptr;
 static float                  s_shadowLightVPFar[16] = { 0 };
 static float                  s_shadowDepthBiasFar   = 0.0f;
 static float                  s_shadowTexelWorldFar  = 0.0f;
 // Ronin @feature 10/10/2026 DX9: lighting part 3, step 2. See Set_Shadow_Shade. w stays 0 until it is called: the old 0.45.
 static float                  s_shadowShade[4]       = { 0.45f, 0.45f, 0.45f, 0.0f };
 // Ronin @feature 12/10/2026 DX9: lighting step 5. See Set_Sky_Reflection. NULL / 0 until it is called: the art's picture.
-static IDirect3DCubeTexture9* s_skyCube              = nullptr;
+static R3DPass::Texture*      s_skyCube              = nullptr;
 static float                  s_skyReflectMode       = 0.0f;
 // Ronin @feature 18/10/2026 DX9: reflections of the ground. See Set_Reflection_Ground. NULL / 0 until it is called: as before.
-static IDirect3DTexture9*     s_reflGround           = nullptr;
+static R3DPass::Texture*      s_reflGround           = nullptr;
 static float                  s_reflGroundC[16]      = { 0 };
 // Ronin @feature 18/10/2026 DX9: screen-space reflections. See Set_Screen_Reflection. NULL / 0 until it is called: off.
-static IDirect3DTexture9*     s_ssrColour            = nullptr;
-static IDirect3DTexture9*     s_ssrDepth             = nullptr;
+static R3DPass::Texture*      s_ssrColour            = nullptr;
+static R3DPass::Texture*      s_ssrDepth             = nullptr;
 static float                  s_ssrC[24]             = { 0 };
-static IDirect3DTexture9*     s_ssrOlder             = nullptr;	// the frame before last, for TAA's change mark
+static R3DPass::Texture*      s_ssrOlder             = nullptr;	// the frame before last, for TAA's change mark
 static float                  s_ssrOlderC[24]        = { 0 };
 
-void DX8InstanceManagerClass::Set_Shadow_Map(IDirect3DBaseTexture9* tex, const float* lightViewProjT,
+void DX8InstanceManagerClass::Set_Shadow_Map(R3DPass::Texture* tex, const float* lightViewProjT,
                                              float texelOffset, float depthBias,
                                              const float* lightTravelDir, float texelWorldSize)
 {
@@ -394,7 +394,7 @@ void DX8InstanceManagerClass::Set_Shadow_Map(IDirect3DBaseTexture9* tex, const f
 
 // Ronin @feature 09/09/2026 DX9: §29i.3 step 2. FAR cascade. Separate from Set_Shadow_Map so the
 // unbind call in the depth pass and every other caller keep working unchanged.
-void DX8InstanceManagerClass::Set_Shadow_Map_Far(IDirect3DBaseTexture9* tex, const float* lightViewProjT,
+void DX8InstanceManagerClass::Set_Shadow_Map_Far(R3DPass::Texture* tex, const float* lightViewProjT,
                                                  float depthBias, float texelWorldSize)
 {
 	s_shadowMapTexFar     = tex;
@@ -421,24 +421,20 @@ void DX8InstanceManagerClass::Set_Shadow_Shade(const float* rgbw)
 
 // Ronin @feature 12/10/2026 DX9: lighting step 5 - pushed down by R3DLocalLights each frame. The new cube is taken before the old
 // one is let go, so the same cube passed twice stays alive.
-void DX8InstanceManagerClass::Set_Sky_Reflection(IDirect3DCubeTexture9* cube, float mode)
+void DX8InstanceManagerClass::Set_Sky_Reflection(R3DPass::Texture* cube, float mode)
 {
-	if (cube != nullptr)
-		cube->AddRef();
-	if (s_skyCube != nullptr)
-		s_skyCube->Release();
+	R3DPass::keepTexture(cube);
+	R3DPass::freeTexture(s_skyCube);
 	s_skyCube = cube;
 	s_skyReflectMode = mode;
 }
 
 // Ronin @feature 18/10/2026 DX9: reflections of the ground - pushed down by R3DLocalLights each frame, as the cube is: the ground
 // map (held the same way) and its four constants (c61..c64 in ReflectiveRigid_ps) - its uv, the knobs, its level light and height.
-void DX8InstanceManagerClass::Set_Reflection_Ground(IDirect3DTexture9* groundMap, const float* c12to15)
+void DX8InstanceManagerClass::Set_Reflection_Ground(R3DPass::Texture* groundMap, const float* c12to15)
 {
-	if (groundMap != nullptr)
-		groundMap->AddRef();
-	if (s_reflGround != nullptr)
-		s_reflGround->Release();
+	R3DPass::keepTexture(groundMap);
+	R3DPass::freeTexture(s_reflGround);
 	s_reflGround = groundMap;
 	if (c12to15 != nullptr)
 		memcpy(s_reflGroundC, c12to15, sizeof(s_reflGroundC));
@@ -448,8 +444,8 @@ void DX8InstanceManagerClass::Set_Reflection_Ground(IDirect3DTexture9* groundMap
 
 // Ronin @feature 18/10/2026 DX9: screen-space reflections - pushed down by R3DLocalLights every frame: TAA's last frame (borrowed
 // for the frame) and six constants (c76..c81) - its view-projection, where its 3D view sits, the march's settings; the frame before.
-void DX8InstanceManagerClass::Set_Screen_Reflection(IDirect3DTexture9* prevColour, IDirect3DTexture9* prevDepth, const float* c16to21,
-                                                    IDirect3DTexture9* olderColour, const float* c69to74)
+void DX8InstanceManagerClass::Set_Screen_Reflection(R3DPass::Texture* prevColour, R3DPass::Texture* prevDepth, const float* c16to21,
+                                                    R3DPass::Texture* olderColour, const float* c69to74)
 {
 	s_ssrColour = prevColour;
 	s_ssrDepth  = prevDepth;
@@ -736,7 +732,7 @@ void DX8InstanceManagerClass::Forget_See_Through_Casters()
 }
 
 // Ronin @feature 26/12/2026 DX9: over one another, not added up: two blades take no more than all of the sun. Both sides: a blade is a flat sheet.
-bool DX8InstanceManagerClass::Draw_See_Through_Casters(IDirect3DTexture9* target, const float sunViewProj[16], const float along[4], float strength)
+bool DX8InstanceManagerClass::Draw_See_Through_Casters(R3DPass::Texture* target, const float sunViewProj[16], const float along[4], float strength)
 {
 	bool drawn = false;
 	if (!s_casterGroups.empty() && m_rotorProgram != nullptr && R3DPass::begin()) {
@@ -1093,7 +1089,7 @@ static void Set_Batch_Uniforms(const float viewProj[16], const float camera[4], 
 		const bool points = shroudTex->Get_Filter().Get_Min_Filter() == TextureFilterClass::FILTER_TYPE_NONE;
 		R3DPass::setSampler(5, points ? POINT_SAMPLER : MAP_SAMPLER);
 	}
-	R3DPass::setTexture(5, shroudActive ? shroudTex->Peek_D3D_Texture() : nullptr);
+	R3DPass::setTexture(5, shroudActive ? R3DPass::peekTexture(shroudTex) : nullptr);
 }
 
 // Ronin @feature 26/12/2026 DX9: what the batch's reflections share: the view, the sky, the ground, last frame's picture and depth.
@@ -1531,30 +1527,10 @@ DX8InstanceManagerClass::~DX8InstanceManagerClass()
 
 bool DX8InstanceManagerClass::Init()
 {
-	IDirect3DDevice9* dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!dev) return false;
+	if (!R3DPass::ready()) return false;
 
-	// Check for SM3.0 stream frequency support
-	D3DCAPS9 caps;
-	dev->GetDeviceCaps(&caps);
-
-	if (caps.VertexShaderVersion < D3DVS_VERSION(3, 0)) {
-		WWDEBUG_SAY(("DX8InstanceManager: VS 3.0 not available, instancing disabled"));
-		m_available = false;
-		return false;
-	}
-
-	// Ronin @feature 08/03/2026 DX9: The instancing path uses a small programmable
-	// pixel shader instead of the fixed-function pixel combiner path.
-	if (caps.PixelShaderVersion < D3DPS_VERSION(2, 0)) {
-		WWDEBUG_SAY(("DX8InstanceManager: PS 2.0 not available, instancing disabled"));
-		m_available = false;
-		return false;
-	}
-
-	// D3DDEVCAPS2_STREAMOFFSET is required for stream frequency divider
-	if (!(caps.DevCaps2 & D3DDEVCAPS2_STREAMOFFSET)) {
-		WWDEBUG_SAY(("DX8InstanceManager: Stream offset not supported, instancing disabled"));
+	if (!R3DPass::instancing()) {
+		WWDEBUG_SAY(("DX8InstanceManager: the card cannot draw many copies in one draw, instancing disabled"));
 		m_available = false;
 		return false;
 	}

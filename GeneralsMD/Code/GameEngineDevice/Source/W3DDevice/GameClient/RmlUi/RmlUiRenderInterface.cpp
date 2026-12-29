@@ -231,12 +231,12 @@ void RmlUiRenderInterface::RenderGeometry(Rml::CompiledGeometryHandle geometry, 
 	std::map<Rml::TextureHandle, LoadedTexture>::iterator tit = m_textures.find(texture);
 	if (texture != 0 && tit != m_textures.end())
 	{
-		IDirect3DTexture9 *tex = tit->second.texture;
+		R3DPass::Texture *tex = tit->second.texture;
 		if (tit->second.engine != nullptr)	// Ronin @feature 08/11/2026 DX9Ex: a reset invalidates engine textures; Init reloads
 		{
 			if (!tit->second.engine->Is_Initialized())
 				tit->second.engine->Init();
-			tex = tit->second.engine->Peek_D3D_Texture();
+			tex = R3DPass::peekTexture(tit->second.engine);
 		}
 		R3DPass::setTexture(0, tex);
 		kind = tit->second.premultiplied ? 1 : 2;	// a straight-alpha page: the program premultiplies it
@@ -254,7 +254,7 @@ void RmlUiRenderInterface::RenderGeometry(Rml::CompiledGeometryHandle geometry, 
 }
 
 //-------------------------------------------------------------------------------------------------
-Rml::TextureHandle RmlUiRenderInterface::registerTexture(IDirect3DTexture9 *texture, bool premultiplied)
+Rml::TextureHandle RmlUiRenderInterface::registerTexture(R3DPass::Texture *texture, bool premultiplied)
 {
 	if (!texture)
 		return 0;
@@ -321,7 +321,7 @@ Rml::TextureHandle RmlUiRenderInterface::loadEngineTexture(Rml::Vector2i &dimens
 	if (!tex)
 		return 0;
 	tex->Init();	// textures load lazily on first use
-	if (tex->Peek_D3D_Texture() == nullptr)
+	if (R3DPass::peekTexture(tex) == nullptr)
 	{
 		tex->Release_Ref();
 		return 0;
@@ -371,7 +371,7 @@ Rml::TextureHandle RmlUiRenderInterface::GenerateTexture(Rml::Span<const Rml::by
 	const unsigned char *src = (const unsigned char *)source.data();
 	for (size_t i = 0; i < argb.size(); ++i)
 		argb[i] = ((UnsignedInt)src[i * 4 + 3] << 24) | ((UnsignedInt)src[i * 4] << 16) | ((UnsignedInt)src[i * 4 + 1] << 8) | src[i * 4 + 2];
-	IDirect3DTexture9 *tex = nullptr;
+	R3DPass::Texture *tex = nullptr;
 	if (!R3DPass::fillTexture(tex, source_dimensions.x, source_dimensions.y, &argb[0]))
 	{
 		R3DPass::freeTexture(tex);

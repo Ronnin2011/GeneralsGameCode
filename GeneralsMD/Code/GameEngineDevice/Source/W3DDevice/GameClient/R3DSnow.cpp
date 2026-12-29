@@ -77,7 +77,7 @@ void R3DSnow::releaseResources(void)
 Bool R3DSnow::begin(TextureClass *texture, Real size, Real minPixels, Real maxPixels)
 {
 	R3DPass::FrameInfo frame;
-	IDirect3DTexture9 *picture = R3DPass::stockTexture(texture);
+	R3DPass::Texture *picture = R3DPass::stockTexture(texture);
 	if (!ready() || picture == NULL || !R3DPass::frameInfo(frame) || frame.viewWidth == 0 || frame.viewHeight == 0)
 		return FALSE;
 	float clip[16], eye[4];

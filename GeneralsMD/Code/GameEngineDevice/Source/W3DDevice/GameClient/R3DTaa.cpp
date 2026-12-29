@@ -159,7 +159,7 @@ static float         s_autoFull    = 0.20f;
 static float autoReactSlope(void) { const float span = s_autoFull - s_autoReact; return (span > 0.001f) ? 1.0f / span : 1000.0f; }
 // Ronin @feature 12/10/2026 DX9: HDR stage 1b: a raw texture in the scene target's own format (it is compared with the scene; 8
 // bits would clip what the sun's lift raised). Not the texture manager's: let go in releaseResources before a reset.
-static IDirect3DTexture9 *s_opaqueTex = NULL;
+static R3DPass::Texture *s_opaqueTex = NULL;
 static UnsignedInt   s_opaqueW = 0, s_opaqueH = 0;
 static Bool          s_opaqueOK    = FALSE;
 static void releaseOpaque(void)
@@ -235,7 +235,7 @@ static float                  s_vanishBox[TAA_MAX_VANISH][6];	// centre xyz, ext
 static Int                    s_vanishCount    = 0;
 // Ronin @bugfix 01/11/2026 DX9: the fog of war's change mask (updateFogMask): a = 255 at the shroud texels that changed this
 // frame or last; the resolve reads it at each pixel's ground position (s12, c25..c29).
-static IDirect3DTexture9     *s_fogMaskTex     = NULL;	// R3DPass's, the shroud texture's size
+static R3DPass::Texture      *s_fogMaskTex     = NULL;	// R3DPass's, the shroud texture's size
 static unsigned char         *s_fogPrev        = NULL;	// last frame's shroud texels, raw
 static unsigned char         *s_fogAge         = NULL;	// frames each texel stays marked
 static UnsignedInt           *s_fogTexels      = NULL;	// the mask as it goes up
@@ -261,7 +261,7 @@ static D3DXMATRIX s_appliedView, s_appliedProj;
 static Bool  s_appliedValid = FALSE;
 // Ronin @bugfix 24/09/2026 DX9: the viewport the SCENE drew with, read at the first noteMesh of the frame. s_viewport
 // is taken in preRender, before the scene's Apply sets it: 1600x900 there, 1600x720 here (no command bar).
-static D3DVIEWPORT9 s_meshVp;
+static R3DPass::View s_meshVp;
 static Bool       s_meshVpValid = FALSE;
 static R3DPass::Program *s_velMeshProgram = NULL;
 static R3DPass::Program *s_velSkinProgram = NULL;	// Ronin @feature 26/09/2026 DX9: §14 stage 2
@@ -326,15 +326,14 @@ static float s_spill       = 1.0f;						// Ronin @bugfix 02/11/2026 DX9: `hdr sp
 static void keepSceneFormat(void)
 {
 	s_floatReady = FALSE;
-	IDirect3DTexture9 *tex = W3DShaderManager::getRenderTexture();
-	D3DSURFACE_DESC d;
-	if (tex == NULL || FAILED(tex->GetLevelDesc(0, &d)))
+	R3DPass::TextureInfo scene;
+	if (!R3DPass::textureInfo(R3DPass::sceneColour(), scene))
 		return;
-	Bool isFloat = (d.Format == D3DFMT_A16B16G16R16F) ? TRUE : FALSE;
+	Bool isFloat = scene.isFloat;
 	const Bool wantFloat = (s_floatScene && R3DLocalLights::isEnabled()) ? TRUE : FALSE;	// Ronin @feature 23/10/2026 DX9: HDR needs the master
 	if (isFloat != wantFloat && !(wantFloat && s_floatRefused))
 	{
-		if (W3DShaderManager::remakeRenderTexture(wantFloat ? D3DFMT_A16B16G16R16F : D3DFMT_UNKNOWN))
+		if (R3DPass::remakeSceneColour(wantFloat))
 			isFloat = wantFloat;
 		else if (wantFloat)
 			s_floatRefused = TRUE;
@@ -491,8 +490,8 @@ static void releaseSurround(void);		// local contrast's surroundings, beside dra
 // Ronin @feature 18/11/2026 DX9: THE GLOW ROUND A LAMP (docs/Lighting_Work.md 6j) - the lit lamp art (R3DLocalLights::getGlowArt) drawn
 // again into a float target where nothing nearer hides it, blurred at quarter size, screen-blended by the screen copy: never the history.
 static const Int              GLOW_MAX_VERTS  = 4096;
-static IDirect3DTexture9     *s_glowSrc       = NULL;		// the frame buffer's size, as the scene and its depth
-static IDirect3DTexture9     *s_glowBlur[2]   = { NULL, NULL };	// a quarter of the 3D view; [0] is what the screen copy reads
+static R3DPass::Texture      *s_glowSrc       = NULL;		// the frame buffer's size, as the scene and its depth
+static R3DPass::Texture      *s_glowBlur[2]   = { NULL, NULL };	// a quarter of the 3D view; [0] is what the screen copy reads
 static UnsignedInt            s_glowSrcW      = 0;
 static UnsignedInt            s_glowSrcH      = 0;
 static UnsignedInt            s_glowW         = 0;
@@ -579,16 +578,14 @@ void R3DTaa::describeScene(char *out, Int size)
 {
 	if (out == NULL || size <= 0)
 		return;
-	IDirect3DTexture9 *tex = W3DShaderManager::getRenderTexture();
-	D3DSURFACE_DESC d;
+	R3DPass::TextureInfo scene;
 	const char *name = "none";
 	UnsignedInt w = 0, h = 0;
-	if (tex != NULL && SUCCEEDED(tex->GetLevelDesc(0, &d)))
+	if (R3DPass::textureInfo(R3DPass::sceneColour(), scene))
 	{
-		name = (d.Format == D3DFMT_A16B16G16R16F) ? "A16B16G16R16F (16-bit float)"
-			 : ((d.Format == D3DFMT_A8R8G8B8) ? "A8R8G8B8 (8-bit)" : ((d.Format == D3DFMT_X8R8G8B8) ? "X8R8G8B8 (8-bit)" : "another format"));
-		w = d.Width;
-		h = d.Height;
+		name = scene.isFloat ? "16-bit float" : "8-bit";
+		w = scene.width;
+		h = scene.height;
 	}
 	_snprintf(out, size, "hdr: %d (needs MSAA off)%s  scene target: %s, %u x %u. The scene %s  sun %.2f (this time of day; all four %.2f %.2f %.2f %.2f)  warm %.2f  white %.2f  spill %.2f",
 			  s_floatScene ? 1 : 0, s_floatRefused ? " (REFUSED by the device)" : "", name, w, h,
@@ -675,12 +672,7 @@ void R3DTaa::beginFrame(void)
 	// so a device reset (which restores 0) cannot drop it; once back at 0 it is left alone - zero cost with TAA off.
 	const float wantBias = s_active ? s_mipBias : 0.0f;
 	if (wantBias != 0.0f || s_lastMipBias != 0.0f)
-	{
-		IDirect3DDevice9 *biasDev = DX8Wrapper::_Get_D3D_Device8();
-		if (biasDev != NULL)
-			for (DWORD st = 0; st < 16; ++st)
-				biasDev->SetSamplerState(st, D3DSAMP_MIPMAPLODBIAS, *(const DWORD *)&wantBias);
-	}
+		R3DPass::setMipBias(wantBias);
 	s_lastMipBias = wantBias;
 
 	if (!s_active)
@@ -1142,10 +1134,7 @@ void R3DTaa::noteMesh(MeshClass *mesh)
 		return;
 	++s_meshSeen;
 	if (s_meshSeen == 1)
-	{
-		IDirect3DDevice9 *d = DX8Wrapper::_Get_D3D_Device8();
-		s_meshVpValid = (d != NULL && SUCCEEDED(d->GetViewport(&s_meshVp))) ? TRUE : FALSE;
-	}
+		s_meshVpValid = R3DPass::frameView(s_meshVp);
 	MeshModelClass *mdl = mesh->Peek_Model();
 	if (mdl == NULL)
 		return;
@@ -1368,7 +1357,7 @@ static Bool       s_prevViewProjValid = FALSE;
 // device for it after endRenderToTexture returns the FULL FRAME BUFFER, not the 3D sub-rect. Reading it there made the
 // shader map NDC across the whole screen: every reprojection delta wrong by the ratio between the two, scaling with
 // distance from centre, which is exactly what the radial smear was.
-static D3DVIEWPORT9 s_viewport  = { 0, 0, 0, 0, 0.0f, 1.0f };
+static R3DPass::View s_viewport = { 0, 0, 0, 0 };
 
 static Bool         s_viewportOK = FALSE;
 static float        s_zNear      = 1.0f;
@@ -1393,7 +1382,7 @@ static Bool ensureVelocity(UnsignedInt width, UnsignedInt height)
 										  TextureClass::POOL_DEFAULT, true));
 	s_velPrevTex = NEW_REF(TextureClass, (vw, vh, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1,
 										  TextureClass::POOL_DEFAULT, true));
-	if (s_velTex->Peek_D3D_Base_Texture() == NULL || s_velPrevTex->Peek_D3D_Base_Texture() == NULL)
+	if (R3DPass::peekTexture(s_velTex) == NULL || R3DPass::peekTexture(s_velPrevTex) == NULL)
 	{
 		REF_PTR_RELEASE(s_velTex);
 		REF_PTR_RELEASE(s_velPrevTex);
@@ -1415,7 +1404,7 @@ static void prepareWaterMask(void)
 		REF_PTR_RELEASE(s_waterMaskTex);
 		s_waterMaskTex = NEW_REF(TextureClass, (frame.width, frame.height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1,
 												TextureClass::POOL_DEFAULT, true));
-		if (s_waterMaskTex->Peek_D3D_Base_Texture() == NULL)
+		if (R3DPass::peekTexture(s_waterMaskTex) == NULL)
 			REF_PTR_RELEASE(s_waterMaskTex);
 		s_waterMaskW = frame.width;
 		s_waterMaskH = frame.height;
@@ -1456,7 +1445,7 @@ void R3DTaa::markHiddenColor(void)
 
 // Ronin @feature 18/10/2026 DX9: screen-space reflections - read during this frame's scene, before postRender overwrites the older
 // buffer: the history and depth last written, with their camera; the one before them for the change mask (NULL: every hit marks).
-Bool R3DTaa::getLastFrame(IDirect3DTexture9 **colour, IDirect3DTexture9 **depth, float c[24], IDirect3DTexture9 **older,
+Bool R3DTaa::getLastFrame(R3DPass::Texture **colour, R3DPass::Texture **depth, float c[24], R3DPass::Texture **older,
 						  float cOlder[24])
 {
 	const Int last = s_historyIndex ^ 1;
@@ -1467,8 +1456,8 @@ Bool R3DTaa::getLastFrame(IDirect3DTexture9 **colour, IDirect3DTexture9 **depth,
 		// accumulates, so nothing ghosts.
 		if (s_reflFrame == 0 || s_reflFrame + 1 != s_frameNo || s_reflColour == NULL || s_reflDepth == NULL)
 			return FALSE;
-		*colour = s_reflColour->Peek_D3D_Texture();
-		*depth  = s_reflDepth->Peek_D3D_Texture();
+		*colour = R3DPass::peekTexture(s_reflColour);
+		*depth  = R3DPass::peekTexture(s_reflDepth);
 		if (*colour == NULL || *depth == NULL)
 			return FALSE;
 		D3DXMATRIX keptT;
@@ -1486,8 +1475,8 @@ Bool R3DTaa::getLastFrame(IDirect3DTexture9 **colour, IDirect3DTexture9 **depth,
 	}
 	if (!s_historyValid || !s_histWhole[last] || s_history[last] == NULL || s_depthHist[last] == NULL)
 		return FALSE;
-	*colour = s_history[last]->Peek_D3D_Texture();
-	*depth  = s_depthHist[last]->Peek_D3D_Texture();
+	*colour = R3DPass::peekTexture(s_history[last]);
+	*depth  = R3DPass::peekTexture(s_depthHist[last]);
 	if (*colour == NULL || *depth == NULL)
 		return FALSE;
 	D3DXMATRIX vpT;
@@ -1505,7 +1494,7 @@ Bool R3DTaa::getLastFrame(IDirect3DTexture9 **colour, IDirect3DTexture9 **depth,
 	cOlder[23] = TAA_REFLMARK_GAIN;
 	if (s_histFrame[prev] != 0 && s_histWhole[prev] && s_history[prev] != NULL && s_histFrame[last] - s_histFrame[prev] <= 4)
 	{
-		*older = s_history[prev]->Peek_D3D_Texture();
+		*older = R3DPass::peekTexture(s_history[prev]);
 		if (*older != NULL)
 		{
 			D3DXMatrixTranspose(&vpT, &s_histViewProj[prev]);
@@ -1534,7 +1523,7 @@ static TextureClass *lightMaskTarget(Bool sceneOnly)
 		s_lightMaskFrame = 0;		// a new one is cleared below
 		s_lightMaskTex = NEW_REF(TextureClass, (frame.width, frame.height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1,
 												 TextureClass::POOL_DEFAULT, true));
-		if (s_lightMaskTex->Peek_D3D_Base_Texture() == NULL)
+		if (R3DPass::peekTexture(s_lightMaskTex) == NULL)
 		{
 			REF_PTR_RELEASE(s_lightMaskTex);	// a macro with its own if - keep the braces
 			return NULL;
@@ -1576,8 +1565,8 @@ Bool R3DTaa::beginReflectMask(ReflectMarkInputs &in)
 	// (alpha = what drew there), on s11 / s12; c75 = (both there, one texel in uv).
 	const Bool vel = (s_prevVelOK && s_olderVelOK && s_velPrevTex != NULL && s_velTex != NULL && s_velW == s_historyW &&
 					  s_velH == s_historyH) ? TRUE : FALSE;
-	in.velocity       = vel ? s_velPrevTex->Peek_D3D_Texture() : NULL;
-	in.velocityBefore = vel ? s_velTex->Peek_D3D_Texture() : NULL;
+	in.velocity       = vel ? R3DPass::peekTexture(s_velPrevTex) : NULL;
+	in.velocityBefore = vel ? R3DPass::peekTexture(s_velTex) : NULL;
 	in.c75[0] = vel ? 1.0f : 0.0f;
 	in.c75[1] = 1.0f / (float)((s_velW > 0) ? s_velW : 1);
 	in.c75[2] = 1.0f / (float)((s_velH > 0) ? s_velH : 1);
@@ -1607,7 +1596,7 @@ static Bool ensureFlashMask(UnsignedInt width, UnsignedInt height)
 	s_flashW = 0;
 	s_flashH = 0;
 	s_flashTex = NEW_REF(TextureClass, (width, height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
-	if (s_flashTex->Peek_D3D_Base_Texture() == NULL)
+	if (R3DPass::peekTexture(s_flashTex) == NULL)
 	{
 		REF_PTR_RELEASE(s_flashTex);	// a macro with its own if - keep the braces
 		return FALSE;
@@ -1632,7 +1621,7 @@ static Bool ensureHistoryLow(UnsignedInt width, UnsignedInt height)
 	{
 		s_historyLo[i] = NEW_REF(TextureClass, (width, height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1,
 												 TextureClass::POOL_DEFAULT, true));
-		if (s_historyLo[i]->Peek_D3D_Base_Texture() == NULL)
+		if (R3DPass::peekTexture(s_historyLo[i]) == NULL)
 		{
 			REF_PTR_RELEASE(s_historyLo[0]);
 			REF_PTR_RELEASE(s_historyLo[1]);
@@ -1665,7 +1654,7 @@ static Bool ensureHistory(UnsignedInt width, UnsignedInt height)
 												TextureClass::POOL_DEFAULT, true));
 		s_history[i] = NEW_REF(TextureClass, (width, height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1,
 											  TextureClass::POOL_DEFAULT, true));
-		if (s_history[i]->Peek_D3D_Base_Texture() == NULL)
+		if (R3DPass::peekTexture(s_history[i]) == NULL)
 		{
 			REF_PTR_RELEASE(s_history[0]);
 			REF_PTR_RELEASE(s_history[1]);
@@ -1794,20 +1783,19 @@ static void updateFogMask(void)
 	s_fogReady  = FALSE;
 	TextureClass *shroud = W3DShaderManager::getShroudTexture();
 	// Ronin @bugfix 25/12/2026 DX9: the copy the CPU may lock: under 9Ex the shroud's own texture refused, and no change was marked.
-	IDirect3DTexture9 *st = (shroud != NULL) ? shroud->Peek_Lockable_Texture(false) : NULL;
 	float ox = 0.0f, oy = 0.0f, sx = 0.0f, sy = 0.0f;
-	D3DSURFACE_DESC desc;
-	if (st == NULL || !W3DShaderManager::getShroudMapState(&ox, &oy, &sx, &sy) || FAILED(st->GetLevelDesc(0, &desc)))
+	R3DPass::Pixels src;
+	if (!W3DShaderManager::getShroudMapState(&ox, &oy, &sx, &sy) || !R3DPass::openPixels(shroud, src))
 		return;
-	const UnsignedInt bpp = (desc.Format == D3DFMT_A8R8G8B8 || desc.Format == D3DFMT_X8R8G8B8) ? 4 : 2;
+	const UnsignedInt bpp = src.pixelBytes;
 	Bool fresh = FALSE;
-	if (s_fogTexels == NULL || s_fogW != desc.Width || s_fogH != desc.Height || s_fogBpp != bpp)
+	if (s_fogTexels == NULL || s_fogW != src.width || s_fogH != src.height || s_fogBpp != bpp)
 	{
 		R3DPass::freeTexture(s_fogMaskTex);
 		delete [] s_fogPrev;
 		delete [] s_fogAge;
 		delete [] s_fogTexels;
-		s_fogW = desc.Width; s_fogH = desc.Height; s_fogBpp = bpp;
+		s_fogW = src.width; s_fogH = src.height; s_fogBpp = bpp;
 		s_fogPrev = new unsigned char[s_fogW * s_fogH * bpp];
 		s_fogAge  = new unsigned char[s_fogW * s_fogH];
 		memset(s_fogAge, 0, s_fogW * s_fogH);
@@ -1815,13 +1803,10 @@ static void updateFogMask(void)
 		s_fogLitLast = TRUE;	// the new mask is written clear once
 		fresh = TRUE;			// the first copy marks nothing
 	}
-	D3DLOCKED_RECT src;
-	if (FAILED(st->LockRect(0, &src, NULL, D3DLOCK_READONLY)))
-		return;
 	const UnsignedInt rowBytes = s_fogW * bpp;
 	for (UnsignedInt y = 0; y < s_fogH; ++y)
 	{
-		const unsigned char *row  = (const unsigned char *)src.pBits + y * src.Pitch;
+		const unsigned char *row  = (const unsigned char *)src.bits + y * src.pitch;
 		unsigned char       *prev = s_fogPrev + y * rowBytes;
 		if (!fresh && memcmp(row, prev, rowBytes) != 0)
 		{
@@ -1832,7 +1817,7 @@ static void updateFogMask(void)
 		}
 		memcpy(prev, row, rowBytes);
 	}
-	st->UnlockRect(0);
+	R3DPass::closePixels(shroud);
 
 	const UnsignedInt count = s_fogW * s_fogH;
 	Int marked = 0;
@@ -1877,7 +1862,7 @@ static Bool ensureMoverTargets(void)
 										TextureClass::POOL_DEFAULT, true));
 	s_moverZ   = NEW_REF(ZTextureClass, (MOVER_MAP_RES, MOVER_MAP_RES, WW3D_ZFORMAT_D24S8, MIP_LEVELS_1,
 										 TextureClass::POOL_DEFAULT));
-	if (s_moverTex->Peek_D3D_Base_Texture() == NULL || s_moverZ->Peek_D3D_Base_Texture() == NULL)
+	if (R3DPass::peekTexture(s_moverTex) == NULL || R3DPass::peekTexture(s_moverZ) == NULL)
 	{
 		REF_PTR_RELEASE(s_moverTex);
 		REF_PTR_RELEASE(s_moverZ);
@@ -2188,7 +2173,7 @@ static void surroundQuad(UnsignedInt width, UnsignedInt height)
 }
 
 // Ronin @feature 22/10/2026 DX9: `src` (texW x texH) with its 3D view at `rect` (0..1 of it), for the screen copy about to draw.
-static void buildSurround(IDirect3DBaseTexture9 *src, UnsignedInt texW, UnsignedInt texH, const float rect[4], Bool floatScene)
+static void buildSurround(R3DPass::Texture *src, UnsignedInt texW, UnsignedInt texH, const float rect[4], Bool floatScene)
 {
 	s_surroundReady = FALSE;
 	if (!vividNow() || contrastNow() <= 0.0f || src == NULL || s_resolveProgram == NULL || texW == 0 || texH == 0)
@@ -2204,7 +2189,7 @@ static void buildSurround(IDirect3DBaseTexture9 *src, UnsignedInt texW, Unsigned
 		for (Int i = 0; i < 2; ++i)
 		{
 			s_surround[i] = NEW_REF(TextureClass, (w, h, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
-			if (s_surround[i]->Peek_D3D_Base_Texture() == NULL)
+			if (R3DPass::peekTexture(s_surround[i]) == NULL)
 			{
 				releaseSurround();
 				return;
@@ -2234,7 +2219,7 @@ static void buildSurround(IDirect3DBaseTexture9 *src, UnsignedInt texW, Unsigned
 		const float params[4] = { -1.0f - (float)pass, (pass == 0) ? 1.0f / (float)texW : 1.0f / (float)w,
 								  (pass == 0) ? 1.0f / (float)texH : 1.0f / (float)h, step };
 		R3DPass::setUniform(s_uParams, params, 1);
-		R3DPass::setTexture(0, (pass == 0) ? src : s_surround[(pass == 1) ? 0 : 1]->Peek_D3D_Base_Texture());
+		R3DPass::setTexture(0, (pass == 0) ? src : R3DPass::peekTexture(s_surround[(pass == 1) ? 0 : 1]));
 		surroundQuad(w, h);
 	}
 	R3DPass::end();
@@ -2297,7 +2282,7 @@ static Bool cameraViewProj(D3DXMATRIX &viewProj, float &zNear, float &zFar)
 
 // Ronin @feature 18/11/2026 DX9: the glow round a lamp, for the screen copy about to draw: the lit art drawn again over `vp` (the 3D
 // view in a texW x texH frame) where `depthTex` holds nothing nearer, then a quarter of it blurred across and down.
-static void buildGlow(IDirect3DTexture9 *depthTex, UnsignedInt texW, UnsignedInt texH, const D3DVIEWPORT9 &vp, const D3DXMATRIX &viewProj,
+static void buildGlow(R3DPass::Texture *depthTex, UnsignedInt texW, UnsignedInt texH, const R3DPass::View &vp, const D3DXMATRIX &viewProj,
 					  float zNear, float zFar)
 {
 	s_glowReady = FALSE;
@@ -2347,7 +2332,7 @@ static void buildGlow(IDirect3DTexture9 *depthTex, UnsignedInt texW, UnsignedInt
 			const Vector2 *uvs = mdl->Get_UV_Array_By_Index(0);
 			TextureClass *tex = mdl->Peek_Single_Texture(0, 0);
 			if (vcount <= 0 || vcount > GLOW_MAX_VERTS || pcount <= 0 || polys == NULL || pos == NULL || uvs == NULL || tex == NULL ||
-				tex->Peek_D3D_Base_Texture() == NULL)
+				R3DPass::peekTexture(tex) == NULL)
 				continue;
 			for (Int v = 0; v < vcount; ++v)
 			{
@@ -2365,7 +2350,7 @@ static void buildGlow(IDirect3DTexture9 *depthTex, UnsignedInt texW, UnsignedInt
 			R3DPass::setUniform(s_uPrevVP, (const float *)&mT, 1);	// TaaDecalMark.vso's last-frame output, unused here
 			const float level[4] = { colour[0] * s_glowGain, colour[1] * s_glowGain, colour[2] * s_glowGain, 0.0f };
 			R3DPass::setUniform(s_uGlowColour, level, 1);
-			R3DPass::setTexture(0, tex->Peek_D3D_Base_Texture());
+			R3DPass::setTexture(0, R3DPass::peekTexture(tex));
 			R3DPass::drawIndexedUP(R3DPass::PRIM_TRIANGLE_LIST, vcount, pcount, (const UnsignedShort *)polys, verts, sizeof(GlowVertex));
 			++s_glowDrawn;
 		}
@@ -2407,7 +2392,7 @@ static void buildGlow(IDirect3DTexture9 *depthTex, UnsignedInt texW, UnsignedInt
 // grid - and nothing reads 0.5, so uv lands exactly on texel centres and Catmull-Rom is an identity (f=0 gives
 // w1=1, f=1 gives w2=1 on the next texel over: the same tap). Removing it was tried on a derivation twice, 21/09
 // and 22/09, and blurred the image both times. The derivation is wrong; do not run it a third time.
-static void viewQuad(const D3DVIEWPORT9 &vp, UnsignedInt texW, UnsignedInt texH)
+static void viewQuad(const R3DPass::View &vp, UnsignedInt texW, UnsignedInt texH)
 {
 	const float u0 = (float)vp.X / (float)texW;
 	const float v0 = (float)vp.Y / (float)texH;
@@ -2424,16 +2409,16 @@ static void viewQuad(const D3DVIEWPORT9 &vp, UnsignedInt texW, UnsignedInt texH)
 // Ronin @feature 24/12/2026 DX9: what the screen copy shows: `src` (texW x texH) over `vp`, the 3D view at `view` (0..1 of it).
 struct ScreenCopy
 {
-	IDirect3DBaseTexture9	*src;
+	R3DPass::Texture		*src;
 	UnsignedInt				texW, texH;
-	D3DVIEWPORT9			vp;
+	R3DPass::View			vp;
 	float					view[4];
 	Bool					floatScene;		// the tone curve bends a float scene only
 	Bool					lightMask;		// this frame's: its alpha keeps a lamp-lit pixel's colour in the night look
 	float					debug;
 	float					sharpen;
 	float					flash[4];		// rgb = 1 / the map's light, w = strength
-	IDirect3DBaseTexture9	*flashMask;
+	R3DPass::Texture		*flashMask;
 };
 
 // Ronin @feature 24/12/2026 DX9: the resolve shader at weight 0, for TAA's last step and the finish pass alike. RGB only: the frame
@@ -2480,7 +2465,7 @@ static void drawScreenCopy(const ScreenCopy &c)
 	if (c.lightMask)
 	{
 		R3DPass::setSampler(8, POINT_CLAMP);
-		R3DPass::setTexture(8, s_lightMaskTex->Peek_D3D_Texture());
+		R3DPass::setTexture(8, R3DPass::peekTexture(s_lightMaskTex));
 	}
 	if (c.flashMask != NULL)
 	{
@@ -2490,7 +2475,7 @@ static void drawScreenCopy(const ScreenCopy &c)
 	if (s_surroundReady)
 	{
 		R3DPass::setSampler(11, LINEAR_CLAMP);
-		R3DPass::setTexture(11, s_surround[0]->Peek_D3D_Base_Texture());
+		R3DPass::setTexture(11, R3DPass::peekTexture(s_surround[0]));
 	}
 	if (s_glowReady)
 	{
@@ -2503,8 +2488,8 @@ static void drawScreenCopy(const ScreenCopy &c)
 
 // Ronin @feature 17/10/2026 DX9: the screen copy without TAA - `src` over `vp`: the tone curve for the float scene, then at night the
 // dark lift and the night look. No history, CAS or flash (the scene drew its own).
-static void drawFinish(IDirect3DTexture9 *src, const D3DVIEWPORT9 &vp, UnsignedInt texW, UnsignedInt texH, Bool floatScene,
-					   IDirect3DTexture9 *depthTex)
+static void drawFinish(R3DPass::Texture *src, const R3DPass::View &vp, UnsignedInt texW, UnsignedInt texH, Bool floatScene,
+					   R3DPass::Texture *depthTex)
 {
 	// Ronin @feature 18/11/2026 DX9: the glow round a lamp, from the camera's clean view; `depthTex` NULL = none this frame.
 	D3DXMATRIX glowViewProj;
@@ -2540,7 +2525,7 @@ static void drawFinish(IDirect3DTexture9 *src, const D3DVIEWPORT9 &vp, UnsignedI
 
 // Ronin @feature 19/10/2026 DX9: screen-space reflections without TAA - `src` (NULL = the frame; HDR's float scene) copied, the scene
 // depth stored beside it, linear, and their camera, for next frame's getLastFrame. vp = the 3D view in `src`.
-static void storeLastFrame(IDirect3DTexture9 *src, IDirect3DTexture9 *depthTex, const CameraClass *camera, const D3DVIEWPORT9 &vp)
+static void storeLastFrame(R3DPass::Texture *src, R3DPass::Texture *depthTex, const CameraClass *camera, const R3DPass::View &vp)
 {
 	s_reflFrame = 0;
 	UnsignedInt w = 0, h = 0, depthW = 0, depthH = 0;
@@ -2564,7 +2549,7 @@ static void storeLastFrame(IDirect3DTexture9 *src, IDirect3DTexture9 *depthTex, 
 		s_reflW = 0;
 		s_reflH = 0;
 		s_reflDepth = NEW_REF(TextureClass, (w, h, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT, true));
-		if (s_reflDepth->Peek_D3D_Base_Texture() == NULL)
+		if (R3DPass::peekTexture(s_reflDepth) == NULL)
 		{
 			REF_PTR_RELEASE(s_reflDepth);	// a macro with its own if - keep the braces
 			return;
@@ -2587,7 +2572,7 @@ static void storeLastFrame(IDirect3DTexture9 *src, IDirect3DTexture9 *depthTex, 
 		R3DPass::setSampler(2, POINT_CLAMP);
 		R3DPass::setTexture(2, depthTex);
 		// Ronin @feature 19/10/2026 DX9: the whole target, texel for texel with the depth
-		const D3DVIEWPORT9 whole = { 0, 0, w, h, 0.0f, 1.0f };
+		const R3DPass::View whole = { 0, 0, w, h };
 		viewQuad(whole, w, h);
 		// Ronin @feature 19/10/2026 DX9: the camera, D3D convention as postRender builds it; no jitter without TAA
 		Matrix4x4 projMtx;
@@ -2612,11 +2597,10 @@ static void storeLastFrame(IDirect3DTexture9 *src, IDirect3DTexture9 *depthTex, 
 static Bool s_hdrAlone = FALSE;
 static Bool beginHdrAlone(void)
 {
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (!s_floatReady || dev == NULL)
+	if (!s_floatReady || !R3DPass::ready())
 		return FALSE;
 	ensureShaders();
-	s_viewportOK = SUCCEEDED(dev->GetViewport(&s_viewport)) ? TRUE : FALSE;
+	s_viewportOK = R3DPass::frameView(s_viewport);
 	if (s_resolveProgram == NULL || !s_viewportOK || !W3DShaderManager::canRenderToTexture() ||
 		W3DShaderManager::isRenderingToTexture())
 		return FALSE;
@@ -2629,9 +2613,8 @@ static Bool beginHdrAlone(void)
 static void endHdrAlone(void)
 {
 	s_hdrAlone = FALSE;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	IDirect3DTexture9 *sceneTex = W3DShaderManager::endRenderToTexture() ? W3DShaderManager::getRenderTexture() : NULL;	// Ronin @build 14/12/2026 DX9: GO's Bool end
-	if (dev == NULL || sceneTex == NULL)
+	R3DPass::Texture *sceneTex = W3DShaderManager::endRenderToTexture() ? R3DPass::sceneColour() : NULL;
+	if (sceneTex == NULL)
 		return;
 	// Ronin @feature 17/10/2026 DX9: as postRender - endRenderToTexture rebound the frame buffer's own depth; suspend and resume
 	// bind the scene depth again for the rest of the frame.
@@ -2641,12 +2624,12 @@ static void endHdrAlone(void)
 	WW3D::Get_Render_Target_Resolution(fbW, fbH, bits, windowed);
 	// Ronin @feature 19/10/2026 DX9: screen-space reflections without TAA read this float scene next frame, before its tone curve.
 	if (s_lastFrameWanted && depthSuspended && s_viewportOK)
-		storeLastFrame(sceneTex, DX8Wrapper::Peek_Scene_Depth_Texture(), s_camera, s_viewport);
+		storeLastFrame(sceneTex, R3DPass::sceneDepth(), s_camera, s_viewport);
 	if (fbW > 0 && fbH > 0 && s_viewportOK)
 		drawFinish(sceneTex, s_viewport, (UnsignedInt)fbW, (UnsignedInt)fbH, TRUE,
-				   depthSuspended ? DX8Wrapper::Peek_Scene_Depth_Texture() : NULL);	// Ronin @feature 18/11/2026 DX9: for the glow
+				   depthSuspended ? R3DPass::sceneDepth() : NULL);	// Ronin @feature 18/11/2026 DX9: for the glow
 	if (depthSuspended && s_camera != NULL)
-		R3DLocalLights::drawRotorShade(DX8Wrapper::Peek_Scene_Depth_Texture(), *s_camera);	// Ronin @feature 26/12/2026 DX9: the rotors' shadows
+		R3DLocalLights::drawRotorShade(R3DPass::sceneDepth(), *s_camera);	// Ronin @feature 26/12/2026 DX9: the rotors' shadows
 	if (depthSuspended)
 		DX8Wrapper::Resume_Scene_Depth();
 }
@@ -2682,13 +2665,9 @@ Bool R3DTaa::preRender(const CameraClass &camera)
 	}
 
 	// The 3D viewport, while it is still the 3D viewport — see the note on s_viewport.
-	{
-		IDirect3DDevice9 *vpDev = DX8Wrapper::_Get_D3D_Device8();
-		s_viewportOK = (vpDev != NULL && SUCCEEDED(vpDev->GetViewport(&s_viewport))) ? TRUE : FALSE;
-	}
+	s_viewportOK = R3DPass::frameView(s_viewport);
 
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == NULL)
+	if (!R3DPass::ready())
 		return FALSE;
 	ensureShaders();
 	if (s_resolveProgram == NULL)
@@ -2716,7 +2695,7 @@ void R3DTaa::finishScene(const CameraClass &camera)
 	// Ronin @feature 26/12/2026 DX9: the rotors' shadows without TAA.
 	if (!W3DShaderManager::isRenderingToTexture() && DX8Wrapper::Suspend_Scene_Depth())
 	{
-		R3DLocalLights::drawRotorShade(DX8Wrapper::Peek_Scene_Depth_Texture(), camera);
+		R3DLocalLights::drawRotorShade(R3DPass::sceneDepth(), camera);
 		DX8Wrapper::Resume_Scene_Depth();
 	}
 	// Ronin @feature 19/10/2026 DX9: or for screen-space reflections without TAA - they read last frame from storeLastFrame.
@@ -2724,8 +2703,7 @@ void R3DTaa::finishScene(const CameraClass &camera)
 	const Bool store  = (s_lastFrameWanted && !s_active) ? TRUE : FALSE;
 	if (!finish && !store)
 		return;
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	if (dev == NULL || W3DShaderManager::isRenderingToTexture())
+	if (!R3DPass::ready() || W3DShaderManager::isRenderingToTexture())
 		return;		// a script's view filter holds the frame
 	ensureShaders();
 	R3DPass::FrameInfo frame;
@@ -2740,26 +2718,24 @@ void R3DTaa::finishScene(const CameraClass &camera)
 
 	Vector2 vpMin, vpMax;
 	camera.Get_Viewport(vpMin, vpMax);
-	D3DVIEWPORT9 vp;
-	vp.X      = (DWORD)(vpMin.X * (float)frame.width + 0.5f);
-	vp.Y      = (DWORD)(vpMin.Y * (float)frame.height + 0.5f);
-	vp.Width  = (DWORD)((vpMax.X - vpMin.X) * (float)frame.width + 0.5f);
-	vp.Height = (DWORD)((vpMax.Y - vpMin.Y) * (float)frame.height + 0.5f);
-	vp.MinZ   = 0.0f;
-	vp.MaxZ   = 1.0f;
+	R3DPass::View vp;
+	vp.X      = (UnsignedInt)(vpMin.X * (float)frame.width + 0.5f);
+	vp.Y      = (UnsignedInt)(vpMin.Y * (float)frame.height + 0.5f);
+	vp.Width  = (UnsignedInt)((vpMax.X - vpMin.X) * (float)frame.width + 0.5f);
+	vp.Height = (UnsignedInt)((vpMax.Y - vpMin.Y) * (float)frame.height + 0.5f);
 	const Bool vpOK = (vp.Width > 0 && vp.Height > 0 && vp.X + vp.Width <= frame.width && vp.Y + vp.Height <= frame.height) ? TRUE : FALSE;
 	// Ronin @feature 19/10/2026 DX9: the frame as the scene left it, before the night look draws over it - as TAA's history.
 	if (store && vpOK && DX8Wrapper::Suspend_Scene_Depth())
 	{
-		storeLastFrame(NULL, DX8Wrapper::Peek_Scene_Depth_Texture(), &camera, vp);
+		storeLastFrame(NULL, R3DPass::sceneDepth(), &camera, vp);
 		DX8Wrapper::Resume_Scene_Depth();
 	}
 	if (ready && vpOK)
 	{
 		// Ronin @feature 18/11/2026 DX9: the glow tests its art against the scene depth - readable only while suspended.
 		const Bool glowDepth = (glowWanted() && DX8Wrapper::Suspend_Scene_Depth()) ? TRUE : FALSE;
-		drawFinish(s_finishCopy->Peek_D3D_Texture(), vp, frame.width, frame.height, FALSE,
-				   glowDepth ? DX8Wrapper::Peek_Scene_Depth_Texture() : NULL);
+		drawFinish(R3DPass::peekTexture(s_finishCopy), vp, frame.width, frame.height, FALSE,
+				   glowDepth ? R3DPass::sceneDepth() : NULL);
 		if (glowDepth)
 			DX8Wrapper::Resume_Scene_Depth();
 	}
@@ -2767,7 +2743,7 @@ void R3DTaa::finishScene(const CameraClass &camera)
 
 // Ronin @bugfix 26/12/2026 DX9: the bullets' streaks as GHOSTS (0.3), one-sided, zero velocity: this frame shows them whole and the
 // history starts again behind them. Flat strips facing the camera, a pixel wider all round: the scene's jitter reaches that far.
-static void drawStreakMarks(const D3DVIEWPORT9 &vvp)
+static void drawStreakMarks(const R3DPass::View &vvp)
 {
 	static Vector3 verts[TAA_MAX_STREAKS * 6];
 	Int n = 0;
@@ -2828,7 +2804,7 @@ static void setMeshKind(const TaaMeshDraw &md, Bool hidden)
 
 // Ronin @feature 25/12/2026 DX9: the velocity target of this frame (texW x texH), over `vvp`. Ronin @bugfix 24/09/2026 DX9: the viewport
 // the SCENE drew with, so each velocity texel lines up with the scene and depth texels it describes.
-static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, UnsignedInt texH, const D3DVIEWPORT9 &vvp)
+static void drawVelocity(R3DPass::Texture *depthTex, UnsignedInt texW, UnsignedInt texH, const R3DPass::View &vvp)
 {
 	if (!R3DPass::begin())
 		return;
@@ -2852,7 +2828,7 @@ static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, Unsigned
 	{
 		R3DPass::setProgram(s_waterMaskProgram);
 		R3DPass::setSampler(0, POINT_CLAMP);
-		R3DPass::setTexture(0, s_waterMaskTex->Peek_D3D_Texture());
+		R3DPass::setTexture(0, R3DPass::peekTexture(s_waterMaskTex));
 		viewQuad(vvp, texW, texH);
 		R3DPass::setTexture(0, NULL);
 	}
@@ -2902,7 +2878,7 @@ static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, Unsigned
 	for (Int d = 0; d < s_decalMarkCount && s_decalMarkProgram != NULL; ++d)
 	{
 		const TaaDecalMark &dm = s_decalMarks[d];
-		if (!decalMarkDrawn(dm) || dm.texture == NULL || dm.texture->Peek_D3D_Texture() == NULL)
+		if (!decalMarkDrawn(dm) || dm.texture == NULL || R3DPass::peekTexture(dm.texture) == NULL)
 			continue;
 		enum { G = TAA_DECAL_GRID, GV = (TAA_DECAL_GRID + 1) * (TAA_DECAL_GRID + 1) };
 		static UnsignedShort gridIdx[G * G * 6];
@@ -2956,7 +2932,7 @@ static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, Unsigned
 		// Ronin @bugfix 10/11/2026 DX9: 0.2, not a stopped mesh's 0.15: the resolve resets where a still decal was and is gone.
 		const float decalC12[4] = { decalMarkMoving(dm) ? 1.0f : 0.2f, 0.0f, 0.0f, dm.additive ? 1.0f : 0.0f };
 		R3DPass::setUniform(s_uKind, decalC12, 1);
-		R3DPass::setTexture(0, dm.texture->Peek_D3D_Texture());
+		R3DPass::setTexture(0, R3DPass::peekTexture(dm.texture));
 		R3DPass::drawIndexedUP(R3DPass::PRIM_TRIANGLE_LIST, GV, G * G * 2, gridIdx, grid, sizeof(MarkVertex));
 	}
 	if (decalMarked)
@@ -3033,7 +3009,7 @@ static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, Unsigned
 	if (hidden)
 	{
 		R3DPass::setSampler(0, POINT_CLAMP);
-		R3DPass::setTexture(0, s_waterMaskTex->Peek_D3D_Texture());
+		R3DPass::setTexture(0, R3DPass::peekTexture(s_waterMaskTex));
 	}
 	Int boundKind = -1;
 	for (Int k = 0; k < (hidden ? 3 : 2) * s_meshDrawCount; ++k)
@@ -3130,14 +3106,14 @@ static void drawVelocity(IDirect3DTexture9 *depthTex, UnsignedInt texW, Unsigned
 }
 
 // Ronin @bugfix 26/12/2026 DX9: every pixel's sun shade, this frame and the last, while a moving shadow is in the view (NULL = not known).
-static IDirect3DTexture9 *s_shadeNowTex = NULL, *s_shadeWasTex = NULL;
+static R3DPass::Texture *s_shadeNowTex = NULL, *s_shadeWasTex = NULL;
 
 // ---- pass 1: scene + previous history -> this frame's history ---------------------------------------------
 // Blending into the history target rather than straight to screen is what makes the accumulation compound: next
 // frame reads what we write here, not the one-frame-old back buffer.
 // Ronin @feature 25/12/2026 DX9: `scene` over `vp` (the 3D view at `view`, 0..1 of texW x texH). `reproject` NULL = no depth or no
 // previous matrix: the history stays where it is - softer while panning, but never wrong.
-static Bool resolveHistory(IDirect3DTexture9 *scene, IDirect3DTexture9 *depthTex, const float *reproject, const D3DVIEWPORT9 &vp, const float view[4],
+static Bool resolveHistory(R3DPass::Texture *scene, R3DPass::Texture *depthTex, const float *reproject, const R3DPass::View &vp, const float view[4],
 						   UnsignedInt texW, UnsignedInt texH)
 {
 	updateFogMask();
@@ -3187,7 +3163,7 @@ static Bool resolveHistory(IDirect3DTexture9 *scene, IDirect3DTexture9 *depthTex
 	R3DPass::setSampler(0, POINT_CLAMP);
 	R3DPass::setTexture(0, scene);
 	R3DPass::setSampler(1, LINEAR_CLAMP);		// the reprojected lookup lands between texels
-	R3DPass::setTexture(1, s_history[prev]->Peek_D3D_Texture());
+	R3DPass::setTexture(1, R3DPass::peekTexture(s_history[prev]));
 	if (reproject != NULL)
 	{
 		R3DPass::setUniform(s_uReproject, reproject, 1);
@@ -3198,17 +3174,17 @@ static Bool resolveHistory(IDirect3DTexture9 *scene, IDirect3DTexture9 *depthTex
 	if (s_depthHist[prev] != NULL)
 	{
 		R3DPass::setSampler(4, POINT_CLAMP);
-		R3DPass::setTexture(4, s_depthHist[prev]->Peek_D3D_Texture());
+		R3DPass::setTexture(4, R3DPass::peekTexture(s_depthHist[prev]));
 	}
 	if (velocity)
 	{
 		R3DPass::setSampler(5, POINT_CLAMP);	// packed velocity and kind flags must never be interpolated
-		R3DPass::setTexture(5, s_velTex->Peek_D3D_Texture());
+		R3DPass::setTexture(5, R3DPass::peekTexture(s_velTex));
 	}
 	if (readLow)
 	{
 		R3DPass::setSampler(9, LINEAR_CLAMP);	// as the history itself
-		R3DPass::setTexture(9, s_historyLo[prev]->Peek_D3D_Texture());
+		R3DPass::setTexture(9, R3DPass::peekTexture(s_historyLo[prev]));
 	}
 	// Ronin @bugfix 01/11/2026 DX9: the fog of war's change mask, screen clip -> its uv; x = bound.
 	if (s_fogReady)
@@ -3223,14 +3199,14 @@ static Bool resolveHistory(IDirect3DTexture9 *scene, IDirect3DTexture9 *depthTex
 	if (usePrevVel)
 	{
 		R3DPass::setSampler(6, POINT_CLAMP);	// the alpha is a flag, not a value to blend
-		R3DPass::setTexture(6, s_velPrevTex->Peek_D3D_Texture());
+		R3DPass::setTexture(6, R3DPass::peekTexture(s_velPrevTex));
 	}
 	// Ronin @bugfix 09/10/2026 DX9: the local lights' change mask, only when R3DLocalLights drew it this frame.
 	const Bool useLightMask = (s_lightMaskTex != NULL && s_lightMaskStamp == s_moverFrame && s_lightMaskW == texW && s_lightMaskH == texH) ? TRUE : FALSE;
 	if (useLightMask)
 	{
 		R3DPass::setSampler(8, POINT_CLAMP);	// 1:1 with the scene
-		R3DPass::setTexture(8, s_lightMaskTex->Peek_D3D_Texture());
+		R3DPass::setTexture(8, R3DPass::peekTexture(s_lightMaskTex));
 	}
 	const float extra[4] = { usePrevVel ? 1.0f : 0.0f, (float)s_disocc, s_reactiveW, useLightMask ? 1.0f : 0.0f };
 	R3DPass::setUniform(s_uExtra, extra, 1);
@@ -3248,7 +3224,7 @@ static Bool resolveHistory(IDirect3DTexture9 *scene, IDirect3DTexture9 *depthTex
 	{
 		R3DPass::setUniform(s_uToSun, s_moverToSunT, 1);
 		R3DPass::setSampler(3, POINT_CLAMP);	// packed depths
-		R3DPass::setTexture(3, s_moverTex->Peek_D3D_Texture());
+		R3DPass::setTexture(3, R3DPass::peekTexture(s_moverTex));
 	}
 	R3DPass::setUniform(s_uMoverPrm, s_moverOK ? s_moverParams : off, 1);
 	// Ronin @bugfix 26/12/2026 DX9: y: how far the depth may bend over a pixel and still be one flat surface: a third of a pixel's width, as
@@ -3274,7 +3250,7 @@ static Bool resolveHistory(IDirect3DTexture9 *scene, IDirect3DTexture9 *depthTex
 }
 
 // ---- depth store: this frame's linear depth -> depthHist[cur], for next frame's validation ------------
-static void storeDepth(IDirect3DTexture9 *scene, IDirect3DTexture9 *depthTex, const D3DVIEWPORT9 &vp, UnsignedInt texW, UnsignedInt texH)
+static void storeDepth(R3DPass::Texture *scene, R3DPass::Texture *depthTex, const R3DPass::View &vp, UnsignedInt texW, UnsignedInt texH)
 {
 	if (depthTex == NULL || s_storeProgram == NULL || s_depthHist[s_historyIndex] == NULL || !R3DPass::begin())
 		return;
@@ -3314,16 +3290,15 @@ void R3DTaa::postRender(void)
 	s_redirected = FALSE;
 	s_depthStoredNow = FALSE;		// Ronin @feature 18/10/2026 DX9: screen-space reflections: set where the depth store draws
 
-	IDirect3DDevice9 *dev = DX8Wrapper::_Get_D3D_Device8();
-	IDirect3DTexture9 *sceneTex = W3DShaderManager::endRenderToTexture() ? W3DShaderManager::getRenderTexture() : NULL;	// Ronin @build 14/12/2026 DX9: GO's Bool end
-	if (dev == NULL || sceneTex == NULL || s_resolveProgram == NULL)
+	R3DPass::Texture *sceneTex = W3DShaderManager::endRenderToTexture() ? R3DPass::sceneColour() : NULL;
+	if (sceneTex == NULL || s_resolveProgram == NULL)
 		return;
 
 	// Ronin @feature 20/09/2026 DX9: take the INTZ buffer off the device so it can be SAMPLED. This must come AFTER
 	// endRenderToTexture: that call rebinds the frame buffer's own depth, and Peek_Scene_Depth_Texture only hands the
 	// texture over while ours is suspended. Resumed at the bottom — the rest of the frame keeps testing against it.
 	const Bool depthSuspended = DX8Wrapper::Suspend_Scene_Depth() ? TRUE : FALSE;
-	IDirect3DTexture9 *depthTex = depthSuspended ? DX8Wrapper::Peek_Scene_Depth_Texture() : NULL;
+	R3DPass::Texture *depthTex = depthSuspended ? R3DPass::sceneDepth() : NULL;
 	// Ronin @bugfix 23/09/2026 DX9: build the view-projection from the CAMERA, not off the device. R3DShadowMap
 	// records the hazard at its own capture site: "reading the device cold returned whatever drew last (particles set
 	// VIEW to identity)". TAA had exactly that exposure - this runs after the scene, and Apply_Render_State_Changes
@@ -3361,8 +3336,8 @@ void R3DTaa::postRender(void)
 	// buffer, because endRenderToTexture's SetRenderTarget reset it — see the note on s_viewport.
 	if (!s_viewportOK)
 		return;
-	const D3DVIEWPORT9 vp = s_viewport;
-	DX8Wrapper::Set_Viewport(&vp);
+	const R3DPass::View vp = s_viewport;
+	R3DPass::setFrameView(vp);
 
 	Int fbW = 0, fbH = 0, bits = 0;
 	bool windowed = false;
@@ -3384,7 +3359,7 @@ void R3DTaa::postRender(void)
 	// Mapped over 900 rows, every pixel's NDC was wrong: harmless at rest (the same wrong mapping on both frames
 	// cancels, which is why debug 1 read flat grey) but wrong while panning, and it was the offset under every mask,
 	// rect and mesh silhouette since 22/09.
-	const D3DVIEWPORT9 svp = s_meshVpValid ? s_meshVp : vp;
+	const R3DPass::View svp = s_meshVpValid ? s_meshVp : vp;
 	const float view[4] = { (float)svp.X / (float)fbW, (float)svp.Y / (float)fbH,
 						  (float)svp.Width / (float)fbW, (float)svp.Height / (float)fbH };
 
@@ -3491,7 +3466,7 @@ void R3DTaa::postRender(void)
 			buildGlow(depthTex, (UnsignedInt)fbW, (UnsignedInt)fbH, svp, s_curViewProjClean, s_zNear, s_zFar);
 		// Ronin @feature 22/10/2026 DX9: local contrast's surroundings, from what this copy shows.
 		ScreenCopy c;
-		c.src = wroteHistory ? (IDirect3DBaseTexture9 *)s_history[s_historyIndex]->Peek_D3D_Texture() : (IDirect3DBaseTexture9 *)sceneTex;
+		c.src = wroteHistory ? R3DPass::peekTexture(s_history[s_historyIndex]) : sceneTex;
 		c.texW = (UnsignedInt)fbW;
 		c.texH = (UnsignedInt)fbH;
 		c.vp = vp;
@@ -3516,7 +3491,7 @@ void R3DTaa::postRender(void)
 		{
 			getMapLightFactor(c.flash);
 			c.flash[3] = TAA_FLASH_GAIN;
-			c.flashMask = s_flashTex->Peek_D3D_Texture();
+			c.flashMask = R3DPass::peekTexture(s_flashTex);
 		}
 		drawScreenCopy(c);
 	}

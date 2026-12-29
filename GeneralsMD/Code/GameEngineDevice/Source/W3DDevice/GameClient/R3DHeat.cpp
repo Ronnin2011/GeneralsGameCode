@@ -19,8 +19,8 @@ static R3DPass::Program		*s_program = NULL;
 static R3DPass::Uniform		*s_uProjection = NULL;
 static R3DPass::Uniform		*s_uParams = NULL;
 static R3DPass::Uniform		*s_uTexClamp = NULL;
-static IDirect3DTexture9	*s_noise = NULL;
-static IDirect3DTexture9	*s_frame = NULL;	// the picture behind the shimmer
+static R3DPass::Texture		*s_noise = NULL;
+static R3DPass::Texture		*s_frame = NULL;	// the picture behind the shimmer
 
 enum { NOISE_SIZE = 256, DRAW_QUADS = 500 };		// quads a draw
 static UnsignedShort		s_index[DRAW_QUADS * 12];

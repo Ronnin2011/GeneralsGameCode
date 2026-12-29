@@ -25,7 +25,6 @@
 #include <RmlUi/Core/RenderInterface.h>
 #include <map>
 
-struct IDirect3DTexture9;
 class TextureClass;
 
 // The size every engine texture reports to RmlUi: a mapped image's sprite rect is its uv x this, whatever its page's size.
@@ -100,14 +99,14 @@ private:
 
 	struct LoadedTexture
 	{
-		IDirect3DTexture9 *texture;	// our own reference
+		R3DPass::Texture *texture;	// our own reference
 		bool premultiplied;			// engine pages are straight alpha: the draw premultiplies them
 		// Ronin @feature 08/11/2026 DX9Ex: or the engine's texture (held), its D3D texture read at each draw - the one a reset
 		// remade, uploaded when the pool emulation's copy changed. Holding the D3D texture itself would block a reset.
 		TextureClass *engine;
 	};
 
-	Rml::TextureHandle registerTexture(IDirect3DTexture9 *texture, bool premultiplied);
+	Rml::TextureHandle registerTexture(R3DPass::Texture *texture, bool premultiplied);
 	Rml::TextureHandle registerEngineTexture(TextureClass *texture, bool premultiplied);	// takes over the caller's reference
 	Rml::TextureHandle loadEngineTexture(Rml::Vector2i &dimensions, const Rml::String &path);
 	Rml::TextureHandle loadImageFile(Rml::Vector2i &dimensions, const Rml::String &path);

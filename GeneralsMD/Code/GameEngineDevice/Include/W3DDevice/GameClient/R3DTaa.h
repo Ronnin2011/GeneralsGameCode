@@ -28,7 +28,7 @@
 
 #include "Lib/BaseType.h"
 
-struct IDirect3DTexture9;
+namespace R3DPass { struct Texture; }	// Ronin @feature 29/12/2026 DX9: the pass layer's texture
 
 class CameraClass;
 class MeshClass;
@@ -242,7 +242,7 @@ public:
 	static void  getMapLightFactor(float out[3]);
 	// Ronin @feature 18/10/2026 DX9: screen-space reflections - last frame's picture and depth (borrowed for this frame), c16..c21,
 	// and the frame before with c69..c74 for the reflections' change mask; FALSE: no whole last frame.
-	static Bool  getLastFrame(IDirect3DTexture9 **colour, IDirect3DTexture9 **depth, float c16to21[24], IDirect3DTexture9 **older,
+	static Bool  getLastFrame(R3DPass::Texture **colour, R3DPass::Texture **depth, float c16to21[24], R3DPass::Texture **older,
 							  float c69to74[24]);
 	// Ronin @feature 19/10/2026 DX9: ... and without TAA the frame keeps them itself (finishScene) while this is set, each frame.
 	static void  setLastFrameWanted(Bool on);

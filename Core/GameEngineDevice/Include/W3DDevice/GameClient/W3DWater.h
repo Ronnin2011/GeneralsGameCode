@@ -81,7 +81,7 @@ class WaterTracksRenderSystem;
 class ZTextureClass;
 class Xfer;
 struct WaterSeaInputs;	// Ronin @feature 24/12/2026 DX9: R3DWaterSea.h, and the pass layer's handles
-namespace R3DPass { struct Program; struct Layout; struct Buffer; struct State; }
+namespace R3DPass { struct Program; struct Texture; struct Layout; struct Buffer; struct State; }
 /// Custom render object that draws mirrors, water, and skies.
 /**
 This render object handles drawing reflected W3D scenes.  It will only work
@@ -211,7 +211,7 @@ protected:
 	R3DPass::Buffer			*m_gridVertices, *m_gridIndices;
 	Int						m_gridIndexCount;
 	void					buildGridBuffers();	///< at the grid's size; renderWaterMesh fills the vertices every frame
-	IDirect3DTexture9	*m_pBumpTexture[NUM_BUMP_FRAMES]; ///<animation frames
+	R3DPass::Texture	*m_pBumpTexture[NUM_BUMP_FRAMES]; ///<animation frames
 	Real				m_fBumpFrame;	///<current animation frame
 	Real				m_fBumpScale;	///<scales bump map uv perturbation
 	TextureClass * m_pReflectionTexture;	///<render target for reflection
@@ -262,14 +262,14 @@ protected:
 	TextureClass *m_waterNormalLake;	///< Ronin @feature 02/10/2026 DX9: phase 4 - the lake's calm ripples, WaterNormalLake.tga
 	TextureClass *m_waterNormalRiver;	///< Ronin @feature 02/10/2026 DX9: phase 4 - the river's ripples, WaterNormalRiver.tga
 	// Ronin @feature 29/09/2026 DX9: phase 1 - the terrain heights as a texture, built per map in load().
-	IDirect3DTexture9 *m_heightTexture;
+	R3DPass::Texture *m_heightTexture;
 	Int m_heightTexW, m_heightTexH, m_heightBorder;
 	Bool m_heightVTF;			///< Ronin @feature 29/09/2026 DX9: phase 2 - R32F the vertex shader can read (else L8, no swell)
 	void buildHeightTexture();	///< from TheTerrainRenderObject's height map; releases any previous one
 	void loadSeaTextures();		///< Ronin @feature 30/10/2026 DX9: WaterType 2's caust frames and normal maps; skips what is loaded
 	void loadSeaMap();			///< Ronin @feature 30/10/2026 DX9: WaterType 2's per-map part: the map's water level and depths
 	// Ronin @feature 29/09/2026 DX9: phase 3 - the frame just before the flat water draws, for its refraction.
-	IDirect3DTexture9 *m_refractionTexture;	///< R3DPass::copyFrame's: the frame's size and format
+	R3DPass::Texture *m_refractionTexture;	///< R3DPass::copyFrame's: the frame's size and format
 	UnsignedInt m_refractionW, m_refractionH;
 	Bool m_refractionOK;		///< this frame's copy succeeded
 	void copyRefraction();		///< copy the frame into it, when the WaterSea shader will read it
@@ -326,7 +326,7 @@ protected:
 	WakeRipple m_ripple[WAKE_RIPPLES];
 	Int m_rippleNext;			///< the next to write: the oldest goes
 	void addRipple(Real x, Real y, Real dirX, Real dirY, Real halfLength, Real halfWidth, Real now, Real life, Real speed, Real height, Real ahead);
-	IDirect3DTexture9 *m_wakeTexture;		///< POOL_DEFAULT render target, A16B16G16R16F: xy slope, z foam, w height
+	R3DPass::Texture *m_wakeTexture;		///< POOL_DEFAULT render target, A16B16G16R16F: xy slope, z foam, w height
 	R3DPass::Program *m_wakeProg;			///< WaterWake.vso / .pso: one trail's ribbon into it
 	Int  m_wakeFormat;			///< -1 not asked; 0 the card cannot; 1 the PS reads it; 2 the VS too (the mesh moves)
 	Bool m_wakeLive;			///< this frame's texture holds a wake: fillWaterSea hands it to the standing water
@@ -366,7 +366,7 @@ protected:
 	void testCurvedWater();	///<draw the sky layer (clouds, stars, etc.)
 	void renderSkyBody(Matrix3D *mat);	///<draw the sky body (sun, moon, etc.)
 	void renderWaterMesh();			///<draw the water surface mesh (deformed 3d mesh).
-	void initBumpMap(IDirect3DTexture9 *&bump, TextureClass *pBumpSource);	///<copies data into bump-map format.
+	void initBumpMap(R3DPass::Texture *&bump, TextureClass *pBumpSource);	///<copies data into bump-map format.
 	void renderMirror(CameraClass *cam);	///< Draw reflected scene into texture
 	void drawSea(RenderInfoClass & rinfo);	///< Draw the surface of the water
 	///bounding box of frustum clipped polygon plane
@@ -377,7 +377,7 @@ protected:
 	// Ronin @feature 28/09/2026 DX9: reflective water (WaterType 2) on the map's own polygons, WaterSea_vs/_ps.
 	Bool useReflection() const;					///< WaterType 2 with both sea shaders and the reflection target
 	// Ronin @feature 24/12/2026 DX9: the R3DWaterSea.h inputs this object owns; one polygon or river draw through R3DPass.
-	void fillWaterSea(WaterSeaInputs &in, IDirect3DBaseTexture9 *water, IDirect3DBaseTexture9 *edge, Real edgeScaleU, Bool riverShroud, Bool standing);
+	void fillWaterSea(WaterSeaInputs &in, R3DPass::Texture *water, R3DPass::Texture *edge, Real edgeScaleU, Bool riverShroud, Bool standing);
 	void drawReflective(const DynamicVBAccessClass &vb, const DynamicIBAccessClass &ib, Int primitives, Int vertexCount,
 		Bool river, Bool softEdge, UnsignedInt &draws, UnsignedInt &psDraws);
 	// GenOnline @feature bobtista 14/12/2026 Fills the textures and settings shared by the bgfx water draws.

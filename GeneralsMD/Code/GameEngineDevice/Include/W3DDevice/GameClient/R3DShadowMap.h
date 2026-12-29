@@ -21,8 +21,7 @@ class CameraClass;
 class SceneClass;
 class RenderObjClass;
 
-// Forward-declared so this header does not drag in d3d9.h.
-struct IDirect3DTexture9;
+namespace R3DPass { struct Texture; }	// Ronin @feature 29/12/2026 DX9: the pass layer's texture
 
 // Which depth representation the card gave us. Decided once, by probeCapabilities().
 enum ShadowMapMode
@@ -170,18 +169,18 @@ private:
 	// targets, so DX8TextureManagerClass does NOT recreate them across a device reset the way
 	// Create_Render_Target's do — hence ensureAccumTargets(), which remakes them whenever the pointer
 	// or the resolution goes stale. NULL degrades cleanly to the direct-to-framebuffer path.
-	static IDirect3DTexture9	*m_accumTex[2];
+	static R3DPass::Texture		*m_accumTex[2];
 	static Int					m_accumIndex;
 	static Int					m_accumW;
 	static Int					m_accumH;
 	static void					ensureAccumTargets(void);
 	static void					releaseAccumTargets(void);
 
-	static IDirect3DTexture9	*m_treeAccumTex[2];
+	static R3DPass::Texture		*m_treeAccumTex[2];
 	// Ronin @feature 13/09/2026 DX9: §29i.3. MOVING-caster mask per split: a CPU grid filled during that split's depth
 	// render and uploaded right after.
 	enum { MOVING_MASK_RES = 128 };
-	static IDirect3DTexture9	*m_movingMaskTex[MAX_SHADOW_SPLITS];
+	static R3DPass::Texture		*m_movingMaskTex[MAX_SHADOW_SPLITS];
 	static UnsignedInt			m_movingMaskGrid[MOVING_MASK_RES * MOVING_MASK_RES];
 	static Int					m_movingMaskSplit;		// split whose depth render is running; -1 outside it
 	static void					beginMovingMask(Int split);

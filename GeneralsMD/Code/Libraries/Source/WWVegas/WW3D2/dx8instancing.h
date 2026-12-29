@@ -24,7 +24,7 @@
 #include "WWLib/always.h"
 #include "WW3D2/shader.h"   // Ronin @bugfix 27/06/2026 DX9 P2: ShaderClass stored per single-rigid record (render-state grouping)
 
-namespace R3DPass { struct Program; struct Layout; struct Buffer; }	// Ronin @feature 26/12/2026 DX9: the pass layer
+namespace R3DPass { struct Program; struct Texture; struct Layout; struct Buffer; }	// Ronin @feature 26/12/2026 DX9: the pass layer
 
 class DX8PolygonRendererClass;
 class LightEnvironmentClass;
@@ -50,8 +50,8 @@ struct RigidTexGen
 // (s11, s12; NULL = not there) and c75. Borrowed for the draw.
 struct ReflectMarkInputs
 {
-	IDirect3DBaseTexture9*	velocity;
-	IDirect3DBaseTexture9*	velocityBefore;
+	R3DPass::Texture*		velocity;
+	R3DPass::Texture*		velocityBefore;
 	float					c75[4];
 };
 
@@ -91,12 +91,12 @@ public:
 
 	// Ronin @feature 12/08/2026 DX9: §29 phase 2. WW3D2 cannot include GameEngineDevice, so the
 	// shadow map is pushed DOWN once per frame rather than pulled up.
-	static void Set_Shadow_Map(IDirect3DBaseTexture9* tex, const float* lightViewProjT,
+	static void Set_Shadow_Map(R3DPass::Texture* tex, const float* lightViewProjT,
 	                           float texelOffset, float depthBias,
 	                           const float* lightTravelDir, float texelWorldSize);
 	// Ronin @feature 09/09/2026 DX9: §29i.3 step 2. FAR cascade, its own call so every existing caller
 	// of Set_Shadow_Map is untouched. tex == NULL means one cascade and the receiver ignores the rest.
-	static void Set_Shadow_Map_Far(IDirect3DBaseTexture9* tex, const float* lightViewProjT,
+	static void Set_Shadow_Map_Far(R3DPass::Texture* tex, const float* lightViewProjT,
 	                               float depthBias, float texelWorldSize);
 	// Ronin @feature 10/10/2026 DX9: lighting part 3. Round Flush_Single_Rigid's draws R3DLocalLights binds a second target and
 	// RigidInstance_ps writes the sun's shade there (COLOR1): a lamp can then light what the sun's shadow hides.
@@ -109,14 +109,14 @@ public:
 	static void Set_Shadow_Shade(const float* rgbw);
 	// Ronin @feature 12/10/2026 DX9: lighting step 5. The map's sky cube for ReflectiveRigid_ps (s6) and how to use it (c6.x: 0 = the
 	// art's picture, 1 = the cube, 2 = sky in every pane). A reference is held: pass NULL before the device goes.
-	static void Set_Sky_Reflection(IDirect3DCubeTexture9* cube, float mode);
+	static void Set_Sky_Reflection(R3DPass::Texture* cube, float mode);
 	// Ronin @feature 18/10/2026 DX9: reflections of the ground. The lit ground map for ReflectiveRigid_ps (s7) and its c12..c15
 	// (16 floats; NULL = all 0). A reference is held: pass NULL before the device goes.
-	static void Set_Reflection_Ground(IDirect3DTexture9* groundMap, const float* c12to15);
+	static void Set_Reflection_Ground(R3DPass::Texture* groundMap, const float* c12to15);
 	// Ronin @feature 18/10/2026 DX9: screen-space reflections. TAA's last frame for ReflectiveRigid_ps (picture s8, depth s9, c16..c21)
 	// and the frame before (s10, c69..c74), 24 floats each, NULLs = off. Borrowed, never held: a default-pool reference blocks a reset.
-	static void Set_Screen_Reflection(IDirect3DTexture9* prevColour, IDirect3DTexture9* prevDepth, const float* c16to21,
-	                                  IDirect3DTexture9* olderColour, const float* c69to74);
+	static void Set_Screen_Reflection(R3DPass::Texture* prevColour, R3DPass::Texture* prevDepth, const float* c16to21,
+	                                  R3DPass::Texture* olderColour, const float* c69to74);
 	// Ronin @feature 18/10/2026 DX9: the reflections' change mask. Round each draw with screen-space reflections R3DTaa binds it as
 	// target 1 (begin returns true when it did); ReflectiveRigid_ps marks there where the reflection changed (COLOR1).
 	// Ronin @feature 25/12/2026 DX9: begin gives what the mover mark reads too, bound here with the shader's other inputs.
@@ -168,7 +168,7 @@ public:
 	// Ronin @feature 26/12/2026 DX9: a helicopter's rotor casts, as in 2003. It is see-through, so the sun's depth pass drops it: Collect takes its
 	// blades there. Draw puts them into `target` as the sun sees them and forgets them; false = there were none.
 	void Collect_See_Through_Caster(DX8PolygonRendererClass* renderer, MeshClass* mesh);
-	bool Draw_See_Through_Casters(IDirect3DTexture9* target, const float sunViewProj[16], const float along[4], float strength);
+	bool Draw_See_Through_Casters(R3DPass::Texture* target, const float sunViewProj[16], const float along[4], float strength);
 	void Forget_See_Through_Casters();
 
 

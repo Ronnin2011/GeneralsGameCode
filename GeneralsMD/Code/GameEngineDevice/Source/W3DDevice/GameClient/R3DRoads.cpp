@@ -239,8 +239,8 @@ Bool R3DRoads::begin(TextureClass *clouds, TextureClass *lightMap)
 	// The clouds and the light map as the ground's (R3DTerrain::drawSplat): world xy x 1 / (31.5 cells), clouds drifting.
 	float cloudScale = 0.0f, cloudX = 0.0f, cloudY = 0.0f;
 	W3DShaderManager::getCloudMapState(&cloudScale, &cloudX, &cloudY);
-	IDirect3DBaseTexture9 *cloudTex = R3DPass::stockTexture(clouds);
-	IDirect3DBaseTexture9 *lightTex = R3DPass::stockTexture(lightMap);
+	R3DPass::Texture *cloudTex = R3DPass::stockTexture(clouds);
+	R3DPass::Texture *lightTex = R3DPass::stockTexture(lightMap);
 	const float noise[4] = { cloudScale, cloudX, cloudY, cloudScale };
 	s_flags[0] = (cloudTex != NULL) ? 1.0f : 0.0f;
 	s_flags[1] = (lightTex != NULL) ? 1.0f : 0.0f;
@@ -263,7 +263,7 @@ void R3DRoads::draw(TextureClass *roadTexture, DX8VertexBufferClass *vb, DX8Inde
 	if (!s_open || roadTexture == NULL || vb == NULL || ib == NULL || numIndices < 3)
 		return;
 	// Ronin @bugfix 25/12/2026 DX9: loaded again after a device reset: the road types stayed undrawn from then on.
-	IDirect3DBaseTexture9 *roadTex = R3DPass::stockTexture(roadTexture);
+	R3DPass::Texture *roadTex = R3DPass::stockTexture(roadTexture);
 	if (vb->Get_DX8_Vertex_Buffer() == NULL || ib->Get_DX8_Index_Buffer() == NULL || roadTex == NULL)
 		return;
 
@@ -289,7 +289,7 @@ void R3DRoads::draw(TextureClass *roadTexture, DX8VertexBufferClass *vb, DX8Inde
 			s_reliefs[i].verts = numVertices;
 			s_reliefs[i].indices = numIndices;
 		}
-	IDirect3DBaseTexture9 *reliefTex = R3DPass::stockTexture(relief);
+	R3DPass::Texture *reliefTex = R3DPass::stockTexture(relief);
 	R3DPass::setTexture(3, reliefTex);
 	s_flags[2] = (reliefTex != NULL) ? 1.0f : 0.0f;
 	s_flags[3] = 1.0f;	// Ronin @bugfix 13/12/2026 DX9: a road's texels are square: v as dense as u
@@ -312,13 +312,13 @@ void R3DRoads::draw(TextureClass *roadTexture, DX8VertexBufferClass *vb, DX8Inde
 		R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, 0, numVertices, numIndices, railIndices / 3);
 		return;
 	}
-	IDirect3DBaseTexture9 *railsTex = R3DPass::stockTexture(rails);
+	R3DPass::Texture *railsTex = R3DPass::stockTexture(rails);
 	if (railsTex == NULL)
 		return;
 	R3DPass::setTexture(0, railsTex);
 	R3DPass::setSampler(0, rails->Get_Filter());
 	// Ronin @feature 13/12/2026 DX9: the rails lit as the track's own when the overlay has its relief (_RAILS_NRM), flat without
-	IDirect3DBaseTexture9 *railsReliefTex = R3DPass::stockTexture(maps->railsRelief);
+	R3DPass::Texture *railsReliefTex = R3DPass::stockTexture(maps->railsRelief);
 	R3DPass::setTexture(3, railsReliefTex);
 	s_flags[2] = (railsReliefTex != NULL) ? 1.0f : 0.0f;
 	s_flags[3] = RAILS_V_PER_U;

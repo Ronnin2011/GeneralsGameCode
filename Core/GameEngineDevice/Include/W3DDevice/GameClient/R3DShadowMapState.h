@@ -12,7 +12,7 @@
 
 #include "Lib/BaseType.h"
 
-struct IDirect3DBaseTexture9;
+namespace R3DPass { struct Texture; }	// Ronin @feature 29/12/2026 DX9: the pass layer's texture
 class CameraClass;
 
 struct TerrainShadowPassState
@@ -34,7 +34,7 @@ struct TerrainShadowPassState
 	// terrain tile cull and Visibility_Check, together with lightAxisX/Y and fitExtentX/Y.
 	float fitCentre[3];
 
-	IDirect3DBaseTexture9 *shadowTex;
+	R3DPass::Texture *shadowTex;
 	float lightViewProjT[16];			// already TRANSPOSED for SetPixelShaderConstantF (§29d)
 	float depthBias;
 	float texelOffset;
@@ -45,16 +45,16 @@ struct TerrainShadowPassState
 	// Ronin @feature 03/09/2026 DX9: §29j.13h. Screen-space temporal accumulation of the shadow term.
 	// `accumCur` is this frame's target, `accumPrev` last frame's, `accumWeight` the EMA weight.
 	// APPENDED — rebuild GeneralsMD and Core. Doc §8.
-	IDirect3DBaseTexture9 *accumPrev;
-	IDirect3DBaseTexture9 *accumCur;	// drawn into, then multiplied into the frame (R3DTerrain::drawShade)
+	R3DPass::Texture *accumPrev;
+	R3DPass::Texture *accumCur;			// drawn into, then multiplied into the frame (R3DTerrain::drawShade)
 	float accumWeight;
 	// Ronin @feature 07/09/2026 DX9: §29j.13n. TREE receiver accumulation — its own pair, because trees
 	// draw after the terrain composite. APPENDED — rebuild GeneralsMD and Core. Doc §8.4.
-	IDirect3DBaseTexture9 *treeAccumPrev;
-	IDirect3DBaseTexture9 *treeAccumCur;
+	R3DPass::Texture *treeAccumPrev;
+	R3DPass::Texture *treeAccumCur;
 	// Ronin @feature 09/09/2026 DX9: §29i.3 step 2. FAR cascade. APPENDED — rebuild GeneralsMD and Core.
 	// cascadeCount is 1 or 2; at 1 the receiver ignores everything below and behaves exactly as before.
-	IDirect3DBaseTexture9 *shadowTexFar;
+	R3DPass::Texture *shadowTexFar;
 	float lightViewProjFarT[16];		// already TRANSPOSED, like lightViewProjT
 	float depthBiasFar;
 	float texelWorldSizeFar;
@@ -67,8 +67,8 @@ struct TerrainShadowPassState
 	float fitExtentY;
 	// Ronin @feature 13/09/2026 DX9: §29i.3. Light-space mask of where MOVING casters are, one per split — the terrain
 	// receiver skips its history there.
-	IDirect3DBaseTexture9 *movingMaskNear;
-	IDirect3DBaseTexture9 *movingMaskFar;
+	R3DPass::Texture *movingMaskNear;
+	R3DPass::Texture *movingMaskFar;
 	// Ronin @feature 06/10/2026 DX9: SSAO under MSAA. TRUE with inDepthPass while the MAIN camera renders depth only: a
 	// second render like the light's, but none of the light's culls apply. APPENDED - rebuild GeneralsMD and Core.
 	Bool viewDepthPass;

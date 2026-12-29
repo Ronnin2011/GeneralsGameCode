@@ -337,7 +337,7 @@ Bool WaterRenderObjClass::beginFlat(const Matrix3D &world, Bool river, const R3D
 	const R3DPass::Sampler sharp = { R3DPass::FILTER_LINEAR, R3DPass::FILTER_LINEAR, R3DPass::MIP_NONE, R3DPass::ADDRESS_WRAP };
 	for (Int i = 0; i < 4; i++)
 	{
-		R3DPass::setTexture(i, maps[i]->Peek_D3D_Base_Texture());
+		R3DPass::setTexture(i, R3DPass::peekTexture(maps[i]));
 		if (i < 3 || river)
 			R3DPass::setSampler(i, (i & 1) ? sharp : tile);	// the highlights and the river's edge: the full size, never a mip
 		else
@@ -519,7 +519,7 @@ RenderObjClass *	 WaterRenderObjClass::Clone() const
 	*   bump-map format. */
 //-------------------------------------------------------------------------------------------------
 // Ronin @feature 25/12/2026 DX9: the slopes through R3DPass::fillTexture, every level the source has.
-void WaterRenderObjClass::initBumpMap(IDirect3DTexture9 *&bump, TextureClass *pBumpSource)
+void WaterRenderObjClass::initBumpMap(R3DPass::Texture *&bump, TextureClass *pBumpSource)
 {
 	SurfaceClass::SurfaceDescription desc;
 	pBumpSource->Get_Level_Description(desc);
@@ -529,11 +529,12 @@ void WaterRenderObjClass::initBumpMap(IDirect3DTexture9 *&bump, TextureClass *pB
 		//		DEBUG_CRASH(("WaterRenderObjClass::Invalid BumpMap format - Was it compressed?") );
 		return;
 	}
-	if (pBumpSource->Peek_D3D_Texture() == nullptr)
+	R3DPass::TextureInfo source;
+	if (!R3DPass::textureInfo(R3DPass::peekTexture(pBumpSource), source))
 		return;
 	const Int width = (Int)desc.Width;
 	const Int height = (Int)desc.Height;
-	const Int numLevels = (Int)pBumpSource->Peek_D3D_Texture()->GetLevelCount();
+	const Int numLevels = source.levels;
 
 	std::vector<signed char> slopes;	// du, dv a pixel, one level after the other
 	for (Int level = 0; level < numLevels; level++)
@@ -1364,9 +1365,8 @@ void WaterRenderObjClass::ensureReflectionTarget()
 			w = 1024;
 		}
 	}
-	D3DSURFACE_DESC desc;
-	IDirect3DTexture9 *cur = m_pReflectionTexture->Peek_D3D_Texture();
-	if (cur != nullptr && SUCCEEDED(cur->GetLevelDesc(0, &desc)) && (Int)desc.Width == w && (Int)desc.Height == h)
+	UnsignedInt haveW = 0, haveH = 0;
+	if (R3DPass::textureSize(R3DPass::peekTexture(m_pReflectionTexture), &haveW, &haveH) && (Int)haveW == w && (Int)haveH == h)
 	{
 		TheWaterStats.mirrorW = w;
 		TheWaterStats.mirrorH = h;
@@ -1377,7 +1377,7 @@ void WaterRenderObjClass::ensureReflectionTarget()
 		: DX8Wrapper::Create_Render_Target(SEA_REFLECTION_SIZE, SEA_REFLECTION_SIZE);
 	if (tex == nullptr)
 		return;
-	if (tex->Peek_D3D_Base_Texture() == nullptr)
+	if (R3DPass::peekTexture(tex) == nullptr)
 	{
 		REF_PTR_RELEASE(tex);	// a macro with its own if - keep the braces
 		return;
@@ -1392,20 +1392,19 @@ void WaterRenderObjClass::ensureReflectionTarget()
 // Without one (no depth textures on the card) the mirror borrows the screen's depth as before, which MSAA breaks.
 void WaterRenderObjClass::ensureReflectionDepth()
 {
-	D3DSURFACE_DESC cd;
-	IDirect3DTexture9 *colour = (m_pReflectionTexture != nullptr) ? m_pReflectionTexture->Peek_D3D_Texture() : nullptr;
-	if (colour == nullptr || FAILED(colour->GetLevelDesc(0, &cd)))
+	UnsignedInt colourW = 0, colourH = 0;
+	if (!R3DPass::textureSize(R3DPass::peekTexture(m_pReflectionTexture), &colourW, &colourH))
 	{
 		REF_PTR_RELEASE(m_pReflectionDepth);
 		return;
 	}
-	if (m_pReflectionDepth != nullptr && m_pReflectionDepth->Peek_D3D_Base_Texture() != nullptr &&
-		(UINT)m_pReflectionDepth->Get_Width() == cd.Width && (UINT)m_pReflectionDepth->Get_Height() == cd.Height)
+	if (m_pReflectionDepth != nullptr && R3DPass::peekTexture(m_pReflectionDepth) != nullptr &&
+		(UnsignedInt)m_pReflectionDepth->Get_Width() == colourW && (UnsignedInt)m_pReflectionDepth->Get_Height() == colourH)
 		return;
 
 	REF_PTR_RELEASE(m_pReflectionDepth);
-	m_pReflectionDepth = NEW_REF(ZTextureClass, (cd.Width, cd.Height, WW3D_ZFORMAT_D24S8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT));
-	if (m_pReflectionDepth->Peek_D3D_Base_Texture() == nullptr)
+	m_pReflectionDepth = NEW_REF(ZTextureClass, (colourW, colourH, WW3D_ZFORMAT_D24S8, MIP_LEVELS_1, TextureClass::POOL_DEFAULT));
+	if (R3DPass::peekTexture(m_pReflectionDepth) == nullptr)
 	{
 		REF_PTR_RELEASE(m_pReflectionDepth);	// a macro with its own if - keep the braces
 	}
@@ -1671,7 +1670,7 @@ void WaterRenderObjClass::drawSea(RenderInfoClass& rinfo)
 	// Ronin @feature 29/09/2026 DX9: the WaterSea inputs the polygons use too (R3DWaterSea.h). The sea has no water texture
 	// and no river edge, so both take the white texture.
 	WaterSeaInputs in;
-	fillWaterSea(in, m_whiteTexture->Peek_D3D_Texture(), m_whiteTexture->Peek_D3D_Texture(), 0.0f, FALSE, FALSE);	// no swell on the sea plane's patches
+	fillWaterSea(in, R3DPass::peekTexture(m_whiteTexture), R3DPass::peekTexture(m_whiteTexture), 0.0f, FALSE, FALSE);	// no swell on the sea plane's patches
 	WaterSea_Set(in);	// first: its camera read applies the stock state
 	// Ronin @feature 02/10/2026 DX9: phase 4 - the views variant under `water view`
 	R3DPass::setProgram(pickWaveProgram(in.kind));
@@ -2622,18 +2621,18 @@ Bool WaterRenderObjClass::useReflection() const
 
 // Ronin @feature 29/09/2026 DX9: fill the WaterSea inputs this object owns (R3DWaterSea.h). water / edge: the
 // standing texture and a river's edge fade. standing: the flat polygons - they alone take the swell and the refraction.
-void WaterRenderObjClass::fillWaterSea(WaterSeaInputs &in, IDirect3DBaseTexture9 *water, IDirect3DBaseTexture9 *edge, Real edgeScaleU, Bool riverShroud, Bool standing)
+void WaterRenderObjClass::fillWaterSea(WaterSeaInputs &in, R3DPass::Texture *water, R3DPass::Texture *edge, Real edgeScaleU, Bool riverShroud, Bool standing)
 {
 	if (m_waterNormalTexture != nullptr && !m_waterNormalTexture->Is_Initialized())
 		m_waterNormalTexture->Init();
 
 	in.bump             = m_pBumpTexture[(Int)m_fBumpFrame];
-	in.reflection       = m_pReflectionTexture->Peek_D3D_Texture();
+	in.reflection       = R3DPass::peekTexture(m_pReflectionTexture);
 	in.mirrorInvW       = 1.0f / (Real)std::max(1, (Int)m_pReflectionTexture->Get_Width());	// Ronin @feature 08/10/2026 DX9: `mirrorsoft`
 	in.mirrorInvH       = 1.0f / (Real)std::max(1, (Int)m_pReflectionTexture->Get_Height());
 	in.water            = water;
 	in.edge             = edge;
-	in.normals          = (m_waterNormalTexture != nullptr) ? m_waterNormalTexture->Peek_D3D_Texture() : nullptr;
+	in.normals          = (m_waterNormalTexture != nullptr) ? R3DPass::peekTexture(m_waterNormalTexture) : nullptr;
 	in.bumpScale        = m_fBumpScale;
 	in.bumpTilesPerUnit = PATCH_UV_SCALE / PATCH_SCALE;
 	in.edgeScaleU       = edgeScaleU;
@@ -2656,7 +2655,7 @@ void WaterRenderObjClass::fillWaterSea(WaterSeaInputs &in, IDirect3DBaseTexture9
 	in.shroudScaleX     = 0.0f;	in.shroudScaleY  = 0.0f;
 	TextureClass *shroudTex = W3DShaderManager::getShroudTexture();
 	if (shroudTex != nullptr && W3DShaderManager::getShroudMapState(&in.shroudOffsetX, &in.shroudOffsetY, &in.shroudScaleX, &in.shroudScaleY))
-		in.shroud = shroudTex->Peek_D3D_Texture();
+		in.shroud = R3DPass::peekTexture(shroudTex);
 	if (in.shroud == nullptr)
 	{
 		in.shroudScaleX = 0.0f;	in.shroudScaleY = 0.0f;	// the PS reads a zero scale as no shroud
@@ -2671,7 +2670,7 @@ void WaterRenderObjClass::fillWaterSea(WaterSeaInputs &in, IDirect3DBaseTexture9
 	{
 		if (!kindNormals->Is_Initialized())
 			kindNormals->Init();
-		in.normals = kindNormals->Peek_D3D_Texture();
+		in.normals = R3DPass::peekTexture(kindNormals);
 	}
 	// Ronin @feature 29/09/2026 DX9: phase 3 - this frame's copy, when copyRefraction made one.
 	const Bool refract  = (standing && m_refractionOK && m_refractionTexture != nullptr) ? TRUE : FALSE;
@@ -2801,8 +2800,8 @@ void WaterRenderObjClass::drawReflective(const DynamicVBAccessClass &vb, const D
 		return;
 
 	WaterSeaInputs in;
-	fillWaterSea(in, m_riverTexture->Peek_D3D_Texture(),
-		river ? m_riverAlphaEdge->Peek_D3D_Texture() : m_whiteTexture->Peek_D3D_Texture(),
+	fillWaterSea(in, R3DPass::peekTexture(m_riverTexture),
+		river ? R3DPass::peekTexture(m_riverAlphaEdge) : R3DPass::peekTexture(m_whiteTexture),
 		river ? 1.0f / HEIGHT_TO_USE : 0.0f, river, !river);	// Ronin @feature 29/09/2026 DX9: the swell on standing water only
 	const R3DPass::Program *prog = pickWaveProgram(in.kind);
 	if (prog != nullptr)

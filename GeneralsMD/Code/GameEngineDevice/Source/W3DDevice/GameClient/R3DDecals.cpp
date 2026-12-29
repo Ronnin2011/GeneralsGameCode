@@ -55,7 +55,7 @@ void R3DDecals::draw(TextureClass *texture, Kind kind, Int vertexCount, Int tria
 		return;
 	float viewProj[16];
 	R3DPass::viewProjection(viewProj);
-	IDirect3DTexture9 *picture = R3DPass::stockTexture(texture);
+	R3DPass::Texture *picture = R3DPass::stockTexture(texture);
 	if (!R3DPass::begin())
 		return;
 	R3DPass::State state = DECAL_STATE[kind];

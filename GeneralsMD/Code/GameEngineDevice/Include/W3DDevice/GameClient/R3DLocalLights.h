@@ -16,8 +16,7 @@
 class CameraClass;
 class RTS3DScene;
 class MeshClass;
-struct IDirect3DTexture9;
-struct IDirect3DBaseTexture9;
+namespace R3DPass { struct Texture; }	// Ronin @feature 29/12/2026 DX9: the pass layer's texture
 
 class R3DLocalLights
 {
@@ -162,15 +161,15 @@ public:
 	static void  getShadowLeft(float &shown, float &own);	// what a sun shadow leaves on this map, and what it would without the limit
 	// Ronin @feature 24/12/2026 DX9: for SsaoShow (SSAO shades the ambient, not the sun): s1 mesh, s2 ground, c[0..3] the floor
 	// (w = `lights aosun`), c[4..7] which exist; runs the shade pass when due. afterTrees TRUE = the light pass comes next.
-	struct SunShadeAO { IDirect3DBaseTexture9 *mesh; IDirect3DBaseTexture9 *ground; float c[8]; };
+	struct SunShadeAO { R3DPass::Texture *mesh; R3DPass::Texture *ground; float c[8]; };
 	static void  sunShadeForAO(Bool afterTrees, SunShadeAO &out);
 	// Ronin @bugfix 26/12/2026 DX9: for TAA: every pixel's sun shade in this frame and in the last. depthTex: the scene's, readable; runs the shade
 	// pass when nothing else had it run. FALSE = not both known.
-	static Bool  sunShadesForTaa(IDirect3DTexture9 *depthTex, IDirect3DTexture9 **now, IDirect3DTexture9 **was);
+	static Bool  sunShadesForTaa(R3DPass::Texture *depthTex, R3DPass::Texture **now, R3DPass::Texture **was);
 	// Ronin @feature 26/12/2026 DX9: the rotors' shadows. The map: R3DShadowMap, once the whole view's casters are drawn, by their matrix. The shade:
 	// R3DTaa, over the finished 3D view (nothing after it averages or holds back a turning blade); depthTex readable, `camera` the scene's.
 	static void  drawRotorMap(const float sunViewProj[16]);
-	static void  drawRotorShade(IDirect3DTexture9 *depthTex, const CameraClass &camera);
+	static void  drawRotorShade(R3DPass::Texture *depthTex, const CameraClass &camera);
 	static void  releaseRotorTargets(void);		// before a device reset
 	static void  setAoSun(float v);			// how far SSAO steps back where the sun reaches: 1 = down to the ambient's share; 0 = not at all
 	static float getAoSun(void);
@@ -184,7 +183,7 @@ public:
 	static float getReflectGround(void);
 	// Ronin @feature 09/12/2026 DX9: the terrain's bump light on the ground's own slope (HeightMap, s11): the ground's normals,
 	// made or refreshed as the lights' pass does (NULL = no map; w / h in height points).
-	static IDirect3DTexture9 *groundNormalsForTerrain(Int *w, Int *h);
+	static R3DPass::Texture *groundNormalsForTerrain(Int *w, Int *h);
 	static void  setFresnel(float v);
 	static float getFresnel(void);
 	static void  setSsr(Bool on);

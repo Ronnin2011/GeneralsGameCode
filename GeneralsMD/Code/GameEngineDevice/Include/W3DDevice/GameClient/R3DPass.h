@@ -9,9 +9,7 @@
 
 #include "Lib/BaseType.h"
 
-struct IDirect3DBaseTexture9;
-struct IDirect3DTexture9;
-struct IDirect3DCubeTexture9;
+class TextureBaseClass;
 class TextureClass;
 class ZTextureClass;
 class DX8VertexBufferClass;
@@ -96,6 +94,10 @@ namespace R3DPass
 	// Ronin @feature 23/12/2026 DX9: a vertex + pixel program and the vertex layout it reads (the backend's own).
 	struct Program;
 
+	// Ronin @feature 29/12/2026 DX9: a texture as the backend holds it: a picture, a cube, a target or a depth texture. A pass keeps the pointer
+	// and hands it to these calls, nothing else. NULL = none.
+	struct Texture;
+
 	// Ronin @feature 24/12/2026 DX9: a vertex layout over several streams, for a draw that reads more than its program's
 	// own; and a pass's own vertex buffer, filled from the CPU and kept over a device reset.
 	struct Layout;
@@ -127,18 +129,28 @@ namespace R3DPass
 	// Ronin @feature 24/12/2026 DX9: textures a pass makes on the CPU, outside begin() / end(). Pixels are ARGB, 8 bits each,
 	// rows from the top. fill makes the texture when it is NULL; FALSE = not filled.
 	// Ronin @bugfix 25/12/2026 DX9: a stock texture's own, loaded again when a device reset has let it go. NULL = none.
-	IDirect3DTexture9	*stockTexture(TextureClass *texture);
+	Texture	*stockTexture(TextureClass *texture);
+	Texture	*peekTexture(const TextureBaseClass *texture);		// Ronin @feature 29/12/2026 DX9: likewise as it stands, a depth texture's too: nothing is loaded
+	// Ronin @feature 29/12/2026 DX9: the picture the scene is redirected into; the scene's depth while no draw tests against it, NULL else.
+	Texture	*sceneColour(void);
+	Texture	*sceneDepth(void);
+	Bool	remakeSceneColour(Bool isFloat);					// in HDR's 16-bit float, or the frame's own format again; FALSE = refused
+	void	showTexture(TextureClass *texture, Texture *shown);	// Ronin @feature 29/12/2026 DX9: a stock texture draws with this one from now on; it takes a reference
+	// Ronin @feature 29/12/2026 DX9: a stock texture's top level as the CPU may read it, in its own format, from open to close.
+	struct Pixels	{ const void *bits; Int pitch; UnsignedInt width, height, pixelBytes; };
+	Bool	openPixels(TextureClass *texture, Pixels &pixels);
+	void	closePixels(TextureClass *texture);
 	UnsignedInt	*readPixels(TextureClass *texture, Int *width, Int *height);	// a stock texture's top level, delete [] it; NULL = missing
-	Bool	fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, const UnsignedInt *argb);	// one level
-	Bool	updateTexture(IDirect3DTexture9 *texture, Int x, Int y, Int width, Int height, const UnsignedInt *argb);	// part of one fillTexture made
+	Bool	fillTexture(Texture *&texture, Int width, Int height, const UnsignedInt *argb);	// one level
+	Bool	updateTexture(Texture *texture, Int x, Int y, Int width, Int height, const UnsignedInt *argb);	// part of one fillTexture made
 	// Ronin @feature 25/12/2026 DX9: pixels of another kind; `levels` sizes one after the other, each half the one before.
-	Bool	fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, PixelFormat format, const void *pixels, Int levels = 1);
-	Bool	fillCube(IDirect3DCubeTexture9 *&cube, Int size, const UnsignedInt *argb);	// +x -x +y -y +z -z in a row; makes the smaller levels
+	Bool	fillTexture(Texture *&texture, Int width, Int height, PixelFormat format, const void *pixels, Int levels = 1);
+	Bool	fillCube(Texture *&cube, Int size, const UnsignedInt *argb);	// +x -x +y -y +z -z in a row; makes the smaller levels
 	// Ronin @feature 24/12/2026 DX9: a pass's own render target. Not rebuilt over a reset: its owner frees it before one.
-	Bool	createTarget(IDirect3DTexture9 *&texture, UnsignedInt width, UnsignedInt height, TargetFormat format);
+	Bool	createTarget(Texture *&texture, UnsignedInt width, UnsignedInt height, TargetFormat format);
 	// Ronin @feature 25/12/2026 DX9: a whole render target in one colour, ARGB, in a pass or not; what is bound stays as it is.
 	Bool	fillTarget(TextureClass *target, UnsignedInt argb);
-	Bool	fillTargetTexture(IDirect3DTexture9 *target, UnsignedInt argb);	// one of createTarget's
+	Bool	fillTargetTexture(Texture *target, UnsignedInt argb);	// one of createTarget's
 	// Ronin @feature 25/12/2026 DX9: what the GPU does with a target of this format: blends into it, samples it smoothly, reads it in
 	// a vertex program. Asked of the driver each time: keep the answer.
 	enum	{ CAN_BLEND = 1, CAN_FILTER = 2, CAN_VERTEX_READ = 4 };
@@ -146,8 +158,8 @@ namespace R3DPass
 	UnsignedInt	textureSupport(PixelFormat format);		// likewise a filled texture: CAN_FILTER, CAN_VERTEX_READ
 	// Ronin @feature 27/12/2026 DX9: a depth buffer of this size that a program reads through the GPU's own compare: a shadow map.
 	Bool	shadowMapSupport(UnsignedInt size);
-	void	freeTexture(IDirect3DTexture9 *&texture);
-	void	freeTexture(IDirect3DCubeTexture9 *&cube);
+	void	keepTexture(Texture *texture);		// Ronin @feature 29/12/2026 DX9: one more owner, NULL = nothing; each gives its own up with freeTexture
+	void	freeTexture(Texture *&texture);
 
 	Bool	ready(void);					// a device to draw with
 	// Ronin @feature 24/12/2026 DX9: the frame as it is bound now, inside a pass or not. isFloat = HDR's 16-bit float.
@@ -157,6 +169,12 @@ namespace R3DPass
 	Bool	frameInfo(FrameInfo &info);
 	Bool	secondTargetBound(void);		// TRUE inside another pass that binds two targets (TAA's masks)
 	Bool	twoTargets(void);				// Ronin @feature 25/12/2026 DX9: the GPU can draw into two targets at once, blending into both
+	Bool	instancing(void);				// Ronin @feature 29/12/2026 DX9: the GPU can draw many copies in one draw (setInstances)
+	// Ronin @feature 29/12/2026 DX9: a part of a target, in pixels; the one the stock renderer's draws cover now.
+	struct View		{ UnsignedInt X, Y, Width, Height; };
+	Bool	frameView(View &view);
+	void	setFrameView(const View &view);	// not inside a pass
+	void	setMipBias(float bias);			// Ronin @feature 29/12/2026 DX9: every pixel slot's, for all draws, until set again or a device reset
 
 	// Ronin @feature 23/12/2026 DX9: the scene's camera, TAA's jitter in it, transposed for the shader's rows: view x
 	// projection, or world x view x projection.
@@ -184,10 +202,10 @@ namespace R3DPass
 	void	setStencil(const Stencil &stencil);									// Ronin @feature 27/12/2026 DX9: after setState, which leaves it off
 	void	setSampler(Int slot, const Sampler &sampler);
 	void	setSampler(Int slot, TextureFilterClass &filter);					// a stock texture's own filter
-	void	setTexture(Int slot, IDirect3DBaseTexture9 *texture);				// NULL = none
+	void	setTexture(Int slot, Texture *texture);								// NULL = none
 	// Ronin @feature 24/12/2026 DX9: the vertex program's own textures and samplers (vs_3_0 reads them), slots 0-3.
 	void	setVertexSampler(Int slot, const Sampler &sampler);
-	void	setVertexTexture(Int slot, IDirect3DBaseTexture9 *texture);
+	void	setVertexTexture(Int slot, Texture *texture);
 	void	setBuffers(DX8VertexBufferClass *vertices, Int stride, DX8IndexBufferClass *indices);
 	// Ronin @feature 24/12/2026 DX9: the stock renderer's per-draw buffers; drawIndexed counts from their start.
 	void	setBuffers(const DynamicVBAccessClass &vertices, const DynamicIBAccessClass &indices);
@@ -204,9 +222,9 @@ namespace R3DPass
 	// no scissor or clip plane; another target has no depth buffer and no second target. FALSE = not bound: do not draw.
 	Bool	setTarget(TextureClass *target);
 	Bool	setTarget(TextureClass *target, ZTextureClass *depth);	// Ronin @feature 25/12/2026 DX9: with a depth buffer of its own
-	Bool	setTargetTexture(IDirect3DTexture9 *target);		// one of createTarget's
+	Bool	setTargetTexture(Texture *target);				// one of createTarget's
 	// Ronin @feature 25/12/2026 DX9: likewise, tested against the frame's own depth buffer: a target of the frame's size, not multisampled.
-	Bool	setTargetWithFrameDepth(IDirect3DTexture9 *target);
+	Bool	setTargetWithFrameDepth(Texture *target);
 	// Ronin @feature 24/12/2026 DX9: the draws cover this part of the bound target (pixels), until setTarget or end(); no
 	// scissor or clip plane. clear fills that part with one colour, ARGB.
 	void	setView(UnsignedInt x, UnsignedInt y, UnsignedInt width, UnsignedInt height);
@@ -219,15 +237,17 @@ namespace R3DPass
 	// colorWrite says, until setTarget, end() or NULL. Not for a frame that has a second target or is multisampled.
 	// Ronin @feature 25/12/2026 DX9: outside a pass too, round the stock renderer's own draws: NULL after them, no pass between.
 	Bool	setSecondTarget(TextureClass *target, UnsignedInt colorWrite);
-	Bool	setSecondTargetTexture(IDirect3DTexture9 *target, UnsignedInt colorWrite);	// one of createTarget's
+	Bool	setSecondTargetTexture(Texture *target, UnsignedInt colorWrite);	// one of createTarget's
 	void	setSecondTargetWrite(UnsignedInt colorWrite);	// Ronin @feature 26/12/2026 DX9: another write mask for the bound one; none bound = nothing
 	Bool	frameSize(UnsignedInt *width, UnsignedInt *height);
 	Bool	copyFrame(TextureClass *&copy);					// the frame as it stands; (re)made at its size and format
 	// Ronin @feature 25/12/2026 DX9: in a pass or not: the frame into a target of the pass's own, in the frame's exact format (HDR's
 	// float too). Its owner frees it before a reset, as createTarget's.
-	Bool	copyFrame(IDirect3DTexture9 *&copy);
-	Bool	copyTexture(TextureClass *&copy, IDirect3DTexture9 *source);	// likewise, another render target
-	Bool	textureSize(IDirect3DTexture9 *texture, UnsignedInt *width, UnsignedInt *height);
+	Bool	copyFrame(Texture *&copy);
+	Bool	copyTexture(TextureClass *&copy, Texture *source);	// likewise, another render target
+	Bool	textureSize(Texture *texture, UnsignedInt *width, UnsignedInt *height);
+	struct TextureInfo	{ UnsignedInt width, height; Int levels; Bool isFloat; };		// Ronin @feature 29/12/2026 DX9: isFloat = 16-bit float
+	Bool	textureInfo(Texture *texture, TextureInfo &info);
 	void	drawUP(Primitive prim, Int primitives, const void *vertices, Int stride);	// vertices from memory
 	void	drawIndexedUP(Primitive prim, Int vertexCount, Int primitives, const UnsignedShort *indices, const void *vertices, Int stride);
 	// Ronin @feature 26/12/2026 DX9: the indices name vertexCount vertices from firstVertex on.

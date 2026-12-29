@@ -12,7 +12,7 @@
 
 static R3DPass::Program		*s_gray = NULL;
 static R3DPass::Uniform		*s_uGray = NULL;
-static IDirect3DTexture9	*s_frame = NULL;		// the picture without the filter
+static R3DPass::Texture		*s_frame = NULL;		// the picture without the filter
 
 // Over the whole view, colour only: the frame's alpha is the soft water edge's.
 static const R3DPass::State FILTER_STATE = {

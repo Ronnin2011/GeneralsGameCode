@@ -30,7 +30,7 @@ struct SkyFace
 	UnsignedInt *px;	// ARGB, rows from the top
 };
 
-static IDirect3DCubeTexture9 *s_cube     = NULL;
+static R3DPass::Texture      *s_cube     = NULL;
 static float                  s_six[6][3] = { { 0 } };
 static float                  s_ground[3] = { 0.0f, 0.0f, 0.0f };	// 0..255, as the faces are
 static char                   s_key[160]  = "";						// what the cube was built for: the map, its time of day, its sky
@@ -39,7 +39,7 @@ static Bool                   s_byTime    = FALSE;					// the map names no sky: 
 static Bool                   s_wanted    = FALSE;					// `sky rebuild`
 // Ronin @feature 15/10/2026 DX9: the lit terrain colour map (buildGroundMap).
 static const Int              GROUND_MAP  = 128;
-static IDirect3DTexture9     *s_groundMap = NULL;
+static R3DPass::Texture      *s_groundMap = NULL;
 static float                  s_groundUV[4]  = { 0.0f, 0.0f, 0.0f, 0.0f };
 static float                  s_groundAmb[3] = { 0.0f, 0.0f, 0.0f };
 static float                  s_groundLight[3] = { 1.0f, 1.0f, 1.0f };	// Ronin @feature 18/10/2026 DX9: reflections of the ground (groundLevel)
@@ -397,9 +397,9 @@ void R3DSkyCube::shutdown(void)
 	s_key[0] = 0;
 }
 
-IDirect3DCubeTexture9 *R3DSkyCube::peek(void)	{ return s_cube; }
+R3DPass::Texture *R3DSkyCube::peek(void)		{ return s_cube; }
 
-IDirect3DTexture9 *R3DSkyCube::groundMap(float uv[4], float ambient[3])
+R3DPass::Texture *R3DSkyCube::groundMap(float uv[4], float ambient[3])
 {
 	for (Int k = 0; k < 4; ++k)
 		uv[k] = s_groundUV[k];

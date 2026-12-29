@@ -160,7 +160,7 @@ void RmlVideoElement::bind(VideoBuffer *buffer)
 
 	TextureClass *texture = static_cast<W3DVideoBuffer *>(buffer)->texture();
 	Rml::RenderManager *renderManager = GetRenderManager();
-	if (!texture || !texture->Peek_D3D_Texture() || !renderManager || buffer->textureWidth() == 0 || buffer->textureHeight() == 0)
+	if (!R3DPass::peekTexture(texture) || !renderManager || buffer->textureWidth() == 0 || buffer->textureHeight() == 0)
 		return;
 
 	REF_PTR_SET(m_videoTexture, texture);
