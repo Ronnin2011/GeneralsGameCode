@@ -108,6 +108,9 @@ const char* DXGetErrorString9A(HRESULT hr)
 #include "formconv.h"
 #include "dx8texman.h"
 #include "DbgHelpGuard.h"
+#if defined(GGC_HAS_D3D12)	// Ronin @feature 28/12/2026 DX12
+#include "Backend/R3DBackend12.h"
+#endif
 #include <Utility/bit_adapter.h>
 
 #include "shdlib.h"
@@ -1794,12 +1797,27 @@ static HRESULT Create_Device_Plain_Or_Ex(IDirect3D9 *d3d, bool ex, UINT adapter,
 	D3DPRESENT_PARAMETERS *pp, IDirect3DDevice9 **out)
 {
 	if (!ex) return d3d->CreateDevice(adapter, type, hwnd, flags, pp, out);
+#if defined(GGC_HAS_D3D12)
+	// Ronin @feature 28/12/2026 DX12: a device that answers the same calls on Direct3D 12; without one the session goes on with 9Ex
+	if (Renderer_D3D12_Make_Device(d3d, adapter, hwnd, flags, pp, out)) return D3D_OK;
+#endif
 	D3DDISPLAYMODEEX mode;
 	IDirect3DDevice9Ex *dev = nullptr;
 	const HRESULT hr = ((IDirect3D9Ex *)d3d)->CreateDeviceEx(adapter, type, hwnd, flags, pp, Ex_Display_Mode(*pp, mode), &dev);
 	*out = dev;
 	return hr;
 }
+
+#if defined(GENONLINE)
+// Ronin @feature 28/12/2026 DX12: the renderer's name for the session log
+static const char *Backend_Name(bool ex)
+{
+#if defined(GGC_HAS_D3D12)
+	if (Renderer_D3D12_Picked()) return "d3d12";
+#endif
+	return ex ? "d3d9ex" : "d3d9";
+}
+#endif
 
 D3DPOOL DX8Wrapper::_Get_Managed_Pool(D3DPOOL pool, DWORD *usage)
 {
@@ -1937,7 +1955,7 @@ bool DX8Wrapper::Create_Device()
 	if (FAILED(hr))
 	{
 		GenOnline_Log("[RENDER] device creation failed hr=0x%08lX backend=%s %dx%d windowed=%d",
-			static_cast<unsigned long>(hr), IsEx ? "d3d9ex" : "d3d9", ResolutionWidth, ResolutionHeight, static_cast<int>(IsWindowed));
+			static_cast<unsigned long>(hr), Backend_Name(IsEx), ResolutionWidth, ResolutionHeight, static_cast<int>(IsWindowed));
 	}
 #endif
 	if (FAILED(hr))
@@ -1950,7 +1968,7 @@ bool DX8Wrapper::Create_Device()
 #if defined(GENONLINE)
 	const LARGE_INTEGER version = CurrentAdapterIdentifier.DriverVersion;
 	GenOnline_Log("[RENDER] backend=%s adapter=\"%s\" driver=%s version=%u.%u.%u.%u vendor=0x%04lX device=0x%04lX texture_memory=%uMB %dx%d windowed=%d borderless=%d",
-		IsEx ? "d3d9ex" : "d3d9", CurrentAdapterIdentifier.Description, CurrentAdapterIdentifier.Driver,
+		Backend_Name(IsEx), CurrentAdapterIdentifier.Description, CurrentAdapterIdentifier.Driver,
 		static_cast<unsigned>(HIWORD(version.HighPart)), static_cast<unsigned>(LOWORD(version.HighPart)), static_cast<unsigned>(HIWORD(version.LowPart)), static_cast<unsigned>(LOWORD(version.LowPart)),
 		static_cast<unsigned long>(CurrentAdapterIdentifier.VendorId), static_cast<unsigned long>(CurrentAdapterIdentifier.DeviceId), D3DDevice->GetAvailableTextureMem() >> 20,
 		ResolutionWidth, ResolutionHeight, static_cast<int>(IsWindowed), static_cast<int>(Is_Borderless()));
@@ -2345,7 +2363,11 @@ static bool PlaceWindowForMode(HWND hwnd, bool windowed, int width, int height)
 	}
 	MONITORINFO mi = {sizeof(MONITORINFO)};
 	::GetMonitorInfo(::MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
-	if (s_borderless)
+	bool wholeMonitor = s_borderless;
+#if defined(GGC_HAS_D3D12)
+	wholeMonitor |= Renderer_D3D12_Picked();	// Ronin @feature 28/12/2026 DX12: it scales the picture too, no monitor mode is switched
+#endif
+	if (wholeMonitor)
 	{
 		// The flip model scales the back buffer to the window, and the window must not stay topmost or other windows cannot come in front of it after an alt tab.
 		// Ronin @feature 02/12/2026 DX9: here a windowed swap chain's Present does the scaling.
@@ -5974,6 +5996,13 @@ void DX8Wrapper::Set_Gamma(float gamma,float bright,float contrast,bool calibrat
 	// Ronin @feature 14/12/2026 DX9: GO's brightness pass draws the ramp at Present (Apply_Gamma_Pass), in every display
 	// mode; the hardware ramp is left alone, so it never applies twice.
 	(void)flag;
+#if defined(GGC_HAS_D3D12)
+	if (Renderer_D3D12_Picked())	// Ronin @feature 28/12/2026 DX12: its last pass draws the same curve
+	{
+		Renderer_D3D12_Set_Brightness(gamma, bright, contrast, uselimit);
+		return;
+	}
+#endif
 	Gamma_Store_Ramp(ramp);
 #else
 	if (Get_Current_Caps()->Support_Gamma())	{

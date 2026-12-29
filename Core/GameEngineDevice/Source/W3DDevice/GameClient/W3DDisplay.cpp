@@ -1612,6 +1612,13 @@ genOnlineRenderSetup:
 			goto genOnlineRenderSetup;
 		}
 #endif
+#if defined(GGC_HAS_D3D12)
+		// Ronin @bugfix 28/12/2026 DX12: a start that failed late runs on Direct3D 9Ex, and the session, its log and the menu say so
+		if (!Renderer_D3D12_Picked() && GenOnlineServicesManager::Settings.Render_RunningBackend() == GenOnlineRenderBackend::D3D12)
+		{
+			GenOnlineServicesManager::Settings.Render_SetSessionBackend(GenOnlineRenderBackend::D3D9Ex);
+		}
+#endif
 		if (renderDeviceError != WW3D_ERROR_OK)
 		{
 #else

@@ -33,8 +33,14 @@ if(GGC_HAS_D3D12)
     list(APPEND WW3D2_SRC
         Backend/R3DBackend12.cpp
         Backend/R3DBackend12.h
+        Backend/R3DCalls12.cpp
+        Backend/R3DCalls12.h
+        Backend/R3DCopy12.h
         Backend/R3DDevice12.cpp
         Backend/R3DDevice12.h
+        Backend/R3DDraw12.cpp
+        Backend/R3DDraw12.h
+        Backend/R3DFixed12.h
         Backend/R3DPresent12.h
         Backend/R3DResource12.cpp
         Backend/R3DResource12.h

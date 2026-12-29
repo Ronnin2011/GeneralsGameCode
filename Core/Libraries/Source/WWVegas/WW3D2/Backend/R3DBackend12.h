@@ -16,12 +16,14 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// Ronin @feature 28/12/2026 DX12: the Direct3D 12 renderer. It builds on the D3D9 one, which keeps the 2003 state
-// (shader, material, lights, transforms) without a device; this class takes over each call that touches the card.
+// Ronin @feature 28/12/2026 DX12: the Direct3D 12 renderer. It is the D3D9 one on another device: R3DCalls12 answers the
+// Direct3D 9 calls on Direct3D 12, so the wrapper, the passes and the resets are the same code for both.
 
 #pragma once
 
 #include "WW3D2/RenderBackend.h"
+
+#include <d3d9.h>
 
 #if defined(GGC_HAS_D3D12)
 
@@ -33,5 +35,10 @@ public:
 
 // Ronin @diagnostic 28/12/2026 DX12: the card it found, or why there is none; for the session log
 const char * Renderer_D3D12_Status();
+
+// Ronin @feature 28/12/2026 DX12: for DX8Wrapper, where it makes its Direct3D 9Ex device: FALSE = that one is to be made
+bool Renderer_D3D12_Make_Device(IDirect3D9 *direct3d, unsigned adapter, HWND window, unsigned long flags, D3DPRESENT_PARAMETERS *present, IDirect3DDevice9 **device);
+bool Renderer_D3D12_Picked();	// picked, and it did not fail to start
+void Renderer_D3D12_Set_Brightness(float gamma, float bright, float contrast, bool useLimit);
 
 #endif
