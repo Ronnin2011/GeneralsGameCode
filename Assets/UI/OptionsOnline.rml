@@ -42,18 +42,6 @@
 	<div class="opt-text"><div class="opt-label">Renderer</div><div class="opt-desc">The graphics interface the game draws with. A change takes effect when the game starts again.<span data-if="renderer_now != ''"> Running now: {{renderer_now}}.</span></div></div>
 	<div class="opt-control"><select id="select_renderer" data-value="renderer" data-attrif-disabled="!renderer_choice"></select></div>
 </div>
-<!-- Ronin @feature 19/12/2026 DX9: GO's aspect ratio: filters the resolutions, not saved; Borderless shows the desktop's, locked. -->
-<div class="opt-row" data-class-disabled="restricted || display_mode == 1">
-	<div class="opt-text"><div class="opt-label">Aspect Ratio</div><div class="opt-desc">Shows the resolutions of this shape. In fullscreen the graphics driver decides between black bars and stretching.</div></div>
-	<div class="opt-control">
-		<select id="select_aspect_ratio" data-if="display_mode != 1 || restricted" data-value="aspect_ratio" data-attrif-disabled="restricted">
-			<option value="0">4:3</option>
-			<option value="1">16:9</option>
-			<option value="2">16:10</option>
-		</select>
-		<select id="select_desktop_aspect" data-if="display_mode == 1 && !restricted" disabled="disabled"></select>
-	</div>
-</div>
 
 <!-- slot: go_graphics_rows -->
 <!-- Ronin @feature 04/12/2026 DX9: GO's settings (settings.client.json) on the pages rc.5 puts them; the lists filled in C++. -->
@@ -61,29 +49,6 @@
 	<div class="opt-text"><div class="opt-label">Adaptive Quality</div><div class="opt-desc">Lowers effects for a moment when the frame rate drops, in multiplayer matches.</div></div>
 	<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="adaptive_quality"/></div>
 </label>
-
-<!-- slot: go_controls_rows -->
-<div class="opt-row">
-	<div class="opt-text"><div class="opt-label">Camera Rotation Speed</div><div class="opt-desc">How fast the keyboard rotates the camera.</div></div>
-	<div class="opt-control opt-slider">
-		<input class="range" type="range" min="0" max="100" step="1" data-value="camera_rotate"/>
-		<div class="opt-value">{{camera_rotate}}</div>
-	</div>
-</div>
-<div class="opt-row">
-	<div class="opt-text"><div class="opt-label">Camera Pitch Speed</div><div class="opt-desc">How fast the keyboard tilts the camera.</div></div>
-	<div class="opt-control opt-slider">
-		<input class="range" type="range" min="0" max="100" step="1" data-value="camera_pitch"/>
-		<div class="opt-value">{{camera_pitch}}</div>
-	</div>
-</div>
-<div class="opt-row">
-	<div class="opt-text"><div class="opt-label">Camera Zoom Speed</div><div class="opt-desc">How fast the keyboard and the mouse wheel zoom the camera.</div></div>
-	<div class="opt-control opt-slider">
-		<input class="range" type="range" min="0" max="100" step="1" data-value="camera_zoom"/>
-		<div class="opt-value">{{camera_zoom}}</div>
-	</div>
-</div>
 
 <!-- slot: go_interface_rows -->
 <!-- GO's chat filter in the Language Filter's place, as rc.5 has it. -->

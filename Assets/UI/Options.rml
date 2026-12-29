@@ -66,6 +66,18 @@
 						</div>
 					</div>
 					<div id="go_aspect_rows"></div>
+					<!-- Ronin @feature 29/12/2026 DX9: filters the resolutions, not saved; Borderless shows the desktop's, locked -->
+					<div class="opt-row" data-class-disabled="restricted || display_mode == 1">
+						<div class="opt-text"><div class="opt-label">Aspect Ratio</div><div class="opt-desc">Shows the resolutions of this shape. In fullscreen the graphics driver decides between black bars and stretching.</div></div>
+						<div class="opt-control">
+							<select id="select_aspect_ratio" data-if="display_mode != 1 || restricted" data-value="aspect_ratio" data-attrif-disabled="restricted">
+								<option value="0">4:3</option>
+								<option value="1">16:9</option>
+								<option value="2">16:10</option>
+							</select>
+							<select id="select_desktop_aspect" data-if="display_mode == 1 && !restricted" disabled="disabled"></select>
+						</div>
+					</div>
 					<!-- Ronin @feature 05/12/2026 DX9: GO's Borderless moves to the desktop size, shown locked; where the resolution is
 					     locked anyway, it keeps the running size -->
 					<div class="opt-row" data-class-disabled="restricted || display_mode == 1">
@@ -320,7 +332,28 @@
 							<div class="opt-value">{{scroll_speed}}</div>
 						</div>
 					</div>
-					<div id="go_controls_rows"></div>
+					<!-- Ronin @feature 29/12/2026 DX9: the camera speeds; 50 is the normal one -->
+					<div class="opt-row">
+						<div class="opt-text"><div class="opt-label">Camera Rotation Speed</div><div class="opt-desc">How fast the keyboard rotates the camera.</div></div>
+						<div class="opt-control opt-slider">
+							<input class="range" type="range" min="1" max="100" step="1" data-value="camera_rotate"/>
+							<div class="opt-value">{{camera_rotate}}</div>
+						</div>
+					</div>
+					<div class="opt-row">
+						<div class="opt-text"><div class="opt-label">Camera Pitch Speed</div><div class="opt-desc">How fast Page Up and Page Down, or Num 9 and Num 3, tilt the camera. Home or Num 7 sets it back.</div></div>
+						<div class="opt-control opt-slider">
+							<input class="range" type="range" min="1" max="100" step="1" data-value="camera_pitch"/>
+							<div class="opt-value">{{camera_pitch}}</div>
+						</div>
+					</div>
+					<div class="opt-row">
+						<div class="opt-text"><div class="opt-label">Camera Zoom Speed</div><div class="opt-desc">How fast the keyboard and the mouse wheel zoom the camera.</div></div>
+						<div class="opt-control opt-slider">
+							<input class="range" type="range" min="1" max="100" step="1" data-value="camera_zoom"/>
+							<div class="opt-value">{{camera_zoom}}</div>
+						</div>
+					</div>
 					<label class="check opt-row opt-check-row">
 						<div class="opt-text"><div class="opt-label"><gametext key="GUI:AlternateMouse"/></div><div class="opt-desc"><gametext key="TOOLTIP:AlternateMouse"/></div></div>
 						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="alternate_mouse" data-tooltip="TOOLTIP:AlternateMouse"/></div>
