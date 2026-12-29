@@ -4866,8 +4866,25 @@ void PartitionManager::xfer( Xfer *xfer )
 	Int totalCellCount = m_totalCellCount;
 	xfer->xferInt( &totalCellCount );
 
-	// total cell count better match what we have allocated for cells in the partition manager
+	// Ronin @bugfix 29/12/2026 DX9: a map a whole number of cells wide or high has one more column or row in the 2003 rounding of
+	// REAL_TO_INT_CEIL than in ceilf: a save made with either loads, its cells by column and row.
+	Int savedCountX = m_cellCountX;
+	Int savedCountY = m_cellCountY;
 	if( totalCellCount != m_totalCellCount )
+	{
+		const Real cellsX = m_worldExtents.width() * m_cellSizeInv;
+		const Real cellsY = m_worldExtents.height() * m_cellSizeInv;
+		savedCountX = (Int)ceilf( cellsX );
+		savedCountY = (Int)ceilf( cellsY );
+		if( totalCellCount != savedCountX * savedCountY )
+		{
+			savedCountX = (Int)floorf( cellsX ) + 1;
+			savedCountY = (Int)floorf( cellsY ) + 1;
+		}
+	}
+
+	// total cell count better match what we have allocated for cells in the partition manager
+	if( totalCellCount != savedCountX * savedCountY )
 	{
 
 		DEBUG_CRASH(( "Partition total cell count mismatch %d, should be %d",
@@ -4878,14 +4895,15 @@ void PartitionManager::xfer( Xfer *xfer )
 
 	// xfer each cell information
 	PartitionCell *cell;
+	static PartitionCell beyondMap;	// takes the saved cells this grid does not have; static: GameState visits every cell again after the load
 	for( Int i = 0; i < totalCellCount; ++i )
 	{
 
 		// get this partition cell
-		cell = &m_cells[ i ];
+		cell = getCellAt( i % savedCountX, i / savedCountX );
 
 		// xfer the data for this cell
-		xfer->xferSnapshot( cell );
+		xfer->xferSnapshot( cell ? cell : &beyondMap );
 
 	}
 
