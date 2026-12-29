@@ -39,6 +39,9 @@ const char * Renderer_D3D12_Status();
 // Ronin @feature 28/12/2026 DX12: for DX8Wrapper, where it makes its Direct3D 9Ex device: FALSE = that one is to be made
 bool Renderer_D3D12_Make_Device(IDirect3D9 *direct3d, unsigned adapter, HWND window, unsigned long flags, D3DPRESENT_PARAMETERS *present, IDirect3DDevice9 **device);
 bool Renderer_D3D12_Picked();	// picked, and it did not fail to start
+// Ronin @feature 29/12/2026 DX12: before the preflight, with a file of its own: FALSE = the last start crashed or hung
+bool Renderer_D3D12_Guard(const char *file);
+bool Renderer_D3D12_Guard_Tripped();	// for the menu that tells it: TRUE once
 void Renderer_D3D12_Set_Brightness(float gamma, float bright, float contrast, bool useLimit);
 
 #endif

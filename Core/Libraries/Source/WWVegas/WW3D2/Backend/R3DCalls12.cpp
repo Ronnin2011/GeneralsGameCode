@@ -33,6 +33,9 @@ namespace
 	void				(*Log)(const char *text);
 	bool				Checker;
 	R3DCalls12::Counts	Count;
+	void (*WatchFrame)(unsigned draws) = nullptr;	// Ronin @feature 29/12/2026 DX12: the start guard's
+	void (*WatchEnd)() = nullptr;
+	unsigned WatchedDraws = 0;
 
 	unsigned long long numberOf(const void *data, size_t size)
 	{
@@ -598,6 +601,10 @@ Calls::~Calls()
 	R3DDevice12::stop();
 	Direct3D->Release();
 	Only = nullptr;
+	if (WatchEnd != nullptr)
+	{
+		WatchEnd();
+	}
 }
 
 // Ronin @feature 28/12/2026 DX12: a size of 0 in a window means the window's own, as in Direct3D 9
@@ -905,6 +912,11 @@ HRESULT Calls::Present(const RECT *, const RECT *, HWND, const RGNDATA *)
 		R3DDevice12::endFrame();
 		R3DResource12::tidy();
 		++Count.frames;
+		if (WatchFrame != nullptr)
+		{
+			WatchFrame(Count.draws - WatchedDraws);
+			WatchedDraws = Count.draws;
+		}
 	}
 	return R3DDevice12::running() ? D3D_OK : D3DERR_DEVICEHUNG;
 }
@@ -1974,6 +1986,12 @@ void R3DCalls12::setLog(void (*log)(const char *text), bool checker)
 {
 	Log = log;
 	Checker = checker;
+}
+
+void R3DCalls12::setWatch(void (*frame)(unsigned draws), void (*end)())
+{
+	WatchFrame = frame;
+	WatchEnd = end;
 }
 
 HRESULT R3DCalls12::makeDevice(IDirect3D9 *direct3d, UINT adapter, HWND window, DWORD flags, D3DPRESENT_PARAMETERS *present, IDirect3DDevice9 **device)

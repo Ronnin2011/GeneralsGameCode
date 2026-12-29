@@ -37,6 +37,81 @@ static void log(const char *text)
 #endif
 }
 
+// Ronin @feature 29/12/2026 DX12: a start leaves this file, which goes once the game has really drawn, or ends. A start that finds it
+// knows the last one crashed or hung. It stays open, so a second copy of the game does not take a running start for a failed one.
+static HANDLE GuardFile = INVALID_HANDLE_VALUE;
+static char GuardPath[MAX_PATH];
+static bool GuardTripped = false;
+static unsigned GuardFrames = 0;
+static ULONGLONG GuardSince = 0;
+
+static void guardEnd()
+{
+	if (GuardFile != INVALID_HANDLE_VALUE)
+	{
+		::CloseHandle(GuardFile);
+		GuardFile = INVALID_HANDLE_VALUE;
+		::DeleteFileA(GuardPath);
+	}
+}
+
+// Ronin @feature 29/12/2026 DX12: 120 frames with a battle in them, or a minute of any, and the start counts as done
+static void guardFrame(unsigned draws)
+{
+	if (GuardFile == INVALID_HANDLE_VALUE)
+	{
+		return;
+	}
+	if (GuardSince == 0)
+	{
+		GuardSince = ::GetTickCount64();
+	}
+	if (draws >= 100)
+	{
+		++GuardFrames;
+	}
+	if (GuardFrames >= 120 || ::GetTickCount64() - GuardSince > 60000)
+	{
+		guardEnd();
+	}
+}
+
+bool Renderer_D3D12_Guard(const char *file)
+{
+	if (file == nullptr || file[0] == 0 || strlen(file) >= sizeof(GuardPath))
+	{
+		return true;
+	}
+	const HANDLE left = ::CreateFileA(file, GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (left != INVALID_HANDLE_VALUE)
+	{
+		::CloseHandle(left);
+		::DeleteFileA(file);
+		GuardTripped = true;
+		return false;
+	}
+	if (::GetLastError() != ERROR_FILE_NOT_FOUND)
+	{
+		return true;	// another copy of the game is starting
+	}
+	GuardFile = ::CreateFileA(file, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (GuardFile != INVALID_HANDLE_VALUE)
+	{
+		strcpy_s(GuardPath, file);
+		static const char note[] = "A start with Direct3D 12 is under way. When the next start finds this file, the last one crashed or hung, and the game goes back to Direct3D 9Ex.\r\n";
+		DWORD written = 0;
+		::WriteFile(GuardFile, note, sizeof(note) - 1, &written, nullptr);
+	}
+	return true;
+}
+
+bool Renderer_D3D12_Guard_Tripped()
+{
+	const bool tripped = GuardTripped;
+	GuardTripped = false;
+	return tripped;
+}
+
 const char * Renderer_D3D12_Status()
 {
 	return Status;
@@ -49,7 +124,12 @@ RenderBackend * Renderer_D3D12_Backend()
 
 bool Renderer_D3D12_Preflight()
 {
-	return R3DDevice12::findCard(Status, sizeof(Status));
+	const bool found = R3DDevice12::findCard(Status, sizeof(Status));
+	if (!found)
+	{
+		guardEnd();
+	}
+	return found;
 }
 
 bool R3DBackend12::Init(void * window, bool lite)
@@ -66,9 +146,11 @@ bool Renderer_D3D12_Make_Device(IDirect3D9 *direct3d, unsigned adapter, HWND win
 		return false;
 	}
 	R3DCalls12::setLog(log, strstr(::GetCommandLineA(), "-d3d12check") != nullptr);
+	R3DCalls12::setWatch(guardFrame, guardEnd);
 	Picked = SUCCEEDED(R3DCalls12::makeDevice(direct3d, adapter, window, flags, present, device));
 	if (!Picked)
 	{
+		guardEnd();
 		log("[RENDER] d3d12: no device, so this session draws with Direct3D 9Ex");
 	}
 	return Picked;

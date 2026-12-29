@@ -142,6 +142,9 @@ private:
 		bool adaptiveQuality = true;
 		bool vsync = true;						// Ronin @feature 19/12/2026 DX9: Graphics_VSync
 		int aspectRatio = 0;					// 4:3, 16:9, 16:10: filters the resolutions, not saved
+		int renderer = 0;						// Ronin @feature 29/12/2026 DX12: a GenOnlineRenderBackend, as saved
+		bool rendererChoice = false;			// this exe has more than one
+		Rml::String rendererNow;				// the one that runs, when it is another than the saved one
 		int cameraRotate = 50, cameraPitch = 50, cameraZoom = 50;	// GenOnlineClientOptions' 0..100 factors
 		int chatFilter = 2, chatFade = 30;		// GenOnlineChatFilterList::Level; seconds
 		int observerStatsSize = 7, observerNotesSize = 10;			// 0 hides them
@@ -154,4 +157,5 @@ private:
 	int m_transitionShown = 10;		// Ronin @feature 04/12/2026 DX9: the slider's first place: a saved speed past 5.0 stays unless moved
 	int m_displayModeShown = 0;		// Ronin @feature 05/12/2026 DX9: the mode running on opening
 	int m_aspectShown = 0;			// Ronin @feature 19/12/2026 DX9: the shape the resolution list holds
+	int m_rendererShown = 0;		// Ronin @feature 29/12/2026 DX12: the saved renderer on opening
 };

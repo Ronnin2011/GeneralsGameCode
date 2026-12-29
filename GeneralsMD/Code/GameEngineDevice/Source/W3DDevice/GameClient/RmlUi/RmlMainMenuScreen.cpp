@@ -51,6 +51,9 @@
 #include "W3DDevice/GameClient/RmlUi/RmlTransitionSounds.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiText.h"
+#if defined(GGC_HAS_D3D12)
+#include "WW3D2/Backend/R3DBackend12.h"	// Ronin @feature 29/12/2026 DX12: the start guard
+#endif
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/DataModelHandle.h>
@@ -460,6 +463,11 @@ void RmlMainMenuScreen::shellUpdate()
 	{
 		RaiseGSMessageBox();
 		screen.m_raiseMessageBoxes = false;
+#if defined(GGC_HAS_D3D12)
+		// Ronin @feature 29/12/2026 DX12: the start guard put the setting back; told once
+		if (Renderer_D3D12_Guard_Tripped())
+			MessageBoxOk(UnicodeString(L"Renderer"), UnicodeString(L"The last start with Direct3D 12 did not finish, so the game is back on Direct3D 9Ex. You can pick Direct3D 12 again in the Options."), nullptr);
+#endif
 	}
 	GetOnlineGameHooks()->updateMainMenu();	// Ronin @feature 21/11/2026 DX9: GO's sign-in dialog ticks here
 	GameSpyUpdateOverlays();

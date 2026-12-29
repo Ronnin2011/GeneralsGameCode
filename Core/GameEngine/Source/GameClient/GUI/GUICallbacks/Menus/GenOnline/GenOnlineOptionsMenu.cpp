@@ -1042,6 +1042,8 @@ static UnicodeString optionRendererName(GenOnlineRenderBackend backend)
 		return TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineRendererD3D8", L"Direct3D 8");
 	case GenOnlineRenderBackend::Bgfx:
 		return TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineRendererBgfx", L"bgfx");
+	case GenOnlineRenderBackend::D3D12:	// Ronin @feature 29/12/2026 DX12
+		return TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineRendererD3D12", L"Direct3D 12");
 	case GenOnlineRenderBackend::D3D9Ex:
 	default:
 		return TheGameText->FETCH_OR_SUBSTITUTE("GUI:GenOnlineRendererD3D9Ex", L"Direct3D 9Ex");
@@ -1068,7 +1070,8 @@ static void optionRendererSelect(GenOnlineRenderBackend backend)
 static void optionRendererInit()
 {
 	optionRenderers.clear();
-	for (GenOnlineRenderBackend backend : { GenOnlineRenderBackend::D3D9Ex, GenOnlineRenderBackend::Bgfx })
+	// Ronin @feature 29/12/2026 DX12: with Direct3D 12
+	for (GenOnlineRenderBackend backend : { GenOnlineRenderBackend::D3D9Ex, GenOnlineRenderBackend::D3D12, GenOnlineRenderBackend::Bgfx })
 	{
 		if (GenOnlineSettings::Render_Backend_Available(backend))
 		{

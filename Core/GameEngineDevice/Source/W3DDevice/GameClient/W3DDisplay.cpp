@@ -129,6 +129,7 @@ static void drawFramerateBar();
 #include "WW3D2/dx8wrapper.h"
 #if defined(GENONLINE)
 #include "GameNetwork/GenOnline/GenOnlineInit.h"
+#include "GameNetwork/GenOnline/GenOnlineClientFile.h"	// Ronin @feature 29/12/2026 DX12
 #include "W3DDevice/GameClient/GenOnlineW3DAssetFiles.h"
 #include "Common/GameEngine.h"
 #endif
@@ -1251,6 +1252,16 @@ static RenderBackend *genOnlineSecondRenderer() { return Renderer_Bgfx_Backend()
 static void genOnlineSelectRenderBackend()
 {
 	GenOnlineRenderBackend backend = GenOnlineServicesManager::Settings.Render_RunningBackend();
+#if defined(GGC_HAS_D3D12)
+	// Ronin @feature 29/12/2026 DX12: after a start that crashed or hung the setting goes back to Direct3D 9Ex, and the menu tells it
+	if (backend == genOnlineSecondBackend && !Renderer_D3D12_Guard(GenOnlineClientFile::GameFile("d3d12_start.txt").c_str()))
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[RENDER] the last Direct3D 12 start did not finish, so render.backend goes back to d3d9ex");
+		backend = GenOnlineRenderBackend::D3D9Ex;
+		GenOnlineServicesManager::Settings.Render_SetBackend(backend);
+		GenOnlineServicesManager::Settings.SaveAll();
+	}
+#endif
 	if (backend == genOnlineSecondBackend && !genOnlineSecondPreflight())
 	{
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "[RENDER] %s found no device of feature level 11_0, so this session runs d3d9ex and keeps render.backend", GenOnlineRenderBackends::Name(backend));

@@ -42,6 +42,7 @@
 
 // Ronin @feature 21/11/2026 DX9: Generals Online's connection settings and its Accept test
 #include "GameNetwork/GenOnline/GenOnlineInit.h"
+#include "GameNetwork/GenOnline/GenOnlineRelaunch.h"	// Ronin @feature 29/12/2026 DX12
 #include "GameNetwork/GenOnline/ProxyLogin.h"
 #include "GameNetwork/Online/OnlineProviderFactory.h"
 
@@ -76,6 +77,30 @@ namespace
 	{
 		shown = saved > 0;
 		size = saved > 0 ? saved : fallback;
+	}
+
+	// Ronin @feature 29/12/2026 DX12: optionRendererName() and optionRendererRestartAsk(): the renderers' names, and the question after a change
+	const char *rendererName(GenOnlineRenderBackend backend)
+	{
+		switch (backend)
+		{
+		case GenOnlineRenderBackend::D3D12: return "Direct3D 12";
+		case GenOnlineRenderBackend::Bgfx: return "bgfx";
+		case GenOnlineRenderBackend::D3D8: return "Direct3D 8";
+		default: return "Direct3D 9Ex";
+		}
+	}
+	void rendererRestart()
+	{
+		GenOnlineRelaunch::requestRelaunch();
+	}
+	void rendererRestartAsk()
+	{
+		const Bool inMatch = TheGameLogic != nullptr && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame();
+		if (GenOnlineServicesManager::Settings.Launcher_Relaunch() && !inMatch)
+			MessageBoxYesNo(UnicodeString(L"Renderer"), UnicodeString(L"The new renderer starts with the next start of the game. Restart the game now?"), rendererRestart, nullptr);
+		else
+			MessageBoxOk(UnicodeString(L"Renderer"), UnicodeString(L"The new renderer starts with the next start of the game. Close the game and start it again to use it."), nullptr);
 	}
 
 	// Ronin @feature 05/12/2026 DX9: the running display mode as GO's combo positions: Fullscreen, Borderless, Windowed
@@ -295,6 +320,9 @@ void RmlOptionsScreen::load()
 		c.Bind("adaptive_quality", &m.adaptiveQuality);
 		c.Bind("vsync", &m.vsync);					// Ronin @feature 19/12/2026 DX9: GO's VSync and aspect ratio boxes
 		c.Bind("aspect_ratio", &m.aspectRatio);
+		c.Bind("renderer", &m.renderer);			// Ronin @feature 29/12/2026 DX12
+		c.Bind("renderer_choice", &m.rendererChoice);
+		c.Bind("renderer_now", &m.rendererNow);
 		c.Bind("camera_rotate", &m.cameraRotate);
 		c.Bind("camera_pitch", &m.cameraPitch);
 		c.Bind("camera_zoom", &m.cameraZoom);
@@ -611,6 +639,7 @@ void RmlOptionsScreen::fillChoices()
 	fillNumbers(m_document, "select_text_scale", { -100, 80, 90, 100, 110, 120, 130, 140, 150 }, wantTextScale, LABEL_PERCENT);
 
 	// Ronin @feature 04/12/2026 DX9: GO's lists (optionFpsValues, ChatFadeSeconds, ObserverFontSizes), in its build only.
+	const int wantRenderer = m.renderer;	// Ronin @feature 29/12/2026 DX12
 	const int wantFps = m.fpsLimit, wantFade = m.chatFade, wantStats = m.observerStatsSize, wantNotes = m.observerNotesSize;
 	if (m_onlineRows)
 	{
@@ -623,6 +652,22 @@ void RmlOptionsScreen::fillChoices()
 			fps.push_back((int)value);
 		}
 		fillNumbers(m_document, "select_fps_limit", fps, wantFps, LABEL_FPS);
+		// Ronin @feature 29/12/2026 DX12: the renderers this exe has; Direct3D 8 only while a setting written by hand runs it, as in GO's
+		if (Rml::ElementFormControlSelect *list = emptySelect(m_document, "select_renderer"))
+		{
+			int entries = 0, selected = 0;
+			for (GenOnlineRenderBackend one : { GenOnlineRenderBackend::D3D9Ex, GenOnlineRenderBackend::D3D12, GenOnlineRenderBackend::Bgfx, GenOnlineRenderBackend::D3D8 })
+			{
+				if ((int)one != wantRenderer && (one == GenOnlineRenderBackend::D3D8 || !GenOnlineSettings::Render_Backend_Available(one)))
+					continue;
+				list->Add(rendererName(one), std::to_string((int)one));
+				if ((int)one == wantRenderer)
+					selected = entries;
+				++entries;
+			}
+			list->SetSelection(selected);
+			m.rendererChoice = entries > 1;
+		}
 		fillNumbers(m_document, "select_chat_fade", { 10, 20, 30, 60, 120 }, wantFade, LABEL_SECONDS);
 		const std::vector<int> observerSizes = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };	// the stats' box hides them
 		fillNumbers(m_document, "select_observer_stats", observerSizes, wantStats, LABEL_SIZE);
@@ -653,6 +698,7 @@ void RmlOptionsScreen::fillChoices()
 	m.jpegQuality = wantJpeg;
 	m.textScale = wantTextScale;
 	m.fpsLimit = wantFps;
+	m.renderer = wantRenderer;
 	m.chatFade = wantFade;
 	m.observerStatsSize = wantStats;
 	m.observerNotesSize = wantNotes;
@@ -936,6 +982,11 @@ void RmlOptionsScreen::readGOSettings()
 	m.fpsLimit = s.Graphics_GetFPSLimit();
 	m.adaptiveQuality = s.Graphics_AdaptiveQuality();
 	m.vsync = s.Graphics_VSync();	// Ronin @feature 19/12/2026 DX9
+	// Ronin @feature 29/12/2026 DX12: optionRendererInit(), but the saved one, so a change still waiting for its restart shows
+	const GenOnlineRenderBackend running = s.Render_RunningBackend();
+	m.renderer = (int)(GenOnlineSettings::Render_Backend_Available(s.Render_Backend()) ? s.Render_Backend() : running);
+	m_rendererShown = m.renderer;
+	m.rendererNow = m.renderer != (int)running ? rendererName(running) : "";
 	m.cameraRotate = GenOnlineClientOptions::ClampCameraFactor(s.Camera_GetRotateFactor() * 100.0);
 	m.cameraPitch = GenOnlineClientOptions::ClampCameraFactor(s.Camera_GetPitchFactor() * 100.0);
 	m.cameraZoom = GenOnlineClientOptions::ClampCameraFactor(s.Camera_GetZoomFactor() * 100.0);
@@ -978,6 +1029,12 @@ void RmlOptionsScreen::acceptGOSettings()
 		s.Graphics_SetVSync(m.vsync);
 		if (!TheDisplay->setDisplayMode(TheDisplay->getWidth(), TheDisplay->getHeight(), TheDisplay->getBitDepth(), TheGlobalData->m_windowed))
 			s.Graphics_SetVSync(!m.vsync);
+	}
+	if (m.renderer != m_rendererShown)	// Ronin @feature 29/12/2026 DX12: optionRendererAccept(): for the next start
+	{
+		s.Render_SetBackend((GenOnlineRenderBackend)m.renderer);
+		if (m.renderer != (int)s.Render_RunningBackend())
+			ServiceConnection::RunOnMainThread(rendererRestartAsk);
 	}
 	s.Camera_SetFactors(m.cameraRotate, m.cameraPitch, m.cameraZoom);
 	s.Chat_SetFilterLevel((GenOnlineChatFilterList::Level)clampInt(m.chatFilter, 0, 3));
@@ -1027,6 +1084,7 @@ void RmlOptionsScreen::defaultGOSettings()
 	m.fpsLimit = 60;
 	m.adaptiveQuality = true;
 	m.vsync = GenOnlineClientOptions::VSyncDefault;	// Ronin @feature 19/12/2026 DX9
+	m.renderer = (int)GenOnlineRenderBackends::Running(GenOnlineRenderBackends::Default);	// Ronin @feature 29/12/2026 DX12
 	m.cameraRotate = m.cameraPitch = m.cameraZoom = GenOnlineClientOptions::CameraFactorDefault;
 	m.chatFilter = (int)GenOnlineChatFilterList::Level::Standard;
 	m.chatFade = 30;

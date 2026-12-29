@@ -121,6 +121,7 @@ namespace R3DCalls12
 	// Ronin @feature 28/12/2026 DX12: IDirect3D9Ex::CreateDeviceEx's place; the window and the present parameters mean the same
 	HRESULT	makeDevice(IDirect3D9 *direct3d, UINT adapter, HWND window, DWORD flags, D3DPRESENT_PARAMETERS *present, IDirect3DDevice9 **device);
 	void	setLog(void (*log)(const char *text), bool checker);	// before makeDevice
+	void	setWatch(void (*frame)(unsigned draws), void (*end)());	// Ronin @feature 29/12/2026 DX12: told of each shown frame, and of a normal end
 
 	struct Counts
 	{
