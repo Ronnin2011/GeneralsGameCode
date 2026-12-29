@@ -44,6 +44,7 @@ public:
 
 	void setFramesPerSecondLimit( Int fps ); ///< Set the update fps limit.
 	Int  getFramesPerSecondLimit() const; ///< Get the update fps limit.
+	Int  getPlayerFramesPerSecondLimit() const; ///< Get the limit chosen in the Options, or the game data's where there is no such choice.
 	void enableFramesPerSecondLimit( Bool enable ); ///< Enable or disable the update fps limit.
 	Bool isFramesPerSecondLimitEnabled() const; ///< Returns whether the fps limit is enabled here.
 	Bool isActualFramesPerSecondLimitEnabled() const; ///< Returns whether the fps limit is actually enabled when considering all game settings and setups.
@@ -92,7 +93,7 @@ protected:
 	FrameRateLimit m_frameRateLimit;
 
 #if defined(GENONLINE)
-	Int getSituationCappedFramesPerSecondLimit(Int fps) const; ///< Ronin @bugfix 24/11/2026 DX9: caps rendering only without focus (at the logic rate), never below the logic or network rate.
+	Int getSituationCappedFramesPerSecondLimit(Int fps) const; ///< Ronin @bugfix 29/12/2026 DX9: caps rendering without a battle on screen (60) and without focus (the logic rate), never below the logic or network rate.
 #endif
 #if defined(GENONLINE)
 

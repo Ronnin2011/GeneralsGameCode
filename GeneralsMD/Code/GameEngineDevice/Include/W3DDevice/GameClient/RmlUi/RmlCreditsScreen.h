@@ -56,7 +56,7 @@ public:
 	virtual void hide();
 	virtual bool isVisible() const;
 	virtual void onBack(); // Escape: skip credits immediately, same as CreditsMenuInput's KEY_ESC
-	virtual void update(); // TheCredits->update() + resync the rendered lines each frame
+	virtual void update(); // TheCredits->update() + resync the rendered lines, 30 times a second
 
 private:
 	void syncDisplayedLines();
@@ -67,6 +67,7 @@ private:
 	Rml::DataModelHandle m_modelHandle;
 	RmlHqStatus m_hq; // .hq-header status
 	bool m_inShellMapChange = false; // show()/hide() are inside Shell::showShellMap()
+	unsigned int m_lastStep = 0; // timeGetTime() of the last scroll step
 };
 
 // Router entry points: Shell::push/pop route "Menus/CreditsMenu.wnd" here via the registry.

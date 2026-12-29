@@ -50,19 +50,8 @@
 	</div>
 </div>
 
-<!-- slot: go_display_rows -->
-<!-- Ronin @feature 04/12/2026 DX9: GO's settings (settings.client.json) on the pages rc.5 puts them; the lists filled in C++. -->
-<!-- Ronin @feature 19/12/2026 DX9: GO's VSync; our D3D9 device waits for the refresh in every mode, with any antialiasing. -->
-<label class="check opt-row opt-check-row">
-	<div class="opt-text"><div class="opt-label">VSync</div><div class="opt-desc">Waits for the monitor refresh before each frame, which stops screen tearing but can add input delay.</div></div>
-	<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="vsync"/></div>
-</label>
-<div class="opt-row">
-	<div class="opt-text"><div class="opt-label">Frame Rate Limit</div><div class="opt-desc">The most frames the game draws per second.</div></div>
-	<div class="opt-control"><select id="select_fps_limit" data-value="fps_limit"></select></div>
-</div>
-
 <!-- slot: go_graphics_rows -->
+<!-- Ronin @feature 04/12/2026 DX9: GO's settings (settings.client.json) on the pages rc.5 puts them; the lists filled in C++. -->
 <label class="check opt-row opt-check-row">
 	<div class="opt-text"><div class="opt-label">Adaptive Quality</div><div class="opt-desc">Lowers effects for a moment when the frame rate drops, in multiplayer matches.</div></div>
 	<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="adaptive_quality"/></div>

@@ -23,7 +23,7 @@
 
 #if defined(GENONLINE)
 #include "Common/GameEngine.h"
-
+#include "GameNetwork/GenOnline/GenOnlineInit.h"
 #endif
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/ScriptEngine.h"
@@ -116,6 +116,17 @@ Int FramePacer::getFramesPerSecondLimit()  const
 	return m_maxFPS;
 }
 
+// Ronin @bugfix 28/12/2026 DX9: every game, loaded save and menu starts at the Options' Frame Rate Limit; the scripts' reset put the
+// game data's 60 back, so "Unlimited" held only after a change in the Options.
+Int FramePacer::getPlayerFramesPerSecondLimit() const
+{
+#if defined(GENONLINE)
+	return GenOnlineServicesManager::Settings.Graphics_GetFPSLimit();
+#else
+	return TheGlobalData->m_framesPerSecondLimit;
+#endif
+}
+
 void FramePacer::enableFramesPerSecondLimit( Bool enable )
 {
 	m_enableFpsLimit = enable;
@@ -180,6 +191,12 @@ Int FramePacer::getSituationCappedFramesPerSecondLimit(Int fps) const
 	if (TheGameEngine != nullptr && !TheGameEngine->isActive())
 	{
 		fps = std::min<Int>(fps, LOGICFRAMES_PER_SECOND);
+	}
+
+	// Ronin @feature 29/12/2026 DX9: pages without a battle behind them (statistics, credits, menus with the shell map off) draw at 60 at most
+	if (TheGameLogic != nullptr && !TheGameLogic->isInGame())
+	{
+		fps = std::min<Int>(fps, 60);
 	}
 
 	// Logic is capped by the render frame rate, so never render slower than the logic time scale or the network rate.

@@ -954,15 +954,19 @@ bool GameLogic::onNewGame(MAYBE_UNUSED GameMessage *msg)
 	if ( msg->getArgumentCount() >= 3 )
 		rankPoints = msg->getArgument( 2 )->integer;
 
-	// Ronin @feature 10/11/2026 DX9: a match draws uncapped at its game speed - the 4th argument (skirmish slider, replay), 15-60 logic
-	// frames a second (0.5x-2x); none or 2003's 1000: 30. A network game runs at the network's rate.
+	// Ronin @feature 10/11/2026 DX9: a match draws uncapped (GO: at the Options' Frame Rate Limit) at its game speed - the 4th argument (skirmish
+	// slider, replay), 15-60 logic frames a second (0.5x-2x); none or 2003's 1000: 30. A network game runs at the network's rate.
 	if ( gameMode != GAME_SHELL && gameMode != GAME_NONE )
 	{
 		Int speedFPS = LOGICFRAMES_PER_SECOND;
 		if ( msg->getArgumentCount() >= 4 && msg->getArgument( 3 )->integer >= 15 && msg->getArgument( 3 )->integer <= 60 )
 			speedFPS = msg->getArgument( 3 )->integer;
-		DEBUG_LOG(("Game speed %d logic frames a second, drawn uncapped", speedFPS));
+		DEBUG_LOG(("Game speed %d logic frames a second", speedFPS));
+#if defined(GENONLINE)
+		TheFramePacer->setFramesPerSecondLimit(TheFramePacer->getPlayerFramesPerSecondLimit());
+#else
 		TheFramePacer->setFramesPerSecondLimit(RenderFpsPreset::UncappedFpsValue);
+#endif
 		TheWritableGlobalData->m_useFpsLimit = true;
 		TheFramePacer->setLogicTimeScaleFps(speedFPS);
 		TheFramePacer->enableLogicTimeScale(TRUE);

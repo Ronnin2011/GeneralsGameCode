@@ -36,6 +36,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 
 #include <windows.h>
+#include <mmsystem.h>	// timeGetTime
 
 #include <cstdio>
 #include <string>
@@ -197,6 +198,11 @@ void RmlCreditsScreen::update()
 		return;
 	}
 
+	// Ronin @bugfix 28/12/2026 DX9: the credits scroll 30 steps a second, as Shell::update() steps the menus, at any frame rate
+	const unsigned int now = timeGetTime();
+	if (now - m_lastStep < 33)
+		return;
+	m_lastStep = now - m_lastStep > 100 ? now : m_lastStep + 33;
 	TheCredits->update();
 	syncDisplayedLines();
 
