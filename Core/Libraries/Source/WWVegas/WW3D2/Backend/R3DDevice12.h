@@ -48,6 +48,8 @@ namespace R3DDevice12
 	bool	findCard(char *text, size_t size);
 
 	bool	start(const Settings &settings);
+	// Ronin @feature 28/12/2026 DX12: the last step of a start. Until then the window is untouched, and Direct3D 9 can still take it.
+	bool	openWindow();
 	void	stop();
 	bool	running();						// false while the device is lost, too
 	unsigned	starts();					// how many devices there were; another number = everything on the card is gone
@@ -70,5 +72,22 @@ namespace R3DDevice12
 	void	submit(bool wait);				// what the list holds goes to the card now; the list stays open
 	void	releaseLater(IUnknown *object);		// once the card is done with the frames that may use it
 
+	// Ronin @feature 28/12/2026 DX12: the work being recorded has a number; finished() tells when the card has done all up to one
+	unsigned long long	recording();
+	unsigned long long	timerFrequency();		// of the card's clock, ticks a second
+	bool	finished(unsigned long long work);
+	unsigned	lists();						// another number = a fresh list
+	unsigned	binds();						// another number = targets, pipeline and all else are to be bound again
+	void	touched();						// a pass of its own has bound things
+	unsigned	cardMemory();					// MB
+	ID3D12Resource	*picture();					// the game's picture (render target between two calls) and its depth buffer (depth write)
+	ID3D12Resource	*depth();
+	void	say(const char *format, ...);			// a line for the log
+	bool	went(long result, const char *what);	// a failed call: logs it, and marks a lost device
+
 	unsigned	checkerMessages();			// how many the error checker had since the start
+	// Ronin @diagnostic 28/12/2026 DX12: what the card is about to get, for the log after a stop; the numbers are told as they are
+	enum StepKind { STEP_DRAW, STEP_PASS, STEP_CLEAR, STEP_COPY, STEP_CHANGE, STEP_TIME };
+	void	step(StepKind kind, unsigned a = 0, unsigned b = 0, unsigned c = 0, unsigned d = 0, unsigned long long vertex = 0, unsigned long long pixel = 0);
 }
+

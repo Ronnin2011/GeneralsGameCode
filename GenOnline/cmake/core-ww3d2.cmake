@@ -36,6 +36,8 @@ if(GGC_HAS_D3D12)
         Backend/R3DDevice12.cpp
         Backend/R3DDevice12.h
         Backend/R3DPresent12.h
+        Backend/R3DResource12.cpp
+        Backend/R3DResource12.h
     )
 endif()
 

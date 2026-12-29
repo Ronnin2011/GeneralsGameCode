@@ -26,14 +26,17 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "R3DPresent12.h"
 
 namespace
 {
-	const unsigned SLOTS = 3;				// frames the processor may be ahead with, and the window's buffers
-	const unsigned MAX_LATENCY = 2;			// finished frames that may wait for the screen
+	const unsigned SLOTS = 3;				// frames the processor may be ahead with
+	const unsigned WINDOW_BUFFERS = 6;		// Windows keeps one for two refreshes of a framed window: room for 2.5 frames a refresh
+	const unsigned MAX_LATENCY = 2;			// finished frames that may wait for the screen, with VSync
+	const DWORD RATE_MS = 5000;				// the monitor's refresh rate is asked again after so long
 	const DWORD RETRY_MS = 1000;			// between two tries to start again after the driver stopped
 	const DXGI_FORMAT COLOR_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;	// the byte order of D3DFMT_A8R8G8B8
 	const DXGI_FORMAT DEPTH_FORMAT = DXGI_FORMAT_D24_UNORM_S8_UINT;
@@ -78,6 +81,10 @@ namespace
 	ID3D12Fence					*Fence;
 	HANDLE						FenceEvent;
 	UINT64						FenceValue;			// the last one signalled
+	UINT64						ShownWork;			// the last frame handed to the window
+	unsigned					ListCount;
+	unsigned					BindCount;
+	unsigned					CardMemory;
 	Slot						Slots[SLOTS];
 	unsigned					Current;			// the slot the list records into
 	bool						InFrame;
@@ -86,7 +93,13 @@ namespace
 	HANDLE						ChainReady;			// free again when a finished frame has reached the screen
 	UINT						ChainFlags;
 	bool						Tearing;
-	ID3D12Resource				*Buffers[SLOTS];
+	HMONITOR					Monitor;			// the window's, as Rate was asked for
+	double						Rate;				// its refreshes a second
+	DWORD						RateTime;
+	double						Room;				// frames the window has room for now
+	LONGLONG					RoomTime;
+	unsigned					Stops;				// how often the driver has stopped in this session
+	ID3D12Resource				*Buffers[WINDOW_BUFFERS];
 	ID3D12DescriptorHeap		*TargetHeap;		// the window's buffers, then the picture
 	ID3D12DescriptorHeap		*DepthHeap;
 	ID3D12DescriptorHeap		*PictureHeap;		// what the last pass reads
@@ -164,9 +177,153 @@ namespace
 		return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG || hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
 	}
 
+	// ---- what the card did last
+
+	// Ronin @diagnostic 28/12/2026 DX12: the card itself writes how far it came, into memory of ours that outlives the device: after a stop the
+	// log names the steps it was in. On while Direct3D 12 is being tested.
+	const unsigned LISTS_KEPT = 16;
+	struct Step
+	{
+		R3DDevice12::StepKind	kind;
+		unsigned				number[4];
+		unsigned long long		vertex, pixel;
+	};
+	struct Trail
+	{
+		bool						on;
+		volatile UINT				*memory;		// two for each list: the steps begun, the steps done
+		ID3D12Heap					*heap;
+		ID3D12Resource				*buffer;
+		ID3D12GraphicsCommandList2	*list;
+		std::vector<Step>			kept[LISTS_KEPT];
+		unsigned					now;
+	};
+	Trail						Path;
+
+	void startTrail()
+	{
+		ID3D12Device3 *device = nullptr;
+		if (Path.memory == nullptr)
+		{
+			Path.memory = static_cast<volatile UINT *>(::VirtualAlloc(nullptr, 65536, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+		}
+		D3D12_RESOURCE_DESC desc = {};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		desc.Width = 65536;
+		desc.Height = 1;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = 1;
+		desc.SampleDesc.Count = 1;
+		desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER;
+		Path.on = Path.memory != nullptr && SUCCEEDED(Device->QueryInterface(IID_PPV_ARGS(&device)))
+			&& SUCCEEDED(device->OpenExistingHeapFromAddress(const_cast<UINT *>(Path.memory), IID_PPV_ARGS(&Path.heap)))
+			&& SUCCEEDED(Device->CreatePlacedResource(Path.heap, 0, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Path.buffer)))
+			&& SUCCEEDED(Commands->QueryInterface(IID_PPV_ARGS(&Path.list)));
+		drop(device);
+		if (Path.memory != nullptr)
+		{
+			memset(const_cast<UINT *>(Path.memory), 0, LISTS_KEPT * 2 * sizeof(UINT));
+		}
+	}
+
+	void dropTrail()
+	{
+		drop(Path.list);
+		drop(Path.buffer);
+		drop(Path.heap);
+		for (std::vector<Step> &steps : Path.kept)
+		{
+			std::vector<Step>().swap(steps);
+		}
+		Path.on = false;
+	}
+
+	// the card notes these numbers as it comes by: `begun` when it reads the list there, `done` once all before it is through
+	void mark(size_t begun, size_t done)
+	{
+		const D3D12_GPU_VIRTUAL_ADDRESS at = Path.buffer->GetGPUVirtualAddress() + Path.now * 2 * sizeof(UINT);
+		const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER what[] = { { at, static_cast<UINT>(begun) }, { at + sizeof(UINT), static_cast<UINT>(done) } };
+		const D3D12_WRITEBUFFERIMMEDIATE_MODE how[] = { D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN, D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT };
+		Path.list->WriteBufferImmediate(_countof(what), what, how);
+	}
+
+	void nextTrail()
+	{
+		if (Path.on)
+		{
+			Path.now = (Path.now + 1) % LISTS_KEPT;
+			Path.kept[Path.now].clear();
+			Path.memory[Path.now * 2] = Path.memory[Path.now * 2 + 1] = 0;
+		}
+	}
+
+	void tellTrail()
+	{
+		static const char *const kinds[] = { "draw", "own pass", "clear", "copy", "state", "time" };
+		for (unsigned n = 1; n <= LISTS_KEPT; ++n)
+		{
+			const unsigned list = (Path.now + n) % LISTS_KEPT;		// the oldest first
+			const std::vector<Step> &steps = Path.kept[list];
+			const size_t begun = Path.memory[list * 2], done = Path.memory[list * 2 + 1];
+			if (steps.empty() || done >= steps.size())
+			{
+				continue;
+			}
+			say("[RENDER] d3d12: a list of %u steps: the card had begun %u and finished %u", static_cast<unsigned>(steps.size()), static_cast<unsigned>(begun),
+				static_cast<unsigned>(done));
+			for (size_t i = done > 2 ? done - 2 : 0, told = 0; i < steps.size() && i < begun + 3 && told < 16; ++i, ++told)
+			{
+				const Step &step = steps[i];
+				say("[RENDER] d3d12:   step %u, %s: %s %u %u %u %u, vertex %016llx pixel %016llx", static_cast<unsigned>(i), i < done ? "finished" : i < begun ? "BEGUN" : "next",
+					kinds[step.kind], step.number[0], step.number[1], step.number[2], step.number[3], step.vertex, step.pixel);
+			}
+		}
+	}
+
+	void askForFaults()
+	{
+		ID3D12DeviceRemovedExtendedDataSettings *settings = nullptr;
+		if (Dll.getDebug != nullptr && SUCCEEDED(Dll.getDebug(IID_PPV_ARGS(&settings))))
+		{
+			settings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+			settings->Release();
+		}
+	}
+
+	void tellAllocations(const D3D12_DRED_ALLOCATION_NODE *node, const char *what)
+	{
+		for (int i = 0; node != nullptr && i < 12; node = node->pNext, ++i)
+		{
+			say("[RENDER] d3d12:   %s: %ls (kind %d)", what, node->ObjectNameW != nullptr ? node->ObjectNameW : L"no name", static_cast<int>(node->AllocationType));
+		}
+	}
+
+	void tellStop()
+	{
+		if (Path.on)
+		{
+			tellTrail();
+		}
+		ID3D12DeviceRemovedExtendedData *data = nullptr;
+		if (Device == nullptr || FAILED(Device->QueryInterface(IID_PPV_ARGS(&data))))
+		{
+			return;
+		}
+		D3D12_DRED_PAGE_FAULT_OUTPUT fault = {};
+		if (SUCCEEDED(data->GetPageFaultAllocationOutput(&fault)) && fault.PageFaultVA != 0)
+		{
+			say("[RENDER] d3d12: it reached for memory that is not there, at 0x%llX", fault.PageFaultVA);
+			tellAllocations(fault.pHeadExistingAllocationNode, "there");
+			tellAllocations(fault.pHeadRecentFreedAllocationNode, "freed");
+		}
+		data->Release();
+	}
+
 	void markLost()
 	{
 		Lost = true;
+		++Stops;
 		LastTry = ::GetTickCount() - RETRY_MS;	// the first try comes at once
 	}
 
@@ -182,6 +339,7 @@ namespace
 			markLost();
 			say("[RENDER] d3d12: the graphics driver stopped at %s hr=0x%08lX reason=0x%08lX", what, static_cast<unsigned long>(hr),
 				static_cast<unsigned long>(Device->GetDeviceRemovedReason()));
+			tellStop();
 		}
 		else if (!Lost)
 		{
@@ -244,7 +402,7 @@ namespace
 		{
 			object->Release();
 		}
-		slot.dead.clear();
+		std::vector<IUnknown *>().swap(slot.dead);	// the engine's memory manager is gone before the last destructors run
 	}
 
 	void barrier(ID3D12Resource *resource, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to)
@@ -255,6 +413,7 @@ namespace
 		change.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 		change.Transition.StateBefore = from;
 		change.Transition.StateAfter = to;
+		R3DDevice12::step(R3DDevice12::STEP_CHANGE, from, to);
 		Commands->ResourceBarrier(1, &change);
 	}
 
@@ -267,7 +426,9 @@ namespace
 
 	void bindPicture()
 	{
-		const D3D12_CPU_DESCRIPTOR_HANDLE color = target(SLOTS);
+		++ListCount;
+		++BindCount;
+		const D3D12_CPU_DESCRIPTOR_HANDLE color = target(WINDOW_BUFFERS);
 		const D3D12_CPU_DESCRIPTOR_HANDLE depth = DepthHeap->GetCPUDescriptorHandleForHeapStart();
 		Commands->OMSetRenderTargets(1, &color, FALSE, &depth);
 		const D3D12_VIEWPORT view = { 0.0f, 0.0f, static_cast<float>(Wanted.width), static_cast<float>(Wanted.height), 0.0f, 1.0f };
@@ -290,13 +451,16 @@ namespace
 		desc.SampleDesc.Count = 1;
 		desc.Flags = flags;
 		ID3D12Resource *resource = nullptr;
-		went(Device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, &clear, IID_PPV_ARGS(&resource)), "a frame texture");
+		if (!went(Device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, &clear, IID_PPV_ARGS(&resource)), "a frame texture"))
+		{
+			drop(resource);
+		}
 		return resource;
 	}
 
 	bool makeBuffers()
 	{
-		for (unsigned i = 0; i < SLOTS; ++i)
+		for (unsigned i = 0; i < WINDOW_BUFFERS; ++i)
 		{
 			if (!went(Chain->GetBuffer(i, IID_PPV_ARGS(&Buffers[i])), "GetBuffer"))
 			{
@@ -320,7 +484,7 @@ namespace
 		{
 			return false;
 		}
-		Device->CreateRenderTargetView(Picture, nullptr, target(SLOTS));
+		Device->CreateRenderTargetView(Picture, nullptr, target(WINDOW_BUFFERS));
 		D3D12_DEPTH_STENCIL_VIEW_DESC view = {};
 		view.Format = DEPTH_FORMAT;
 		view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
@@ -332,7 +496,7 @@ namespace
 
 	void dropFrame()
 	{
-		for (unsigned i = 0; i < SLOTS; ++i)
+		for (unsigned i = 0; i < WINDOW_BUFFERS; ++i)
 		{
 			drop(Buffers[i]);
 		}
@@ -371,6 +535,40 @@ namespace
 		return went(Device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&PresentState)), "the last pass");
 	}
 
+	double refreshRate()
+	{
+		const HMONITOR monitor = ::MonitorFromWindow(Wanted.window, MONITOR_DEFAULTTONEAREST);
+		if (monitor != Monitor || ::GetTickCount() - RateTime > RATE_MS)
+		{
+			MONITORINFOEXA info = {};
+			info.cbSize = sizeof(info);
+			DEVMODEA mode = {};
+			mode.dmSize = sizeof(mode);
+			const bool known = ::GetMonitorInfoA(monitor, &info) && ::EnumDisplaySettingsA(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1;
+			Rate = known ? mode.dmDisplayFrequency : 60.0;
+			Monitor = monitor;
+			RateTime = ::GetTickCount();
+		}
+		return Rate;
+	}
+
+	// Ronin @bugfix 28/12/2026 DX12: without VSync the card must never wait for the window: a framed one gives its buffers back at the monitor's
+	// rate (165 fps, where Direct3D 9 had 350). So it gets two frames a refresh at most; the others are drawn, but not shown.
+	bool windowHasRoom()
+	{
+		LARGE_INTEGER now, second;
+		::QueryPerformanceCounter(&now);
+		::QueryPerformanceFrequency(&second);
+		Room = std::min(2.0, Room + static_cast<double>(now.QuadPart - RoomTime) / second.QuadPart * refreshRate() * 2.0);
+		RoomTime = now.QuadPart;
+		if (Room < 1.0)
+		{
+			return false;
+		}
+		Room -= 1.0;
+		return true;
+	}
+
 	bool makeChain()
 	{
 		BOOL tearing = FALSE;
@@ -389,7 +587,7 @@ namespace
 		desc.Format = COLOR_FORMAT;
 		desc.SampleDesc.Count = 1;
 		desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-		desc.BufferCount = SLOTS;
+		desc.BufferCount = WINDOW_BUFFERS;
 		desc.Scaling = DXGI_SCALING_STRETCH;
 		desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 		desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
@@ -427,6 +625,7 @@ namespace
 				say("[RENDER] d3d12: this Windows has no error checker (the Graphics Tools feature)");
 			}
 		}
+		askForFaults();
 		if (FAILED(Dll.createFactory(0, IID_PPV_ARGS(&Factory))))
 		{
 			say("[RENDER] d3d12: no DXGI factory");
@@ -439,6 +638,9 @@ namespace
 			return false;
 		}
 		const HRESULT hr = Dll.createDevice(card, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&Device));
+		DXGI_ADAPTER_DESC1 about = {};
+		card->GetDesc1(&about);
+		CardMemory = static_cast<unsigned>(about.DedicatedVideoMemory >> 20);
 		card->Release();
 		if (!went(hr, "D3D12CreateDevice"))
 		{
@@ -446,8 +648,9 @@ namespace
 		}
 		if (Wanted.checker && SUCCEEDED(Device->QueryInterface(IID_PPV_ARGS(&Checker))))
 		{
-			// one optimized clear value fits one colour; the game clears to its fog colour
-			D3D12_MESSAGE_ID quiet[] = { D3D12_MESSAGE_ID_CLEARRENDERTARGETVIEW_MISMATCHINGCLEARVALUE, D3D12_MESSAGE_ID_CLEARDEPTHSTENCILVIEW_MISMATCHINGCLEARVALUE };
+			// one optimized clear value fits one colour; the game clears to its fog colour. And a shadow map's pass writes no colour.
+			D3D12_MESSAGE_ID quiet[] = { D3D12_MESSAGE_ID_CLEARRENDERTARGETVIEW_MISMATCHINGCLEARVALUE, D3D12_MESSAGE_ID_CLEARDEPTHSTENCILVIEW_MISMATCHINGCLEARVALUE,
+				D3D12_MESSAGE_ID_CREATEGRAPHICSPIPELINESTATE_RENDERTARGETVIEW_NOT_SET };
 			D3D12_INFO_QUEUE_FILTER filter = {};
 			filter.DenyList.NumIDs = _countof(quiet);
 			filter.DenyList.pIDList = quiet;
@@ -462,6 +665,7 @@ namespace
 			return false;
 		}
 		FenceValue = 0;
+		ShownWork = 0;
 		FenceEvent = ::CreateEventA(nullptr, FALSE, FALSE, nullptr);
 		for (Slot &slot : Slots)
 		{
@@ -477,14 +681,13 @@ namespace
 		{
 			return false;
 		}
+		startTrail();
 		TargetStep = Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-		return makeHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, SLOTS + 1, false, TargetHeap)
+		return makeHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, WINDOW_BUFFERS + 1, false, TargetHeap)
 			&& makeHeap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1, false, DepthHeap)
 			&& makeHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, PictureHeap)
 			&& makePresentPass()
-			&& makePicture()
-			&& makeChain()		// last: what fails before it leaves the window as it was, for the Direct3D 9 renderer
-			&& makeBuffers();
+			&& makePicture();
 	}
 
 	void destroy()
@@ -507,6 +710,7 @@ namespace
 		drop(PictureHeap);
 		drop(DepthHeap);
 		drop(TargetHeap);
+		dropTrail();
 		drop(Commands);
 		for (Slot &slot : Slots)
 		{
@@ -549,7 +753,7 @@ namespace
 			destroy();
 		}
 		Lost = false;
-		if (!create())
+		if (!create() || !makeChain() || !makeBuffers())
 		{
 			destroy();
 			Lost = true;
@@ -568,12 +772,20 @@ namespace
 	// Closes the list and hands it to the card. false = the card is lost.
 	bool execute()
 	{
+		if (Path.on)
+		{
+			mark(Path.kept[Path.now].size() + 1, Path.kept[Path.now].size());
+		}
 		if (!went(Commands->Close(), "Close"))
 		{
 			return false;
 		}
+		// Ronin @bugfix 28/12/2026 DX12: no work is queued behind a shown frame the card is still busy with; at
+		// hundreds of frames a second the driver stopped the card there (0x887A0006), most often on the stats page
+		waitFor(ShownWork);
 		ID3D12CommandList *lists[] = { Commands };
 		Queue->ExecuteCommandLists(1, lists);
+		nextTrail();
 		return true;
 	}
 }
@@ -629,6 +841,11 @@ bool R3DDevice12::start(const Settings &settings)
 	return true;
 }
 
+bool R3DDevice12::openWindow()
+{
+	return running() && makeChain() && makeBuffers();
+}
+
 void R3DDevice12::stop()
 {
 	if (Started)
@@ -671,7 +888,7 @@ bool R3DDevice12::resize(unsigned width, unsigned height)
 		signalDone();
 		waitFor(FenceValue);
 		dropFrame();
-		if (went(Chain->ResizeBuffers(SLOTS, width, height, COLOR_FORMAT, ChainFlags), "ResizeBuffers")
+		if (went(Chain->ResizeBuffers(WINDOW_BUFFERS, width, height, COLOR_FORMAT, ChainFlags), "ResizeBuffers")
 			&& went(Commands->Reset(Slots[Current].allocator, nullptr), "the list's Reset"))
 		{
 			if (makePicture() && makeBuffers())
@@ -718,8 +935,12 @@ bool R3DDevice12::beginFrame()
 	}
 	if (!InFrame)
 	{
-		// one second at most: a hidden window shows no frame
-		::WaitForSingleObjectEx(ChainReady, 1000, FALSE);
+		if (Wanted.vsync)
+		{
+			// a hidden window may show no frame: that costs one second once, not every frame
+			static bool shows = true;
+			shows = ::WaitForSingleObjectEx(ChainReady, shows ? 1000 : 0, FALSE) == WAIT_OBJECT_0;
+		}
 		InFrame = true;
 	}
 	return true;
@@ -733,7 +954,7 @@ void R3DDevice12::clear(bool color, const float rgba[4], bool depth, float z, bo
 	}
 	if (color)
 	{
-		Commands->ClearRenderTargetView(target(SLOTS), rgba, 0, nullptr);
+		Commands->ClearRenderTargetView(target(WINDOW_BUFFERS), rgba, 0, nullptr);
 	}
 	if (depth || stencil)
 	{
@@ -749,34 +970,43 @@ void R3DDevice12::endFrame()
 	{
 		return;
 	}
-	const UINT shown = Chain->GetCurrentBackBufferIndex();
-	barrier(Picture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-	barrier(Buffers[shown], D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
-	const D3D12_CPU_DESCRIPTOR_HANDLE window = target(shown);
-	Commands->OMSetRenderTargets(1, &window, FALSE, nullptr);
-	const D3D12_VIEWPORT view = { 0.0f, 0.0f, static_cast<float>(Wanted.width), static_cast<float>(Wanted.height), 0.0f, 1.0f };
-	const D3D12_RECT all = { 0, 0, static_cast<LONG>(Wanted.width), static_cast<LONG>(Wanted.height) };
-	Commands->RSSetViewports(1, &view);
-	Commands->RSSetScissorRects(1, &all);
-	Commands->SetDescriptorHeaps(1, &PictureHeap);
-	Commands->SetGraphicsRootSignature(PresentRoot);
-	Commands->SetPipelineState(PresentState);
-	Commands->SetGraphicsRoot32BitConstants(0, _countof(Brightness), Brightness, 0);
-	Commands->SetGraphicsRootDescriptorTable(1, PictureHeap->GetGPUDescriptorHandleForHeapStart());
-	Commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-	Commands->DrawInstanced(3, 1, 0, 0);
-	barrier(Buffers[shown], D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
-	barrier(Picture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+	const bool show = Wanted.vsync || windowHasRoom();
+	if (show)
+	{
+		const UINT shown = Chain->GetCurrentBackBufferIndex();
+		barrier(Picture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		barrier(Buffers[shown], D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
+		const D3D12_CPU_DESCRIPTOR_HANDLE window = target(shown);
+		Commands->OMSetRenderTargets(1, &window, FALSE, nullptr);
+		const D3D12_VIEWPORT view = { 0.0f, 0.0f, static_cast<float>(Wanted.width), static_cast<float>(Wanted.height), 0.0f, 1.0f };
+		const D3D12_RECT all = { 0, 0, static_cast<LONG>(Wanted.width), static_cast<LONG>(Wanted.height) };
+		Commands->RSSetViewports(1, &view);
+		Commands->RSSetScissorRects(1, &all);
+		Commands->SetDescriptorHeaps(1, &PictureHeap);
+		Commands->SetGraphicsRootSignature(PresentRoot);
+		Commands->SetPipelineState(PresentState);
+		Commands->SetGraphicsRoot32BitConstants(0, _countof(Brightness), Brightness, 0);
+		Commands->SetGraphicsRootDescriptorTable(1, PictureHeap->GetGPUDescriptorHandleForHeapStart());
+		Commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		step(STEP_PASS, Wanted.width, Wanted.height, shown);
+		Commands->DrawInstanced(3, 1, 0, 0);
+		barrier(Buffers[shown], D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
+		barrier(Picture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+	}
 
 	InFrame = false;
 	if (!execute())
 	{
 		return;
 	}
-	went(Chain->Present(Wanted.vsync ? 1 : 0, !Wanted.vsync && Tearing ? DXGI_PRESENT_ALLOW_TEARING : 0), "Present");
+	if (show)
+	{
+		went(Chain->Present(Wanted.vsync ? 1 : 0, !Wanted.vsync && Tearing ? DXGI_PRESENT_ALLOW_TEARING : 0), "Present");
+	}
 	if (!Lost)
 	{
 		signalDone();
+		ShownWork = show ? FenceValue : ShownWork;
 	}
 	readChecker();
 	if (Lost)
@@ -898,7 +1128,82 @@ void R3DDevice12::releaseLater(IUnknown *object)
 	}
 }
 
+unsigned long long R3DDevice12::recording()
+{
+	return FenceValue + 1;
+}
+
+bool R3DDevice12::finished(unsigned long long work)
+{
+	return Fence == nullptr || Fence->GetCompletedValue() >= work;
+}
+
+unsigned long long R3DDevice12::timerFrequency()
+{
+	UINT64 ticks = 0;
+	return Queue != nullptr && SUCCEEDED(Queue->GetTimestampFrequency(&ticks)) ? ticks : 0;
+}
+
+unsigned R3DDevice12::lists()
+{
+	return ListCount;
+}
+
+unsigned R3DDevice12::binds()
+{
+	return BindCount;
+}
+
+void R3DDevice12::touched()
+{
+	++BindCount;
+}
+
+void R3DDevice12::step(StepKind kind, unsigned a, unsigned b, unsigned c, unsigned d, unsigned long long vertex, unsigned long long pixel)
+{
+	if (Path.on)
+	{
+		std::vector<Step> &steps = Path.kept[Path.now];
+		mark(steps.size() + 1, steps.size());
+		steps.push_back({ kind, { a, b, c, d }, vertex, pixel });
+	}
+}
+
+unsigned R3DDevice12::cardMemory()
+{
+	return CardMemory;
+}
+
+ID3D12Resource *R3DDevice12::picture()
+{
+	return Picture;
+}
+
+ID3D12Resource *R3DDevice12::depth()
+{
+	return Depth;
+}
+
+void R3DDevice12::say(const char *format, ...)
+{
+	if (Wanted.log != nullptr)
+	{
+		char text[512];
+		va_list arguments;
+		va_start(arguments, format);
+		vsnprintf(text, sizeof(text), format, arguments);
+		va_end(arguments);
+		Wanted.log(text);
+	}
+}
+
+bool R3DDevice12::went(long result, const char *what)
+{
+	return ::went(result, what);
+}
+
 unsigned R3DDevice12::checkerMessages()
 {
 	return Messages;
 }
+
