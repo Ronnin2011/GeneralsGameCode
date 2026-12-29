@@ -81,6 +81,9 @@ private:
 		int brightness = 50;
 		bool vsync = true;					// Ronin @feature 28/12/2026 DX9: Options.ini VSync and FrameRateLimit
 		int fpsLimit = 1000000;				// RenderFpsPreset's values; UncappedFpsValue for none
+		int renderer = 0;					// Ronin @feature 29/12/2026 DX12: Options.ini Renderer: 0 Direct3D 9Ex, 1 Direct3D 12
+		bool rendererChoice = false;		// this exe has more than one
+		Rml::String rendererNow;			// the one that runs, when it is another than the saved one
 
 		int detailLevel = 0;
 		int textureResolution = 2;
@@ -122,4 +125,5 @@ private:
 	int m_transitionShown = 10;		// Ronin @feature 04/12/2026 DX9: the slider's first place: a saved speed past 5.0 stays unless moved
 	int m_aspectShown = 0;			// Ronin @feature 29/12/2026 DX9: the shape the resolution list holds
 	int m_displayModeShown = 0;		// Ronin @feature 05/12/2026 DX9: the mode running on opening
+	int m_rendererShown = 0;		// Ronin @feature 29/12/2026 DX12: the saved renderer on opening
 };

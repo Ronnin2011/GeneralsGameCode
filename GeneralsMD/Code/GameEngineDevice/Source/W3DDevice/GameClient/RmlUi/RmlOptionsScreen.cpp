@@ -26,6 +26,7 @@
 #include "Common/OptionPreferences.h"
 #include "GameClient/Display.h"
 #include "GameClient/GUICallbacks.h"
+#include "GameClient/MessageBox.h"		// Ronin @feature 29/12/2026 DX12
 #include "GameClient/Shell.h"
 #include "GameClient/ShellHooks.h"
 #include "GameLogic/GameLogic.h"
@@ -37,6 +38,9 @@
 #include "W3DDevice/GameClient/W3DWater.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 #include "WW3D2/dx8wrapper.h"
+#if defined(GGC_HAS_D3D12)
+#include "WW3D2/Backend/R3DBackend12.h"	// Ronin @feature 29/12/2026 DX12
+#endif
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/DataModelHandle.h>
@@ -59,6 +63,16 @@ namespace
 {
 	const char *const kDocument = "Data/UI/Options.rml";
 	const char *const kQualityNames[] = { "Off", "Normal", "High", "Ultra" };	// DX9ShadowQuality / DX9SSAOQuality
+	const char *const kRendererNames[] = { "Direct3D 9Ex", "Direct3D 12" };	// Ronin @feature 29/12/2026 DX12: Options.ini Renderer
+
+	int runningRenderer()
+	{
+#if defined(GGC_HAS_D3D12)
+		return Renderer_D3D12_Picked() ? 1 : 0;
+#else
+		return 0;
+#endif
+	}
 
 	const char *yesNo(bool b) { return b ? "yes" : "no"; }
 	int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -235,6 +249,9 @@ void RmlOptionsScreen::load()
 		c.Bind("jpeg_quality", &m.jpegQuality);
 		c.Bind("vsync", &m.vsync);					// Ronin @feature 28/12/2026 DX9: Options.ini VSync and FrameRateLimit
 		c.Bind("fps_limit", &m.fpsLimit);
+		c.Bind("renderer", &m.renderer);			// Ronin @feature 29/12/2026 DX12: Options.ini Renderer
+		c.Bind("renderer_choice", &m.rendererChoice);
+		c.Bind("renderer_now", &m.rendererNow);
 		c.Bind("text_scale", &m.textScale);
 		c.Bind("transition_speed", &m.transitionSpeed);
 		c.Bind("lan_ip_index", &m.lanIP);
@@ -310,6 +327,9 @@ void RmlOptionsScreen::readCurrent()
 	m_displayModeShown = m.displayMode;
 	m.vsync = DX8Wrapper::Get_VSync();		// Ronin @feature 28/12/2026 DX9
 	m.fpsLimit = TheFramePacer->getPlayerFramesPerSecondLimit();
+	m.renderer = pref.getRenderer(0);		// Ronin @feature 29/12/2026 DX12: the saved one, so a change still waiting for its restart shows
+	m_rendererShown = m.renderer;
+	m.rendererNow = m.renderer != runningRenderer() ? kRendererNames[runningRenderer()] : "";
 	m.brightness = GetCurrentBrightnessPercent(pref);
 
 	m.detailLevel = GetCurrentDetailLevel();
@@ -541,6 +561,16 @@ void RmlOptionsScreen::fillChoices()
 	while (fps.back() != (int)RenderFpsPreset::UncappedFpsValue)
 		fps.push_back((int)RenderFpsPreset::getNextFpsValue(fps.back()));
 	fillNumbers(m_document, "select_fps_limit", fps, wantFps, LABEL_FPS);
+	const int wantRenderer = m.renderer;	// Ronin @feature 29/12/2026 DX12: the renderers this exe has
+	if (Rml::ElementFormControlSelect *list = emptySelect(m_document, "select_renderer"))
+	{
+#if defined(GGC_HAS_D3D12)
+		m.rendererChoice = true;
+#endif
+		for (int i = 0; i < (m.rendererChoice ? 2 : 1); ++i)
+			list->Add(kRendererNames[i], std::to_string(i));
+		list->SetSelection(m.rendererChoice ? wantRenderer : 0);
+	}
 
 	// The lists wrote their passing values into the model on the way: the settings again.
 	m.detailLevel = wantDetail;
@@ -556,6 +586,7 @@ void RmlOptionsScreen::fillChoices()
 	m.jpegQuality = wantJpeg;
 	m.textScale = wantTextScale;
 	m.fpsLimit = wantFps;
+	m.renderer = wantRenderer;
 }
 
 void RmlOptionsScreen::open()
@@ -827,6 +858,10 @@ void RmlOptionsScreen::accept()
 	if (vsyncChanged)
 		DX8Wrapper::Set_VSync(m.vsync);
 	pref["VSync"] = yesNo(m.vsync);
+	// Ronin @feature 29/12/2026 DX12: for the next start; written only when changed, so a later default reaches everyone else
+	const bool rendererChanged = m.renderer != m_rendererShown;
+	if (rendererChanged)
+		pref["Renderer"] = m.renderer == 1 ? "DX12" : "DX9";
 
 	// Ronin @feature 05/12/2026 DX9: the display mode first, at the running size (GO's Accept); with the new anti-aliasing
 	const bool modeChanged = m.displayMode != m_displayModeShown && applyDisplayModeChoice();
@@ -849,6 +884,8 @@ void RmlOptionsScreen::accept()
 	finish();
 	if (resolutionChanged && !overlay)
 		DoResolutionDialog();
+	else if (rendererChanged && m.renderer != runningRenderer())	// Ronin @feature 29/12/2026 DX12
+		MessageBoxOk(UnicodeString(L"Renderer"), UnicodeString(L"The new renderer starts with the next start of the game. Close the game and start it again to use it."), nullptr);
 }
 
 // Ronin @feature 05/12/2026 DX9: GO's optionDisplayModeApply(), saved as Options.ini DisplayMode: the chosen mode at the
@@ -889,7 +926,7 @@ void RmlOptionsScreen::act(const Rml::String &what, const Rml::String &arg)
 		accept();
 	else if (what == "cancel")
 		back();
-	else if (what == "defaults")	// what the .wnd's setDefaults() resets, the camera speeds, VSync and the frame limit; the display mode, detail and the renderer stay
+	else if (what == "defaults")	// what the .wnd's setDefaults() resets, the camera speeds, VSync, the frame limit and the renderer; the display mode and detail stay
 	{
 		m.languageFilter = true;
 		ControlValues cv;
@@ -906,6 +943,7 @@ void RmlOptionsScreen::act(const Rml::String &what, const Rml::String &arg)
 		m.brightness = 50;
 		m.vsync = true;		// Ronin @feature 28/12/2026 DX9: as GO's defaults
 		m.fpsLimit = (int)RenderFpsPreset::UncappedFpsValue;
+		m.renderer = 0;		// Ronin @feature 29/12/2026 DX12: Direct3D 9Ex
 		m_model.DirtyAllVariables();
 	}
 	else if (what == "firewall" && m_pref && !m.restricted)

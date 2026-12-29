@@ -32,6 +32,9 @@
 #include "Common/version.h"
 
 #include "gitinfo.h"
+#if defined(GGC_HAS_D3D12)
+#include "WW3D2/Backend/R3DBackend12.h"	// Ronin @feature 29/12/2026 DX12
+#endif
 
 Version *TheVersion = nullptr;	///< The Version singleton
 
@@ -378,6 +381,10 @@ UnicodeString Version::getUnicodeProductVersionHashString() const
 	str.concat(gameHash);
 	str.concat(L" ");
 	str.concat(gameVersion);
+#if defined(GGC_HAS_D3D12)
+	// Ronin @feature 29/12/2026 DX12: the renderer that runs closes the line, so a screenshot of a menu names it
+	str.concat(Renderer_D3D12_Picked() ? L" \x00B7 DX12" : L" \x00B7 DX9");
+#endif
 
 	return str;
 }
