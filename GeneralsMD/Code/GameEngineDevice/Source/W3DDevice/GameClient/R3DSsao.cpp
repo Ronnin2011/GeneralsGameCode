@@ -98,7 +98,7 @@ static Bool ensureTargets(UnsignedInt width, UnsignedInt height)
 	{
 		s_aoTarget[i] = NEW_REF(TextureClass, (width, height, WW3D_FORMAT_A8R8G8B8, MIP_LEVELS_1,
 											   TextureClass::POOL_DEFAULT, true));
-		if (s_aoTarget[i]->Peek_D3D_Base_Texture() == NULL)
+		if (R3DPass::peekTexture(s_aoTarget[i]) == NULL)
 		{
 			REF_PTR_RELEASE(s_aoTarget[0]);
 			REF_PTR_RELEASE(s_aoTarget[1]);
@@ -299,7 +299,7 @@ void R3DSsao::renderPass(const CameraClass &camera, Bool afterTrees)
 	if (!DX8Wrapper::Suspend_Scene_Depth())
 		return;
 
-	IDirect3DTexture9 *depthTex = DX8Wrapper::Peek_Scene_Depth_Texture();
+	R3DPass::Texture *depthTex = R3DPass::sceneDepth();
 	UnsignedInt depthW = 0, depthH = 0, frameW = 0, frameH = 0;
 	// Ronin @feature 24/12/2026 DX9: the sun's shade for the composite, first: it may run the lights' shade pass, a pass of its own.
 	R3DLocalLights::SunShadeAO shade = {};
@@ -327,7 +327,7 @@ void R3DSsao::renderPass(const CameraClass &camera, Bool afterTrees)
 	setAOUniforms(camera, depthW, depthH, gather, FALSE);
 	R3DPass::setTexture(0, depthTex);
 	R3DPass::setSampler(0, POINT_CLAMP);
-	R3DPass::setTexture(2, gather ? s_frameCopy->Peek_D3D_Texture() : NULL);
+	R3DPass::setTexture(2, gather ? R3DPass::peekTexture(s_frameCopy) : NULL);
 	R3DPass::setSampler(2, LINEAR_CLAMP);
 	drawQuad(aoW, aoH, 0.0f, 0.0f, aoW, aoH);
 
@@ -348,13 +348,13 @@ void R3DSsao::renderPass(const CameraClass &camera, Bool afterTrees)
 	R3DPass::setUniform(s_uBlurParams, blurParams, 1);
 	R3DPass::setUniform(s_uBlurStep, stepAcross, 1);
 	R3DPass::setUniform(s_uDepthTexel, depthTexel, 1);
-	R3DPass::setTexture(0, s_aoTarget[0]->Peek_D3D_Texture());
+	R3DPass::setTexture(0, R3DPass::peekTexture(s_aoTarget[0]));
 	drawQuad(aoW, aoH, 0.0f, 0.0f, aoW, aoH);
 
 	// Blur down: target 1 -> target 0.
 	R3DPass::setTarget(s_aoTarget[0]);
 	R3DPass::setUniform(s_uBlurStep, stepDown, 1);
-	R3DPass::setTexture(0, s_aoTarget[1]->Peek_D3D_Texture());
+	R3DPass::setTexture(0, R3DPass::peekTexture(s_aoTarget[1]));
 	drawQuad(aoW, aoH, 0.0f, 0.0f, aoW, aoH);
 	s_aoReadyThisFrame = TRUE;
 
@@ -370,7 +370,7 @@ void R3DSsao::renderPass(const CameraClass &camera, Bool afterTrees)
 		const Bool coloured = (haveFrame && (gather || colourNow())) ? TRUE : FALSE;
 		R3DPass::setProgram(s_showProg);
 		R3DPass::setState(coloured ? MULTIPLY2X_STATE : MULTIPLY_STATE);
-		R3DPass::setTexture(0, s_aoTarget[0]->Peek_D3D_Texture());
+		R3DPass::setTexture(0, R3DPass::peekTexture(s_aoTarget[0]));
 		R3DPass::setSampler(0, LINEAR_CLAMP);
 		R3DPass::setTexture(1, shade.mesh);
 		R3DPass::setTexture(2, shade.ground);
@@ -384,7 +384,7 @@ void R3DSsao::renderPass(const CameraClass &camera, Bool afterTrees)
 		const float mode[4]   = { colourNow() ? s_colourAO : 0.0f, coloured ? 1.0f : 0.0f, 0.0f, 0.0f };
 		R3DPass::setUniform(s_uBounce, bounce, 1);
 		R3DPass::setUniform(s_uAOMode, mode, 1);
-		R3DPass::setTexture(3, coloured ? s_frameCopy->Peek_D3D_Texture() : NULL);
+		R3DPass::setTexture(3, coloured ? R3DPass::peekTexture(s_frameCopy) : NULL);
 		R3DPass::setSampler(3, POINT_CLAMP);
 		drawQuad((float)frameW, (float)frameH, 0.0f, 0.0f, (float)frameW, (float)frameH);
 	}
@@ -421,14 +421,14 @@ void R3DSsao::drawDebugView(const CameraClass *camera)
 	const Int view = s_debugView;
 	if (view == 0 || !s_activeThisFrame || camera == NULL || !R3DPass::ready())
 		return;
-	IDirect3DTexture9 *depthTex = DX8Wrapper::Peek_Scene_Depth_Texture();
+	R3DPass::Texture *depthTex = R3DPass::sceneDepth();
 	UnsignedInt depthW = 0, depthH = 0;
 	if (depthTex == NULL || !R3DPass::textureSize(depthTex, &depthW, &depthH) || depthW == 0 || depthH == 0)
 		return;
 	ensurePrograms();
 
 	R3DPass::Program *prog = NULL;
-	IDirect3DTexture9 *tex = NULL;
+	R3DPass::Texture *tex = NULL;
 	Bool linear = FALSE;
 	if (view == 1)
 	{
@@ -443,7 +443,7 @@ void R3DSsao::drawDebugView(const CameraClass *camera)
 	else
 	{
 		prog   = s_showProg;
-		tex    = (s_aoReadyThisFrame && s_aoTarget[0] != NULL) ? s_aoTarget[0]->Peek_D3D_Texture() : NULL;
+		tex    = (s_aoReadyThisFrame && s_aoTarget[0] != NULL) ? R3DPass::peekTexture(s_aoTarget[0]) : NULL;
 		linear = TRUE;
 	}
 	if (prog == NULL || tex == NULL)

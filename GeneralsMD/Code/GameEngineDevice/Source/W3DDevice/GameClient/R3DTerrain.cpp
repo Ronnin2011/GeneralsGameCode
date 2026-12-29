@@ -115,7 +115,7 @@ static void drawTile(const R3DTerrain::Tiles &tiles, DX8VertexBufferClass *verti
 	R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, 0, tiles.vertexCount, 0, tiles.triangleCount);
 }
 
-static void bind(Int slot, IDirect3DBaseTexture9 *texture, const R3DPass::Sampler &sampler)
+static void bind(Int slot, R3DPass::Texture *texture, const R3DPass::Sampler &sampler)
 {
 	R3DPass::setTexture(slot, texture);
 	if (texture != NULL)
@@ -170,7 +170,7 @@ static void setSplatInputs(WorldHeightMap *map, const R3DTerrain::Textures &text
 
 	// Ronin @feature 09/12/2026 DX9: the bumps lit on the ground's own slope - R3DLocalLights' ground normals; their mapping 0 = none.
 	Int slopeW = 0, slopeH = 0;
-	IDirect3DTexture9 *slopes = R3DLocalLights::groundNormalsForTerrain(&slopeW, &slopeH);
+	R3DPass::Texture *slopes = R3DLocalLights::groundNormalsForTerrain(&slopeW, &slopeH);
 	const Bool on = (slopes != NULL && slopeW > 0 && slopeH > 0) ? TRUE : FALSE;
 	const float slopeMap[4] = { on ? 1.0f / (MAP_XY_FACTOR * (float)slopeW) : 0.0f, on ? 1.0f / (MAP_XY_FACTOR * (float)slopeH) : 0.0f,
 								on ? (border + 0.5f) / (float)slopeW : 0.0f, on ? (border + 0.5f) / (float)slopeH : 0.0f };
@@ -216,7 +216,7 @@ void R3DTerrain::drawSplat(WorldHeightMap *map, const Textures &textures, const 
 	Bool drewAny = FALSE;
 	for (Int page = 0; page < pages; ++page)
 	{
-		IDirect3DTexture9 *atlas = R3DPass::stockTexture((pages > 1) ? map->getTerrainTexture(page) : textures.atlas);
+		R3DPass::Texture *atlas = R3DPass::stockTexture((pages > 1) ? map->getTerrainTexture(page) : textures.atlas);
 		if (atlas == NULL)
 			continue;
 		const Bool adds = drewAny;
@@ -291,7 +291,7 @@ static void setShadeInputs(const R3DPass::FrameInfo &frame, const float viewProj
 }
 
 // Ronin @feature 03/09/2026 DX9: §29j.13h. The record multiplied into the frame; where no ground drew it is white. Doc §8.
-static void multiplyIntoFrame(IDirect3DTexture9 *record, const R3DPass::FrameInfo &frame)
+static void multiplyIntoFrame(R3DPass::Texture *record, const R3DPass::FrameInfo &frame)
 {
 	if (!R3DPass::setTarget(NULL))
 		return;
@@ -321,7 +321,7 @@ void R3DTerrain::drawShade(const Tiles &tiles)
 	// Ronin @feature 03/09/2026 DX9: §29j.13h. Drawn into a record of its own that the next frame blends with, then multiplied into the
 	// frame. Not in the mirror (another camera), not under MSAA (a multisampled depth buffer beside a plain target): straight on.
 	const Bool mirror = ShaderClass::Is_Backface_Culling_Inverted() ? TRUE : FALSE;
-	IDirect3DTexture9 *record = (mirror || frame.multisampled) ? NULL : (IDirect3DTexture9 *)p.accumCur;
+	R3DPass::Texture *record = (mirror || frame.multisampled) ? NULL : p.accumCur;
 	if (record != NULL && !R3DPass::setTargetWithFrameDepth(record))
 	{
 		R3DPass::setTarget(NULL);

@@ -22,17 +22,17 @@ enum { WATERSEA_STAGES = 7 };	///< s0 caust, s1 reflection, s2 water, s3 edge, s
 
 struct WaterSeaInputs
 {
-	IDirect3DBaseTexture9 *bump;		///< s0: this frame's caust frame (V8U8)
-	IDirect3DBaseTexture9 *reflection;	///< s1: renderMirror's target
-	IDirect3DBaseTexture9 *water;		///< s2: the standing-water texture; white for the sea
-	IDirect3DBaseTexture9 *edge;		///< s3: a river's edge fade; white elsewhere
-	IDirect3DBaseTexture9 *normals;		///< s4: WaterNormal.tga
+	R3DPass::Texture *bump;				///< s0: this frame's caust frame (V8U8)
+	R3DPass::Texture *reflection;		///< s1: renderMirror's target
+	R3DPass::Texture *water;			///< s2: the standing-water texture; white for the sea
+	R3DPass::Texture *edge;				///< s3: a river's edge fade; white elsewhere
+	R3DPass::Texture *normals;			///< s4: WaterNormal.tga
 	Real bumpScale;						///< texbem matrix diagonal (m_fBumpScale)
 	Real bumpTilesPerUnit;				///< caust tiling, the sea's 3 per 40 world units
 	Real edgeScaleU;					///< rivers 1/HEIGHT_TO_USE (their uv2 is uv1 with u doubled), else 0
 	Real clockSeconds;					///< the water clock, logic seconds
 	// Ronin @feature 29/09/2026 DX9: phase 1 - the terrain heights, one L8 texel per terrain vertex.
-	IDirect3DBaseTexture9 *heights;		///< s5, null = no depth
+	R3DPass::Texture *heights;			///< s5, null = no depth
 	Real heightScaleU, heightScaleV;	///< world xy -> uv: 1 / (MAP_XY_FACTOR x extent)
 	Real heightOffsetU, heightOffsetV;	///< (border + 0.5) / extent
 	Real heightUnit;					///< world z per sampled 0..1 value: 255 x MAP_HEIGHT_SCALE
@@ -42,11 +42,11 @@ struct WaterSeaInputs
 	Real swellCell;						///< Ronin @bugfix 03/10/2026 DX9: its grid's real cell, world units (0 = the profile's `swellcell`)
 	// Ronin @bugfix 03/10/2026 DX9: the fog of war, sampled by the PS at the displaced surface (s9, c53). White and a zero
 	// scale = none here: no shroud, or a draw whose own pass applies it (rivers, the sea plane).
-	IDirect3DBaseTexture9 *shroud;
+	R3DPass::Texture *shroud;
 	Real shroudOffsetX, shroudOffsetY;	///< uv = (world xy + offset) x scale (W3DShaderManager::getShroudMapState)
 	Real shroudScaleX, shroudScaleY;
 	// Ronin @feature 29/09/2026 DX9: phase 3 - refraction.
-	IDirect3DBaseTexture9 *scene;		///< s6: the frame just before the water, null = the plain alpha blend
+	R3DPass::Texture *scene;			///< s6: the frame just before the water, null = the plain alpha blend
 	Real sceneInvW, sceneInvH;			///< 1 / its size, for the pixel's own texel (VPOS)
 	Real mirrorInvW, mirrorInvH;		///< Ronin @feature 08/10/2026 DX9: 1 / the mirror's size, for `mirrorsoft`
 	// Ronin @bugfix 30/09/2026 DX9: the TAA jitter this frame's projection carries (R3DTaa::getJitterNDC), 0 outside TAA.
@@ -56,7 +56,7 @@ struct WaterSeaInputs
 	Int kind;
 	// Ronin @feature 03/10/2026 DX9: phase 5 - this frame's wake texture (PS s10, VS s1), null = no wake in view or not
 	// this draw's (rivers, the sea plane). uv = world xy x scale + offset.
-	IDirect3DBaseTexture9 *wake;
+	R3DPass::Texture *wake;
 	Real wakeScale, wakeOffsetU, wakeOffsetV;
 	Bool wakeVTF;						///< the vertex shader may sample it: the wake moves the mesh
 };
@@ -258,7 +258,7 @@ inline void WaterSea_Set(const WaterSeaInputs &in)
 
 	// textures: the reflection, the heights and the frame copy clamp and have one level, the rest tile; the caust frames keep
 	// point mips
-	IDirect3DBaseTexture9 *const tex[WATERSEA_STAGES] = { in.bump, in.reflection, in.water, in.edge, in.normals, in.heights, in.scene };
+	R3DPass::Texture *const tex[WATERSEA_STAGES] = { in.bump, in.reflection, in.water, in.edge, in.normals, in.heights, in.scene };
 	const R3DPass::Mip mip[WATERSEA_STAGES] = { R3DPass::MIP_POINT, R3DPass::MIP_NONE, R3DPass::MIP_LINEAR, R3DPass::MIP_LINEAR,
 		R3DPass::MIP_LINEAR, R3DPass::MIP_NONE, R3DPass::MIP_NONE };
 	for (Int s = 0; s < WATERSEA_STAGES; s++)

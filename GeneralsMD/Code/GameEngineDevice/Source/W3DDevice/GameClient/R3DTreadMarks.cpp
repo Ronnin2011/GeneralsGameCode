@@ -82,7 +82,7 @@ static TextureClass *cloudTexture(void)
 		s_cloudTex = WW3DAssetManager::Get_Instance()->Get_Texture("TSCloudMed.tga");
 	if (s_cloudTex != NULL && !s_cloudTex->Is_Initialized())
 		s_cloudTex->Init();
-	return (s_cloudTex != NULL && !s_cloudTex->Is_Missing_Texture() && s_cloudTex->Peek_D3D_Texture() != NULL) ? s_cloudTex : NULL;
+	return (s_cloudTex != NULL && !s_cloudTex->Is_Missing_Texture() && R3DPass::peekTexture(s_cloudTex) != NULL) ? s_cloudTex : NULL;
 }
 
 static TextureClass *reliefFor(TextureClass *track)
@@ -176,7 +176,7 @@ Bool R3DTreadMarks::beginRelief(DX8VertexBufferClass *vb, DX8IndexBufferClass *i
 	W3DShaderManager::getCloudMapState(&cloudScale, &cloudX, &cloudY);
 	const float cloudPrm[4] = { cloudsOn ? 1.0f : 0.0f, cloudScale, cloudX, cloudY };
 	R3DPass::setUniform(s_uCloudPrm, cloudPrm, 1);
-	R3DPass::setTexture(3, cloudsOn ? clouds->Peek_D3D_Texture() : NULL);
+	R3DPass::setTexture(3, cloudsOn ? R3DPass::peekTexture(clouds) : NULL);
 	R3DPass::setSampler(3, CLOUD_SAMPLER);
 	s_open = TRUE;
 	return TRUE;
@@ -189,7 +189,7 @@ void R3DTreadMarks::drawRelief(TextureClass *trackTexture, Int baseVertex, Int e
 	TextureClass *relief = reliefFor(trackTexture);
 	if (relief == NULL)
 		return;
-	IDirect3DTexture9 *tex = R3DPass::stockTexture(relief);
+	R3DPass::Texture *tex = R3DPass::stockTexture(relief);
 	if (tex == NULL)
 		return;
 	R3DPass::setTexture(0, tex);

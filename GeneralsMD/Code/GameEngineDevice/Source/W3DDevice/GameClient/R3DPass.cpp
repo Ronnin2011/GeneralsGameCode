@@ -129,6 +129,11 @@ static Int			s_instances = 0;		// Ronin @feature 26/12/2026 DX9: setInstances' c
 
 static IDirect3DDevice9 *device(void) { return DX8Wrapper::_Get_D3D_Device8(); }
 
+// Ronin @feature 29/12/2026 DX9: R3DPass::Texture is the D3D9 texture itself, named only here; d3dOf's callers have no cube.
+static IDirect3DBaseTexture9 *d3dBaseOf(R3DPass::Texture *texture) { return reinterpret_cast<IDirect3DBaseTexture9 *>(texture); }
+static IDirect3DTexture9 *d3dOf(R3DPass::Texture *texture) { return static_cast<IDirect3DTexture9 *>(d3dBaseOf(texture)); }
+static R3DPass::Texture *handleOf(IDirect3DBaseTexture9 *d3d) { return reinterpret_cast<R3DPass::Texture *>(d3d); }
+
 static DWORD floatBits(float f) { return *(const DWORD *)&f; }
 
 static DWORD blendOf(R3DPass::Blend b)
@@ -400,6 +405,39 @@ Bool R3DPass::secondTargetBound(void)
 	return TRUE;
 }
 
+// Ronin @feature 29/12/2026 DX9: frameInfo's view alone, FALSE without one.
+Bool R3DPass::frameView(View &view)
+{
+	D3DVIEWPORT9 vp;
+	if (device() == NULL || FAILED(device()->GetViewport(&vp)))
+		return FALSE;
+	view.X = vp.X;
+	view.Y = vp.Y;
+	view.Width = vp.Width;
+	view.Height = vp.Height;
+	return TRUE;
+}
+
+void R3DPass::setFrameView(const View &view)
+{
+	const D3DVIEWPORT9 vp = { view.X, view.Y, view.Width, view.Height, 0.0f, 1.0f };
+	DX8Wrapper::Set_Viewport(&vp);
+}
+
+void R3DPass::setMipBias(float bias)
+{
+	for (DWORD slot = 0; device() != NULL && slot < MAX_SLOTS; ++slot)
+		device()->SetSamplerState(slot, D3DSAMP_MIPMAPLODBIAS, floatBits(bias));
+}
+
+// Ronin @feature 29/12/2026 DX9: vertex programs 3.0 with a stream that steps once a copy, read from an offset of its own.
+Bool R3DPass::instancing(void)
+{
+	D3DCAPS9 caps;
+	return (device() != NULL && SUCCEEDED(device()->GetDeviceCaps(&caps)) && caps.VertexShaderVersion >= D3DVS_VERSION(3, 0) &&
+			caps.PixelShaderVersion >= D3DPS_VERSION(2, 0) && (caps.DevCaps2 & D3DDEVCAPS2_STREAMOFFSET) != 0) ? TRUE : FALSE;
+}
+
 // Ronin @feature 25/12/2026 DX9: two render targets, with blending after the pixel shader into both.
 Bool R3DPass::twoTargets(void)
 {
@@ -640,13 +678,59 @@ void R3DPass::freeBuffer(Buffer *&buffer)
 	buffer = NULL;
 }
 
-IDirect3DTexture9 *R3DPass::stockTexture(TextureClass *texture)
+R3DPass::Texture *R3DPass::stockTexture(TextureClass *texture)
 {
 	if (texture == NULL)
 		return NULL;
 	if (!texture->Is_Initialized())
 		texture->Init();
-	return texture->Peek_D3D_Texture();
+	return peekTexture(texture);
+}
+
+R3DPass::Texture *R3DPass::peekTexture(const TextureBaseClass *texture)
+{
+	return (texture != NULL) ? handleOf(texture->Peek_D3D_Base_Texture()) : NULL;
+}
+
+R3DPass::Texture *R3DPass::sceneColour(void)
+{
+	return handleOf(W3DShaderManager::getRenderTexture());
+}
+
+R3DPass::Texture *R3DPass::sceneDepth(void)
+{
+	return handleOf(DX8Wrapper::Peek_Scene_Depth_Texture());
+}
+
+Bool R3DPass::remakeSceneColour(Bool isFloat)
+{
+	return W3DShaderManager::remakeRenderTexture(isFloat ? D3DFMT_A16B16G16R16F : D3DFMT_UNKNOWN);
+}
+
+void R3DPass::showTexture(TextureClass *texture, Texture *shown)
+{
+	texture->Set_D3D_Base_Texture(d3dBaseOf(shown));
+}
+
+// Ronin @feature 29/12/2026 DX9: the copy the CPU may lock: 9Ex refuses the texture itself.
+Bool R3DPass::openPixels(TextureClass *texture, Pixels &pixels)
+{
+	IDirect3DTexture9 *d3d = (texture != NULL) ? texture->Peek_Lockable_Texture(false) : NULL;
+	D3DSURFACE_DESC d;
+	D3DLOCKED_RECT lock;
+	if (d3d == NULL || FAILED(d3d->GetLevelDesc(0, &d)) || FAILED(d3d->LockRect(0, &lock, NULL, D3DLOCK_READONLY)))
+		return FALSE;
+	pixels.bits = lock.pBits;
+	pixels.pitch = lock.Pitch;
+	pixels.width = d.Width;
+	pixels.height = d.Height;
+	pixels.pixelBytes = Get_Bytes_Per_Pixel(D3DFormat_To_WW3DFormat(d.Format));
+	return TRUE;
+}
+
+void R3DPass::closePixels(TextureClass *texture)
+{
+	texture->Peek_Lockable_Texture(false)->UnlockRect(0);
 }
 
 // Ronin @feature 24/12/2026 DX9: read through the lockable copy (9Ex: a default-pool texture cannot be read). The archives
@@ -689,92 +773,100 @@ static void copyRows(const D3DLOCKED_RECT &lock, Int width, Int height, const Un
 }
 
 // Ronin @feature 24/12/2026 DX9: the wrapper's pool, as createVertexBuffer: a lockable default-pool texture on 9Ex.
-Bool R3DPass::fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, const UnsignedInt *argb)
+Bool R3DPass::fillTexture(Texture *&texture, Int width, Int height, const UnsignedInt *argb)
 {
 	if (device() == NULL)
 		return FALSE;
 	DWORD usage = 0;
 	const D3DPOOL pool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &usage);
-	if (texture == NULL && FAILED(device()->CreateTexture((UINT)width, (UINT)height, 1, usage, D3DFMT_A8R8G8B8, pool, &texture, NULL)))
-		texture = NULL;
+	IDirect3DTexture9 *d3d = d3dOf(texture);
+	if (d3d == NULL && FAILED(device()->CreateTexture((UINT)width, (UINT)height, 1, usage, D3DFMT_A8R8G8B8, pool, &d3d, NULL)))
+		d3d = NULL;
+	texture = handleOf(d3d);
 	D3DLOCKED_RECT lock;
 	// Ronin @feature 25/12/2026 DX9: every texel is written: a dynamic texture (9Ex) is discarded, so nothing waits for the GPU.
-	if (texture == NULL || FAILED(texture->LockRect(0, &lock, NULL, (usage & D3DUSAGE_DYNAMIC) ? D3DLOCK_DISCARD : 0)))
+	if (d3d == NULL || FAILED(d3d->LockRect(0, &lock, NULL, (usage & D3DUSAGE_DYNAMIC) ? D3DLOCK_DISCARD : 0)))
 		return FALSE;
 	copyRows(lock, width, height, argb);
-	texture->UnlockRect(0);
+	d3d->UnlockRect(0);
 	return TRUE;
 }
 
 // Ronin @feature 25/12/2026 DX9: no discard: that is for a dynamic texture's top level alone.
-Bool R3DPass::fillTexture(IDirect3DTexture9 *&texture, Int width, Int height, PixelFormat format, const void *pixels, Int levels)
+Bool R3DPass::fillTexture(Texture *&texture, Int width, Int height, PixelFormat format, const void *pixels, Int levels)
 {
 	if (device() == NULL || pixels == NULL || width <= 0 || height <= 0 || levels <= 0)
 		return FALSE;
 	DWORD usage = 0;
 	const D3DPOOL pool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &usage);
-	if (texture == NULL && FAILED(device()->CreateTexture((UINT)width, (UINT)height, (UINT)levels, usage, pixelFormatOf(format), pool, &texture, NULL)))
-		texture = NULL;
-	if (texture == NULL)
+	IDirect3DTexture9 *d3d = d3dOf(texture);
+	if (d3d == NULL && FAILED(device()->CreateTexture((UINT)width, (UINT)height, (UINT)levels, usage, pixelFormatOf(format), pool, &d3d, NULL)))
+		d3d = NULL;
+	texture = handleOf(d3d);
+	if (d3d == NULL)
 		return FALSE;
 	const size_t pixelBytes = (format == PIXEL_R32F) ? 4 : ((format == PIXEL_R8) ? 1 : 2);
 	const char *from = (const char *)pixels;
 	for (Int level = 0; level < levels; ++level)
 	{
 		D3DLOCKED_RECT lock;
-		if (FAILED(texture->LockRect((UINT)level, &lock, NULL, 0)))
+		if (FAILED(d3d->LockRect((UINT)level, &lock, NULL, 0)))
 			return FALSE;
 		for (Int y = 0; y < height; ++y, from += (size_t)width * pixelBytes)
 			memcpy((char *)lock.pBits + y * lock.Pitch, from, (size_t)width * pixelBytes);
-		texture->UnlockRect((UINT)level);
+		d3d->UnlockRect((UINT)level);
 		width = (width > 1) ? width / 2 : 1;
 		height = (height > 1) ? height / 2 : 1;
 	}
 	return TRUE;
 }
 
-Bool R3DPass::updateTexture(IDirect3DTexture9 *texture, Int x, Int y, Int width, Int height, const UnsignedInt *argb)
+Bool R3DPass::updateTexture(Texture *texture, Int x, Int y, Int width, Int height, const UnsignedInt *argb)
 {
 	const RECT part = { x, y, x + width, y + height };
 	D3DLOCKED_RECT lock;
-	if (texture == NULL || FAILED(texture->LockRect(0, &lock, &part, 0)))
+	if (texture == NULL || FAILED(d3dOf(texture)->LockRect(0, &lock, &part, 0)))
 		return FALSE;
 	copyRows(lock, width, height, argb);
-	texture->UnlockRect(0);
+	d3dOf(texture)->UnlockRect(0);
 	return TRUE;
 }
 
 // Ronin @feature 24/12/2026 DX9: the smaller levels are D3DX's box filter; another backend makes its own.
-Bool R3DPass::fillCube(IDirect3DCubeTexture9 *&cube, Int size, const UnsignedInt *argb)
+Bool R3DPass::fillCube(Texture *&cube, Int size, const UnsignedInt *argb)
 {
 	if (device() == NULL)
 		return FALSE;
 	DWORD usage = 0;
 	const D3DPOOL pool = DX8Wrapper::_Get_Managed_Pool(D3DPOOL_MANAGED, &usage);
-	if (cube == NULL && FAILED(device()->CreateCubeTexture((UINT)size, 0, usage, D3DFMT_A8R8G8B8, pool, &cube, NULL)))
-		cube = NULL;
-	if (cube == NULL)
+	IDirect3DCubeTexture9 *d3d = static_cast<IDirect3DCubeTexture9 *>(d3dBaseOf(cube));
+	if (d3d == NULL && FAILED(device()->CreateCubeTexture((UINT)size, 0, usage, D3DFMT_A8R8G8B8, pool, &d3d, NULL)))
+		d3d = NULL;
+	cube = handleOf(d3d);
+	if (d3d == NULL)
 		return FALSE;
 	Bool ok = TRUE;
 	for (Int face = 0; face < 6; ++face)
 	{
 		D3DLOCKED_RECT lock;
-		if (FAILED(cube->LockRect((D3DCUBEMAP_FACES)face, 0, &lock, NULL, 0)))
+		if (FAILED(d3d->LockRect((D3DCUBEMAP_FACES)face, 0, &lock, NULL, 0)))
 		{
 			ok = FALSE;
 			continue;
 		}
 		copyRows(lock, size, size, argb + face * size * size);
-		cube->UnlockRect((D3DCUBEMAP_FACES)face, 0);
+		d3d->UnlockRect((D3DCUBEMAP_FACES)face, 0);
 	}
-	return (SUCCEEDED(D3DXFilterTexture(cube, NULL, 0, D3DX_FILTER_BOX)) && ok) ? TRUE : FALSE;
+	return (SUCCEEDED(D3DXFilterTexture(d3d, NULL, 0, D3DX_FILTER_BOX)) && ok) ? TRUE : FALSE;
 }
 
-Bool R3DPass::createTarget(IDirect3DTexture9 *&texture, UnsignedInt width, UnsignedInt height, TargetFormat format)
+Bool R3DPass::createTarget(Texture *&texture, UnsignedInt width, UnsignedInt height, TargetFormat format)
 {
 	freeTexture(texture);
-	if (device() == NULL || FAILED(device()->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, targetFormatOf(format), D3DPOOL_DEFAULT, &texture, NULL)))
-		texture = NULL;
+	IDirect3DTexture9 *d3d = NULL;
+	if (device() == NULL || FAILED(device()->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, targetFormatOf(format), D3DPOOL_DEFAULT, &d3d, NULL)))
+		d3d = NULL;
+	texture = handleOf(d3d);
 	return (texture != NULL) ? TRUE : FALSE;
 }
 
@@ -822,18 +914,17 @@ UnsignedInt R3DPass::textureSupport(PixelFormat format)
 	return formatSupport(pixelFormatOf(format)) & (CAN_FILTER | CAN_VERTEX_READ);
 }
 
-void R3DPass::freeTexture(IDirect3DTexture9 *&texture)
+void R3DPass::keepTexture(Texture *texture)
 {
 	if (texture != NULL)
-		texture->Release();
-	texture = NULL;
+		d3dBaseOf(texture)->AddRef();
 }
 
-void R3DPass::freeTexture(IDirect3DCubeTexture9 *&cube)
+void R3DPass::freeTexture(Texture *&texture)
 {
-	if (cube != NULL)
-		cube->Release();
-	cube = NULL;
+	if (texture != NULL)
+		d3dBaseOf(texture)->Release();
+	texture = NULL;
 }
 
 // Ronin @feature 25/12/2026 DX9: ColorFill, not Clear: that one fills every bound target. The surface is let go.
@@ -851,10 +942,10 @@ Bool R3DPass::fillTarget(TextureClass *target, UnsignedInt argb)
 	return fillSurface((target != NULL && device() != NULL) ? target->Get_D3D_Surface_Level() : NULL, argb);
 }
 
-Bool R3DPass::fillTargetTexture(IDirect3DTexture9 *target, UnsignedInt argb)
+Bool R3DPass::fillTargetTexture(Texture *target, UnsignedInt argb)
 {
 	IDirect3DSurface9 *surface = NULL;
-	if (target == NULL || device() == NULL || FAILED(target->GetSurfaceLevel(0, &surface)))
+	if (target == NULL || device() == NULL || FAILED(d3dOf(target)->GetSurfaceLevel(0, &surface)))
 		return FALSE;
 	return fillSurface(surface, argb);
 }
@@ -1180,7 +1271,7 @@ void R3DPass::setSecondTargetWrite(UnsignedInt colorWrite)
 		device()->SetRenderState(D3DRS_COLORWRITEENABLE1, (DWORD)colorWrite);
 }
 
-Bool R3DPass::setSecondTargetTexture(IDirect3DTexture9 *target, UnsignedInt colorWrite)
+Bool R3DPass::setSecondTargetTexture(Texture *target, UnsignedInt colorWrite)
 {
 	if (target == NULL)
 	{
@@ -1188,7 +1279,7 @@ Bool R3DPass::setSecondTargetTexture(IDirect3DTexture9 *target, UnsignedInt colo
 		return TRUE;
 	}
 	IDirect3DSurface9 *surface = NULL;
-	if (FAILED(target->GetSurfaceLevel(0, &surface)))
+	if (FAILED(d3dOf(target)->GetSurfaceLevel(0, &surface)))
 		return FALSE;
 	return bindTarget1(surface, colorWrite);
 }
@@ -1331,17 +1422,17 @@ Bool R3DPass::setTarget(TextureClass *target, ZTextureClass *depth)
 	return ok;
 }
 
-Bool R3DPass::setTargetTexture(IDirect3DTexture9 *target)
+Bool R3DPass::setTargetTexture(Texture *target)
 {
 	IDirect3DSurface9 *surface = NULL;
-	if (target == NULL || FAILED(target->GetSurfaceLevel(0, &surface)))
+	if (target == NULL || FAILED(d3dOf(target)->GetSurfaceLevel(0, &surface)))
 		return FALSE;
 	const Bool ok = bindTarget(surface);
 	surface->Release();
 	return ok;
 }
 
-Bool R3DPass::setTargetWithFrameDepth(IDirect3DTexture9 *target)
+Bool R3DPass::setTargetWithFrameDepth(Texture *target)
 {
 	if (!setTargetTexture(target) || s_frameDepth == NULL || FAILED(device()->SetDepthStencilSurface(s_frameDepth)))
 		return FALSE;
@@ -1395,43 +1486,57 @@ Bool R3DPass::copyFrame(TextureClass *&copy)
 }
 
 // Ronin @feature 25/12/2026 DX9: asks the device itself, not frameTarget: that one is held until end().
-Bool R3DPass::copyFrame(IDirect3DTexture9 *&copy)
+Bool R3DPass::copyFrame(Texture *&copy)
 {
 	IDirect3DSurface9 *frame = NULL, *dst = NULL;
 	D3DSURFACE_DESC fd, cd;
 	if (device() == NULL || FAILED(device()->GetRenderTarget(0, &frame)) || frame == NULL)
 		return FALSE;
 	Bool ok = SUCCEEDED(frame->GetDesc(&fd)) ? TRUE : FALSE;
-	if (ok && (copy == NULL || FAILED(copy->GetLevelDesc(0, &cd)) || cd.Width != fd.Width || cd.Height != fd.Height || cd.Format != fd.Format))
+	if (ok && (copy == NULL || FAILED(d3dOf(copy)->GetLevelDesc(0, &cd)) || cd.Width != fd.Width || cd.Height != fd.Height || cd.Format != fd.Format))
 	{
 		freeTexture(copy);
-		if (FAILED(device()->CreateTexture(fd.Width, fd.Height, 1, D3DUSAGE_RENDERTARGET, fd.Format, D3DPOOL_DEFAULT, &copy, NULL)))
-			copy = NULL;
+		IDirect3DTexture9 *d3d = NULL;
+		if (FAILED(device()->CreateTexture(fd.Width, fd.Height, 1, D3DUSAGE_RENDERTARGET, fd.Format, D3DPOOL_DEFAULT, &d3d, NULL)))
+			d3d = NULL;
+		copy = handleOf(d3d);
 	}
-	ok = (ok && copy != NULL && SUCCEEDED(copy->GetSurfaceLevel(0, &dst)) && SUCCEEDED(device()->StretchRect(frame, NULL, dst, NULL, D3DTEXF_NONE))) ? TRUE : FALSE;
+	ok = (ok && copy != NULL && SUCCEEDED(d3dOf(copy)->GetSurfaceLevel(0, &dst)) && SUCCEEDED(device()->StretchRect(frame, NULL, dst, NULL, D3DTEXF_NONE))) ? TRUE : FALSE;
 	if (dst != NULL)
 		dst->Release();
 	frame->Release();
 	return ok;
 }
 
-Bool R3DPass::copyTexture(TextureClass *&copy, IDirect3DTexture9 *source)
+Bool R3DPass::copyTexture(TextureClass *&copy, Texture *source)
 {
 	IDirect3DSurface9 *surface = NULL;
-	if (source == NULL || FAILED(source->GetSurfaceLevel(0, &surface)))
+	if (source == NULL || FAILED(d3dOf(source)->GetSurfaceLevel(0, &surface)))
 		return FALSE;
 	const Bool ok = copySurface(surface, copy);
 	surface->Release();
 	return ok;
 }
 
-Bool R3DPass::textureSize(IDirect3DTexture9 *texture, UnsignedInt *width, UnsignedInt *height)
+Bool R3DPass::textureInfo(Texture *texture, TextureInfo &info)
 {
 	D3DSURFACE_DESC d;
-	if (texture == NULL || FAILED(texture->GetLevelDesc(0, &d)))
+	if (texture == NULL || FAILED(d3dOf(texture)->GetLevelDesc(0, &d)))
 		return FALSE;
-	*width = d.Width;
-	*height = d.Height;
+	info.width = d.Width;
+	info.height = d.Height;
+	info.levels = (Int)d3dOf(texture)->GetLevelCount();
+	info.isFloat = (d.Format == D3DFMT_A16B16G16R16F) ? TRUE : FALSE;
+	return TRUE;
+}
+
+Bool R3DPass::textureSize(Texture *texture, UnsignedInt *width, UnsignedInt *height)
+{
+	TextureInfo info;
+	if (!textureInfo(texture, info))
+		return FALSE;
+	*width = info.width;
+	*height = info.height;
 	return TRUE;
 }
 
@@ -1554,11 +1659,11 @@ void R3DPass::setSampler(Int slot, TextureFilterClass &filter)
 	filter.Apply((unsigned int)slot);
 }
 
-void R3DPass::setTexture(Int slot, IDirect3DBaseTexture9 *texture)
+void R3DPass::setTexture(Int slot, Texture *texture)
 {
 	if (slot < 0 || slot >= MAX_SLOTS)
 		return;
-	device()->SetTexture((DWORD)slot, texture);
+	device()->SetTexture((DWORD)slot, d3dBaseOf(texture));
 	s_textureSlots |= 1u << slot;
 }
 
@@ -1585,11 +1690,11 @@ void R3DPass::setVertexSampler(Int slot, const Sampler &s)
 		(s.mip == MIP_LINEAR) ? D3DTEXF_LINEAR : ((s.mip == MIP_POINT) ? D3DTEXF_POINT : D3DTEXF_NONE));
 }
 
-void R3DPass::setVertexTexture(Int slot, IDirect3DBaseTexture9 *texture)
+void R3DPass::setVertexTexture(Int slot, Texture *texture)
 {
 	if (slot < 0 || slot >= VERTEX_SLOTS)
 		return;
-	device()->SetTexture(D3DVERTEXTEXTURESAMPLER0 + (DWORD)slot, texture);
+	device()->SetTexture(D3DVERTEXTEXTURESAMPLER0 + (DWORD)slot, d3dBaseOf(texture));
 	s_vertexTextureSlots |= 1u << slot;
 }
 

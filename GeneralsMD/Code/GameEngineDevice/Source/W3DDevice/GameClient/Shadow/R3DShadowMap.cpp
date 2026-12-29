@@ -55,9 +55,9 @@ Real			R3DShadowMap::m_maxShadowDistance = 1200.0f;
 Int				R3DShadowMap::m_quality		= R3DShadowMap::SHADOWQ_HIGH;
 Int				R3DShadowMap::m_splitCount	= 2;
 ZTextureClass	*R3DShadowMap::m_depthTarget[R3DShadowMap::MAX_SHADOW_SPLITS] = { NULL };
-IDirect3DTexture9	*R3DShadowMap::m_accumTex[2]  = { NULL, NULL };
-IDirect3DTexture9	*R3DShadowMap::m_treeAccumTex[2]  = { NULL, NULL };
-IDirect3DTexture9	*R3DShadowMap::m_movingMaskTex[R3DShadowMap::MAX_SHADOW_SPLITS] = { NULL };
+R3DPass::Texture	*R3DShadowMap::m_accumTex[2]  = { NULL, NULL };
+R3DPass::Texture	*R3DShadowMap::m_treeAccumTex[2]  = { NULL, NULL };
+R3DPass::Texture	*R3DShadowMap::m_movingMaskTex[R3DShadowMap::MAX_SHADOW_SPLITS] = { NULL };
 UnsignedInt			R3DShadowMap::m_movingMaskGrid[R3DShadowMap::MOVING_MASK_RES * R3DShadowMap::MOVING_MASK_RES] = { 0 };
 Int					R3DShadowMap::m_movingMaskSplit = -1;
 Int				R3DShadowMap::m_accumIndex	= 0;
@@ -208,7 +208,7 @@ Bool R3DShadowMap::init(Int resolution)
 	{
 		m_depthTarget[i] = NEW_REF(ZTextureClass, (resolution, resolution, WW3D_ZFORMAT_D24S8, MIP_LEVELS_1,
 												  TextureClass::POOL_DEFAULT));
-		if (m_depthTarget[i]->Peek_D3D_Base_Texture() == NULL)
+		if (R3DPass::peekTexture(m_depthTarget[i]) == NULL)
 			REF_PTR_RELEASE(m_depthTarget[i]);
 	}
 
@@ -1315,7 +1315,7 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 	// Hand the finished map down to the rigid flush (§29 phase 2).
 	TextureBaseClass *smap = peekShadowTexture();
 	DX8InstanceManagerClass::Set_Shadow_Map(
-		smap ? smap->Peek_D3D_Base_Texture() : NULL,
+		smap ? R3DPass::peekTexture(smap) : NULL,
 		(const float *)&m_lightViewProj[0],
 		getTexelOffset(),
 		getDepthBias(0),
@@ -1326,7 +1326,7 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 	TextureBaseClass *smapFarRigid = (m_splitCount > 1 && m_mode == SHADOWMAP_HW_DEPTH)
 									 ? (TextureBaseClass *)m_depthTarget[1] : NULL;
 	DX8InstanceManagerClass::Set_Shadow_Map_Far(
-		smapFarRigid ? smapFarRigid->Peek_D3D_Base_Texture() : NULL,
+		smapFarRigid ? R3DPass::peekTexture(smapFarRigid) : NULL,
 		(const float *)&m_lightViewProj[1],
 		getDepthBias(1),
 		getTexelWorldSize(1));
@@ -1338,7 +1338,7 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 	// receiver's shaders — rigid receivers (§29f) take the map by a different route, so the decal
 	// suppression must not depend on the terrain pass being ready.
 	TheTerrainShadowPass.active      = (smap != NULL);
-	TheTerrainShadowPass.shadowTex   = smap ? smap->Peek_D3D_Base_Texture() : NULL;
+	TheTerrainShadowPass.shadowTex   = smap ? R3DPass::peekTexture(smap) : NULL;
 	// Ronin @feature 03/09/2026 DX9: §29j.13h. 0.94 history weight is an EMA time constant of ~16
 	// frames, which is the tree step period measured in §29j.13g — anything shorter just adds one
 	// intermediate step to the jump and is invisible, which is exactly what the N=2 attempt proved.
@@ -1361,7 +1361,7 @@ void R3DShadowMap::updateRenderTargetTexture(CameraClass *sceneCam, SceneClass *
 	// texture; anything else publishes count 1 and the receiver stays on the near map alone.
 	TextureBaseClass *smapFar = (m_splitCount > 1 && m_mode == SHADOWMAP_HW_DEPTH)
 								? (TextureBaseClass *)m_depthTarget[1] : NULL;
-	TheTerrainShadowPass.shadowTexFar      = smapFar ? smapFar->Peek_D3D_Base_Texture() : NULL;
+	TheTerrainShadowPass.shadowTexFar      = smapFar ? R3DPass::peekTexture(smapFar) : NULL;
 	TheTerrainShadowPass.depthBiasFar      = getDepthBias(1);
 	TheTerrainShadowPass.texelWorldSizeFar = getTexelWorldSize(1);
 	TheTerrainShadowPass.cascadeCount      = (TheTerrainShadowPass.shadowTexFar != NULL) ? 2.0f : 1.0f;

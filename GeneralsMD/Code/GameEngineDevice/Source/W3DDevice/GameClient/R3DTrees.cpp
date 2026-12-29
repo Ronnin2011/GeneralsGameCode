@@ -66,7 +66,7 @@ static void ensureShaders(void)
 // Ronin @feature 25/12/2026 DX9: a stock texture on a slot with its own filter; loaded first when a device reset let it go.
 static Bool bindStock(Int slot, TextureClass *texture)
 {
-	IDirect3DBaseTexture9 *d3d = R3DPass::stockTexture(texture);
+	R3DPass::Texture *d3d = R3DPass::stockTexture(texture);
 	R3DPass::setTexture(slot, d3d);
 	if (d3d != NULL)
 		R3DPass::setSampler(slot, texture->Get_Filter());
@@ -85,7 +85,7 @@ static void setShroudAndClouds(TextureClass *clouds)
 	R3DPass::setUniform(s_uShroudOn, shroudOn, 1);
 
 	// Ronin @feature 25/08/2026 DX9: Stage 4. Same layout as rigid's c14, so trees and rigid palms sample the same field.
-	IDirect3DBaseTexture9 *cloudTex = R3DPass::stockTexture(clouds);
+	R3DPass::Texture *cloudTex = R3DPass::stockTexture(clouds);
 	float cloudUV[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	if (cloudTex != NULL)
 		W3DShaderManager::getCloudMapState(&cloudUV[1], &cloudUV[2], &cloudUV[3]);
@@ -122,7 +122,7 @@ static void setSunShadow(Bool on)
 // Ronin @bugfix 07/10/2026 DX9: never on a multisampled frame: a single-sampled target beside it makes every tree draw invalid.
 static void setShadeRecord(Bool wanted, const R3DPass::FrameInfo &frame, const float viewProj[16])
 {
-	IDirect3DTexture9 *record = (IDirect3DTexture9 *)TheTerrainShadowPass.treeAccumCur;
+	R3DPass::Texture *record = TheTerrainShadowPass.treeAccumCur;
 	UnsignedInt w = 0, h = 0;
 	// Alpha 0 is the validity mask: "no canopy wrote here".
 	const Bool on = (wanted && !frame.multisampled && R3DPass::textureSize(record, &w, &h) && w == frame.width && h == frame.height &&
