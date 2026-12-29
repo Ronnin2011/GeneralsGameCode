@@ -47,6 +47,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <algorithm>
+#include <string>
 #include <vector>
 
 extern void DoResolutionDialog();	// MainMenu.cpp: keep the new resolution, or go back
@@ -92,6 +93,45 @@ namespace
 		return -1;
 	}
 
+	// Ronin @feature 19/12/2026 DX9: optionAspectRatioOf(): the closest of GO's aspect ratio box's three shapes
+	const float kAspectRatios[] = { 4.0f / 3.0f, 16.0f / 9.0f, 16.0f / 10.0f };
+	const char *const kAspectNames[] = { "4:3", "16:9", "16:10" };
+	float ratioGap(float a, float b) { return a > b ? a - b : b - a; }
+	int aspectOf(Int width, Int height)
+	{
+		const float ratio = height > 0 ? (float)width / (float)height : kAspectRatios[0];
+		int closest = 0;
+		for (int i = 1; i < 3; ++i)
+			if (ratioGap(kAspectRatios[i], ratio) < ratioGap(kAspectRatios[closest], ratio))
+				closest = i;
+		return closest;
+	}
+
+	// Ronin @feature 19/12/2026 DX9: optionResolutionOfRatio(): the mode of that shape closest in height to the running size,
+	// the taller on a tie; the running size's (-1 for none) when it has the shape, or when no mode does.
+	Int modeOfAspect(int aspect)
+	{
+		const Int height = (Int)TheDisplay->getHeight();
+		if (aspectOf((Int)TheDisplay->getWidth(), height) == aspect)
+			return GetCurrentDisplayModeIndex();
+		Int best = -1, bestDistance = -1, bestHeight = 0;
+		for (Int i = 0; i < GetDisplayModeCount(); ++i)
+		{
+			Int w, h;
+			GetDisplayMode(i, w, h);
+			if (aspectOf(w, h) != aspect)
+				continue;
+			const Int distance = h > height ? h - height : height - h;
+			if (bestDistance < 0 || distance < bestDistance || (distance == bestDistance && h > bestHeight))
+			{
+				best = i;
+				bestDistance = distance;
+				bestHeight = h;
+			}
+		}
+		return best >= 0 ? best : GetCurrentDisplayModeIndex();
+	}
+
 	bool sameDetail(const DetailPresetValues &a, const DetailPresetValues &b)
 	{
 		return a.textureResolutionSliderPos == b.textureResolutionSliderPos && a.particleCap == b.particleCap
@@ -127,6 +167,7 @@ void RmlOptionsScreen::load()
 		c.Bind("restricted", &m.restricted);
 		c.Bind("detail_controls_disabled", &m.detailLocked);
 		c.Bind("resolution_index", &m.resolution);
+		c.Bind("aspect_ratio", &m.aspectRatio);	// Ronin @feature 29/12/2026 DX9: filters the resolutions, not saved
 		c.Bind("display_mode", &m.displayMode);		// Ronin @feature 05/12/2026 DX9
 		c.Bind("brightness", &m.brightness);
 		c.Bind("detail_level", &m.detailLevel);
@@ -160,6 +201,9 @@ void RmlOptionsScreen::load()
 		c.Bind("voice_volume", &m.voice);
 		c.Bind("money_volume", &m.money);
 		c.Bind("scroll_speed", &m.scroll);
+		c.Bind("camera_rotate", &m.cameraRotate);	// Ronin @feature 29/12/2026 DX9: Options.ini CameraRotateSpeed and the two others
+		c.Bind("camera_pitch", &m.cameraPitch);
+		c.Bind("camera_zoom", &m.cameraZoom);
 		c.Bind("alternate_mouse", &m.alternateMouse);
 		c.Bind("right_mouse_scroll", &m.rightMouseScroll);
 		c.Bind("retaliation", &m.retaliation);
@@ -260,6 +304,8 @@ void RmlOptionsScreen::readCurrent()
 	m.restricted = IsOptionsRestrictedContext() != FALSE;
 
 	m.resolution = GetCurrentDisplayModeIndex();
+	m.aspectRatio = aspectOf((Int)TheDisplay->getWidth(), (Int)TheDisplay->getHeight());	// Ronin @feature 29/12/2026 DX9
+	m_aspectShown = m.aspectRatio;
 	m.displayMode = runningDisplayMode();	// Ronin @feature 05/12/2026 DX9: the mode running now (-win can start another than saved)
 	m_displayModeShown = m.displayMode;
 	m.vsync = DX8Wrapper::Get_VSync();		// Ronin @feature 28/12/2026 DX9
@@ -296,6 +342,9 @@ void RmlOptionsScreen::readCurrent()
 	const ControlValues cv = GetCurrentControls(pref);
 	m_scrollLoaded = cv.scrollSpeed;
 	m.scroll = cv.scrollSpeed;
+	m.cameraRotate = clampInt((int)(TheGlobalData->m_cameraRotateFactor * 100.0f + 0.5f), 1, 100);	// Ronin @feature 29/12/2026 DX9
+	m.cameraPitch = clampInt((int)(TheGlobalData->m_cameraPitchFactor * 100.0f + 0.5f), 1, 100);
+	m.cameraZoom = clampInt((int)(TheGlobalData->m_cameraZoomFactor * 100.0f + 0.5f), 1, 100);
 	m.alternateMouse = cv.alternateMouse != FALSE;
 	m.rightMouseScroll = cv.rightMouseScrollWithAlternate != FALSE;
 	m.retaliation = cv.retaliation != FALSE;
@@ -384,11 +433,45 @@ namespace
 	}
 }
 
+// Ronin @feature 29/12/2026 DX9: the modes of the chosen shape and the chosen one, as go-merge's list. Each value is its mode;
+// the running size that is no mode comes last as -1.
+void RmlOptionsScreen::fillResolutions()
+{
+	const int want = m.resolution;	// read first: emptied, the list writes its passing value into the model
+	Rml::ElementFormControlSelect *res = emptySelect(m_document, "select_resolution");
+	if (!res)
+		return;
+	char text[64], value[16];
+	int selected = -1, entries = 0;
+	for (Int i = 0; i < GetDisplayModeCount(); ++i)
+	{
+		Int w, h;
+		GetDisplayMode(i, w, h);
+		if (i != want && aspectOf(w, h) != m.aspectRatio)
+			continue;
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "%d x %d", (int)w, (int)h);
+		_snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)i);
+		res->Add(text, value);
+		if (i == want)
+			selected = entries;
+		++entries;
+	}
+	if (selected < 0)	// the running size, not in the list: added last
+	{
+		_snprintf_s(text, sizeof(text), _TRUNCATE, "%u x %u", TheDisplay->getWidth(), TheDisplay->getHeight());
+		res->Add(text, "-1");
+		selected = entries;
+	}
+	res->SetSelection(selected);
+	m.resolution = want;
+}
+
 // Ronin @bugfix 30/10/2026 DX9: each list selects the model's entry as it is filled. Emptied, a list of a hidden document
 // falls to its first entry at the next update and writes it into the model: Options reopened at Low and 800 x 600.
 void RmlOptionsScreen::fillChoices()
 {
 	const int wantDetail = m.detailLevel, wantResolution = m.resolution, wantLan = m.lanIP, wantOnline = m.onlineIP;
+	const int wantAspect = m.aspectRatio;
 
 	// His document's lists: the preset (the .wnd combo's labels; "Very High" has no string in the shipped table) and the
 	// language, Generals Online's, only the installed one until that merge.
@@ -408,24 +491,7 @@ void RmlOptionsScreen::fillChoices()
 	}
 
 	char text[64], value[16];
-	if (Rml::ElementFormControlSelect *res = emptySelect(m_document, "select_resolution"))
-	{
-		const Int modes = GetDisplayModeCount();
-		for (Int i = 0; i < modes; ++i)
-		{
-			Int w, h;
-			GetDisplayMode(i, w, h);
-			_snprintf_s(text, sizeof(text), _TRUNCATE, "%d x %d", (int)w, (int)h);
-			_snprintf_s(value, sizeof(value), _TRUNCATE, "%d", (int)i);
-			res->Add(text, value);
-		}
-		if (wantResolution < 0)	// the running size, not in the list: added last
-		{
-			_snprintf_s(text, sizeof(text), _TRUNCATE, "%u x %u", TheDisplay->getWidth(), TheDisplay->getHeight());
-			res->Add(text, "-1");
-		}
-		res->SetSelection(wantResolution < 0 ? (int)modes : wantResolution);
-	}
+	fillResolutions();
 	if (Rml::ElementFormControlSelect *desktop = emptySelect(m_document, "select_desktop_size"))	// Ronin @feature 05/12/2026 DX9: Borderless's
 	{
 		Int w, h;
@@ -434,6 +500,16 @@ void RmlOptionsScreen::fillChoices()
 		desktop->Add(text, "0");
 		desktop->SetSelection(0);
 	}
+	if (Rml::ElementFormControlSelect *shape = emptySelect(m_document, "select_desktop_aspect"))	// Ronin @feature 29/12/2026 DX9: the same
+	{
+		Int w, h;
+		desktopModeIndex(w, h);
+		shape->Add(kAspectNames[aspectOf(w, h)], "0");
+		shape->SetSelection(0);
+	}
+	// Ronin @feature 29/12/2026 DX9: its value first: a hidden document's list falls to its first entry and writes that into the model
+	if (Rml::ElementFormControlSelect *shapes = rmlui_dynamic_cast<Rml::ElementFormControlSelect *>(m_document->GetElementById("select_aspect_ratio")))
+		shapes->SetValue(std::to_string(wantAspect));
 	const char *ipLists[] = { "select_lan_ip", "select_online_ip" };
 	for (const char *id : ipLists)
 	{
@@ -469,6 +545,7 @@ void RmlOptionsScreen::fillChoices()
 	// The lists wrote their passing values into the model on the way: the settings again.
 	m.detailLevel = wantDetail;
 	m.resolution = wantResolution;
+	m.aspectRatio = wantAspect;
 	m.lanIP = wantLan;
 	m.onlineIP = wantOnline;
 	m.fpsSize = wantSizes[0];
@@ -564,6 +641,14 @@ void RmlOptionsScreen::update()
 	if (!isVisible() || !m_model)
 		return;
 	m_hq.refresh(m_model);	// the header's clock
+	// Ronin @feature 29/12/2026 DX9: a new shape lists its modes, its one closest in height to the running size chosen
+	if (m.aspectRatio != m_aspectShown)
+	{
+		m_aspectShown = m.aspectRatio;
+		m.resolution = modeOfAspect(m.aspectRatio);
+		fillResolutions();
+		m_model.DirtyVariable("resolution_index");
+	}
 	const int custom = GetDetailCustomLevel();
 	// The new lighting keeps cloud shadows and ground lighting on (R3DLocalLights): shown on, and not an edit of the preset.
 	if (m.lighting && (!m.cloudShadows || !m.groundLighting))
@@ -653,6 +738,14 @@ void RmlOptionsScreen::accept()
 	cv.captureFullscreenGame = m.captureFullscreenGame;
 	cv.captureFullscreenMenu = m.captureFullscreenMenu;
 	ApplyControls(pref, cv, m_scrollLoaded);
+
+	// Ronin @feature 29/12/2026 DX9: the camera's speeds, at once and in Options.ini
+	TheWritableGlobalData->m_cameraRotateFactor = clampInt(m.cameraRotate, 1, 100) / 100.0f;
+	TheWritableGlobalData->m_cameraPitchFactor = clampInt(m.cameraPitch, 1, 100) / 100.0f;
+	TheWritableGlobalData->m_cameraZoomFactor = clampInt(m.cameraZoom, 1, 100) / 100.0f;
+	pref["CameraRotateSpeed"] = std::to_string(clampInt(m.cameraRotate, 1, 100)).c_str();
+	pref["CameraPitchSpeed"] = std::to_string(clampInt(m.cameraPitch, 1, 100)).c_str();
+	pref["CameraZoomSpeed"] = std::to_string(clampInt(m.cameraZoom, 1, 100)).c_str();
 
 	ApplyMusicVolumePercent(pref, m.music);
 	ApplySFXVolumePercent(pref, m.sfx);
@@ -796,13 +889,14 @@ void RmlOptionsScreen::act(const Rml::String &what, const Rml::String &arg)
 		accept();
 	else if (what == "cancel")
 		back();
-	else if (what == "defaults")	// what the .wnd's setDefaults() resets, VSync and the frame limit; the display mode, detail and the renderer stay
+	else if (what == "defaults")	// what the .wnd's setDefaults() resets, the camera speeds, VSync and the frame limit; the display mode, detail and the renderer stay
 	{
 		m.languageFilter = true;
 		ControlValues cv;
 		cv.scrollSpeed = m.scroll;
 		SetDefaultControls(cv);
 		m.scroll = cv.scrollSpeed;
+		m.cameraRotate = m.cameraPitch = m.cameraZoom = 50;	// Ronin @feature 29/12/2026 DX9: the 2003 speeds
 		m.alternateMouse = cv.alternateMouse != FALSE;
 		m.retaliation = cv.retaliation != FALSE;
 		m.doubleClickAttackMove = cv.doubleClickAttackMove != FALSE;

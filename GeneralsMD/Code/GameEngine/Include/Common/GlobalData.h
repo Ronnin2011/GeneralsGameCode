@@ -552,6 +552,10 @@ public:
 	UnsignedInt	m_networkDisconnectScreenNotifyTime;  ///< The number of milliseconds between when the disconnect screen comes up and when the other players are notified that we are on the disconnect screen.
 
 	Real				m_keyboardCameraRotateSpeed;    ///< How fast the camera rotates when rotated via keyboard controls.
+	// Ronin @feature 29/12/2026 DX9: Options.ini CameraRotateSpeed, CameraPitchSpeed, CameraZoomSpeed / 100; 0.5 the 2003 speed
+	Real				m_cameraRotateFactor;
+	Real				m_cameraPitchFactor;
+	Real				m_cameraZoomFactor;
   Int					m_playStats;									///< Int whether we want to log play stats or not, if <= 0 then we don't log
 
 #if defined(RTS_DEBUG) || defined(_ALLOW_DEBUG_CHEATS_IN_RELEASE)

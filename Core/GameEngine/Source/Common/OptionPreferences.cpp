@@ -889,6 +889,14 @@ void OptionPreferences::setFrameRateLimit(Int fps)
 	(*this)["FrameRateLimit"] = value;
 }
 
+Int OptionPreferences::getCameraSpeed(const char *key) const
+{
+	OptionPreferences::const_iterator it = find(key);
+	if (it == end())
+		return 50;
+	return std::clamp<Int>(atoi(it->second.str()), 1, 100);
+}
+
 // Ronin @feature 26/09/2026 DX9: DX9TAASharpness = 0..1, the CAS strength. Absent returns `dflt`.
 Real OptionPreferences::getTAASharpness(Real dflt) const
 {

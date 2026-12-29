@@ -2096,12 +2096,17 @@ void InGameUI::update()
 		layout->runUpdate();
 	}
 
-	if (m_cameraRotatingLeft || m_cameraRotatingRight || m_cameraZoomingIn || m_cameraZoomingOut)
+	if (m_cameraRotatingLeft || m_cameraRotatingRight || m_cameraZoomingIn || m_cameraZoomingOut
+		|| m_cameraPitchingUp || m_cameraPitchingDown)
 	{
 		// TheSuperHackers @tweak The camera rotation and zoom are now decoupled from the render update.
 		const Real fpsRatio = TheFramePacer->getBaseOverUpdateFpsRatio();
-		const Real rotateAngle = TheGlobalData->m_keyboardCameraRotateSpeed * fpsRatio;
-		const Real zoomHeight = (Real)View::ZoomHeightPerSecond * fpsRatio;
+		// Ronin @feature 29/12/2026 DX9: Options.ini CameraRotateSpeed, CameraPitchSpeed and CameraZoomSpeed: at 50 the 2003
+		// rotation and zoom, and Generals Online's tilt (0.3 of the rotation).
+		const Real turnAngle = TheGlobalData->m_keyboardCameraRotateSpeed * fpsRatio;
+		const Real rotateAngle = turnAngle * SCROLL_MULTIPLIER * TheGlobalData->m_cameraRotateFactor;
+		const Real pitchAngle = turnAngle * 0.3f * SCROLL_MULTIPLIER * TheGlobalData->m_cameraPitchFactor;
+		const Real zoomHeight = (Real)View::ZoomHeightPerSecond * fpsRatio * SCROLL_MULTIPLIER * TheGlobalData->m_cameraZoomFactor;
 
 		if( m_cameraRotatingLeft && !m_cameraRotatingRight )
 		{
@@ -2119,6 +2124,20 @@ void InGameUI::update()
 		else if( m_cameraZoomingOut && !m_cameraZoomingIn )
 		{
 			TheTacticalView->userZoom( +zoomHeight );
+		}
+
+		const Real pitch = TheTacticalView->getPitch();
+		if( m_cameraPitchingUp && !m_cameraPitchingDown )
+		{
+			TheTacticalView->userSetPitch( pitch + pitchAngle );
+		}
+		else if( m_cameraPitchingDown && !m_cameraPitchingUp )
+		{
+			// Ronin @feature 29/12/2026 DX9: no flatter than 37.5 degrees, or the map's own view if flatter; a replay goes to 16.5
+			const Real lowest = TheGameLogic->isInReplayGame() ? DEG_TO_RADF(16.5f)
+				: std::min(DEG_TO_RADF(37.5f), TheTacticalView->getDefaultPitch());
+			if( pitch > lowest )
+				TheTacticalView->userSetPitch( std::max(pitch - pitchAngle, lowest) );
 		}
 	}
 
@@ -2236,6 +2255,8 @@ void InGameUI::reset()
 	setCameraRotateRight(false);
 	setCameraZoomIn(false);
 	setCameraZoomOut(false);
+	setCameraPitchUp(false);
+	setCameraPitchDown(false);
 	setCameraTrackingDrawable(false);
 
 	m_windowLayouts.clear();
@@ -3744,6 +3765,8 @@ void InGameUI::setInputEnabled( Bool enable )
 		setCameraRotateRight( false );		// KP6
 		setCameraZoomIn( false );					// KP8
 		setCameraZoomOut( false );				// KP2
+		setCameraPitchUp( false );				// KP9
+		setCameraPitchDown( false );			// KP3
 	}
 }
 

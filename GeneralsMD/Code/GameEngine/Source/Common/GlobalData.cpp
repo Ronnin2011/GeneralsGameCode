@@ -1081,6 +1081,9 @@ GlobalData::GlobalData()
 	m_forceBenchmark = FALSE;	///<forces running of CPU detection benchmark, even on known cpu's.
 
 	m_keyboardCameraRotateSpeed = 0.1f;
+	m_cameraRotateFactor = 0.5f;
+	m_cameraPitchFactor = 0.5f;
+	m_cameraZoomFactor = 0.5f;
 
 	// Set user data directory based on registry settings instead of INI parameters.
 	// This allows us to localize the leaf name.
@@ -1257,6 +1260,9 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 	TheWritableGlobalData->m_doubleClickAttackMove = optionPref.getDoubleClickAttackMoveEnabled();
 	TheWritableGlobalData->m_jpegQuality = optionPref.getJpegQuality();
 	TheWritableGlobalData->m_keyboardScrollFactor = optionPref.getScrollFactor();
+	TheWritableGlobalData->m_cameraRotateFactor = optionPref.getCameraSpeed("CameraRotateSpeed") / 100.0f;
+	TheWritableGlobalData->m_cameraPitchFactor = optionPref.getCameraSpeed("CameraPitchSpeed") / 100.0f;
+	TheWritableGlobalData->m_cameraZoomFactor = optionPref.getCameraSpeed("CameraZoomSpeed") / 100.0f;
 	TheWritableGlobalData->m_drawScrollAnchor = optionPref.getDrawScrollAnchor();
 	TheWritableGlobalData->m_moveScrollAnchor = optionPref.getMoveScrollAnchor();
 	TheWritableGlobalData->m_defaultIP = optionPref.getLANIPAddress();

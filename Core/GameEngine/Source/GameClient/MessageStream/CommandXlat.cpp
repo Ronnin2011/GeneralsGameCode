@@ -3547,6 +3547,27 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 			DEBUG_ASSERTCRASH(TheInGameUI->isCameraZoomingOut(), ("Clearing zoom camera out, but it's already clear!"));
 			TheInGameUI->setCameraZoomOut( false );
 			break;
+		// Ronin @feature 29/12/2026 DX9: Generals Online's tilt keys
+		case GameMessage::MSG_META_BEGIN_CAMERA_PITCH_UP:
+		case GameMessage::MSG_META_ALT_BEGIN_CAMERA_PITCH_UP:
+			TheInGameUI->setCameraPitchUp( true );
+			break;
+		case GameMessage::MSG_META_END_CAMERA_PITCH_UP:
+		case GameMessage::MSG_META_ALT_END_CAMERA_PITCH_UP:
+			TheInGameUI->setCameraPitchUp( false );
+			break;
+		case GameMessage::MSG_META_BEGIN_CAMERA_PITCH_DOWN:
+		case GameMessage::MSG_META_ALT_BEGIN_CAMERA_PITCH_DOWN:
+			TheInGameUI->setCameraPitchDown( true );
+			break;
+		case GameMessage::MSG_META_END_CAMERA_PITCH_DOWN:
+		case GameMessage::MSG_META_ALT_END_CAMERA_PITCH_DOWN:
+			TheInGameUI->setCameraPitchDown( false );
+			break;
+		case GameMessage::MSG_META_CAMERA_PITCH_RESET:
+		case GameMessage::MSG_META_ALT_CAMERA_PITCH_RESET:
+			TheTacticalView->userSetPitchToDefault();
+			break;
 		case GameMessage::MSG_META_CAMERA_RESET:
 			TheInGameUI->resetCamera();
 			break;

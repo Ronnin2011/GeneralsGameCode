@@ -50,6 +50,7 @@ private:
 	void load();
 	void readCurrent();
 	void fillChoices();						// the resolution and IP lists
+	void fillResolutions();					// Ronin @feature 29/12/2026 DX9: the modes of the chosen shape, and the chosen one
 	void accept();
 	void finish();							// as the .wnd's Accept and Back leave: the overlay or the shell's layout goes
 	void showDetail(const OptionsValues::DetailPresetValues &values);
@@ -75,6 +76,7 @@ private:
 		bool detailLocked = false;			// restricted and not Custom: the switches cannot change
 
 		int resolution = 0;
+		int aspectRatio = 0;				// Ronin @feature 29/12/2026 DX9: 4:3, 16:9, 16:10: filters the resolutions, not saved
 		int displayMode = 0;				// Ronin @feature 05/12/2026 DX9: Fullscreen, Borderless, Windowed; the running one
 		int brightness = 50;
 		bool vsync = true;					// Ronin @feature 28/12/2026 DX9: Options.ini VSync and FrameRateLimit
@@ -99,6 +101,7 @@ private:
 		int music = 100, sfx = 100, voice = 100, money = 0;
 
 		int scroll = 50;
+		int cameraRotate = 50, cameraPitch = 50, cameraZoom = 50;	// Ronin @feature 29/12/2026 DX9: 1..100, 50 the 2003 speed
 		bool alternateMouse = false, rightMouseScroll = false, retaliation = true, doubleClickAttackMove = false;
 		bool drawAnchor = false, moveAnchor = false, edgeWindowed = false, edgeFullscreen = true;
 		bool captureWindowedGame = false, captureWindowedMenu = false, captureFullscreenGame = true, captureFullscreenMenu = true;
@@ -117,5 +120,6 @@ private:
 
 	OptionsValues::InterfaceValues m_interfaceLoaded;	// Options.ini's interface values on opening
 	int m_transitionShown = 10;		// Ronin @feature 04/12/2026 DX9: the slider's first place: a saved speed past 5.0 stays unless moved
+	int m_aspectShown = 0;			// Ronin @feature 29/12/2026 DX9: the shape the resolution list holds
 	int m_displayModeShown = 0;		// Ronin @feature 05/12/2026 DX9: the mode running on opening
 };
