@@ -889,6 +889,19 @@ void OptionPreferences::setFrameRateLimit(Int fps)
 	(*this)["FrameRateLimit"] = value;
 }
 
+// Ronin @feature 29/12/2026 DX12: Renderer = DX9|DX12, read once at the start. Absent or unknown returns `dflt`.
+Int OptionPreferences::getRenderer(Int dflt) const
+{
+	OptionPreferences::const_iterator it = find("Renderer");
+	if (it == end())
+		return dflt;
+	if (stricmp(it->second.str(), "DX9") == 0)
+		return 0;
+	if (stricmp(it->second.str(), "DX12") == 0)
+		return 1;
+	return dflt;
+}
+
 Int OptionPreferences::getCameraSpeed(const char *key) const
 {
 	OptionPreferences::const_iterator it = find(key);

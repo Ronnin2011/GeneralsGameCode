@@ -74,3 +74,6 @@ if(RTS_BUILD_OPTION_DEBUG)
 else()
     target_compile_definitions(core_config INTERFACE RTS_RELEASE NDEBUG)
 endif()
+
+# Ronin @build 29/12/2026 DX12: the Direct3D 12 renderer is in every exe beside Direct3D 9Ex; d3d12.dll loads only when it is picked
+target_compile_definitions(core_config INTERFACE GGC_HAS_D3D12=1)

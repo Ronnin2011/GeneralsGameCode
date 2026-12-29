@@ -108,6 +108,9 @@ const char* DXGetErrorString9A(HRESULT hr)
 #include "formconv.h"
 #include "dx8texman.h"
 #include "DbgHelpGuard.h"
+#if defined(GGC_HAS_D3D12)	// Ronin @feature 29/12/2026 DX12
+#include "Backend/R3DBackend12.h"
+#endif
 #include <Utility/bit_adapter.h>
 
 #include "shdlib.h"
@@ -1557,6 +1560,10 @@ static HRESULT Create_Device_Plain_Or_Ex(IDirect3D9 *d3d, bool ex, UINT adapter,
 	D3DPRESENT_PARAMETERS *pp, IDirect3DDevice9 **out)
 {
 	if (!ex) return d3d->CreateDevice(adapter, type, hwnd, flags, pp, out);
+#if defined(GGC_HAS_D3D12)
+	// Ronin @feature 28/12/2026 DX12: a device that answers the same calls on Direct3D 12; without one the session goes on with 9Ex
+	if (Renderer_D3D12_Make_Device(d3d, adapter, hwnd, flags, pp, out)) return D3D_OK;
+#endif
 	D3DDISPLAYMODEEX mode;
 	IDirect3DDevice9Ex *dev = nullptr;
 	const HRESULT hr = ((IDirect3D9Ex *)d3d)->CreateDeviceEx(adapter, type, hwnd, flags, pp, Ex_Display_Mode(*pp, mode), &dev);
@@ -2041,7 +2048,11 @@ static bool PlaceWindowForMode(HWND hwnd, bool windowed, int width, int height)
 	}
 	MONITORINFO mi = {sizeof(MONITORINFO)};
 	::GetMonitorInfo(::MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
-	if (s_borderless)
+	bool wholeMonitor = s_borderless;
+#if defined(GGC_HAS_D3D12)
+	wholeMonitor |= Renderer_D3D12_Picked();	// Ronin @feature 28/12/2026 DX12: it scales the picture too, no monitor mode is switched
+#endif
+	if (wholeMonitor)
 	{
 		// The flip model scales the back buffer to the window, and the window must not stay topmost or other windows cannot come in front of it after an alt tab.
 		// Ronin @feature 02/12/2026 DX9: here a windowed swap chain's Present does the scaling.
@@ -5510,6 +5521,13 @@ void DX8Wrapper::Set_Gamma(float gamma,float bright,float contrast,bool calibrat
 	// Ronin @feature 20/12/2026 DX9: GO's brightness pass draws the ramp at Present (Apply_Gamma_Pass), in every display
 	// mode; the hardware ramp is left alone, so it never applies twice and the desktop keeps its own.
 	(void)flag;
+#if defined(GGC_HAS_D3D12)
+	if (Renderer_D3D12_Picked())	// Ronin @feature 28/12/2026 DX12: its last pass draws the same curve
+	{
+		Renderer_D3D12_Set_Brightness(gamma, bright, contrast, uselimit);
+		return;
+	}
+#endif
 	Gamma_Store_Ramp(ramp);
 }
 

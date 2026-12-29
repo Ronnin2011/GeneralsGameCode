@@ -14,6 +14,20 @@ set(WW3D2_SRC
     assetstatus.cpp
     assetstatus.h
     Backend/DX8Backend.cpp
+    # Ronin @build 29/12/2026 DX12: the Direct3D 12 renderer
+    Backend/R3DBackend12.cpp
+    Backend/R3DBackend12.h
+    Backend/R3DCalls12.cpp
+    Backend/R3DCalls12.h
+    Backend/R3DCopy12.h
+    Backend/R3DDevice12.cpp
+    Backend/R3DDevice12.h
+    Backend/R3DDraw12.cpp
+    Backend/R3DDraw12.h
+    Backend/R3DFixed12.h
+    Backend/R3DPresent12.h
+    Backend/R3DResource12.cpp
+    Backend/R3DResource12.h
     bitmaphandler.cpp
     bitmaphandler.h
     bmp2d.cpp

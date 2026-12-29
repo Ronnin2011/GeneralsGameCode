@@ -117,6 +117,9 @@ static void drawFramerateBar();
 #include "WW3D2/rddesc.h"
 #include "WW3D2/dx8instancing.h"
 #include "WW3D2/dx8wrapper.h"
+#if defined(GGC_HAS_D3D12)
+#include "WW3D2/Backend/R3DBackend12.h"	// Ronin @feature 29/12/2026 DX12
+#endif
 #include "WWLib/TARGA.h"
 
 #include "GameLogic/ScriptEngine.h"		// For TheScriptEngine - jkmcd
@@ -775,6 +778,29 @@ void W3DDisplay::init2DScene()
 
 }
 
+#if defined(GGC_HAS_D3D12)
+// Ronin @feature 29/12/2026 DX12: Options.ini Renderer = DX12, before WW3D::Init: with a card that can do it, and unless the last
+// start crashed or hung: then the setting goes back to Direct3D 9Ex, and the menu tells it.
+static void pickRenderer()
+{
+	OptionPreferences pref;
+	if (pref.getRenderer(0) != 1)
+		return;
+	AsciiString file;
+	file.format("%sd3d12_log.txt", TheGlobalData->getPath_UserData().str());
+	Renderer_D3D12_Log_File(file.str());
+	file.format("%sd3d12_start.txt", TheGlobalData->getPath_UserData().str());
+	if (!Renderer_D3D12_Guard(file.str()))
+	{
+		pref["Renderer"] = "DX9";
+		pref.write();
+		return;
+	}
+	if (Renderer_D3D12_Preflight())
+		Renderer_D3D12_Pick();
+}
+#endif
+
 // W3DDisplay::init ===========================================================
 /** Initialize or re-initialize the W3D display system.  Here we need to
   * create our window, and get our 3D hardware setup and online */
@@ -872,6 +898,9 @@ void W3DDisplay::init()
 		// Ronin @feature 05/12/2026 DX9: Options.ini DisplayMode = Borderless, before the device exists (GO's build: its settings)
 		DX8Wrapper::Set_Borderless(OptionPreferences().getDisplayMode(0) == 1);
 		DX8Wrapper::Set_VSync(OptionPreferences().getVSync(TRUE) != FALSE);	// Ronin @feature 28/12/2026 DX9: Options.ini VSync
+#if defined(GGC_HAS_D3D12)
+		pickRenderer();
+#endif
 #endif
 		// GenOnline @feature arcticdolphin 01/12/2026 Borderless runs at the desktop resolution of its monitor.
 		if (!TheGlobalData->m_windowed && DX8Wrapper::Is_Borderless())

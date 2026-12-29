@@ -149,6 +149,8 @@ public:
 	Bool getVSync(Bool dflt) const;
 	Int getFrameRateLimit(Int dflt) const;
 	void setFrameRateLimit(Int fps);
+	// Ronin @feature 29/12/2026 DX12: Renderer = DX9|DX12 as 0, 1, or `dflt` when absent.
+	Int getRenderer(Int dflt) const;
 	// Ronin @feature 29/12/2026 DX9: CameraRotateSpeed, CameraPitchSpeed, CameraZoomSpeed = 1..100; 50, the 2003 speed, when absent.
 	Int getCameraSpeed(const char *key) const;
 
