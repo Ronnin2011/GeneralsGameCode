@@ -1043,6 +1043,9 @@ void DX8Wrapper::Apply_GenOnline_VSync()
 {
 	// Ronin @build 14/12/2026 DX9: D3D9 waits for the vertical blank in a window too, with any swap effect and multisampling.
 	_PresentParameters.PresentationInterval = GenOnlineVSync ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
+	// Ronin @bugfix 28/12/2026 DX9: without VSync fullscreen gets 5 back buffers: Windows can hold each one for two refreshes, so 2 kept
+	// the game at the refresh rate (165 fps), for the first seconds or longer
+	_PresentParameters.BackBufferCount = _PresentParameters.Windowed ? 1 : (IsEx && !GenOnlineVSync ? 5 : 2);
 }
 
 void DX8Wrapper::Set_GenOnline_MSAA(D3DMULTISAMPLE_TYPE mode)
