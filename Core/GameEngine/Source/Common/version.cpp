@@ -33,6 +33,7 @@
 
 #include "gitinfo.h"
 #if defined(GENONLINE)
+#include "GameNetwork/GenOnline/GenOnlineInit.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeRest.h"
 #endif
 
@@ -397,6 +398,11 @@ UnicodeString Version::getUnicodeProductVersionHashString() const
 	str.concat(gameHash);
 	str.concat(L" ");
 	str.concat(gameVersion);
+#if defined(GENONLINE)
+	// Ronin @feature 28/12/2026 DX12: the renderer that runs closes the line, so a screenshot of a menu names it
+	const GenOnlineRenderBackend backend = GenOnlineServicesManager::Settings.Render_RunningBackend();
+	str.concat(backend == GenOnlineRenderBackend::D3D12 ? L" \x00B7 DX12" : backend == GenOnlineRenderBackend::Bgfx ? L" \x00B7 bgfx" : L" \x00B7 DX9");
+#endif
 
 	return str;
 }
