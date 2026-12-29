@@ -50,6 +50,8 @@ namespace
 	const UINT NOTHING = MAP4(FORCE_VALUE_0, FORCE_VALUE_0, FORCE_VALUE_0, FORCE_VALUE_1);	// an empty stage reads black, solid
 
 	const DXGI_FORMAT NONE = DXGI_FORMAT_UNKNOWN;
+	// Ronin @build 29/12/2026 DX12: DXGI_FORMAT_B4G4R4A4_UNORM, a name the June 2010 SDK's DXGIFormat.h, the first in main's build, lacks
+	const DXGI_FORMAT B4G4R4A4 = static_cast<DXGI_FORMAT>(115);
 
 	// Ronin @feature 28/12/2026 DX12: a format without a view stays in memory. X8 has the bytes of A8, so one copies to the other.
 	const Format Formats[] =
@@ -62,8 +64,8 @@ namespace
 		{ D3DFMT_R5G6B5,		DXGI_FORMAT_B5G6R5_UNORM,		DXGI_FORMAT_B5G6R5_UNORM,		DXGI_FORMAT_B5G6R5_UNORM,		RGB1, 2, false, false },
 		{ D3DFMT_A1R5G5B5,		DXGI_FORMAT_B5G5R5A1_UNORM,		DXGI_FORMAT_B5G5R5A1_UNORM,		DXGI_FORMAT_B5G5R5A1_UNORM,		RGBA, 2, false, false },
 		{ D3DFMT_X1R5G5B5,		DXGI_FORMAT_B5G5R5A1_UNORM,		DXGI_FORMAT_B5G5R5A1_UNORM,		DXGI_FORMAT_B5G5R5A1_UNORM,		RGB1, 2, false, false },
-		{ D3DFMT_A4R4G4B4,		DXGI_FORMAT_B4G4R4A4_UNORM,		DXGI_FORMAT_B4G4R4A4_UNORM,		NONE,							RGBA, 2, false, false },
-		{ D3DFMT_X4R4G4B4,		DXGI_FORMAT_B4G4R4A4_UNORM,		DXGI_FORMAT_B4G4R4A4_UNORM,		NONE,							RGB1, 2, false, false },
+		{ D3DFMT_A4R4G4B4,		B4G4R4A4,						B4G4R4A4,						NONE,							RGBA, 2, false, false },
+		{ D3DFMT_X4R4G4B4,		B4G4R4A4,						B4G4R4A4,						NONE,							RGB1, 2, false, false },
 		{ D3DFMT_A8,			DXGI_FORMAT_A8_UNORM,			DXGI_FORMAT_A8_UNORM,			DXGI_FORMAT_A8_UNORM,			RGBA, 1, false, false },
 		{ D3DFMT_L8,			DXGI_FORMAT_R8_UNORM,			DXGI_FORMAT_R8_UNORM,			DXGI_FORMAT_R8_UNORM,			RRR1, 1, false, false },
 		{ D3DFMT_A8L8,			DXGI_FORMAT_R8G8_UNORM,			DXGI_FORMAT_R8G8_UNORM,			NONE,							RRRG, 2, false, false },

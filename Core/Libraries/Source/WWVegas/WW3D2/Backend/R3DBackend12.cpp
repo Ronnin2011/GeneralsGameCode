@@ -24,16 +24,40 @@
 #include "R3DDevice12.h"
 #include "WW3D2/dx8wrapper.h"
 
+#include <cstdio>
+
+#if defined(GGC_RENDER_MULTI_BACKEND)
 static R3DBackend12 Instance;
+#endif
 static char Status[192] = "not asked";
 static bool Picked = false;		// and it did not fail to start
+
+#if !defined(GENONLINE)
+// Ronin @diagnostic 29/12/2026 DX12: each start with Direct3D 12 writes it anew
+static char LogPath[MAX_PATH];
+
+void Renderer_D3D12_Log_File(const char *file)
+{
+	if (strlen(file) < sizeof(LogPath))
+	{
+		strcpy_s(LogPath, file);
+		::DeleteFileA(LogPath);
+	}
+}
+#endif
 
 static void log(const char *text)
 {
 #if defined(GENONLINE)
 	DX8Wrapper::GenOnline_Log("%s", text);
 #else
-	WWDEBUG_SAY(("%s", text));
+	if (FILE *file = LogPath[0] != 0 ? fopen(LogPath, "a") : nullptr)
+	{
+		SYSTEMTIME now;
+		::GetLocalTime(&now);
+		fprintf(file, "%02u:%02u:%02u %s\n", now.wHour, now.wMinute, now.wSecond, text);
+		fclose(file);
+	}
 #endif
 }
 
@@ -117,10 +141,23 @@ const char * Renderer_D3D12_Status()
 	return Status;
 }
 
+void Renderer_D3D12_Pick()
+{
+	Picked = true;
+}
+
+#if defined(GGC_RENDER_MULTI_BACKEND)
 RenderBackend * Renderer_D3D12_Backend()
 {
 	return &Instance;
 }
+
+bool R3DBackend12::Init(void * window, bool lite)
+{
+	Renderer_D3D12_Pick();
+	return DX8RenderBackend::Init(window, lite);
+}
+#endif
 
 bool Renderer_D3D12_Preflight()
 {
@@ -129,13 +166,12 @@ bool Renderer_D3D12_Preflight()
 	{
 		guardEnd();
 	}
+#if !defined(GENONLINE)
+	char text[256];
+	sprintf_s(text, "[RENDER] Direct3D 12: %s", Status);
+	log(text);
+#endif
 	return found;
-}
-
-bool R3DBackend12::Init(void * window, bool lite)
-{
-	Picked = true;
-	return DX8RenderBackend::Init(window, lite);
 }
 
 // Ronin @diagnostic 28/12/2026 DX12: "-d3d12check" on the command line runs it with Direct3D's error checker, which is slow

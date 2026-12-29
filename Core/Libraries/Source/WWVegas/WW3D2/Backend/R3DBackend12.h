@@ -21,20 +21,31 @@
 
 #pragma once
 
+#if defined(GGC_RENDER_MULTI_BACKEND)
 #include "WW3D2/RenderBackend.h"
+#endif
 
 #include <d3d9.h>
 
 #if defined(GGC_HAS_D3D12)
 
+// Ronin @build 29/12/2026 DX12: the class is for Generals Online's choice of a backend; an exe without it calls Renderer_D3D12_Pick()
+#if defined(GGC_RENDER_MULTI_BACKEND)
 class R3DBackend12 final : public DX8RenderBackend
 {
 public:
 	bool Init(void * window, bool lite) override;
 };
+#endif
+
+void Renderer_D3D12_Pick();	// Direct3D 12 for this session; before the device is made
+bool Renderer_D3D12_Preflight();	// FALSE = no card for it
 
 // Ronin @diagnostic 28/12/2026 DX12: the card it found, or why there is none; for the session log
 const char * Renderer_D3D12_Status();
+#if !defined(GENONLINE)
+void Renderer_D3D12_Log_File(const char *file);	// Ronin @diagnostic 29/12/2026 DX12: without a session log its messages go here
+#endif
 
 // Ronin @feature 28/12/2026 DX12: for DX8Wrapper, where it makes its Direct3D 9Ex device: FALSE = that one is to be made
 bool Renderer_D3D12_Make_Device(IDirect3D9 *direct3d, unsigned adapter, HWND window, unsigned long flags, D3DPRESENT_PARAMETERS *present, IDirect3DDevice9 **device);
