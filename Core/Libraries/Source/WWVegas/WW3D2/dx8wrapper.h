@@ -677,6 +677,12 @@ public:
 	static void Fullscreen_Window_Rect(const RECT &monitor, bool borderless, int width, int height, RECT &result);
 #endif
 
+#if !defined(GENONLINE)
+	// Ronin @feature 28/12/2026 DX9: VSync as an option, in every display mode; a running device takes a change at its next reset.
+	static void Set_VSync(bool vsync);
+	static bool Get_VSync();
+#endif
+
 	static void SetCleanupHook(DX8_CleanupHook *pCleanupHook) {m_pCleanupHook = pCleanupHook;};
 	/*
 	** Some WW3D sub-systems need to be initialized after the device is created and shutdown
@@ -1155,6 +1161,9 @@ protected:
 	static IDirect3DDevice9*			D3DDevice;				//d3ddevice8;
 	static bool								ExRequested;			// Ronin @feature 08/11/2026 DX9Ex
 	static bool								IsEx;					// D3DInterface / D3DDevice are the Ex interfaces
+#if !defined(GENONLINE)
+	static void								Apply_VSync();
+#endif
 
 	static IDirect3DSurface8 *			CurrentRenderTarget;
 	static IDirect3DSurface8 *			CurrentDepthBuffer;

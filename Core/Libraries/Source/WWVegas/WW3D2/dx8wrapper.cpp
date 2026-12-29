@@ -1013,6 +1013,31 @@ bool DX8Wrapper::Is_Borderless()
 	return s_borderless;
 }
 
+#if !defined(GENONLINE)
+// Ronin @feature 28/12/2026 DX9: VSync as an option (the 2003 code always waited in fullscreen, never in a window). Off until the
+// game sets it: the tools' windows do not wait.
+static bool s_vsync = false;
+
+void DX8Wrapper::Set_VSync(bool vsync)
+{
+	s_vsync = vsync;
+	Apply_VSync();
+}
+
+bool DX8Wrapper::Get_VSync()
+{
+	return s_vsync;
+}
+
+void DX8Wrapper::Apply_VSync()
+{
+	_PresentParameters.PresentationInterval = s_vsync ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
+	// Without VSync fullscreen gets 5 back buffers: Windows can hold each one for two refreshes, so 2 kept the game at the
+	// refresh rate (165 fps), for the first seconds or longer.
+	_PresentParameters.BackBufferCount = _PresentParameters.Windowed ? 1 : (IsEx && !s_vsync ? 5 : 2);
+}
+#endif
+
 bool DX8Wrapper::Is_Borderless_Running()
 {
 	return D3DDevice != nullptr && !IsWindowed && _PresentParameters.Windowed;
@@ -2524,7 +2549,6 @@ bool DX8Wrapper::Set_Render_Device(int dev, int width, int height, int bits, int
 	const bool windowedChain = IsWindowed || s_borderless;
 	_PresentParameters.BackBufferWidth = ResolutionWidth;
 	_PresentParameters.BackBufferHeight = ResolutionHeight;
-	_PresentParameters.BackBufferCount = windowedChain ? 1 : 2;
 
 	//I changed this to discard all the time (even when full-screen) since that the most efficient. 07-16-03 MW:
 	_PresentParameters.SwapEffect = windowedChain ? D3DSWAPEFFECT_COPY : D3DSWAPEFFECT_DISCARD;
@@ -2538,10 +2562,10 @@ bool DX8Wrapper::Set_Render_Device(int dev, int width, int height, int bits, int
 	_PresentParameters.EnableAutoDepthStencil = TRUE;				// Driver will attempt to match Z-buffer depth
 	_PresentParameters.Flags=0;											// We're not going to lock the backbuffer
 
-	_PresentParameters.PresentationInterval = windowedChain ?
-		D3DPRESENT_INTERVAL_IMMEDIATE : D3DPRESENT_INTERVAL_ONE;  // Ronin @build 27/10/2025 DX9: Renamed from FullScreen_PresentationInterval
 #if defined(GENONLINE)
 	Apply_GenOnline_VSync();	// Ronin @feature 14/12/2026 DX9: GO's vsync setting, in every display mode
+#else
+	Apply_VSync();	// Ronin @feature 28/12/2026 DX9: the wait for the refresh and the number of back buffers
 #endif
 	_PresentParameters.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
 

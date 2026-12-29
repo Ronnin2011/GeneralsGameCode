@@ -44,7 +44,10 @@ public:
 
 	void setFramesPerSecondLimit( Int fps ); ///< Set the update fps limit.
 	Int  getFramesPerSecondLimit() const; ///< Get the update fps limit.
-	Int  getPlayerFramesPerSecondLimit() const; ///< Get the limit chosen in the Options, or the game data's where there is no such choice.
+#if !defined(GENONLINE)
+	void setPlayerFramesPerSecondLimit( Int fps ); ///< Set the limit chosen in the Options (Generals Online's build: its settings hold it).
+#endif
+	Int  getPlayerFramesPerSecondLimit() const; ///< Get the limit chosen in the Options, which every game, loaded save and menu starts at.
 	void enableFramesPerSecondLimit( Bool enable ); ///< Enable or disable the update fps limit.
 	Bool isFramesPerSecondLimitEnabled() const; ///< Returns whether the fps limit is enabled here.
 	Bool isActualFramesPerSecondLimitEnabled() const; ///< Returns whether the fps limit is actually enabled when considering all game settings and setups.
@@ -99,6 +102,9 @@ protected:
 
 #endif
 	Int m_maxFPS; ///< Maximum frames per second for rendering
+#if !defined(GENONLINE)
+	Int m_playerMaxFPS; ///< The player's choice of it (Options.ini FrameRateLimit)
+#endif
 	Int m_logicTimeScaleFPS; ///< Maximum frames per second for logic time scale
 
 	Real m_updateTime; ///< Last update delta time in seconds

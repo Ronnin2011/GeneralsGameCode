@@ -32,6 +32,7 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/AudioSettings.h"
+#include "Common/FrameRateLimit.h"
 #include "Common/GameAudio.h"
 #include "Common/GameLOD.h"
 #include "Common/GlobalData.h"
@@ -856,6 +857,36 @@ Int OptionPreferences::getDisplayMode(Int dflt) const
 	if (stricmp(it->second.str(), "Windowed") == 0)
 		return 2;
 	return dflt;
+}
+
+// Ronin @feature 28/12/2026 DX9: VSync = yes|no. Absent returns `dflt`.
+Bool OptionPreferences::getVSync(Bool dflt) const
+{
+	OptionPreferences::const_iterator it = find("VSync");
+	if (it == end())
+		return dflt;
+	return (stricmp(it->second.str(), "yes") == 0 || atoi(it->second.str()) != 0) ? TRUE : FALSE;
+}
+
+// Ronin @feature 28/12/2026 DX9: FrameRateLimit = frames a second (30 at least, the game's own speed) or Unlimited. Absent or
+// unknown returns `dflt`.
+Int OptionPreferences::getFrameRateLimit(Int dflt) const
+{
+	OptionPreferences::const_iterator it = find("FrameRateLimit");
+	if (it == end())
+		return dflt;
+	if (stricmp(it->second.str(), "Unlimited") == 0)
+		return RenderFpsPreset::UncappedFpsValue;
+	const Int fps = atoi(it->second.str());
+	return fps > 0 ? std::max<Int>(fps, LOGICFRAMES_PER_SECOND) : dflt;
+}
+
+void OptionPreferences::setFrameRateLimit(Int fps)
+{
+	AsciiString value("Unlimited");
+	if (fps < (Int)RenderFpsPreset::UncappedFpsValue)
+		value.format("%d", fps);
+	(*this)["FrameRateLimit"] = value;
 }
 
 // Ronin @feature 26/09/2026 DX9: DX9TAASharpness = 0..1, the CAS strength. Absent returns `dflt`.

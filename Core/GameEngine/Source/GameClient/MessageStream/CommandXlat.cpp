@@ -33,6 +33,7 @@
 #include "Common/AudioAffect.h"
 #include "Common/ActionManager.h"
 #include "Common/FramePacer.h"
+#include "Common/OptionPreferences.h"
 #include "Common/GameAudio.h"
 #include "Common/GameEngine.h"
 #include "Common/GameType.h"
@@ -286,13 +287,16 @@ bool changeMaxRenderFps(FpsValueChange change)
 	TheFramePacer->setFramesPerSecondLimit(maxRenderFps);
 	TheWritableGlobalData->m_useFpsLimit = (maxRenderFps != RenderFpsPreset::UncappedFpsValue);
 #if defined(GENONLINE)
-
-#endif
-#if defined(GENONLINE)
 	TheFramePacer->keepPlayerFramesPerSecondLimit();
     // Save to GO settings, SH does not save it yet
     // TODO_GENONLINE: Remove this, SH saves it now
     GenOnlineServicesManager::Settings.Graphics_SetFPS(maxRenderFps);
+#else
+	// Ronin @feature 28/12/2026 DX9: the keys change the Options' Frame Rate Limit
+	TheFramePacer->setPlayerFramesPerSecondLimit(maxRenderFps);
+	OptionPreferences pref;
+	pref.setFrameRateLimit(maxRenderFps);
+	pref.write();
 #endif
 
 	UnicodeString message;

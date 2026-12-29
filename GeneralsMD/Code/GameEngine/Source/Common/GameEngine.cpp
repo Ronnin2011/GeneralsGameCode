@@ -718,6 +718,12 @@ void GameEngine::init()
 
 		TheSubsystemList->postProcessLoadAll();
 
+#if !defined(GENONLINE)
+		// Ronin @feature 28/12/2026 DX9: Options.ini FrameRateLimit; a saved limit counts even where the game data turns limits off
+		TheFramePacer->setPlayerFramesPerSecondLimit(OptionPreferences().getFrameRateLimit(RenderFpsPreset::UncappedFpsValue));
+		if (TheFramePacer->getPlayerFramesPerSecondLimit() < (Int)RenderFpsPreset::UncappedFpsValue)
+			TheWritableGlobalData->m_useFpsLimit = TRUE;
+#endif
 		TheFramePacer->setFramesPerSecondLimit(TheFramePacer->getPlayerFramesPerSecondLimit());
 
 		TheAudio->setOn(TheGlobalData->m_audioOn && TheGlobalData->m_musicOn, AudioAffect_Music);

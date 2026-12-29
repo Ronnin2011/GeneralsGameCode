@@ -42,6 +42,9 @@ FramePacer::FramePacer()
 	timeBeginPeriod(1);
 
 	m_maxFPS = BaseFps;
+#if !defined(GENONLINE)
+	m_playerMaxFPS = BaseFps;
+#endif
 	m_logicTimeScaleFPS = LOGICFRAMES_PER_SECOND;
 	m_updateTime = 1.0f / (Real)BaseFps; // initialized to something to avoid division by zero on first use
 	m_logicFramePhase = 1.0f;
@@ -117,15 +120,23 @@ Int FramePacer::getFramesPerSecondLimit()  const
 }
 
 // Ronin @bugfix 28/12/2026 DX9: every game, loaded save and menu starts at the Options' Frame Rate Limit; the scripts' reset put the
-// game data's 60 back, so "Unlimited" held only after a change in the Options.
+// game data's limit back, so "Unlimited" held only after a change in the Options.
+#if defined(GENONLINE)
 Int FramePacer::getPlayerFramesPerSecondLimit() const
 {
-#if defined(GENONLINE)
 	return GenOnlineServicesManager::Settings.Graphics_GetFPSLimit();
-#else
-	return TheGlobalData->m_framesPerSecondLimit;
-#endif
 }
+#else
+void FramePacer::setPlayerFramesPerSecondLimit( Int fps )
+{
+	m_playerMaxFPS = fps;
+}
+
+Int FramePacer::getPlayerFramesPerSecondLimit() const
+{
+	return m_playerMaxFPS;
+}
+#endif
 
 void FramePacer::enableFramesPerSecondLimit( Bool enable )
 {
@@ -177,7 +188,15 @@ Int FramePacer::getActualFramesPerSecondLimit() const
 #endif
 #else
 {
-	return isActualFramesPerSecondLimitEnabled() ? getFramesPerSecondLimit() : RenderFpsPreset::UncappedFpsValue;
+	Int fps = isActualFramesPerSecondLimitEnabled() ? getFramesPerSecondLimit() : RenderFpsPreset::UncappedFpsValue;
+
+	// Ronin @feature 29/12/2026 DX9: pages without a battle behind them (statistics, credits, menus with the shell map off) draw at 60 at most
+	if (TheGameLogic != nullptr && !TheGameLogic->isInGame())
+	{
+		fps = std::min<Int>(fps, 60);
+	}
+
+	return fps;
 #endif
 }
 #if defined(GENONLINE)
