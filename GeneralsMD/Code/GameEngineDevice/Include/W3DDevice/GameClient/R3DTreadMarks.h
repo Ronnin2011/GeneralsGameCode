@@ -20,7 +20,9 @@ class R3DTreadMarks
 {
 public:
 	// Ronin @feature 09/11/2026 DX9: rounded tread marks. Ronin @feature 10/11/2026 DX9: laid like a road - the centre path through the
-	// stored edges, its corners circular arcs, each edge square to it. Returns the edges written (as stored when there is no room).
+	// stored edges, its corners circular arcs, each edge square to it.
+	// Ronin @bugfix 30/12/2026 DX9: laid once and kept, found again by the track's newest edge: marks behind the vehicle never move. Returns the
+	// edges written, at most maxEdges: without room for all, the oldest marks go.
 	enum { ROUND_EDGE_FACTOR = 4 };
 	static Int writeRoundedStrip(const Vector3 *left, const Vector3 *right, const float *v, const float *fade, Int count,
 		float spacing, UnsignedInt diffuseRGB, VertexFormatXYZDUV1 *out, Int maxEdges);

@@ -19,6 +19,9 @@
 #include "W3DDevice/GameClient/R3DTreadMarks.h"
 #include "W3DDevice/GameClient/R3DPass.h"			// Ronin @feature 23/12/2026 DX9: drawn through the pass layer
 #include <cstring>
+#include <vector>
+
+static void freePaths(void);	// the kept strips, below
 
 static R3DPass::Program			*s_prog = NULL;
 // Ronin @feature 23/12/2026 DX9: its programs' constants by name (TreadRelief_vs / _ps).
@@ -33,7 +36,6 @@ static R3DPass::Uniform			*s_uSunMapPrm2 = NULL;
 static R3DPass::Uniform			*s_uCloudPrm = NULL;
 static Bool						s_triedShaders = FALSE;
 static Bool						s_open     = FALSE;
-// Ronin @bugfix 10/11/2026 DX9: the pieces laid this frame, for the TAA - new marks on still ground carry no other evidence.
 static Bool  s_markClosed  = TRUE;	// beginRelief ends a frame's tracks: the next track starts a new set
 // Ronin @tweak 10/12/2026 DX9: 1.4 (was 1) - the ruts against the HD terrain's stronger bumps, picked in game.
 static const float				RELIEF_STRENGTH = 1.4f;		// how strongly the sun shades the grooves (0..3)
@@ -212,437 +214,511 @@ void R3DTreadMarks::shutdown(void)
 	REF_PTR_RELEASE(s_cloudTex);	// Ronin @feature 10/11/2026 DX9
 	R3DPass::freeProgram(s_prog);
 	s_triedShaders = FALSE;
+	freePaths();	// Ronin @bugfix 30/12/2026 DX9
 }
 
 // ---- Ronin @feature 09/11/2026 DX9: rounded tread marks (see the header) ----
 
-enum { ROUND_MAX_STORED = 256 };	// stored: MAX_TRACK_EDGE_COUNT (200) fits
-
-// One edge as TerrainTracksRenderObjClassSystem::flush wrote it in 2003: left u 0, right u 1, the fade in the alpha.
-// Ronin @feature 10/11/2026 DX9: a pair with its own U - an empty pair breaks the strip (a turn on the spot).
-static VertexFormatXYZDUV1 *roundPutPair(VertexFormatXYZDUV1 *out, const Vector3 &l, float ul, const Vector3 &r, float ur, float v,
-	float fade, UnsignedInt diffuseRGB)
-{
-	const UnsignedInt col = diffuseRGB | ((UnsignedInt)REAL_TO_INT(fade * 255.0f) << 24);
-	out->x = l.X; out->y = l.Y; out->z = l.Z; out->u1 = ul; out->v1 = v; out->diffuse = col; ++out;
-	out->x = r.X; out->y = r.Y; out->z = r.Z; out->u1 = ur; out->v1 = v; out->diffuse = col; ++out;
-	return out;
-}
-
-static VertexFormatXYZDUV1 *roundPutEdge(VertexFormatXYZDUV1 *out, const Vector3 &l, const Vector3 &r, float v, float fade,
-	UnsignedInt diffuseRGB)
-{
-	const UnsignedInt col = diffuseRGB | ((UnsignedInt)REAL_TO_INT(fade * 255.0f) << 24);
-	out->x = l.X; out->y = l.Y; out->z = l.Z; out->u1 = 0.0f; out->v1 = v; out->diffuse = col; ++out;
-	out->x = r.X; out->y = r.Y; out->z = r.Z; out->u1 = 1.0f; out->v1 = v; out->diffuse = col; ++out;
-	return out;
-}
-
 // ---- Ronin @feature 10/11/2026 DX9: the strip laid like a road (docs/TreadMarks_Work.md §13): the vehicle's centre path, its
 // corners rounded with circular arcs, each edge square to it at the full width - both tread lanes stay parallel round a turn. ----
+// ---- Ronin @bugfix 30/12/2026 DX9: laid once and kept (§16): a new stored edge works out only the piece from the path's last final
+// point to the vehicle, and what lies behind never moves again. A frame only writes the kept edges with their fades. ----
 
 static const float	PATH_DEG       = 3.14159265f / 180.0f;
-static const float	PATH_KEEP      = 1.0f;		// x spacing: a stored edge nearer the last kept one merges into it (a creep, a turn)
-static const float	PATH_IN_PLACE  = 0.1f;		// x spacing: a shorter step is the vehicle standing (his dump: 0-0.5 standing)
+static const float	PATH_KEEP      = 1.0f;		// x spacing: a stored edge this far from the path's last point becomes its next one
+static const float	PATH_NEAR      = 0.3f;		// x spacing: nearer than this the vehicle still stands on that point
+static const float	PATH_IN_PLACE  = 0.1f;		// x spacing: a shorter step is the vehicle standing (measured: 0-0.5 units)
 static const float	PATH_GAP       = 2.5f;		// x spacing: a longer step is a jump - the strip breaks
-static const float	PATH_ARC_STEP  = 7.5f;		// degrees of arc per edge
+static const float	PATH_ROUND     = 1.25f;		// x half the width: a corner's radius where there is room, so the inner lane rounds too
+static const float	PATH_PIN_TURN  = 25.0f;		// degrees: a turn past this right after a sharp corner lets its inner end go
+static const float	PATH_SAG       = 0.15f;		// how far an arc's outer lane may run beside the round one, between two edges
+static const float	PATH_ARC_STEP  = 15.0f;		// degrees of arc per edge, at most
+static const float	PATH_ARC_MIN   = 4.0f;		// degrees: a gentler corner takes one edge
 static const float	PATH_COS_BREAK = -0.7071f;	// cos 135: a sharper corner (backing up, a turn round) breaks the strip
-enum { PATH_MAX_ARC = 18, PATH_MAX_EDGES = ROUND_MAX_STORED * (PATH_MAX_ARC + 4), PATH_MAX_TRACKS = 512, TAA_MARK_MAX = 6144 };
+static const float	PATH_COS_MAX   = -0.8660f;	// cos 150: the same for a corner that was already laid rounded
+static const float	PATH_COS_AHEAD = 0.9925f;	// cos 7: the way goes straight on
+static const float	PATH_SIDE      = 0.3f;		// the vehicle's left this clearly on the path's other side: it backs up
+static const float	PATH_TILE_SNAP = 0.25f;		// how much a segment may stretch the pattern to end on a whole tile
+enum { PATH_MAX_ARC = 18, PATH_MAX_TRACKS = 512, PATH_IDLE_FRAMES = 60, PATH_THIN_EDGES = 8, PATH_FORGET = 128, TAA_MARK_MAX = 6144 };
 
-// An edge of the strip: its ends on the path's left and right (facing up, as 2003's), the tread pattern's place in tiles, the fade,
-// the stored edge its segment starts at; cut = a run starts here; flip = the vehicle's left is the path's right (backing up).
+// A point of the vehicle's path: the middle of a stored edge, the ground's rise per unit along that edge, the vehicle's left.
+struct PathPoint
+{
+	float x, y, z, gx, gy, lx, ly, tile;
+	Int   src;		// the stored edge's number
+};
+
+enum PathCut { CUT_NONE, CUT_RUN, CUT_WEDGE };	// a run starts here; a sharp corner's inner ends move to the way on
+
+// An edge of the strip: its ends on the path's left and right, V, the break's fade, the stored edges its fade runs between;
+// along = its way from the run's start; cut = nothing joins it to the edge before it; flip = the vehicle's left is the path's right.
 struct PathEdge
 {
 	Vector3 l, r;
-	float   tile, fade;
-	Int     src;
-	Bool    cut, flip;
+	float   tile, v, along, keep, f;
+	Int     a, b;
+	Int     cut;	// PathCut
+	Bool    flip;	// it backs up
 };
-static PathEdge s_path[PATH_MAX_EDGES];
-static Int      s_pathCount = 0;
-static Int      s_pathCuts  = 0;		// runs after the first: two empty pairs each
-static float    s_pathHalf  = 0.0f;		// half the track's width
 
-// One run of kept edges, for pathStroke and pathEmit: centres, the ground's rise per unit along the stored edge, segment k (k to k + 1).
-struct PathRun
+struct TreadPath
 {
-	float x[ROUND_MAX_STORED], y[ROUND_MAX_STORED], z[ROUND_MAX_STORED], gx[ROUND_MAX_STORED], gy[ROUND_MAX_STORED];
-	float tile[ROUND_MAX_STORED], fade[ROUND_MAX_STORED];
-	Int   src[ROUND_MAX_STORED];
-	float seg[ROUND_MAX_STORED], dx[ROUND_MAX_STORED], dy[ROUND_MAX_STORED];
-	float h;
-	Bool  flip;
+	std::vector<PathEdge> edges;
+	Int       first;		// the oldest edge still drawn
+	Int       laid;			// the edges before it are final
+	Int       faded;		// from here to 'laid' a break's fade is on the final edges, not final itself
+	Int       newest;		// the newest stored edge's number, its ends (they name the track) and its V
+	Vector3   endL, endR;
+	float     endV;
+	PathPoint last;			// that edge
+	PathPoint from, at;		// the path's last two final points
+	float     inX, inY, inLen, inUsed;	// the segment between them, and what the corner at its start took
+	float     half;			// half the track's width
+	Bool      hasIn, flip, jumped;		// from is there; the run is laid backing up; at is where a jump ended
+	Bool      rounded, broken;		// the corner at 'at' as it was laid while the vehicle was still there
+	float     pinX, pinY, pinSide;		// where a sharp corner's two inner lines meet
+	float     pinLeft, pinNext;		// how far past 'at' the inner ends still stay there; the same past the point being laid
+	UnsignedInt seen;
 };
-static PathRun s_run;
+static TreadPath  *s_paths[PATH_MAX_TRACKS];
+static Int         s_pathCount = 0;
+static Int         s_order[PATH_MAX_TRACKS];	// the paths in the order the tracks were written last frame
+static Int         s_orderCount = 0;
+static UnsignedInt s_frame = 0;
 
-static float pathDist(const Vector3 &a, const Vector3 &b)
+static float pathDist(const PathPoint &a, const PathPoint &b)
 {
-	const float dx = b.X - a.X;
-	const float dy = b.Y - a.Y;
+	const float dx = b.x - a.x;
+	const float dy = b.y - a.y;
 	return sqrtf(dx * dx + dy * dy);
 }
 
-// The cosine of the turn between stored edges a and b (the vehicle's facing).
-static float pathTurnCos(const Vector3 *left, const Vector3 *right, Int a, Int b)
+static PathPoint pathPoint(const Vector3 &l, const Vector3 &r, Int src)
 {
-	const float ax = left[a].X - right[a].X;
-	const float ay = left[a].Y - right[a].Y;
-	const float bx = left[b].X - right[b].X;
-	const float by = left[b].Y - right[b].Y;
-	const float la = sqrtf(ax * ax + ay * ay);
-	const float lb = sqrtf(bx * bx + by * by);
-	return (la > 1.0e-6f && lb > 1.0e-6f) ? (ax * bx + ay * by) / (la * lb) : 1.0f;
+	const float ex = r.X - l.X;
+	const float ey = r.Y - l.Y;
+	const float e2 = ex * ex + ey * ey;
+	const float rise = (e2 > 1.0e-6f) ? (r.Z - l.Z) / e2 : 0.0f;
+	const float inv = (e2 > 1.0e-6f) ? 1.0f / sqrtf(e2) : 0.0f;
+	PathPoint p;
+	p.x = 0.5f * (l.X + r.X);
+	p.y = 0.5f * (l.Y + r.Y);
+	p.z = 0.5f * (l.Z + r.Z);
+	p.gx = ex * rise;
+	p.gy = ey * rise;
+	p.lx = -ex * inv;
+	p.ly = -ey * inv;
+	p.tile = 0.0f;
+	p.src = src;
+	return p;
 }
 
-// An edge at (cx, cy) heading (ux, uy), on segment j at s from its start. pivot: its inner end (side 1 the left, -1 the right) at (qx, qy).
-static void pathEmit(float cx, float cy, float ux, float uy, Int j, float s, Bool pivot, float qx, float qy, float side, Bool cut)
+static Bool pathNear(const Vector3 &a, const Vector3 &b)
 {
-	if (s_pathCount >= PATH_MAX_EDGES)
-		return;
-	const PathRun &R = s_run;
-	const float f = (R.seg[j] > 1.0e-6f) ? s / R.seg[j] : 0.0f;
-	const float zc = R.z[j] + (R.z[j + 1] - R.z[j]) * f;
-	const float gx = R.gx[j] + (R.gx[j + 1] - R.gx[j]) * f;
-	const float gy = R.gy[j] + (R.gy[j + 1] - R.gy[j]) * f;
-	float lx = cx - uy * R.h;	// the path's left is (-uy, ux)
-	float ly = cy + ux * R.h;
-	float rx = cx + uy * R.h;
-	float ry = cy - ux * R.h;
-	if (pivot && side > 0.0f)
+	return (fabsf(a.X - b.X) + fabsf(a.Y - b.Y) < 0.02f) ? TRUE : FALSE;
+}
+
+static float pathFadeIn(const TreadPath &T, const PathEdge &e)
+{
+	return (e.along < T.half) ? e.along / T.half : 1.0f;
+}
+
+static void pathPush(TreadPath &T, PathEdge &e)
+{
+	if (e.cut == CUT_NONE && !T.edges.empty() && pathNear(T.edges.back().l, e.l) && pathNear(T.edges.back().r, e.r))
+		return;		// the edge is there already
+	if (e.cut == CUT_RUN || T.edges.empty())
+		e.along = (e.cut == CUT_RUN && (T.hasIn || T.jumped)) ? 0.0f : 1.0e6f;	// a run after a break fades in over half the width
+	else
+	{
+		const PathEdge &p = T.edges.back();
+		const Vector3 d = (e.l + e.r - p.l - p.r) * 0.5f;
+		e.along = p.along + sqrtf(d.X * d.X + d.Y * d.Y);
+	}
+	const float f = fmodf(e.tile, 2.0f);
+	e.v = (f <= 1.0f) ? f : 2.0f - f;	// the tile mirrored
+	e.keep = pathFadeIn(T, e);
+	T.edges.push_back(e);
+}
+
+// An edge at (cx, cy) heading (ux, uy), on the segment p0 to p1 at f of its length. side: its left end (1) or its right (-1) at (qx, qy).
+static void pathEmit(TreadPath &T, const PathPoint &p0, const PathPoint &p1, float f, float cx, float cy, float ux, float uy, Bool flip,
+	Int cut, float side = 0.0f, float qx = 0.0f, float qy = 0.0f)
+{
+	const float zc = p0.z + (p1.z - p0.z) * f;
+	const float ul = sqrtf(ux * ux + uy * uy);
+	ux /= ul;
+	uy /= ul;
+	const float gx = p0.gx + (p1.gx - p0.gx) * f;
+	const float gy = p0.gy + (p1.gy - p0.gy) * f;
+	float lx = cx - uy * T.half;	// the path's left is (-uy, ux)
+	float ly = cy + ux * T.half;
+	float rx = cx + uy * T.half;
+	float ry = cy - ux * T.half;
+	if (side > 0.0f)
 	{
 		lx = qx;
 		ly = qy;
 	}
-	else if (pivot)
+	else if (side < 0.0f)
 	{
 		rx = qx;
 		ry = qy;
 	}
-	const Vector3 l(lx, ly, zc + gx * (lx - cx) + gy * (ly - cy));
-	const Vector3 r(rx, ry, zc + gx * (rx - cx) + gy * (ry - cy));
-	const float tile = R.tile[j] + (R.tile[j + 1] - R.tile[j]) * f;
-	const float fade = R.fade[j] + (R.fade[j + 1] - R.fade[j]) * f;
-	// V is the tile mirrored, interpolated straight between edges: an edge at each whole tile crossed keeps the pattern from folding
-	if (!cut && s_pathCount > 0)
-	{
-		const PathEdge p = s_path[s_pathCount - 1];
-		const float step = (tile >= p.tile) ? 1.0f : -1.0f;
-		for (float w = (step > 0.0f) ? floorf(p.tile) + 1.0f : ceilf(p.tile) - 1.0f; (w - tile) * step < -1.0e-4f &&
-			s_pathCount < PATH_MAX_EDGES - 1; w += step)
-		{
-			const float u = (w - p.tile) / (tile - p.tile);
-			PathEdge &m = s_path[s_pathCount++];
-			m = p;
-			m.cut = FALSE;
-			m.l = p.l + (l - p.l) * u;
-			m.r = p.r + (r - p.r) * u;
-			m.tile = w;
-			m.fade = p.fade + (fade - p.fade) * u;
-		}
-	}
-	PathEdge &e = s_path[s_pathCount++];
-	e.l = l;
-	e.r = r;
-	e.tile = tile;
-	e.fade = fade;
-	e.src = R.src[j];
+	PathEdge e;
+	e.l.Set(lx, ly, zc + gx * (lx - cx) + gy * (ly - cy));
+	e.r.Set(rx, ry, zc + gx * (rx - cx) + gy * (ry - cy));
+	e.tile = p0.tile + (p1.tile - p0.tile) * f;
+	e.f = f;
+	e.a = p0.src;
+	e.b = p1.src;
 	e.cut = cut;
-	e.flip = R.flip;
-	if (cut && s_pathCount > 1)
-		++s_pathCuts;
+	e.flip = flip;
+	// V is the tile mirrored, interpolated straight between edges: an edge at each whole tile crossed keeps the pattern from folding
+	if (cut == CUT_NONE && !T.edges.empty())
+	{
+		const PathEdge p = T.edges.back();
+		for (float w = floorf(p.tile + 1.0e-3f) + 1.0f; w < e.tile - 1.0e-3f; w += 1.0f)
+		{
+			const float u = (w - p.tile) / (e.tile - p.tile);
+			PathEdge m = e;
+			m.l = p.l + (e.l - p.l) * u;
+			m.r = p.r + (e.r - p.r) * u;
+			m.tile = w;
+			m.f = (p.a == e.a) ? p.f + (e.f - p.f) * u : e.f * u;
+			pathPush(T, m);
+		}
+	}
+	pathPush(T, e);
 }
 
-// One run of kept edges (idx): straight pieces, each corner rounded with the largest circular arc its segments leave room for, every
-// edge square to the path. An arc tighter than half the width would run its inner ends backwards: they pivot on one point instead.
-static void pathStroke(const Vector3 *left, const Vector3 *right, const float *tile, const float *fade, const Int *idx, Int count, float h)
+// The corner at T.at, t of each segment rounded with a circular arc, laid no further than upTo past the corner: the vehicle is there.
+// An arc tighter than half the width would run its inner ends backwards: they stay where the two inner lines meet, or on the arc's first
+// one when the way to the corner is too short for that. Returns how much of the way on it takes.
+static float pathArc(TreadPath &T, const PathPoint &to, float dx, float dy, float len, float ang, float sgn, float t, float upTo)
 {
-	PathRun &R = s_run;
-	R.h = h;
-	Int m = 0;
-	for (Int k = 0; k < count; ++k)
+	const PathPoint &at = T.at;
+	const float tanHalf = tanf(0.5f * ang);
+	const float rad = t / tanHalf;
+	const float sx = at.x - T.inX * t;		// it starts t before the corner, round a centre on the inner side
+	const float sy = at.y - T.inY * t;
+	const float ox = sx - T.inY * sgn * rad;
+	const float oy = sy + T.inX * sgn * rad;
+	const Bool pivot = (rad < 0.999f * T.half) ? TRUE : FALSE;
+	const float meet = T.half * tanHalf;	// the inner lines meet this far before and after the corner
+	const Bool sharp = (pivot && meet <= T.inLen - T.inUsed && meet <= 2.0f * T.half) ? TRUE : FALSE;
+	const float side = pivot ? sgn : 0.0f;
+	const float back = sharp ? meet : t;
+	const float qx = at.x - T.inX * back - T.inY * sgn * T.half;
+	const float qy = at.y - T.inY * back + T.inX * sgn * T.half;
+	if (sharp)
+		pathEmit(T, T.from, at, 1.0f - meet / T.inLen, at.x - T.inX * meet, at.y - T.inY * meet, T.inX, T.inY, T.flip, CUT_NONE);
+	float step = 2.0f * sqrtf(2.0f * PATH_SAG / (rad + T.half));	// a longer arc would leave its chord by more than PATH_SAG
+	step = (step < PATH_ARC_STEP * PATH_DEG) ? step : PATH_ARC_STEP * PATH_DEG;
+	Int pieces = (Int)ceilf(ang / step);
+	pieces = (pieces < 2) ? 2 : ((pieces > PATH_MAX_ARC) ? PATH_MAX_ARC : pieces);
+	pieces += pieces & 1;	// even: the middle edge sits on the corner's own tile
+	const float v0x = sx - ox;
+	const float v0y = sy - oy;
+	for (Int p = 0; p <= pieces; ++p)
 	{
-		const Vector3 &l = left[idx[k]];
-		const Vector3 &r = right[idx[k]];
-		const float cx = 0.5f * (l.X + r.X);
-		const float cy = 0.5f * (l.Y + r.Y);
-		if (m > 0 && fabsf(cx - R.x[m - 1]) + fabsf(cy - R.y[m - 1]) < 1.0e-3f)
-			continue;	// a point on the last one: no segment to lay
-		const float ex = r.X - l.X;
-		const float ey = r.Y - l.Y;
-		const float e2 = ex * ex + ey * ey;
-		const float rise = (e2 > 1.0e-6f) ? (r.Z - l.Z) / e2 : 0.0f;
-		R.x[m] = cx;
-		R.y[m] = cy;
-		R.z[m] = 0.5f * (l.Z + r.Z);
-		R.gx[m] = ex * rise;
-		R.gy[m] = ey * rise;
-		R.tile[m] = tile[idx[k]];
-		R.fade[m] = fade[idx[k]];
-		R.src[m] = idx[k];
-		++m;
+		const float g = (float)p / (float)pieces;
+		const float ca = cosf(sgn * ang * g);
+		const float sa = sinf(sgn * ang * g);
+		const float x = 2.0f * t * g - t;		// the arc laid over [corner - t, corner + t], for the pattern and the fade
+		if (x > upTo + 1.0e-3f)
+			return t;
+		const float ex = ox + v0x * ca - v0y * sa;
+		const float ey = oy + v0x * sa + v0y * ca;
+		const float ux = T.inX * ca - T.inY * sa;
+		const float uy = T.inX * sa + T.inY * ca;
+		if (x < 0.0f)
+			pathEmit(T, T.from, at, 1.0f + x / T.inLen, ex, ey, ux, uy, T.flip, CUT_NONE, side, qx, qy);
+		else
+			pathEmit(T, at, to, x / len, ex, ey, ux, uy, T.flip, CUT_NONE, side, qx, qy);
 	}
-	if (m < 2)
+	if (!pivot)
+		return t;
+	const float on = sharp ? meet : t;
+	if (on <= len)
+	{
+		pathEmit(T, at, to, on / len, at.x + dx * on, at.y + dy * on, dx, dy, T.flip, sharp ? CUT_NONE : CUT_WEDGE);	// full width again
+		return on;
+	}
+	T.pinX = qx;	// not on this segment
+	T.pinY = qy;
+	T.pinSide = sgn;
+	T.pinNext = on - len;
+	return len;
+}
+
+// A run's end at a turn round or where the vehicle backs up fades over half the width, as 2003 fades a track that starts again:
+// two cut ends laid over each other read as planks, not as a turn.
+static void pathFadeEnd(TreadPath &T)
+{
+	if (T.edges.empty())
 		return;
-	for (Int k = 0; k + 1 < m; ++k)
+	const float end = T.edges.back().along;
+	for (Int e = (Int)T.edges.size() - 1; e >= T.first; --e)
 	{
-		const float ddx = R.x[k + 1] - R.x[k];
-		const float ddy = R.y[k + 1] - R.y[k];
-		R.seg[k] = sqrtf(ddx * ddx + ddy * ddy);
-		R.dx[k] = ddx / R.seg[k];
-		R.dy[k] = ddy / R.seg[k];
+		PathEdge &pe = T.edges[e];
+		const float k = (end - pe.along) / T.half;
+		if (k >= 1.0f)
+			break;
+		if (k < pe.keep)
+			pe.keep = k;
+		if (e < T.faded)
+			T.faded = e;
+		if (pe.cut == CUT_RUN)
+			break;
 	}
-	const Vector3 vehicleLeft = left[R.src[0]] - right[R.src[0]];
-	R.flip = (R.dx[0] * vehicleLeft.Y - R.dy[0] * vehicleLeft.X < 0.0f) ? TRUE : FALSE;
-
-	// The corners: the turn, its side, tan(turn / 2) - an arc of radius r needs r * that of each segment.
-	static float ang[ROUND_MAX_STORED], sgn[ROUND_MAX_STORED], need[ROUND_MAX_STORED], t[ROUND_MAX_STORED];
-	static float shareA[ROUND_MAX_STORED], shareB[ROUND_MAX_STORED];	// segment j: its start corner's part, its end corner's
-	for (Int k = 0; k < m; ++k)
-	{
-		ang[k] = sgn[k] = need[k] = t[k] = 0.0f;
-		if (k == 0 || k == m - 1)
-			continue;
-		float c = R.dx[k - 1] * R.dx[k] + R.dy[k - 1] * R.dy[k];
-		c = (c > 1.0f) ? 1.0f : ((c < -1.0f) ? -1.0f : c);
-		ang[k] = acosf(c);
-		sgn[k] = (R.dx[k - 1] * R.dy[k] - R.dy[k - 1] * R.dx[k] > 0.0f) ? 1.0f : -1.0f;
-		need[k] = (ang[k] > 0.5f * PATH_DEG) ? tanf(0.5f * ang[k]) : 0.0f;
-	}
-	// Each segment shared by its two corners: by need (both arcs one radius) when that radius clears half the width; else the
-	// gentler corner first takes a radius of h (it stays clean) and the sharper one the rest.
-	for (Int j = 0; j + 1 < m; ++j)
-	{
-		const float na = need[j];
-		const float nb = need[j + 1];
-		shareA[j] = shareB[j] = 0.0f;
-		if (na + nb <= 0.0f)
-			continue;
-		if (na <= 0.0f || nb <= 0.0f || R.seg[j] >= h * (na + nb))
-			shareA[j] = R.seg[j] * na / (na + nb);
-		else if (na <= nb)
-			shareA[j] = (h * na < R.seg[j]) ? h * na : R.seg[j];
-		else
-			shareA[j] = R.seg[j] - ((h * nb < R.seg[j]) ? h * nb : R.seg[j]);
-		shareB[j] = R.seg[j] - shareA[j];
-	}
-	for (Int k = 1; k + 1 < m; ++k)
-		if (need[k] > 0.0f)
-			t[k] = (shareB[k - 1] < shareA[k]) ? shareB[k - 1] : shareA[k];
-
-	pathEmit(R.x[0], R.y[0], R.dx[0], R.dy[0], 0, 0.0f, FALSE, 0.0f, 0.0f, 0.0f, TRUE);
-	for (Int k = 1; k + 1 < m; ++k)
-	{
-		const float d1x = R.dx[k - 1];
-		const float d1y = R.dy[k - 1];
-		const float d2x = R.dx[k];
-		const float d2y = R.dy[k];
-		if (need[k] <= 0.0f || t[k] <= 1.0e-4f)
-		{
-			pathEmit(R.x[k], R.y[k], d2x, d2y, k, 0.0f, FALSE, 0.0f, 0.0f, 0.0f, FALSE);
-			continue;
-		}
-		const float rad = t[k] / need[k];
-		const float t1x = R.x[k] - d1x * t[k];		// the arc starts t before the corner, round a centre on the inner side
-		const float t1y = R.y[k] - d1y * t[k];
-		const float ox = t1x - d1y * sgn[k] * rad;
-		const float oy = t1y + d1x * sgn[k] * rad;
-		Bool pivot = FALSE;
-		float qx = 0.0f;
-		float qy = 0.0f;
-		float after = -1.0f;
-		if (rad < 0.999f * h)
-		{
-			pivot = TRUE;
-			const float a = h * need[k];	// the two inner lines meet a before and a after the corner
-			if (a < R.seg[k - 1] - t[k - 1] - 1.0e-3f && a < R.seg[k] - t[k + 1] - 1.0e-3f)
-			{
-				// both reach it: the inner ends stop there - a sharp inner edge, the lanes round it
-				const float sc = sgn[k] * h / (1.0f + d1x * d2x + d1y * d2y);
-				qx = R.x[k] - (d1y + d2y) * sc;
-				qy = R.y[k] + (d1x + d2x) * sc;
-				pathEmit(R.x[k] - d1x * a, R.y[k] - d1y * a, d1x, d1y, k - 1, R.seg[k - 1] - a, FALSE, 0.0f, 0.0f, 0.0f, FALSE);
-				after = a;
-			}
-			else
-			{
-				// they cross behind the corner (a sharp turn on short segments): the inner ends pivot on the arc's first one
-				qx = t1x - d1y * sgn[k] * h;
-				qy = t1y + d1x * sgn[k] * h;
-			}
-		}
-		Int pieces = (Int)ceilf(ang[k] / (PATH_ARC_STEP * PATH_DEG));
-		pieces = (pieces < 2) ? 2 : ((pieces > PATH_MAX_ARC) ? PATH_MAX_ARC : pieces);
-		pieces += pieces & 1;	// even: the middle edge sits on the corner's own tile
-		const float v0x = t1x - ox;
-		const float v0y = t1y - oy;
-		for (Int p = 0; p <= pieces; ++p)
-		{
-			const float f = (float)p / (float)pieces;
-			const float ca = cosf(sgn[k] * ang[k] * f);
-			const float sa = sinf(sgn[k] * ang[k] * f);
-			const float x = 2.0f * t[k] * f - t[k];		// the arc laid over [corner - t, corner + t], for the pattern and the fade
-			pathEmit(ox + v0x * ca - v0y * sa, oy + v0x * sa + v0y * ca, d1x * ca - d1y * sa, d1x * sa + d1y * ca,
-				(x < 0.0f) ? k - 1 : k, (x < 0.0f) ? R.seg[k - 1] + x : x, pivot, qx, qy, sgn[k], FALSE);
-		}
-		if (after >= 0.0f)
-			pathEmit(R.x[k] + d2x * after, R.y[k] + d2y * after, d2x, d2y, k, after, FALSE, 0.0f, 0.0f, 0.0f, FALSE);	// inner end at the meeting point
-		else if (pivot)
-			pathEmit(R.x[k] + d2x * t[k], R.y[k] + d2y * t[k], d2x, d2y, k, t[k], FALSE, 0.0f, 0.0f, 0.0f, FALSE);	// full width: an empty quad back out
-	}
-	pathEmit(R.x[m - 1], R.y[m - 1], R.dx[m - 2], R.dy[m - 2], m - 2, R.seg[m - 2], FALSE, 0.0f, 0.0f, 0.0f, FALSE);
 }
 
-// The kept edges and their runs. A gap breaks the strip; so do a corner over 135 degrees, the vehicle's left crossing to the path's
-// other side (backing up) and a turn round on the spot. markFrom: the stored edge the last two segments start at.
-static Bool pathBuild(const Vector3 *left, const Vector3 *right, const float *v, const float *fade, Int count, float spacing, Int &markFrom)
+// How much of its two segments the corner at T.at takes: half the way on, more when half the width needs it (the next corner finds the
+// rest), and no more than the corner before left of the way there. c = the turn's cosine, ang = the turn.
+static float pathCorner(const TreadPath &T, float c, float len, float &ang)
 {
-	static Vector3 centre[ROUND_MAX_STORED];
-	static float tile[ROUND_MAX_STORED];
-	static float along[ROUND_MAX_STORED];	// the centre's way from the oldest edge
-	static Bool travel[ROUND_MAX_STORED];	// W3DTerrainTracks flipped V here (an edge laid turning copies it)
-	static Int nextTravel[ROUND_MAX_STORED];
-	static Int prevTravel[ROUND_MAX_STORED];	// Ronin @feature 10/11/2026 DX9: the travel edge at or before each
-	static Int keep[ROUND_MAX_STORED];
-	static Bool cut[ROUND_MAX_STORED];
-	s_pathCount = 0;
-	s_pathCuts = 0;
-	float width = 0.0f;
-	for (Int i = 0; i < count; ++i)
-	{
-		centre[i] = (left[i] + right[i]) * 0.5f;
-		width += pathDist(left[i], right[i]);
-		along[i] = (i == 0) ? 0.0f : along[i - 1] + pathDist(centre[i], centre[i - 1]);
-		travel[i] = (i == 0 || fabsf(v[i] - v[i - 1]) > 0.5f) ? TRUE : FALSE;
-		prevTravel[i] = (travel[i] || i == 0) ? i : prevTravel[i - 1];
-	}
-	for (Int i = count - 1, n = count; i >= 0; --i)
-	{
-		nextTravel[i] = n;
-		if (travel[i])
-			n = i;
-	}
-	// The pattern's tile, whole and of V's parity at each travel edge. Between two, an odd number of tiles nearest the way the centre went
-	// (a creep or a tight turn lays only edges that copy V): spread by distance, so no stretch of track freezes one texel row.
-	Int prior = 0;	// the last travel edge
-	tile[0] = v[0];
-	for (Int i = 1; i < count; ++i)
-	{
-		const Int next = nextTravel[i - 1];	// the travel edge after it, if any
-		const float span = (next < count) ? along[next] - along[prior] : 0.0f;
-		const float tiles = 2.0f * floorf(0.5f * (span / spacing - 1.0f) + 0.5f) + 1.0f;
-		if (next >= count)
-			tile[i] = tile[prior] + (along[i] - along[prior]) / spacing;	// past the newest travel edge: by distance
-		else
-			tile[i] = tile[prior] + ((tiles > 1.0f) ? tiles : 1.0f) * ((span > 1.0e-3f) ? (along[i] - along[prior]) / span : 1.0f);
-		if (travel[i])
-			prior = i;
-	}
-	const float h = 0.5f * width / (float)count;
-	if (h < 0.01f)
-		return FALSE;
-	s_pathHalf = h;
-	const float inPlace = PATH_IN_PLACE * spacing;
-	const float keepLen = PATH_KEEP * spacing;
-	const float gap = PATH_GAP * spacing;
-	Int kept = 1;
-	keep[0] = 0;
-	cut[0] = TRUE;
-	for (Int i = 1; i < count; )
-	{
-		Int j = i;
-		while (j < count && pathDist(centre[j], centre[j - 1]) < inPlace)
-			++j;
-		if (j > i)
-		{
-			// edges i to j - 1 stood at edge i - 1, turning. A turn round - over 135 degrees, travel edge to travel edge (or the newest) - takes no
-			// arc: the strip ends there and starts again after it. A lesser turn merges into the corner.
-			const Int after = (nextTravel[j - 1] < count) ? nextTravel[j - 1] : count - 1;
-			if (pathTurnCos(left, right, prevTravel[i - 1], after) < PATH_COS_BREAK)
-			{
-				if (keep[kept - 1] != i - 1 && pathDist(centre[i - 1], centre[keep[kept - 1]]) > 1.0e-3f)
-				{
-					keep[kept] = i - 1;
-					cut[kept++] = FALSE;
-				}
-				keep[kept] = j - 1;
-				cut[kept++] = TRUE;
-			}
-			i = j;
-			continue;
-		}
-		const float dl = pathDist(centre[i], centre[keep[kept - 1]]);
-		if (dl > gap || (dl > 1.0e-3f && (dl >= keepLen || travel[i])))
-		{
-			keep[kept] = i;
-			cut[kept++] = (dl > gap) ? TRUE : FALSE;
-		}
-		++i;
-	}
-	// the newest edge ends the strip: under the vehicle
-	const Int last = count - 1;
-	if (keep[kept - 1] != last)
-	{
-		const float dl = pathDist(centre[last], centre[keep[kept - 1]]);
-		if (kept > 1 && !cut[kept - 1] && dl < keepLen && !travel[last] && !travel[keep[kept - 1]])
-			keep[kept - 1] = last;
-		else if (dl > 1.0e-3f)
-		{
-			keep[kept] = last;
-			cut[kept++] = (dl > gap) ? TRUE : FALSE;
-		}
-	}
-	markFrom = keep[(kept >= 3) ? kept - 3 : 0];
-
-	Int start = 0;
-	for (Int k = 0; k < kept; ++k)
-	{
-		const Bool end = (k + 1 >= kept || cut[k + 1]) ? TRUE : FALSE;
-		Bool split = FALSE;
-		if (!end && k > start)
-		{
-			const Vector3 a = centre[keep[k]] - centre[keep[k - 1]];
-			const Vector3 b = centre[keep[k + 1]] - centre[keep[k]];
-			const float la = sqrtf(a.X * a.X + a.Y * a.Y);
-			const float lb = sqrtf(b.X * b.X + b.Y * b.Y);
-			const Vector3 va = left[keep[k]] - right[keep[k]];
-			const Vector3 vb = left[keep[k + 1]] - right[keep[k + 1]];
-			const Bool sideA = (a.X * va.Y - a.Y * va.X >= 0.0f) ? TRUE : FALSE;	// the vehicle's left on the path's left
-			const Bool sideB = (b.X * vb.Y - b.Y * vb.X >= 0.0f) ? TRUE : FALSE;
-			split = (la > 1.0e-6f && lb > 1.0e-6f && ((a.X * b.X + a.Y * b.Y) < PATH_COS_BREAK * la * lb || sideA != sideB)) ? TRUE : FALSE;
-		}
-		if (end || split)
-		{
-			pathStroke(left, right, tile, fade, keep + start, k - start + 1, h);
-			start = end ? k + 1 : k;
-		}
-	}
-	return TRUE;	// nothing laid (a spin on the spot only) draws nothing
+	ang = (c < 1.0f) ? acosf(c) : 0.0f;
+	if (ang <= PATH_ARC_MIN * PATH_DEG)
+		return 0.0f;
+	const float need = PATH_ROUND * T.half * tanf(0.5f * ang);
+	const float room = T.inLen - T.inUsed;
+	float t = 0.5f * len;
+	if (need > t)
+		t = (need < len) ? need : len;
+	t = (t < room) ? t : room;
+	return (t > 1.0e-3f) ? t : 0.0f;
 }
 
-// ---- Ronin @bugfix 10/11/2026 DX9: the pieces a track gained this frame (its newest edge is new), for R3DTaa's velocity pass. ----
+// The run ends at T.at, faded out where the vehicle turned round.
+static void pathEndRun(TreadPath &T, Bool fades)
+{
+	pathEmit(T, T.from, T.at, 1.0f, T.at.x, T.at.y, T.inX, T.inY, T.flip, CUT_NONE, (T.pinLeft > 0.0f) ? T.pinSide : 0.0f,
+		T.pinX, T.pinY);
+	if (fades)
+		pathFadeEnd(T);
+}
+
+static void pathEnd(TreadPath &T, float dx, float dy, float spacing);
+
+// The strip on from the path's last final point to n, square to the way there. stays: n becomes the path's last point, and the strip up
+// to the end of the corner before it stays as it is laid here.
+static void pathLay(TreadPath &T, PathPoint n, float spacing, Bool stays)
+{
+	const float len = pathDist(T.at, n);
+	const float dx = (n.x - T.at.x) / len;
+	const float dy = (n.y - T.at.y) / len;
+	const float tiles = len / spacing;
+	n.tile = T.at.tile + tiles;
+	if (stays)
+	{
+		// the pattern ends the segment on a whole tile, or comes nearer to one
+		const float whole = floorf(n.tile + 0.5f) - n.tile;
+		const float most = PATH_TILE_SNAP * tiles;
+		n.tile = (fabsf(whole) <= most) ? floorf(n.tile + 0.5f) : n.tile + ((whole > 0.0f) ? most : -most);
+	}
+	const Bool gap = (len > PATH_GAP * spacing) ? TRUE : FALSE;
+	const float side = dx * n.ly - dy * n.lx;	// > 0: the vehicle's left on the path's left
+	const Bool other = (side < 0.0f) ? TRUE : FALSE;
+	const float c = T.hasIn ? T.inX * dx + T.inY * dy : 1.0f;
+	Bool flip = T.flip;
+	float used = 0.0f;
+	Bool open = TRUE;	// the strip goes on past the corner, up to n
+	T.pinNext = 0.0f;
+	const Bool rounds = (T.hasIn && !gap && !T.broken && c >= (T.rounded ? PATH_COS_MAX : PATH_COS_BREAK) &&
+		(other == T.flip || fabsf(side) < PATH_SIDE)) ? TRUE : FALSE;
+	if (rounds)
+	{
+		float ang;
+		used = pathCorner(T, c, (stays || len > spacing) ? len : spacing, ang);	// it goes on: the corner as it will be
+		if (used > 0.0f)
+		{
+			open = (used <= len) ? TRUE : FALSE;
+			used = pathArc(T, n, dx, dy, len, ang, (T.inX * dy - T.inY * dx > 0.0f) ? 1.0f : -1.0f, used, len);
+		}
+		else
+		{
+			const Bool pinned = (T.pinLeft > 0.0f && ang < PATH_PIN_TURN * PATH_DEG) ? TRUE : FALSE;	// it leaves a sharp corner
+			pathEmit(T, T.at, n, 0.0f, T.at.x, T.at.y, T.inX + dx, T.inY + dy, flip, CUT_NONE, pinned ? T.pinSide : 0.0f,
+				T.pinX, T.pinY);
+			if (pinned && T.pinLeft < len)
+				pathEmit(T, T.at, n, T.pinLeft / len, T.at.x + dx * T.pinLeft, T.at.y + dy * T.pinLeft, dx, dy, flip, CUT_NONE);
+			else if (pinned)
+				T.pinNext = T.pinLeft - len;
+			used = pinned ? ((T.pinLeft < len) ? T.pinLeft : len) : 0.0f;
+		}
+	}
+	else
+	{
+		if (T.hasIn)
+			pathEndRun(T, !gap);
+		if (gap)
+		{
+			// a jump: the vehicle was not seen on the way; the marks it left stay as they are
+			T.at = n;
+			T.hasIn = T.rounded = T.broken = FALSE;
+			T.jumped = TRUE;
+			T.pinLeft = 0.0f;
+			T.laid = T.faded = (Int)T.edges.size();
+			return;
+		}
+		flip = other;
+		pathEmit(T, T.at, n, 0.0f, T.at.x, T.at.y, dx, dy, flip, CUT_RUN);
+	}
+	const Int laid = (Int)T.edges.size();
+	if (!stays)
+	{
+		if (open)
+			pathEmit(T, T.at, n, 1.0f, n.x, n.y, dx, dy, flip, CUT_NONE, (T.pinNext > 0.0f) ? T.pinSide : 0.0f,
+				T.pinX, T.pinY);
+		return;
+	}
+	T.laid = T.faded = laid;
+	T.from = T.at;
+	T.at = n;
+	T.inX = dx;
+	T.inY = dy;
+	T.inLen = len;
+	T.inUsed = used;
+	T.pinLeft = T.pinNext;
+	T.hasIn = TRUE;
+	T.jumped = T.rounded = T.broken = FALSE;
+	T.flip = flip;
+	pathEnd(T, dx, dy, spacing);
+}
+
+// The strip's end at the path's last point, where the vehicle is: the first half of the corner it takes there on its way to (dx, dy).
+static void pathEnd(TreadPath &T, float dx, float dy, float spacing)
+{
+	float ang;
+	const float used = pathCorner(T, T.inX * dx + T.inY * dy, spacing, ang);
+	if (used > 0.0f)
+		pathArc(T, T.at, dx, dy, spacing, ang, (T.inX * dy - T.inY * dx > 0.0f) ? 1.0f : -1.0f, used, 0.0f);
+	else
+		pathEndRun(T, FALSE);
+}
+
+// It stands there and turns: it leaves the way it faces (n), and the corner is decided while it covers the place.
+static void pathStand(TreadPath &T, const PathPoint &n, float spacing)
+{
+	if (!T.hasIn)
+		return;
+	const float dx = T.flip ? -n.ly : n.ly;
+	const float dy = T.flip ? n.lx : -n.lx;
+	T.broken = (T.inX * dx + T.inY * dy < PATH_COS_BREAK) ? TRUE : FALSE;
+	T.rounded = !T.broken;
+	if (T.broken)
+		pathEndRun(T, TRUE);
+	else
+		pathEnd(T, dx, dy, spacing);
+}
+
+// It turns where it stands, at p: that place becomes a point of the path, its corner decided while the vehicle covers it. When the way
+// there from the path's last point goes straight on, p takes that point's place: the corner gets the whole way for its arc.
+static void pathTurnAt(TreadPath &T, const PathPoint &p, float spacing)
+{
+	const float len = pathDist(T.at, p);
+	const float c = T.hasIn ? (T.inX * (p.x - T.at.x) + T.inY * (p.y - T.at.y)) / len : 0.0f;
+	if (c < PATH_COS_AHEAD || len > spacing || T.edges.empty())
+	{
+		pathLay(T, p, spacing, TRUE);
+		return;
+	}
+	const float tile = T.at.tile + len / spacing;
+	T.at = p;
+	T.at.tile = tile;
+	T.pinLeft = 0.0f;
+	T.inLen = pathDist(T.from, p);
+	T.inX = (p.x - T.from.x) / T.inLen;
+	T.inY = (p.y - T.from.y) / T.inLen;
+}
+
+// A stored edge the track gained.
+static void pathAdd(TreadPath &T, const Vector3 &l, const Vector3 &r, float v, float spacing)
+{
+	PathPoint n = pathPoint(l, r, ++T.newest);
+	const float half = 0.5f * (r - l).Length();
+	if (half > T.half)
+		T.half = half;		// the track's own width: an edge on a slope is narrower
+	if (T.newest == 0)
+		T.at = n;
+	else
+	{
+		T.edges.resize(T.laid);
+		if (T.first > T.laid)
+			T.first = T.laid;
+		for (Int e = T.faded; e < T.laid; ++e)
+			T.edges[e].keep = pathFadeIn(T, T.edges[e]);
+		T.faded = T.laid;
+		const Bool travel = (fabsf(v - T.endV) > 0.5f) ? TRUE : FALSE;	// an edge laid turning copies the last one's V
+		if (!travel && pathDist(n, T.last) < PATH_IN_PLACE * spacing && pathDist(T.last, T.at) >= PATH_NEAR * spacing)
+		{
+			pathTurnAt(T, T.last, spacing);
+			T.edges.resize(T.laid);		// the end it laid there: the stand below lays its own
+		}
+		const float len = pathDist(T.at, n);
+		if (len >= PATH_NEAR * spacing)
+			pathLay(T, n, spacing, (travel || len >= PATH_KEEP * spacing) ? TRUE : FALSE);
+		else
+			pathStand(T, n, spacing);
+	}
+	T.last = n;
+	T.endL = l;
+	T.endR = r;
+	T.endV = v;
+}
+
+// The kept path of the track whose edges these are: its newest edge is the one stored last, or a few back. guess: last frame's.
+static Bool pathIs(const TreadPath &T, const Vector3 *left, const Vector3 *right, Int count, Int &gained)
+{
+	if (T.seen == s_frame)
+		return FALSE;	// another track's, this frame
+	for (gained = 0; gained < count && gained < 4; ++gained)
+	{
+		const Vector3 &l = left[count - 1 - gained];
+		const Vector3 &r = right[count - 1 - gained];
+		if (l.X == T.endL.X && l.Y == T.endL.Y && r.X == T.endR.X && r.Y == T.endR.Y)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static TreadPath *pathFind(const Vector3 *left, const Vector3 *right, Int count, Int guess, Int &index, Int &gained)
+{
+	index = guess;
+	if (guess >= 0 && guess < s_pathCount && pathIs(*s_paths[guess], left, right, count, gained))
+		return s_paths[guess];
+	for (index = 0; index < s_pathCount; ++index)
+		if (pathIs(*s_paths[index], left, right, count, gained))
+			return s_paths[index];
+	// a new track: a path no track has used for a while, or one more
+	Int oldest = -1;
+	for (Int i = 0; i < s_pathCount; ++i)
+		if (s_frame - s_paths[i]->seen > PATH_IDLE_FRAMES && (oldest < 0 || s_paths[i]->seen < s_paths[oldest]->seen))
+			oldest = i;
+	index = oldest;
+	if (oldest < 0)
+	{
+		if (s_pathCount >= PATH_MAX_TRACKS)
+			return NULL;
+		index = s_pathCount++;
+		s_paths[index] = new TreadPath;
+	}
+	TreadPath &T = *s_paths[index];
+	T.edges.clear();
+	T.first = T.laid = T.faded = 0;
+	T.newest = -1;
+	T.half = 0.01f;
+	T.inUsed = T.pinLeft = 0.0f;
+	T.hasIn = T.flip = T.jumped = T.rounded = T.broken = FALSE;
+	gained = count;
+	return &T;
+}
+
+// ---- Ronin @bugfix 10/11/2026 DX9: the pieces laid this frame, for R3DTaa's velocity pass. ----
 
 static Vector3 s_markVerts[TAA_MARK_MAX];	// a triangle list
 static Int     s_markCount = 0;
-static float   s_newestPrev[PATH_MAX_TRACKS][4];	// each track's newest edge last frame (left x y, right x y)
-static float   s_newestCur[PATH_MAX_TRACKS][4];
-static Int     s_newestPrevCount = 0;
-static Int     s_newestCurCount  = 0;
-
-static Bool taaMarkFresh(const Vector3 &l, const Vector3 &r)
-{
-	Bool seen = FALSE;
-	for (Int i = 0; i < s_newestPrevCount && !seen; ++i)
-		seen = (s_newestPrev[i][0] == l.X && s_newestPrev[i][1] == l.Y && s_newestPrev[i][2] == r.X && s_newestPrev[i][3] == r.Y) ? TRUE : FALSE;
-	if (s_newestCurCount < PATH_MAX_TRACKS)
-	{
-		s_newestCur[s_newestCurCount][0] = l.X;
-		s_newestCur[s_newestCurCount][1] = l.Y;
-		s_newestCur[s_newestCurCount][2] = r.X;
-		s_newestCur[s_newestCurCount][3] = r.Y;
-		++s_newestCurCount;
-	}
-	return !seen;
-}
 
 static void taaMarkQuad(const Vector3 &l0, const Vector3 &r0, const Vector3 &l1, const Vector3 &r1)
 {
@@ -669,75 +745,100 @@ Int R3DTreadMarks::takeTaaMarks(const Vector3 **verts)
 	return n;
 }
 
-// Ronin @feature 10/11/2026 DX9: a run's end at a break (a turn round, backing up, a sharp corner) fades over
-// half the width, as 2003 fades a track that starts again: two cut ends laid over each other read as planks, not as a turn.
-static void pathFadeBreakEnds(void)
+// Ronin @perf 30/12/2026 DX9: one vertex pair with its own U; an empty pair breaks the strip.
+static VertexFormatXYZDUV1 *putPair(VertexFormatXYZDUV1 *out, const Vector3 &l, float ul, const Vector3 &r, float ur, float v,
+	UnsignedInt col)
 {
-	static float along[PATH_MAX_EDGES];
-	for (Int s = 0; s < s_pathCount; )
-	{
-		Int t = s + 1;
-		while (t < s_pathCount && !s_path[t].cut)
-			++t;
-		along[s] = 0.0f;
-		for (Int e = s + 1; e < t; ++e)
-			along[e] = along[e - 1] + pathDist((s_path[e].l + s_path[e].r) * 0.5f, (s_path[e - 1].l + s_path[e - 1].r) * 0.5f);
-		for (Int e = s; e < t; ++e)
-		{
-			float k = 1.0f;
-			if (s > 0 && along[e] < k * s_pathHalf)
-				k = along[e] / s_pathHalf;	// it starts at a break
-			if (t < s_pathCount && along[t - 1] - along[e] < k * s_pathHalf)
-				k = (along[t - 1] - along[e]) / s_pathHalf;	// it ends at one
-			s_path[e].fade *= k;
-		}
-		s = t;
-	}
+	out->x = l.X; out->y = l.Y; out->z = l.Z; out->u1 = ul; out->v1 = v; out->diffuse = col; ++out;
+	out->x = r.X; out->y = r.Y; out->z = r.Z; out->u1 = ur; out->v1 = v; out->diffuse = col; ++out;
+	return out;
 }
 
 Int R3DTreadMarks::writeRoundedStrip(const Vector3 *left, const Vector3 *right, const float *v, const float *fade, Int count,
 	float spacing, UnsignedInt diffuseRGB, VertexFormatXYZDUV1 *out, Int maxEdges)
 {
-	VertexFormatXYZDUV1 *const first = out;
-	// Ronin @bugfix 10/11/2026 DX9: the frame's first track: last frame's newest edges are the ones to compare with.
 	if (s_markClosed)
 	{
-		memcpy(s_newestPrev, s_newestCur, sizeof(s_newestCur[0]) * s_newestCurCount);
-		s_newestPrevCount = s_newestCurCount;
-		s_newestCurCount = 0;
+		s_markClosed = FALSE;	// the frame's first track
 		s_markCount = 0;
-		s_markClosed = FALSE;
+		s_orderCount = 0;
+		++s_frame;
 	}
-	const Bool fresh = taaMarkFresh(left[count - 1], right[count - 1]);
-	Int markFrom = (count > 3) ? count - 3 : 0;
+	const Int call = s_orderCount;
+	Int index = -1;
+	Int gained = 0;
+	TreadPath *path = pathFind(left, right, count, (call < PATH_MAX_TRACKS) ? s_order[call] : -1, index, gained);
+	if (path == NULL)
+		return 0;
+	if (call < PATH_MAX_TRACKS)
+		s_order[s_orderCount++] = index;
+	TreadPath &T = *path;
+	T.seen = s_frame;
 
-	if (count <= ROUND_MAX_STORED && pathBuild(left, right, v, fade, count, spacing, markFrom) && s_pathCount + 2 * s_pathCuts <= maxEdges)
+	// The edges it gained: usually none, or one.
+	Int markFrom = -1;
+	for (Int i = count - gained; i < count; ++i)
 	{
-		pathFadeBreakEnds();
-		Vector3 pr(0.0f, 0.0f, 0.0f);
-		for (Int e = 0; e < s_pathCount; ++e)
+		if (markFrom < 0 || gained > 4)
+			markFrom = T.laid;
+		pathAdd(T, left[i], right[i], v[i], spacing);
+	}
+
+	// What has faded away is forgotten: both stored edges its fade runs between are gone.
+	const Int bottom = T.newest - (count - 1);
+	Int size = (Int)T.edges.size();
+	while (T.first < size && T.edges[T.first].b < bottom)
+		++T.first;
+	if (T.first > PATH_FORGET)
+	{
+		T.edges.erase(T.edges.begin(), T.edges.begin() + T.first);
+		T.laid = (T.laid > T.first) ? T.laid - T.first : 0;
+		T.faded = (T.faded > T.first) ? T.faded - T.first : 0;
+		markFrom -= (markFrom >= 0) ? T.first : 0;
+		size -= T.first;
+		T.first = 0;
+	}
+
+	// No room for all of it: the oldest marks go, faded where they are cut off.
+	Int start = T.first;
+	if (3 * (size - start) > maxEdges)
+	{
+		Int room = maxEdges;
+		for (start = size; start > T.first; --start)
 		{
-			const PathEdge &pe = s_path[e];
-			if (pe.cut && e > 0)
-			{
-				out = roundPutPair(out, pr, 1.0f, pr, 1.0f, 0.0f, 0.0f, diffuseRGB);	// two empty pairs: no triangle joins the runs
-				out = roundPutPair(out, pe.l, 0.0f, pe.l, 0.0f, 0.0f, 0.0f, diffuseRGB);
-			}
-			const float f = fmodf(pe.tile, 2.0f);
-			out = roundPutPair(out, pe.l, pe.flip ? 1.0f : 0.0f, pe.r, pe.flip ? 0.0f : 1.0f, (f <= 1.0f) ? f : 2.0f - f, pe.fade, diffuseRGB);
-			pr = pe.r;
-			if (fresh && e > 0 && !pe.cut && s_path[e - 1].src >= markFrom)
-				taaMarkQuad(s_path[e - 1].l, s_path[e - 1].r, pe.l, pe.r);
+			room -= (T.edges[start - 1].cut != CUT_NONE) ? 3 : 1;
+			if (room < 0)
+				break;
 		}
 	}
-	else
+	const Bool thin = (start > T.first) ? TRUE : FALSE;
+	VertexFormatXYZDUV1 *const first = out;
+	const PathEdge *const edges = T.edges.data();
+	for (Int e = start; e < size; ++e)
 	{
-		for (Int i = 0; i < count; ++i)
+		const PathEdge &pe = edges[e];
+		if (pe.cut != CUT_NONE && e > start)
 		{
-			out = roundPutEdge(out, left[i], right[i], v[i], fade[i], diffuseRGB);
-			if (fresh && i > markFrom)
-				taaMarkQuad(left[i - 1], right[i - 1], left[i], right[i]);
+			// two empty pairs: no triangle joins the two
+			out = putPair(out, edges[e - 1].r, 1.0f, edges[e - 1].r, 1.0f, 0.0f, diffuseRGB);
+			out = putPair(out, pe.l, 0.0f, pe.l, 0.0f, 0.0f, diffuseRGB);
 		}
+		const float fa = (pe.a >= bottom) ? fade[pe.a - bottom] : 0.0f;
+		const float fb = (pe.b >= bottom) ? fade[pe.b - bottom] : 0.0f;
+		float k = (fa + (fb - fa) * pe.f) * pe.keep;
+		if (thin && e - start < PATH_THIN_EDGES)
+			k *= (float)(e - start) / (float)PATH_THIN_EDGES;
+		const UnsignedInt col = diffuseRGB | ((UnsignedInt)REAL_TO_INT(k * 255.0f) << 24);
+		out = putPair(out, pe.l, pe.flip ? 1.0f : 0.0f, pe.r, pe.flip ? 0.0f : 1.0f, pe.v, col);
+		if (markFrom >= 0 && e >= markFrom && e > start && pe.cut == CUT_NONE)
+			taaMarkQuad(edges[e - 1].l, edges[e - 1].r, pe.l, pe.r);
 	}
 	return (Int)((out - first) / 2);
+}
+
+static void freePaths(void)
+{
+	for (Int i = 0; i < s_pathCount; ++i)
+		delete s_paths[i];
+	s_pathCount = 0;
 }
