@@ -7,7 +7,6 @@
 #include "WW3D2/dx8todx9.h"
 #include "WWLib/always.h"
 #include "Lib/BaseType.h"
-#include "WW3D2/dx8wrapper.h"
 #include "WW3D2/dx8fvf.h"
 #include "WW3D2/dx8vertexbuffer.h"
 #include "WW3D2/dx8indexbuffer.h"
@@ -125,7 +124,7 @@ static void ensureShaders(void)
 	if (s_triedShaders)
 		return;
 	s_triedShaders = TRUE;
-	s_prog = R3DPass::loadProgram("shaders\\Road.vso", "shaders\\Road.pso", DX8_FVF_XYZDUV1);
+	s_prog = R3DPass::loadProgram("shaders\\Road.vso", "shaders\\Road.pso", R3DPass::LAYOUT_XYZ_COLOR_UV);
 	// Ronin @bugfix 13/12/2026 DX9: the road vertex (XYZ, DIFFUSE, UV1) + its across direction from stream 1 (Road_vs TEXCOORD1)
 	static const R3DPass::LayoutElement FRAME_LAYOUT[] = {
 		{ 0, 0, R3DPass::ELEMENT_FLOAT3, R3DPass::USAGE_POSITION, 0 },

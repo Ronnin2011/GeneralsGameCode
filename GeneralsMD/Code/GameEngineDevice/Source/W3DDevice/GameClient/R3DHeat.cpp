@@ -99,7 +99,7 @@ void R3DHeat::acquireResources(void)
 {
 	if (s_program != NULL)
 		return;
-	s_program     = R3DPass::loadProgram("shaders\\distortion_vs.vso", "shaders\\distortion.pso", DX8_FVF_XYZDUV2);
+	s_program     = R3DPass::loadProgram("shaders\\distortion_vs.vso", "shaders\\distortion.pso", R3DPass::LAYOUT_XYZ_COLOR_UV2);
 	s_uProjection = R3DPass::createUniform("g_Projection", R3DPass::UNIFORM_MAT4, 1);
 	s_uParams     = R3DPass::createUniform("g_Params", R3DPass::UNIFORM_VEC4, 1);
 	s_uTexClamp   = R3DPass::createUniform("g_TexClamp", R3DPass::UNIFORM_VEC4, 1);

@@ -196,7 +196,8 @@ static R3DPass::State waterState(Bool river, Bool softEdge)
 // Ronin @feature 25/12/2026 DX9: the wakes' through R3DPass: they add up in their own target, all four channels, no depth.
 static const R3DPass::State WAKE_STATE = { TRUE, R3DPass::BLEND_ONE, R3DPass::BLEND_ONE, FALSE, FALSE,
 	R3DPass::CMP_LESS_EQUAL, 0.0f, 0.0f, R3DPass::CULL_NONE, R3DPass::WRITE_RGBA };
-static const DWORD WAKE_FVF = D3DFVF_XYZ | D3DFVF_TEX2 | D3DFVF_TEXCOORDSIZE4(0) | D3DFVF_TEXCOORDSIZE4(1);	// renderWakes' WakeVertex
+static const R3DPass::LayoutElement WAKE_LAYOUT[] = { { 0, 0, R3DPass::ELEMENT_FLOAT3, R3DPass::USAGE_POSITION, 0 },	// renderWakes' WakeVertex
+	{ 0, 12, R3DPass::ELEMENT_FLOAT4, R3DPass::USAGE_TEXCOORD, 0 }, { 0, 28, R3DPass::ELEMENT_FLOAT4, R3DPass::USAGE_TEXCOORD, 1 } };
 
 // Its one texel: the white texture has no file.
 static void fillWhite(TextureClass *texture)
@@ -715,10 +716,10 @@ void WaterRenderObjClass::ReAcquireResources()
 		R3DPass::freeProgram(m_waveProgRiver);
 		R3DPass::freeProgram(m_waveProgRiverViews);
 		R3DPass::freeLayout(m_seaLayout);
-		m_waveProg           = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSea.pso", dynamic_fvf_type);
-		m_waveProgViews      = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSeaViews.pso", dynamic_fvf_type);
-		m_waveProgRiver      = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSeaRiver.pso", dynamic_fvf_type);
-		m_waveProgRiverViews = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSeaRiverViews.pso", dynamic_fvf_type);
+		m_waveProg           = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSea.pso", R3DPass::LAYOUT_XYZ_NORMAL_COLOR_UV2);
+		m_waveProgViews      = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSeaViews.pso", R3DPass::LAYOUT_XYZ_NORMAL_COLOR_UV2);
+		m_waveProgRiver      = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSeaRiver.pso", R3DPass::LAYOUT_XYZ_NORMAL_COLOR_UV2);
+		m_waveProgRiverViews = R3DPass::loadProgram("shaders\\WaterSea.vso", "shaders\\WaterSeaRiverViews.pso", R3DPass::LAYOUT_XYZ_NORMAL_COLOR_UV2);
 		TheWaterStats.seaPrograms = (m_waveProg ? 1 : 0) + (m_waveProgViews ? 1 : 0) + (m_waveProgRiver ? 1 : 0) + (m_waveProgRiverViews ? 1 : 0);
 		// Ronin @feature 24/12/2026 DX9: the sea plane's layout, for the pass layer.
 		static const R3DPass::LayoutElement SEA_LAYOUT[] =
@@ -735,7 +736,7 @@ void WaterRenderObjClass::ReAcquireResources()
 		// Ronin @feature 03/10/2026 DX9: phase 5 - wakes: the pair that draws a trail into the wake texture. Optional: without
 		// them no wake is drawn and the vanilla sprites stay ([WATER] wake=off).
 		R3DPass::freeProgram(m_wakeProg);
-		m_wakeProg = R3DPass::loadProgram("shaders\\WaterWake.vso", "shaders\\WaterWake.pso", WAKE_FVF);
+		m_wakeProg = R3DPass::loadProgram("shaders\\WaterWake.vso", "shaders\\WaterWake.pso", WAKE_LAYOUT);
 
 		// Create reflection texture
 		if (m_waveProg)
@@ -748,8 +749,8 @@ void WaterRenderObjClass::ReAcquireResources()
 	// Ronin @feature 25/12/2026 DX9: the old look, whatever the water type: the dam's mesh draws in it too.
 	R3DPass::freeProgram(m_flatProg);
 	R3DPass::freeProgram(m_flatProgRiver);
-	m_flatProg      = R3DPass::loadProgram("shaders\\WaterFlat.vso", "shaders\\WaterFlat.pso", dynamic_fvf_type);
-	m_flatProgRiver = R3DPass::loadProgram("shaders\\WaterFlat.vso", "shaders\\WaterFlatRiver.pso", dynamic_fvf_type);
+	m_flatProg      = R3DPass::loadProgram("shaders\\WaterFlat.vso", "shaders\\WaterFlat.pso", R3DPass::LAYOUT_XYZ_NORMAL_COLOR_UV2);
+	m_flatProgRiver = R3DPass::loadProgram("shaders\\WaterFlat.vso", "shaders\\WaterFlatRiver.pso", R3DPass::LAYOUT_XYZ_NORMAL_COLOR_UV2);
 	TheWaterStats.flatPrograms = (m_flatProg ? 1 : 0) + (m_flatProgRiver ? 1 : 0);
 
 	//W3D Invalidate textures after losing the device and since we peek at the textures directly, it won't

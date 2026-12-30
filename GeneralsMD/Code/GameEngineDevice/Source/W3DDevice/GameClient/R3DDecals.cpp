@@ -30,7 +30,7 @@ void R3DDecals::acquireResources(void)
 {
 	if (s_program != NULL)
 		return;
-	s_program   = R3DPass::loadProgram("shaders\\GroundDecal.vso", "shaders\\GroundDecal.pso", D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+	s_program   = R3DPass::loadProgram("shaders\\GroundDecal.vso", "shaders\\GroundDecal.pso", R3DPass::LAYOUT_XYZ_COLOR_UV);
 	s_uViewProj = R3DPass::createUniform("g_ViewProj", R3DPass::UNIFORM_MAT4, 1);
 }
 

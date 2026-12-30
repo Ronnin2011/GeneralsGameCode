@@ -37,7 +37,6 @@
 #include "WW3D2/mesh.h"
 #include "WW3D2/meshgeometry.h"
 #include "WW3D2/meshmdl.h"		// MeshModelClass; meshgeometry.h only declares the base
-#include "WW3D2/dx8fvf.h"
 #include "WW3D2/shader.h"
 #include "W3DDevice/GameClient/W3DScene.h"
 #include "GameClient/Drawable.h"
@@ -127,7 +126,7 @@ static Bool depthProgramReady(void)
 	if (!s_depthProgTried)
 	{
 		s_depthProgTried = TRUE;
-		s_depthProg  = R3DPass::loadProgram("shaders\\DepthOnly.vso", "shaders\\DepthOnly.pso", DX8_FVF_XYZ);
+		s_depthProg  = R3DPass::loadProgram("shaders\\DepthOnly.vso", "shaders\\DepthOnly.pso", R3DPass::LAYOUT_XYZ);
 		s_uDepthClip = R3DPass::createUniform("g_DepthClip", R3DPass::UNIFORM_MAT4, 1);
 	}
 	return (s_depthProg != NULL) ? TRUE : FALSE;

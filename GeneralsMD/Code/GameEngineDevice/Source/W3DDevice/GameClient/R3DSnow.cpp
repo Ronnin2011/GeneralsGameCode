@@ -15,7 +15,6 @@
 enum { RING_FLAKES = 8 * R3DSnow::MAX_FLAKES };
 
 static R3DPass::Program	*s_program = NULL;
-static R3DPass::Layout	*s_layout = NULL;
 static R3DPass::Buffer	*s_corners = NULL;		// one quad, the same for every flake
 static R3DPass::Buffer	*s_indices = NULL;
 static R3DPass::Buffer	*s_ring = NULL;			// the flakes' places
@@ -48,8 +47,7 @@ Bool R3DSnow::acquireResources(void)
 	const R3DPass::LayoutElement elements[2] = {
 		{ 0, 0, R3DPass::ELEMENT_FLOAT2, R3DPass::USAGE_TEXCOORD, 0 },
 		{ 1, 0, R3DPass::ELEMENT_FLOAT3, R3DPass::USAGE_POSITION, 0 } };
-	s_program = R3DPass::loadProgram("shaders\\Snow.vso", "shaders\\ScreenCopy.pso", D3DFVF_XYZ | D3DFVF_TEX1);
-	s_layout = R3DPass::createLayout(elements, 2);
+	s_program = R3DPass::loadProgram("shaders\\Snow.vso", "shaders\\ScreenCopy.pso", elements);
 	s_corners = R3DPass::createVertexBuffer(corners, sizeof(corners));
 	s_indices = R3DPass::createIndexBuffer(indices, 6);
 	s_ring = R3DPass::createInstanceBuffer(RING_FLAKES * sizeof(Vector3));
@@ -57,7 +55,7 @@ Bool R3DSnow::acquireResources(void)
 	s_uEye = R3DPass::createUniform("g_SnowEye", R3DPass::UNIFORM_VEC4, 1);
 	s_uSize = R3DPass::createUniform("g_SnowSize", R3DPass::UNIFORM_VEC4, 1);
 	s_uPixel = R3DPass::createUniform("g_SnowPixel", R3DPass::UNIFORM_VEC4, 1);
-	if (s_program != NULL && s_layout != NULL && s_corners != NULL && s_indices != NULL && s_ring != NULL)
+	if (s_program != NULL && s_corners != NULL && s_indices != NULL && s_ring != NULL)
 		return TRUE;
 	releaseResources();
 	s_missing = TRUE;
@@ -67,7 +65,6 @@ Bool R3DSnow::acquireResources(void)
 void R3DSnow::releaseResources(void)
 {
 	R3DPass::freeProgram(s_program);
-	R3DPass::freeLayout(s_layout);
 	R3DPass::freeBuffer(s_corners);
 	R3DPass::freeBuffer(s_indices);
 	R3DPass::freeBuffer(s_ring);
@@ -88,7 +85,6 @@ Bool R3DSnow::begin(TextureClass *texture, Real size, Real minPixels, Real maxPi
 	if (!R3DPass::begin())
 		return FALSE;
 	R3DPass::setProgram(s_program);
-	R3DPass::setLayout(s_layout);
 	R3DPass::setState(SNOW_STATE);
 	R3DPass::setUniform(s_uClip, clip, 1);
 	R3DPass::setUniform(s_uEye, eye, 1);

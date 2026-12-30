@@ -45,9 +45,9 @@ enum { OCCLUDER = 0x80 };		// the bit of a building that may hide units; the one
 void R3DStencilShadows::acquireResources(void)
 {
 	if (s_volume == NULL)
-		s_volume = R3DPass::loadProgram("shaders\\DepthOnly.vso", "shaders\\DepthOnly.pso", D3DFVF_XYZ);
+		s_volume = R3DPass::loadProgram("shaders\\DepthOnly.vso", "shaders\\DepthOnly.pso", R3DPass::LAYOUT_XYZ);
 	if (s_fill == NULL)
-		s_fill = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\FlatColor.pso", D3DFVF_XYZ | D3DFVF_TEX1);
+		s_fill = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\FlatColor.pso", R3DPass::LAYOUT_XYZ_UV);
 	s_uClip  = R3DPass::createUniform("g_DepthClip", R3DPass::UNIFORM_MAT4, 1);
 	s_uColor = R3DPass::createUniform("g_FlatColor", R3DPass::UNIFORM_VEC4, 1);
 }

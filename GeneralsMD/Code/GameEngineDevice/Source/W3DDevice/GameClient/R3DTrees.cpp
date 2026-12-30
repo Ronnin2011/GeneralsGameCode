@@ -8,7 +8,6 @@
 #include "WWLib/always.h"
 #include "Lib/BaseType.h"
 #include "WWMath/vector3.h"
-#include "WW3D2/dx8wrapper.h"
 #include "WW3D2/dx8fvf.h"
 #include "WW3D2/dx8vertexbuffer.h"
 #include "WW3D2/dx8indexbuffer.h"
@@ -43,7 +42,7 @@ static void ensureShaders(void)
 	if (s_triedShaders)
 		return;
 	s_triedShaders = TRUE;
-	s_prog = R3DPass::loadProgram("shaders\\Trees.vso", "shaders\\Trees.pso", DX8_FVF_XYZNDUV1);
+	s_prog = R3DPass::loadProgram("shaders\\Trees.vso", "shaders\\Trees.pso", R3DPass::LAYOUT_XYZ_NORMAL_COLOR_UV);
 	const R3DPass::UniformType V = R3DPass::UNIFORM_VEC4, M = R3DPass::UNIFORM_MAT4;
 	s_uWorldViewProj = R3DPass::createUniform("g_TreeWVP", M, 1);
 	s_uSway          = R3DPass::createUniform("g_TreeSway", V, 1 + R3DTrees::SWAY_TYPES);

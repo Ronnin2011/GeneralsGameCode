@@ -53,7 +53,6 @@ namespace
 		UnsignedInt color;		// ARGB
 		float u, v;
 	};
-	const UnsignedInt kRmlFvf = D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1;	// the program's vertex layout
 
 	// Premultiplied: src + dst x (1 - src alpha). Neither depth nor culling.
 	const R3DPass::State kUiState = { TRUE, R3DPass::BLEND_ONE, R3DPass::BLEND_INV_SRC_ALPHA, FALSE, FALSE, R3DPass::CMP_ALWAYS, 0.0f, 0.0f,
@@ -100,7 +99,7 @@ bool RmlUiRenderInterface::available()
 	if (!m_programTried && R3DPass::ready())
 	{
 		m_programTried = true;
-		m_program = R3DPass::loadProgram("shaders\\RmlUi.vso", "shaders\\RmlUi.pso", kRmlFvf);
+		m_program = R3DPass::loadProgram("shaders\\RmlUi.vso", "shaders\\RmlUi.pso", R3DPass::LAYOUT_XYZ_COLOR_UV);
 		s_uTransform = R3DPass::createUniform("g_UiTransform", R3DPass::UNIFORM_MAT4, 1);
 		s_uTexture = R3DPass::createUniform("g_UiTexture", R3DPass::UNIFORM_VEC4, 1);
 	}

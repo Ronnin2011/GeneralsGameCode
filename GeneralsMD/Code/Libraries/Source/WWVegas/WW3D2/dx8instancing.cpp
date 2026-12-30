@@ -317,7 +317,8 @@ bool DX8InstanceManagerClass::Load_Instance_Shader()
 		"shaders\\ReflectiveRigid.pso", "shaders\\ReflectiveRigidBody.pso" };
 	for (int v = 0; v < 2; ++v) {
 		for (int p = 0; p < RIGID_PROGRAMS; ++p) {
-			m_rigidPrograms[v][p] = R3DPass::loadProgram(VERTEX_FILES[v], PIXEL_FILES[p], (v == 0) ? DX8_FVF_XYZNUV1 : DX8_FVF_XYZNDUV1);
+			m_rigidPrograms[v][p] = (v == 0) ? R3DPass::loadProgram(VERTEX_FILES[v], PIXEL_FILES[p], R3DPass::LAYOUT_XYZ_NORMAL_UV) :
+				R3DPass::loadProgram(VERTEX_FILES[v], PIXEL_FILES[p], R3DPass::LAYOUT_XYZ_NORMAL_COLOR_UV);
 			if (m_rigidPrograms[v][p] == nullptr && (p == RIGID_SOLID || p == RIGID_CUTOUT)) {
 				WWDEBUG_SAY(("DX8InstanceManager: Failed loading %s or %s", VERTEX_FILES[v], PIXEL_FILES[p]));
 				return false;
@@ -326,13 +327,13 @@ bool DX8InstanceManagerClass::Load_Instance_Shader()
 	}
 
 	// Ronin @perf 07/11/2026 DX9: the additive parts' PS. Non-fatal: without it they stay in the sorting pool.
-	m_additiveProgram = R3DPass::loadProgram("shaders\\RigidInstance.vso", "shaders\\AdditivePart.pso", dynamic_fvf_type);
+	m_additiveProgram = R3DPass::loadProgram("shaders\\RigidInstance.vso", "shaders\\AdditivePart.pso", R3DPass::LAYOUT_XYZ_NORMAL_COLOR_UV2);
 	if (m_additiveProgram == nullptr) {
 		WWDEBUG_SAY(("DX8InstanceManager: AdditivePart.pso not loaded; additive parts stay in the sorting pool"));
 	}
 
 	// Ronin @feature 26/12/2026 DX9: without it the rotors cast no shadow.
-	m_rotorProgram = R3DPass::loadProgram("shaders\\RotorMap.vso", "shaders\\RotorMap.pso", D3DFVF_XYZ | D3DFVF_TEX1);
+	m_rotorProgram = R3DPass::loadProgram("shaders\\RotorMap.vso", "shaders\\RotorMap.pso", R3DPass::LAYOUT_XYZ_UV);
 
 	return true;
 }

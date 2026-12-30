@@ -64,7 +64,7 @@ Bool R3DTerrain::splatReady(void)
 	if (!s_triedSplat && R3DPass::ready())
 	{
 		s_triedSplat = TRUE;
-		s_splatProg = R3DPass::loadProgram("shaders\\terrainpermaterial_vs.vso", "shaders\\terrainpermaterial.pso", DX8_VERTEX_FORMAT);
+		s_splatProg = R3DPass::loadProgram("shaders\\terrainpermaterial_vs.vso", "shaders\\terrainpermaterial.pso", R3DPass::LAYOUT_XYZ_COLOR_UV2);
 		const R3DPass::UniformType V = R3DPass::UNIFORM_VEC4;
 		s_uWorldViewProj = R3DPass::createUniform("g_SplatWVP", R3DPass::UNIFORM_MAT4, 1);
 		s_uControl       = R3DPass::createUniform("g_SplatControl", V, 1);
@@ -90,8 +90,8 @@ Bool R3DTerrain::shadeReady(void)
 	if (!s_triedShade && R3DPass::ready())
 	{
 		s_triedShade = TRUE;
-		s_shadeProg = R3DPass::loadProgram("shaders\\TerrainShadow.vso", "shaders\\TerrainShadow.pso", DX8_VERTEX_FORMAT);
-		s_copyProg  = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\ScreenCopy.pso", D3DFVF_XYZ | D3DFVF_TEX1);
+		s_shadeProg = R3DPass::loadProgram("shaders\\TerrainShadow.vso", "shaders\\TerrainShadow.pso", R3DPass::LAYOUT_XYZ_COLOR_UV2);
+		s_copyProg  = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\ScreenCopy.pso", R3DPass::LAYOUT_XYZ_UV);
 		const R3DPass::UniformType V = R3DPass::UNIFORM_VEC4, M = R3DPass::UNIFORM_MAT4;
 		s_uShadeVP       = R3DPass::createUniform("g_TerrShadeVP", M, 1);
 		s_uShadeSunVP    = R3DPass::createUniform("g_TerrShadeSunVP", M, 1);
