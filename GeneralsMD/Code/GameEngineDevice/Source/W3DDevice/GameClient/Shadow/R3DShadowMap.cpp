@@ -30,6 +30,8 @@
 #include "W3DDevice/GameClient/R3DTaa.h"		// Ronin @bugfix 26/12/2026 DX9: noteSunCasters
 #include "W3DDevice/GameClient/R3DLocalLights.h"	// Ronin @feature 26/12/2026 DX9: drawRotorMap
 // Ronin @perf 19/08/2026 DX9: §29j.7 static caster bake
+#include <algorithm>
+#include <unordered_set>
 #include <vector>
 #include "WW3D2/rendobj.h"
 #include "WW3D2/mesh.h"
@@ -63,6 +65,7 @@ Int					R3DShadowMap::m_movingMaskSplit = -1;
 Int				R3DShadowMap::m_accumIndex	= 0;
 Int				R3DShadowMap::m_accumW		= 0;
 Int				R3DShadowMap::m_accumH		= 0;
+static Bool		s_castersLost = TRUE;	// Ronin @perf 30/12/2026 DX9: every static caster is baked again
 
 // Ronin @feature 03/09/2026 DX9: §29j.13h. Screen-space accumulation pair.
 void R3DShadowMap::releaseAccumTargets(void)
@@ -261,7 +264,7 @@ void R3DShadowMap::releaseResources(void)
 	TheTerrainShadowPass.enabled   = FALSE;
 	TheTerrainShadowPass.active    = FALSE;
 	TheTerrainShadowPass.shadowTex = NULL;
-	invalidateStaticCasters();
+	s_castersLost = TRUE;
 	shutdown();
 }
 
@@ -296,7 +299,7 @@ Bool R3DShadowMap::applyQuality(void)
 	TheTerrainShadowPass.enabled   = FALSE;
 	TheTerrainShadowPass.active    = FALSE;
 	TheTerrainShadowPass.shadowTex = NULL;
-	invalidateStaticCasters();
+	s_castersLost = TRUE;
 
 	if (level == SHADOWQ_OFF)
 	{
@@ -792,77 +795,94 @@ void R3DShadowMap::updateLightMatrices(const FrustumClass &cameraFrustum, Int sp
 // Ronin @perf 20/08/2026 DX9: §29j.8. Static meshes baked once into world-space position-only buffers,
 // drawn in a few calls. World space => camera independent, so panning never invalidates it. PER MESH,
 // not per object: a building's bulk bakes while its flag or turret keeps drawing normally.
-#define CASTER_MAX_CHUNKS		32
-#define CASTER_CHUNK_VERTS		60000
-#define CASTER_CHUNK_IDX		60000		// index count is unsigned short too
-#define CASTER_MAX_BAKED		8192		// meshes, not objects
+// Ronin @perf 30/12/2026 DX9: in chunks that know their objects: a change bakes its own chunk again, not the whole map. A battle
+// asked for 15 full bakes a second (measured): a Fire Base swaps its model, a garrison's muzzle flash is an immobile object too.
+#define CASTER_CHUNK_FILL		8000		// a chunk with this many vertices takes no more objects
+#define CASTER_MESH_VERTS		60000
+#define CASTER_MESH_IDX			60000		// a bigger mesh keeps its own draw
 #define CASTER_VERIFY_PER_FRAME	256
 #define CASTER_POS_EPSILON		0.01f		// world units
 #define CASTER_AXIS_EPSILON		0.001f
+#define CASTER_CELL				200.0f		// the first bake puts neighbours into one chunk
+static const UnsignedInt CASTER_WALK_MS = 500;	// how often new objects are looked for; one in the same place at the next look is baked
+
+// Its reference is held, so the pointer cannot dangle; out of the scene, or hidden, it leaves its chunk.
+struct CasterObject
+{
+	RenderObjClass	*robj;
+	DrawableID		id;		// INVALID_DRAWABLE_ID: map scenery, which nothing hides
+};
+
+// Baked mesh record for the motion check, its reference held too.
+struct CasterMesh
+{
+	MeshClass		*mesh;
+	Vector3			pos;
+	Vector3			axis;
+};
 
 struct StaticCasterChunk
 {
-	R3DPass::Buffer			*vb;
-	R3DPass::Buffer			*ib;
-	int						vertCount;
-	int						polyCount;
+	std::vector<CasterObject>	objects;
+	std::vector<CasterMesh>		meshes;
+	R3DPass::Buffer				*vb;
+	R3DPass::Buffer				*ib;
+	int							vertCount;
+	int							polyCount;
+	Vector3						centre;		// its box in the world
+	Vector3						extent;
+	Bool						dirty;
 };
 
-static StaticCasterChunk			s_casterChunk[CASTER_MAX_CHUNKS];
-static int							s_casterChunkCount = 0;
-static Bool							s_casterCacheDirty = TRUE;
-static std::vector<Vector3>			s_bakeVerts;		// scratch for the chunk being built
-static std::vector<Int>			s_bakeIndices;
+// A static object the last look found, not baked yet. The pointer is only compared, never read.
+struct CasterWait
+{
+	RenderObjClass	*robj;
+	Vector3			pos;
+	Vector3			axis;
+};
 
-// Baked mesh records for the motion check. A reference is held, so the pointer cannot dangle.
-static MeshClass	*s_bakedMesh[CASTER_MAX_BAKED];
-static Vector3		s_bakedPos[CASTER_MAX_BAKED];
-static Vector3		s_bakedAxis[CASTER_MAX_BAKED];
-static int			s_bakedCount = 0;
-static int			s_verifyCursor = 0;
-// Ronin @bugfix 13/09/2026 DX9: §29j.7. IDs, not pointers, of baked drawables that have a game object — the ones fog, stealth
-// or scripts can hide. Checked every frame by ensureStaticCasters.
-static std::vector<DrawableID>	s_bakedDrawables;
+static std::vector<StaticCasterChunk *>		s_casterChunk;
+static std::unordered_set<RenderObjClass *>	s_casterObjects;	// every object of the chunks
+static std::vector<CasterWait>				s_casterWaiting;
+static Bool									s_casterRemoved = FALSE;	// a static object left the scene
+static UnsignedInt							s_casterWalkTime = 0;
+static size_t								s_verifyChunk = 0;
+static size_t								s_verifyMesh = 0;
+static std::vector<Vector3>					s_bakeVerts;		// scratch for the chunk being built
+static std::vector<Int>						s_bakeIndices;
+
+// The chunk's meshes draw themselves again; its objects stay.
+static void emptyCasterChunk(StaticCasterChunk &c)
+{
+	R3DPass::freeBuffer(c.vb);
+	R3DPass::freeBuffer(c.ib);
+	c.vertCount = 0;
+	c.polyCount = 0;
+	for (size_t i = 0; i < c.meshes.size(); ++i)
+	{
+		c.meshes[i].mesh->Set_Baked_Shadow_Caster(false);
+		REF_PTR_RELEASE(c.meshes[i].mesh);
+	}
+	c.meshes.clear();
+}
 
 static void releaseCasterChunks(void)
 {
-	for (int i = 0; i < s_casterChunkCount; ++i)
+	for (size_t i = 0; i < s_casterChunk.size(); ++i)
 	{
-		R3DPass::freeBuffer(s_casterChunk[i].vb);
-		R3DPass::freeBuffer(s_casterChunk[i].ib);
+		StaticCasterChunk *c = s_casterChunk[i];
+		emptyCasterChunk(*c);
+		for (size_t o = 0; o < c->objects.size(); ++o)
+			REF_PTR_RELEASE(c->objects[o].robj);
+		delete c;
 	}
-	s_casterChunkCount = 0;
-
-	for (int i = 0; i < s_bakedCount; ++i)
-	{
-		s_bakedMesh[i]->Set_Baked_Shadow_Caster(false);
-		REF_PTR_RELEASE(s_bakedMesh[i]);
-	}
-	s_bakedCount = 0;
-	s_verifyCursor = 0;
-	s_bakedDrawables.clear();
-}
-
-// Commit the scratch arrays as one static VB/IB pair.
-static void flushCasterChunk(void)
-{
-	if (!s_bakeIndices.empty() && s_casterChunkCount < CASTER_MAX_CHUNKS)
-	{
-		StaticCasterChunk &c = s_casterChunk[s_casterChunkCount];
-		c.vertCount = (int)s_bakeVerts.size();
-		c.polyCount = (int)(s_bakeIndices.size() / 3);
-		c.vb = R3DPass::createVertexBuffer(&s_bakeVerts[0], (Int)(s_bakeVerts.size() * sizeof(Vector3)));
-		c.ib = R3DPass::createIndexBuffer(&s_bakeIndices[0], (Int)s_bakeIndices.size());
-		if (c.vb != NULL && c.ib != NULL)
-			++s_casterChunkCount;
-		else
-		{
-			R3DPass::freeBuffer(c.vb);
-			R3DPass::freeBuffer(c.ib);
-		}
-	}
-	s_bakeVerts.clear();
-	s_bakeIndices.clear();
+	s_casterChunk.clear();
+	s_casterObjects.clear();
+	s_casterWaiting.clear();
+	s_casterRemoved = FALSE;
+	s_verifyChunk = 0;
+	s_verifyMesh = 0;
 }
 
 // Ronin @bugfix 23/08/2026 DX9: §29j.8. A baked chunk is POSITION ONLY (DX8_FVF_XYZ) and is drawn
@@ -888,12 +908,9 @@ static Bool casterSilhouetteNeedsAlpha(MeshModelClass *model)
 	return FALSE;
 }
 
-// One mesh, transformed to world space. Splits a chunk before either 16-bit limit overflows.
-static void bakeCasterMesh(MeshClass *mesh)
+// One mesh, transformed to world space.
+static void bakeCasterMesh(StaticCasterChunk &c, MeshClass *mesh)
 {
-	if (s_bakedCount >= CASTER_MAX_BAKED)
-		return;
-
 	MeshModelClass *model = mesh->Peek_Model();
 	if (model == NULL)
 		return;
@@ -908,17 +925,11 @@ static void bakeCasterMesh(MeshClass *mesh)
 
 	const int vcount = model->Get_Vertex_Count();
 	const int pcount = model->Get_Polygon_Count();
-	// Ronin @bugfix 30/10/2026 DX9: the index count too - a 24k-triangle mesh wrapped the chunk's 16-bit index count and
-	// overran its buffer (heap corruption). A mesh that big keeps its own draw in the depth pass.
-	if (vcount <= 0 || pcount <= 0 || vcount > CASTER_CHUNK_VERTS || pcount * 3 > CASTER_CHUNK_IDX)
+	if (vcount <= 0 || pcount <= 0 || vcount > CASTER_MESH_VERTS || pcount * 3 > CASTER_MESH_IDX)
 		return;
 
 	if (casterSilhouetteNeedsAlpha(model))
 		return;
-
-	if ((int)s_bakeVerts.size() + vcount > CASTER_CHUNK_VERTS ||
-		(int)s_bakeIndices.size() + pcount * 3 > CASTER_CHUNK_IDX)
-		flushCasterChunk();
 
 	const Int base = (Int)s_bakeVerts.size();
 	const Matrix3D &xform = mesh->Get_Transform();
@@ -940,15 +951,16 @@ static void bakeCasterMesh(MeshClass *mesh)
 	}
 
 	mesh->Add_Ref();
-	s_bakedMesh[s_bakedCount] = mesh;
-	s_bakedPos[s_bakedCount]  = xform.Get_Translation();
-	s_bakedAxis[s_bakedCount] = xform.Get_X_Vector();
-	++s_bakedCount;
+	CasterMesh m;
+	m.mesh = mesh;
+	m.pos  = xform.Get_Translation();
+	m.axis = xform.Get_X_Vector();
+	c.meshes.push_back(m);
 	mesh->Set_Baked_Shadow_Caster(true);		// MeshClass::Render now skips it in the depth pass
 }
 
 // Recurse a caster. Get_Sub_Object add-refs, so release.
-static void bakeCasterObject(RenderObjClass *robj)
+static void bakeCasterObject(StaticCasterChunk &c, RenderObjClass *robj)
 {
 	if (robj == NULL || robj->Is_Not_Hidden_At_All() == false)
 		return;
@@ -957,54 +969,79 @@ static void bakeCasterObject(RenderObjClass *robj)
 	{
 		MeshClass *mesh = (MeshClass *)robj;
 		if (!mesh->Is_Shadow_Caster_Mover())	// proven mover: stays on the normal path
-			bakeCasterMesh(mesh);
+			bakeCasterMesh(c, mesh);
 	}
 
 	const int n = robj->Get_Num_Sub_Objects();
 	for (int i = 0; i < n; ++i)
 	{
 		RenderObjClass *sub = robj->Get_Sub_Object(i);
-		bakeCasterObject(sub);
+		bakeCasterObject(c, sub);
 		REF_PTR_RELEASE(sub);
 	}
+}
+
+static void buildCasterChunk(StaticCasterChunk &c)
+{
+	emptyCasterChunk(c);
+	c.dirty = FALSE;
+	s_bakeVerts.clear();
+	s_bakeIndices.clear();
+	for (size_t i = 0; i < c.objects.size(); ++i)
+		bakeCasterObject(c, c.objects[i].robj);
+	if (s_bakeIndices.empty())
+		return;
+
+	Vector3 lo = s_bakeVerts[0];
+	Vector3 hi = s_bakeVerts[0];
+	for (size_t i = 1; i < s_bakeVerts.size(); ++i)
+	{
+		lo.Update_Min(s_bakeVerts[i]);
+		hi.Update_Max(s_bakeVerts[i]);
+	}
+	c.centre = (lo + hi) * 0.5f;
+	c.extent = (hi - lo) * 0.5f;
+	c.vb = R3DPass::createVertexBuffer(&s_bakeVerts[0], (Int)(s_bakeVerts.size() * sizeof(Vector3)));
+	c.ib = R3DPass::createIndexBuffer(&s_bakeIndices[0], (Int)s_bakeIndices.size());
+	if (c.vb == NULL || c.ib == NULL)
+	{
+		emptyCasterChunk(c);	// no room: they keep their own draws
+		return;
+	}
+	c.vertCount = (int)s_bakeVerts.size();
+	c.polyCount = (int)(s_bakeIndices.size() / 3);
 }
 
 // Round-robin, bounded per frame. Compares DIFFERENCES of same-magnitude values, so there is no
 // precision trap: the old signature summed absolute world coordinates and landed near 64000, where one
 // float step already exceeded the epsilon and every building read as a mover.
+// Ronin @perf 30/12/2026 DX9: a mover's chunk is baked again without it; a part its object hides counts as one, or it would go on casting.
 static void verifyCasterMotion(void)
 {
-	// Ronin @bugfix 20/08/2026 DX9: §29j.8. Rebuild ONCE per completed sweep, never once per mover.
-	// Dirtying on first sight meant a full rebuild — scene walk, geometry extraction, new VB/IB — for
-	// every single mover found, and each rebuild resets the cursor and renumbers the array, so the sweep
-	// restarted from zero and the storm never converged. Symptom: draw counts look perfectly normal
-	// while the frame time stays high, because none of that work lands in a draw bucket.
-	static Bool s_sweepFoundMover = FALSE;
-
-	if (s_bakedCount == 0)
-		return;
-
-	for (int n = 0; n < CASTER_VERIFY_PER_FRAME && n < s_bakedCount; ++n)
+	for (int n = 0; n < CASTER_VERIFY_PER_FRAME; ++n)
 	{
-		if (s_verifyCursor >= s_bakedCount)
+		if (s_verifyChunk >= s_casterChunk.size())
 		{
-			s_verifyCursor = 0;
-			if (s_sweepFoundMover)
-			{
-				s_sweepFoundMover = FALSE;
-				s_casterCacheDirty = TRUE;
-				return;
-			}
+			s_verifyChunk = 0;
+			s_verifyMesh = 0;
+			return;
 		}
-		const int i = s_verifyCursor++;
-
-		const Matrix3D &m = s_bakedMesh[i]->Get_Transform();
-		if ((m.Get_Translation() - s_bakedPos[i]).Length2() <= CASTER_POS_EPSILON * CASTER_POS_EPSILON &&
-			(m.Get_X_Vector()    - s_bakedAxis[i]).Length2() <= CASTER_AXIS_EPSILON * CASTER_AXIS_EPSILON)
+		StaticCasterChunk &c = *s_casterChunk[s_verifyChunk];
+		if (s_verifyMesh >= c.meshes.size())
+		{
+			++s_verifyChunk;
+			s_verifyMesh = 0;
+			continue;
+		}
+		const CasterMesh &b = c.meshes[s_verifyMesh++];
+		const Matrix3D &m = b.mesh->Get_Transform();
+		if (b.mesh->Is_Not_Hidden_At_All() &&
+			(m.Get_Translation() - b.pos).Length2() <= CASTER_POS_EPSILON * CASTER_POS_EPSILON &&
+			(m.Get_X_Vector()    - b.axis).Length2() <= CASTER_AXIS_EPSILON * CASTER_AXIS_EPSILON)
 			continue;
 
-		s_bakedMesh[i]->Set_Shadow_Caster_Mover(true);
-		s_sweepFoundMover = TRUE;
+		b.mesh->Set_Shadow_Caster_Mover(true);
+		c.dirty = TRUE;
 	}
 }
 
@@ -1100,90 +1137,197 @@ void R3DShadowMap::uploadMovingMask(Int split)
 // Flag only — releasing buffers mid-frame could pull them from under a bound draw.
 void R3DShadowMap::invalidateStaticCasters(void)
 {
-	s_casterCacheDirty = TRUE;
+	s_casterRemoved = TRUE;
+}
+
+static Bool casterIsHidden(Drawable *draw)
+{
+	return (draw->isDrawableEffectivelyHidden() || draw->getFullyObscuredByShroud()) ? TRUE : FALSE;
 }
 
 void R3DShadowMap::ensureStaticCasters(SceneClass *scene)
 {
-	// Ronin @bugfix 13/09/2026 DX9: §29j.7. A baked building that has since become invisible to the player — shrouded,
-	// stealthed, hidden — would keep casting from the bake. Rebuild without it; an excluded one cannot trigger this again.
-	if (!s_casterCacheDirty && TheGameClient != NULL)
+	if (s_castersLost)
 	{
-		for (size_t i = 0; i < s_bakedDrawables.size(); ++i)
+		s_castersLost = FALSE;
+		releaseCasterChunks();
+		findStaticCasters(scene, TRUE);
+	}
+	else
+	{
+		// Ronin @bugfix 13/09/2026 DX9: §29j.7. A baked building that has since become invisible to the player — shrouded,
+		// stealthed, hidden — would keep casting from the bake. Its chunk is baked without it.
+		for (size_t i = 0; i < s_casterChunk.size(); ++i)
 		{
-			Drawable *draw = TheGameClient->findDrawableByID(s_bakedDrawables[i]);
-			if (draw != NULL && (draw->isDrawableEffectivelyHidden() || draw->getFullyObscuredByShroud()))
+			StaticCasterChunk &c = *s_casterChunk[i];
+			for (size_t o = c.objects.size(); o-- > 0; )
 			{
-				s_casterCacheDirty = TRUE;
-				break;
+				CasterObject &obj = c.objects[o];
+				Bool gone = (s_casterRemoved && obj.robj->Peek_Scene() != scene) ? TRUE : FALSE;
+				if (!gone && obj.id != INVALID_DRAWABLE_ID && TheGameClient != NULL)
+				{
+					Drawable *draw = TheGameClient->findDrawableByID(obj.id);
+					gone = (draw != NULL && casterIsHidden(draw)) ? TRUE : FALSE;
+				}
+				if (!gone)
+					continue;
+				s_casterObjects.erase(obj.robj);
+				REF_PTR_RELEASE(obj.robj);
+				c.objects.erase(c.objects.begin() + o);
+				c.dirty = TRUE;
 			}
 		}
+		s_casterRemoved = FALSE;
+		verifyCasterMotion();
+		if (WW3D::Get_Sync_Time() - s_casterWalkTime >= CASTER_WALK_MS)
+			findStaticCasters(scene, FALSE);
 	}
 
-	if (s_casterCacheDirty)
+	for (size_t i = s_casterChunk.size(); i-- > 0; )
 	{
-		rebuildStaticCasters(scene);
-		s_casterCacheDirty = FALSE;
-		return;					// verify on a LATER frame — s_bakedMesh must never be stale here
+		StaticCasterChunk *c = s_casterChunk[i];
+		if (!c->dirty)
+			continue;
+		buildCasterChunk(*c);
+		if (c->objects.empty())
+		{
+			delete c;
+			s_casterChunk.erase(s_casterChunk.begin() + i);
+		}
 	}
-	verifyCasterMotion();
 }
 
-// Rebuilt only when the static caster SET changes, never on camera movement.
-void R3DShadowMap::rebuildStaticCasters(SceneClass *scene)
+// Neighbours get neighbouring keys: the bits of the cell's column and row by turns.
+static UnsignedInt casterCellKey(const Vector3 &pos)
 {
-	releaseCasterChunks();
-	s_bakeVerts.clear();
-	s_bakeIndices.clear();
+	const Int col = (Int)(pos.X / CASTER_CELL) + 64;
+	const Int row = (Int)(pos.Y / CASTER_CELL) + 64;
+	UnsignedInt key = 0;
+	for (Int bit = 0; bit < 10; ++bit)
+		key |= (((UnsignedInt)col >> bit) & 1) << (2 * bit) | (((UnsignedInt)row >> bit) & 1) << (2 * bit + 1);
+	return key;
+}
 
-	if (scene != NULL)
+static bool casterBefore(const CasterWait &a, const CasterWait &b)
+{
+	return casterCellKey(a.pos) < casterCellKey(b.pos);
+}
+
+static int casterVertices(RenderObjClass *robj)
+{
+	int verts = (robj->Class_ID() == RenderObjClass::CLASSID_MESH && ((MeshClass *)robj)->Peek_Model() != NULL) ?
+		((MeshClass *)robj)->Peek_Model()->Get_Vertex_Count() : 0;
+	const int n = robj->Get_Num_Sub_Objects();
+	for (int i = 0; i < n; ++i)
 	{
-		SceneIterator *it = scene->Create_Iterator(false);
-		if (it != NULL)
+		RenderObjClass *sub = robj->Get_Sub_Object(i);
+		if (sub != NULL)
+			verts += casterVertices(sub);
+		REF_PTR_RELEASE(sub);
+	}
+	return verts;
+}
+
+// Bakes the static objects no chunk has. all: at once; else only those the last look found in the same place, so what comes and
+// goes, or still rises out of the ground, keeps its own draws.
+void R3DShadowMap::findStaticCasters(SceneClass *scene, Bool all)
+{
+	s_casterWalkTime = WW3D::Get_Sync_Time();
+	SceneIterator *it = (scene != NULL) ? scene->Create_Iterator(false) : NULL;
+	if (it == NULL)
+		return;
+
+	std::vector<CasterWait> waiting;
+	std::vector<CasterWait> found;
+	for (it->First(); !it->Is_Done(); it->Next())
+	{
+		RenderObjClass *robj = it->Current_Item();
+		if (!isStaticCaster(robj) || s_casterObjects.count(robj) != 0)
+			continue;
+		// Ronin @bugfix 13/09/2026 DX9: §29j.7. Never bake what the player cannot see: it stays on the normal path, where
+		// Visibility_Check hides it (W3DScene.cpp:557). Baked, an unscouted enemy base cast its shadows through the shroud.
+		if (casterIsHidden(((DrawableInfo *)robj->Get_User_Data())->m_drawable))
+			continue;
+		CasterWait w;
+		w.robj = robj;
+		w.pos  = robj->Get_Transform().Get_Translation();
+		w.axis = robj->Get_Transform().Get_X_Vector();
+		Bool still = all;
+		for (size_t i = 0; i < s_casterWaiting.size() && !still; ++i)
+			still = (s_casterWaiting[i].robj == robj && s_casterWaiting[i].pos == w.pos && s_casterWaiting[i].axis == w.axis) ? TRUE : FALSE;
+		(still ? found : waiting).push_back(w);
+	}
+	scene->Destroy_Iterator(it);
+	s_casterWaiting.swap(waiting);
+
+	std::sort(found.begin(), found.end(), casterBefore);
+	StaticCasterChunk *last = NULL;
+	for (size_t i = 0; i < found.size(); ++i)
+	{
+		const int verts = casterVertices(found[i].robj);
+		// the first bake fills one chunk after the other; later an object goes to the nearest one with room
+		StaticCasterChunk *c = (all && last != NULL && last->vertCount + verts <= CASTER_CHUNK_FILL) ? last : NULL;
+		float best = 0.0f;
+		for (size_t k = 0; k < s_casterChunk.size() && !all; ++k)
 		{
-			for (it->First(); !it->Is_Done(); it->Next())
+			StaticCasterChunk *t = s_casterChunk[k];
+			const float d = (t->centre - found[i].pos).Length2();
+			if (t->vertCount + verts <= CASTER_CHUNK_FILL && (c == NULL || d < best))
 			{
-				RenderObjClass *robj = it->Current_Item();
-				if (!isStaticCaster(robj))
-					continue;
-				// Ronin @bugfix 13/09/2026 DX9: §29j.7. Never bake what the player cannot see: it stays on the normal path, where
-				// Visibility_Check hides it (W3DScene.cpp:557). Baked, an unscouted enemy base cast its shadows through the shroud.
-				Drawable *draw = ((DrawableInfo *)robj->Get_User_Data())->m_drawable;
-				if (draw->isDrawableEffectivelyHidden() || draw->getFullyObscuredByShroud())
-					continue;
-				bakeCasterObject(robj);
-				if (draw->getObject() != NULL)
-					s_bakedDrawables.push_back(draw->getID());
+				c = t;
+				best = d;
 			}
-			scene->Destroy_Iterator(it);
 		}
+		if (c == NULL)
+		{
+			c = new StaticCasterChunk;
+			c->vb = c->ib = NULL;
+			c->vertCount = c->polyCount = 0;
+			c->centre = found[i].pos;
+			c->extent.Set(0.0f, 0.0f, 0.0f);
+			s_casterChunk.push_back(c);
+		}
+		Drawable *draw = ((DrawableInfo *)found[i].robj->Get_User_Data())->m_drawable;
+		CasterObject o;
+		o.robj = found[i].robj;
+		o.robj->Add_Ref();
+		o.id = (draw->getObject() != NULL) ? draw->getID() : INVALID_DRAWABLE_ID;
+		c->objects.push_back(o);
+		c->vertCount += verts;		// until it is baked
+		c->dirty = TRUE;
+		s_casterObjects.insert(o.robj);
+		last = c;
 	}
-	flushCasterChunk();
-
-#ifdef DEBUG_LOGGING
-	int verts = 0, polys = 0;
-	for (int i = 0; i < s_casterChunkCount; ++i)
-	{
-		verts += s_casterChunk[i].vertCount;
-		polys += s_casterChunk[i].polyCount;
-	}
-	WWDEBUG_SAY(("[SHADOWMAP] static casters baked: %d chunks, %d verts, %d polys, %d meshes",
-				 s_casterChunkCount, verts, polys, s_bakedCount));
-#endif
 }
 
 // Draw the bake into the depth map: positions only, in world space already.
 void R3DShadowMap::drawStaticCasters(Int split)
 {
-	if (s_casterChunkCount == 0 || !depthProgramReady() || !R3DPass::begin())
+	if (s_casterChunk.empty() || !depthProgramReady() || !R3DPass::begin())
 		return;
 	R3DPass::setProgram(s_depthProg);
 	R3DPass::setUniform(s_uDepthClip, (const float *)&m_lightViewProj[split], 1);
 	R3DPass::setState(DEPTH_ONLY);
-	for (int i = 0; i < s_casterChunkCount; ++i)
+	const Matrix3D &cam = m_lightCamera->Get_Transform();
+	const Vector3 camX = cam.Get_X_Vector();
+	const Vector3 camY = cam.Get_Y_Vector();
+	Vector2 lo, hi;
+	m_lightCamera->Get_View_Plane(lo, hi);
+	for (size_t i = 0; i < s_casterChunk.size(); ++i)
 	{
-		R3DPass::setBuffers(s_casterChunk[i].vb, sizeof(Vector3), s_casterChunk[i].ib);
-		R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, 0, s_casterChunk[i].vertCount, 0, s_casterChunk[i].polyCount);
+		const StaticCasterChunk &c = *s_casterChunk[i];
+		if (c.vb == NULL)
+			continue;
+		// Ronin @perf 30/12/2026 DX9: nothing of a chunk beside this split's box lands in its map
+		const Vector3 d = c.centre - cam.Get_Translation();
+		const float x = Vector3::Dot_Product(d, camX);
+		const float y = Vector3::Dot_Product(d, camY);
+		const float ex = fabsf(camX.X) * c.extent.X + fabsf(camX.Y) * c.extent.Y + fabsf(camX.Z) * c.extent.Z;
+		const float ey = fabsf(camY.X) * c.extent.X + fabsf(camY.Y) * c.extent.Y + fabsf(camY.Z) * c.extent.Z;
+		if (x + ex < lo.X || x - ex > hi.X || y + ey < lo.Y || y - ey > hi.Y)
+			continue;
+		R3DPass::setBuffers(c.vb, sizeof(Vector3), c.ib);
+		R3DPass::drawIndexed(R3DPass::PRIM_TRIANGLE_LIST, 0, c.vertCount, 0, c.polyCount);
 	}
 	R3DPass::end();
 }
