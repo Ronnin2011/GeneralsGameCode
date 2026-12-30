@@ -39,7 +39,6 @@
 #include "W3DDevice/GameClient/BaseHeightMap.h"	// Ronin @feature 01/12/2026 DX9: the ground's normals for the lights' facing
 #include "Common/MapObject.h"					// ... MAP_XY_FACTOR, MAP_HEIGHT_SCALE
 #include "WW3D2/assetmgr.h"
-#include <d3dx9math.h>				// Ronin @feature 11/10/2026 DX9: the lamp shadow maps' matrices, as R3DTaa.cpp
 #include "Common/FileSystem.h"		// Ronin @feature 12/10/2026 DX9: DX9Lights.ini
 #include "Common/File.h"
 #include <cstdio>
@@ -1632,7 +1631,7 @@ struct LampMap
 	float                 boundRadius;
 	const RenderObjClass *owner;			// the object the lamp is part of
 	float                 selfNear;			// its own object casts only past this depth
-	D3DXMATRIX            viewProj;			// world to the map's clip space, row vectors
+	Matrix4x4             viewProj;			// world to the map's clip space
 };
 static LampMap			s_lampMaps[MAX_LAMP_MAPS];
 static Int				s_lampMapCount = 0;
@@ -1726,13 +1725,22 @@ static void drawLampMaps(void)
 		R3DPass::clear(0xFFFFFFFF);
 		R3DPass::clearDepth();
 
-		const D3DXVECTOR3 eye(lm.lamp.X, lm.lamp.Y, lm.lamp.Z);
-		const D3DXVECTOR3 at(lm.lamp.X + lm.axis.X, lm.lamp.Y + lm.axis.Y, lm.lamp.Z + lm.axis.Z);
-		const D3DXVECTOR3 up((fabsf(lm.axis.Z) > 0.99f) ? 1.0f : 0.0f, 0.0f, (fabsf(lm.axis.Z) > 0.99f) ? 0.0f : 1.0f);
-		D3DXMATRIX view, proj;
-		D3DXMatrixLookAtLH(&view, &eye, &at, &up);
-		D3DXMatrixPerspectiveFovLH(&proj, 2.0f * atanf(lm.tanHalf), 1.0f, lm.nearPlane, lm.farPlane);
-		D3DXMatrixMultiply(&lm.viewProj, &view, &proj);
+		// Ronin @feature 30/12/2026 DX9: the lamp's view, z along its axis, and its square perspective: depth 0 at the near plane, 1 at the far.
+		const Vector3 up((fabsf(lm.axis.Z) > 0.99f) ? 1.0f : 0.0f, 0.0f, (fabsf(lm.axis.Z) > 0.99f) ? 0.0f : 1.0f);
+		Vector3 ax, ay, az = lm.axis;
+		az.Normalize();
+		Vector3::Cross_Product(up, az, &ax);
+		ax.Normalize();
+		Vector3::Cross_Product(az, ax, &ay);
+		const Matrix3D view(ax.X, ax.Y, ax.Z, -Vector3::Dot_Product(ax, lm.lamp),
+							ay.X, ay.Y, ay.Z, -Vector3::Dot_Product(ay, lm.lamp),
+							az.X, az.Y, az.Z, -Vector3::Dot_Product(az, lm.lamp));
+		const float scale = 1.0f / lm.tanHalf, depth = lm.farPlane / (lm.farPlane - lm.nearPlane);
+		const Matrix4x4 proj(scale, 0.0f, 0.0f, 0.0f,
+							 0.0f, scale, 0.0f, 0.0f,
+							 0.0f, 0.0f, depth, -lm.nearPlane * depth,
+							 0.0f, 0.0f, 1.0f, 0.0f);
+		lm.viewProj = proj * view;
 
 		// Ronin @feature 11/10/2026 DX9: the cone round the map's square view - its corners are sqrt 2 further out than its sides.
 		const float coneCos = 1.0f / sqrtf(1.0f + 2.0f * lm.tanHalf * lm.tanHalf);
@@ -1774,7 +1782,7 @@ static void drawLampMaps(void)
 			if (vcount <= 0 || pcount <= 0 || vcount > 65535 || polys == NULL)	// 16-bit indices
 				continue;
 			const Vector3 *verts = NULL;
-			D3DXMATRIX m, mT;
+			Matrix4x4 m;
 			if (lc.skin)
 			{
 				// Ronin @feature 11/10/2026 DX9: stage C: a skin's vertices as its bones leave them this frame - in world space.
@@ -1801,11 +1809,9 @@ static void drawLampMaps(void)
 				verts = mdl->Get_Vertex_Array();
 				if (verts == NULL)
 					continue;
-				D3DXMATRIX w(To_D3DMATRIX(lc.mesh->Get_Transform()));
-				D3DXMatrixMultiply(&m, &w, &lm.viewProj);
+				m = lm.viewProj * lc.mesh->Get_Transform();
 			}
-			D3DXMatrixTranspose(&mT, &m);
-			R3DPass::setUniform(s_uLampCaster, (const float *)&mT, 1);
+			R3DPass::setUniform(s_uLampCaster, (const float *)&m, 1);
 			// Ronin @feature 11/10/2026 DX9: the lamp's own object is cut off nearer than selfNear.
 			const float cut[4] = { own ? lm.selfNear : 0.0f, 0.0f, 0.0f, 0.0f };
 			R3DPass::setUniform(s_uLampCut, cut, 1);
@@ -1843,22 +1849,19 @@ static void drawLampMaps(void)
 	s_lampDrawn = TRUE;
 }
 
-// Ronin @feature 11/10/2026 DX9: view space to a lamp's tile, as atlas uv x w, depth, w - transposed for upload - and the tile in uv.
+// Ronin @feature 11/10/2026 DX9: view space to a lamp's tile, as atlas uv x w, depth, w, and the tile in uv.
 // D3D9: a pixel's centre is a whole number and a texel's is a half, hence the + 0.5.
-static void lampRegisters(const LampMap &lm, Int tileIndex, const D3DXMATRIX &viewToWorld, float *clip16, float *tile4)
+static void lampRegisters(const LampMap &lm, Int tileIndex, const Matrix3D &viewToWorld, float *clip16, float *tile4)
 {
 	const float atlas = (float)LAMP_ATLAS;
 	const float tx = (float)((tileIndex % LAMP_TILES_ROW) * LAMP_TILE), ty = (float)((tileIndex / LAMP_TILES_ROW) * LAMP_TILE);
-	D3DXMATRIX toTile, m, mT;
-	D3DXMatrixIdentity(&toTile);
-	toTile._11 =  0.5f * (float)LAMP_TILE / atlas;
-	toTile._22 = -0.5f * (float)LAMP_TILE / atlas;
-	toTile._41 = (tx + 0.5f * (float)LAMP_TILE + 0.5f) / atlas;
-	toTile._42 = (ty + 0.5f * (float)LAMP_TILE + 0.5f) / atlas;
-	D3DXMatrixMultiply(&m, &viewToWorld, &lm.viewProj);
-	D3DXMatrixMultiply(&m, &m, &toTile);
-	D3DXMatrixTranspose(&mT, &m);
-	memcpy(clip16, &mT, 16 * sizeof(float));
+	const float half = 0.5f * (float)LAMP_TILE;
+	const Matrix4x4 toTile(half / atlas, 0.0f, 0.0f, (tx + half + 0.5f) / atlas,
+						   0.0f, -half / atlas, 0.0f, (ty + half + 0.5f) / atlas,
+						   0.0f, 0.0f, 1.0f, 0.0f,
+						   0.0f, 0.0f, 0.0f, 1.0f);
+	const Matrix4x4 m = toTile * (lm.viewProj * viewToWorld);
+	memcpy(clip16, (const float *)&m, 16 * sizeof(float));
 	tile4[0] = tx / atlas; tile4[1] = ty / atlas;
 	tile4[2] = (tx + (float)LAMP_TILE) / atlas; tile4[3] = (ty + (float)LAMP_TILE) / atlas;
 }
@@ -3135,15 +3138,11 @@ void R3DLocalLights::drawRotorShade(R3DPass::Texture *depthTex, const CameraClas
 	CameraClass &cam = const_cast<CameraClass &>(camera);
 	Matrix4x4 projMtx;
 	cam.Get_D3D_Projection_Matrix(&projMtx);
-	const Matrix4x4 viewMtx(cam.Get_View_Matrix());
-	const D3DMATRIX dv = To_D3DMATRIX(viewMtx), dp = To_D3DMATRIX(projMtx);
-	D3DXMATRIX dxView(dv), dxProj(dp), viewProj, viewProjT;
-	D3DXMatrixMultiply(&viewProj, &dxView, &dxProj);
-	D3DXMatrixTranspose(&viewProjT, &viewProj);
+	const Matrix4x4 viewProj = projMtx * cam.Get_View_Matrix();
 	const Matrix3D &tm = camera.Get_Transform();
 	float toSun[16], toWas[16], along[4];
 	fromViewSpace(s_rotorSun, 4, tm, toSun);
-	fromViewSpace(known ? s_rotorWas : (const float *)&viewProjT, 4, tm, toWas);
+	fromViewSpace(known ? s_rotorWas : (const float *)&viewProj, 4, tm, toWas);
 	fromViewSpace(s_rotorAlong, 1, tm, along);
 	const float ms = (float)((double)(now.QuadPart - s_rotorTime) * 1000.0 / (double)perSecond.QuadPart);
 	float prm[4] = { known ? expf(-ms / ROTOR_SMOOTH_MS) : 0.0f, 0.5f / (float)ROTOR_MAP_SIZE, 0.0f, drawn ? 1.0f : 0.0f };	// none: the old fades
@@ -3191,7 +3190,7 @@ void R3DLocalLights::drawRotorShade(R3DPass::Texture *depthTex, const CameraClas
 			R3DPass::setTexture(3, s_rotorRec[cur]);
 			rectQuad(frame, x0, y0, x1, y1, vpMin.X, vpMin.Y, vpMax.X, vpMax.Y);
 		}
-		memcpy(s_rotorWas, &viewProjT, sizeof(s_rotorWas));
+		memcpy(s_rotorWas, (const float *)&viewProj, sizeof(s_rotorWas));
 		s_rotorTime  = now.QuadPart;
 		s_rotorKnown = TRUE;
 		s_rotorCur   = prev;
@@ -4563,7 +4562,7 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 	R3DPass::setSampler(6, LINEAR_CLAMP);
 	R3DPass::setTexture(4, mapsNow);
 	R3DPass::setTexture(6, readMaps ? mapsWas : NULL);
-	const D3DXMATRIX viewToWorld(To_D3DMATRIX(camera.Get_Transform()));
+	const Matrix3D &viewToWorld = camera.Get_Transform();
 	float noMap[14 * 4];						// tiles of no size: the shader finds every pixel outside them, so lit
 	memset(noMap, 0, sizeof(noMap));
 	noMap[52] = -1.0f;							// c29.x: no level maps
