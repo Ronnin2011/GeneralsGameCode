@@ -3279,6 +3279,46 @@ static void storeDepth(R3DPass::Texture *scene, R3DPass::Texture *depthTex, cons
 	R3DPass::end();
 }
 
+// Ronin @bugfix 30/12/2026 DX9: this frame's clip space to last frame's, ready to upload, worked out in double. In float a still camera's
+// landed up to 0.1 of a pixel beside itself, and the history took that step again every frame. FALSE: no inverse.
+static Bool lookBack(D3DXMATRIX &out, const D3DXMATRIX &now, const D3DXMATRIX &before)
+{
+	double m[4][8];		// now * out = before, solved for out
+	for (Int r = 0; r < 4; ++r)
+		for (Int c = 0; c < 4; ++c)
+		{
+			m[r][c]     = now(r, c);
+			m[r][c + 4] = before(r, c);
+		}
+	for (Int c = 0; c < 4; ++c)
+	{
+		Int best = c;
+		for (Int r = c + 1; r < 4; ++r)
+			if (fabs(m[r][c]) > fabs(m[best][c]))
+				best = r;
+		if (!(fabs(m[best][c]) > 1.0e-12))
+			return FALSE;
+		for (Int k = 0; k < 8; ++k)
+		{
+			const double t = m[c][k];
+			m[c][k]    = m[best][k];
+			m[best][k] = t;
+		}
+		for (Int r = 0; r < 4; ++r)
+		{
+			if (r == c)
+				continue;
+			const double f = m[r][c] / m[c][c];
+			for (Int k = c; k < 8; ++k)
+				m[r][k] -= f * m[c][k];
+		}
+	}
+	for (Int r = 0; r < 4; ++r)
+		for (Int c = 0; c < 4; ++c)
+			out(c, r) = (float)(m[r][c + 4] / m[r][r]);
+	return TRUE;
+}
+
 void R3DTaa::postRender(void)
 {
 	if (s_hdrAlone)
@@ -3377,13 +3417,8 @@ void R3DTaa::postRender(void)
 		// EMA bleeds the error out. You must NOT cancel the jitter when sampling history — the history holds the
 		// resolved colour at each pixel CENTRE, and the current frame's offset sample is the only new information the
 		// frame carries. Averaging those offset samples IS the supersampling.
-		D3DXMATRIX curInv, reproj;
-		if (D3DXMatrixInverse(&curInv, NULL, &s_curViewProjClean) != NULL)
-		{
-			D3DXMatrixMultiply(&reproj, &curInv, &s_prevViewProj);
-			D3DXMatrixTranspose(&reprojT, &reproj);
+		if (lookBack(reprojT, s_curViewProjClean, s_prevViewProj))
 			reproject = (const float *)&reprojT;
-		}
 	}
 
 	s_lastVelOK = FALSE;
