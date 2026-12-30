@@ -8,7 +8,6 @@
 #include "WWLib/always.h"
 #include "Lib/BaseType.h"
 #include "WWMath/vector3.h"
-#include "WW3D2/dx8wrapper.h"
 #include "WW3D2/shader.h"
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/R3DShadowMapState.h"
@@ -43,8 +42,9 @@ static Int			s_pointCount = 0;
 
 // t: x across the band -1..1 (a ring: -1..1 across its square), y the distance along the path, z the path's length,
 // w 1 on a ring.
-struct RibbonVertex { float x, y, z; DWORD color; float tx, ty, tz, tw; };
-static const DWORD RIBBON_FVF = D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1 | D3DFVF_TEXCOORDSIZE4(0);
+struct RibbonVertex { float x, y, z; UnsignedInt color; float tx, ty, tz, tw; };
+static const R3DPass::LayoutElement RIBBON_LAYOUT[] = { { 0, 0, R3DPass::ELEMENT_FLOAT3, R3DPass::USAGE_POSITION, 0 },
+	{ 0, 12, R3DPass::ELEMENT_COLOR, R3DPass::USAGE_COLOR, 0 }, { 0, 16, R3DPass::ELEMENT_FLOAT4, R3DPass::USAGE_TEXCOORD, 0 } };
 static RibbonVertex	s_strip[2 * MAX_SAMPLES];
 static RibbonVertex	s_ringVerts[MAX_RINGS * 24];
 
@@ -63,7 +63,7 @@ static void ensureShaders(void)
 	if (s_triedShaders)
 		return;
 	s_triedShaders = TRUE;
-	s_prog = R3DPass::loadProgram("shaders\\WaypointRibbon.vso", "shaders\\WaypointRibbon.pso", RIBBON_FVF);
+	s_prog = R3DPass::loadProgram("shaders\\WaypointRibbon.vso", "shaders\\WaypointRibbon.pso", RIBBON_LAYOUT);
 	s_uViewProj = R3DPass::createUniform("g_ViewProj", R3DPass::UNIFORM_MAT4, 1);
 	s_uFlow     = R3DPass::createUniform("g_flow", R3DPass::UNIFORM_VEC4, 1);
 	s_uShape    = R3DPass::createUniform("g_shape", R3DPass::UNIFORM_VEC4, 1);
@@ -81,9 +81,9 @@ static float groundAt(float x, float y)
 	return (TheTerrainLogic != NULL) ? TheTerrainLogic->getGroundHeight(x, y) : 0.0f;
 }
 
-static DWORD styleColor(Int style)
+static UnsignedInt styleColor(Int style)
 {
-	return (style == R3DWaypointLines::STYLE_ENEMY) ? D3DCOLOR_ARGB(255, 255, 140, 26) : D3DCOLOR_ARGB(255, 64, 216, 255);
+	return (style == R3DWaypointLines::STYLE_ENEMY) ? 0xFFFF8C1A : 0xFF40D8FF;
 }
 
 // Seconds for the arrows and the rings' pulse, on the real clock (they move while the game is paused, as a cursor does).
@@ -101,7 +101,7 @@ static float secondsNow(void)
 	return (float)fmod((double)(now.QuadPart - start.QuadPart) / (double)freq.QuadPart, 600.0);
 }
 
-static void putVertex(RibbonVertex &o, float x, float y, float z, DWORD color, float tx, float ty, float tz, float tw)
+static void putVertex(RibbonVertex &o, float x, float y, float z, UnsignedInt color, float tx, float ty, float tz, float tw)
 {
 	o.x = x; o.y = y; o.z = z; o.color = color;
 	o.tx = tx; o.ty = ty; o.tz = tz; o.tw = tw;
@@ -110,7 +110,7 @@ static void putVertex(RibbonVertex &o, float x, float y, float z, DWORD color, f
 // The band: every STEP units along each segment a pair of vertices across it, each at the ground's height under it (a
 // segment between two bridge nodes keeps their height). Corners are mitred so the edges stay straight. Leaves the
 // path's nodes in s_node for the rings; returns the vertices written to s_strip.
-static Int buildStrip(const Vector3 *p, Int count, DWORD color, float halfWidth)
+static Int buildStrip(const Vector3 *p, Int count, UnsignedInt color, float halfWidth)
 {
 	s_nodeCount = 0;
 	for (Int i = 0; i < count && s_nodeCount < MAX_SAMPLES / 2; ++i)
@@ -196,7 +196,7 @@ static Int buildStrip(const Vector3 *p, Int count, DWORD color, float halfWidth)
 }
 
 // A ring flat on the ground: a 3 x 3 grid, each vertex at the ground's height (a ring is wider than the ground is flat).
-static void buildRing(RibbonVertex *out, const Vector3 &c, float radius, DWORD color, Bool raised)
+static void buildRing(RibbonVertex *out, const Vector3 &c, float radius, UnsignedInt color, Bool raised)
 {
 	RibbonVertex g[9];
 	for (Int gy = 0; gy < 3; ++gy)
@@ -242,7 +242,7 @@ static void drawPaths(Int pathCount)
 	for (Int i = 0; i < pathCount; ++i)
 	{
 		const GatheredPath &gp = s_paths[i];
-		const DWORD color = styleColor(gp.style);
+		const UnsignedInt color = styleColor(gp.style);
 		const Int verts = buildStrip(&s_points[gp.first], gp.count, color, 0.5f * WIDTH);
 		if (verts < 4)
 			continue;

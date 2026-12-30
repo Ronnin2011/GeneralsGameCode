@@ -23,7 +23,6 @@
 #include "Lib/BaseType.h"
 #include "W3DDevice/GameClient/R3DTaa.h"
 #include "WW3D2/ww3d.h"
-#include "WW3D2/dx8wrapper.h"
 #include "WW3D2/shader.h"
 #include "WW3D2/texture.h"
 #include "WW3D2/dx8instancing.h"	// Ronin @feature 25/12/2026 DX9: ReflectMarkInputs
@@ -1691,19 +1690,21 @@ static R3DPass::Uniform *s_uCurVP, *s_uPrevVP, *s_uGlowColour, *s_uVpPx, *s_uVpU
 
 static void loadPrograms(void)
 {
-	const UnsignedInt quad = D3DFVF_XYZ | D3DFVF_TEX1;
-	s_resolveProgram     = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\TaaResolve.pso", quad);
-	s_storeProgram    = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\TaaDepthStore.pso", quad);
-	s_glowBlurProgram = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\GlowBlur.pso", quad);
-	const UnsignedInt art = D3DFVF_XYZ | D3DFVF_TEX2 | D3DFVF_TEXCOORDSIZE2(0) | D3DFVF_TEXCOORDSIZE3(1);
+	s_resolveProgram     = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\TaaResolve.pso", R3DPass::LAYOUT_XYZ_UV);
+	s_storeProgram    = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\TaaDepthStore.pso", R3DPass::LAYOUT_XYZ_UV);
+	s_glowBlurProgram = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\GlowBlur.pso", R3DPass::LAYOUT_XYZ_UV);
+	const R3DPass::LayoutElement art[] = { { 0, 0, R3DPass::ELEMENT_FLOAT3, R3DPass::USAGE_POSITION, 0 },
+		{ 0, 12, R3DPass::ELEMENT_FLOAT2, R3DPass::USAGE_TEXCOORD, 0 }, { 0, 20, R3DPass::ELEMENT_FLOAT3, R3DPass::USAGE_TEXCOORD, 1 } };
+	const R3DPass::LayoutElement skin[] = { { 0, 0, R3DPass::ELEMENT_FLOAT3, R3DPass::USAGE_POSITION, 0 },
+		{ 0, 12, R3DPass::ELEMENT_FLOAT3, R3DPass::USAGE_TEXCOORD, 0 } };
 	s_glowArtProgram  = R3DPass::loadProgram("shaders\\TaaDecalMark.vso", "shaders\\GlowArt.pso", art);
 	// Ronin @bugfix 27/10/2026 DX9: the moving decals' marks. Missing = no marks (the old trail), never the whole square.
 	s_decalMarkProgram = R3DPass::loadProgram("shaders\\TaaDecalMark.vso", "shaders\\TaaDecalMark.pso", art);
-	s_velMeshProgram   = R3DPass::loadProgram("shaders\\TaaVelMesh.vso", "shaders\\TaaVelMesh.pso", D3DFVF_XYZ);
-	s_velSkinProgram   = R3DPass::loadProgram("shaders\\TaaVelSkin.vso", "shaders\\TaaVelMesh.pso", D3DFVF_XYZ | D3DFVF_TEX1 | D3DFVF_TEXCOORDSIZE3(0));
-	s_moverProgram     = R3DPass::loadProgram("shaders\\TaaVelMesh.vso", "shaders\\TaaMoverLight.pso", D3DFVF_XYZ);
+	s_velMeshProgram   = R3DPass::loadProgram("shaders\\TaaVelMesh.vso", "shaders\\TaaVelMesh.pso", R3DPass::LAYOUT_XYZ);
+	s_velSkinProgram   = R3DPass::loadProgram("shaders\\TaaVelSkin.vso", "shaders\\TaaVelMesh.pso", skin);
+	s_moverProgram     = R3DPass::loadProgram("shaders\\TaaVelMesh.vso", "shaders\\TaaMoverLight.pso", R3DPass::LAYOUT_XYZ);
 	// Ronin @bugfix 03/10/2026 DX9: the water's own mask, copied into the velocity target. Missing = the flat polygons.
-	s_waterMaskProgram = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\TaaWaterMask.pso", quad);
+	s_waterMaskProgram = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\TaaWaterMask.pso", R3DPass::LAYOUT_XYZ_UV);
 	const R3DPass::UniformType V = R3DPass::UNIFORM_VEC4;
 	s_uParams      = R3DPass::createUniform("g_TaaParams", V, 1);
 	s_uViewport    = R3DPass::createUniform("g_Viewport", V, 1);

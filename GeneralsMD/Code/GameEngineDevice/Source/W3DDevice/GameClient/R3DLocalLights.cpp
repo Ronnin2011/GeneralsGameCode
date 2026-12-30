@@ -9,7 +9,6 @@
 #include "WW3D2/dx8todx9.h"
 #include "WWLib/always.h"
 #include "Lib/BaseType.h"
-#include "WW3D2/dx8wrapper.h"
 #include "WW3D2/camera.h"
 #include "WW3D2/texture.h"
 #include "WW3D2/formconv.h"
@@ -142,7 +141,7 @@ static void ensureShaders(void)
 		return;
 	s_shadersTried = TRUE;
 
-	s_lightProg = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\LocalLight.pso", D3DFVF_XYZ | D3DFVF_TEX1);
+	s_lightProg = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\LocalLight.pso", R3DPass::LAYOUT_XYZ_UV);
 	const R3DPass::UniformType V = R3DPass::UNIFORM_VEC4;
 	s_uCamera      = R3DPass::createUniform("g_Camera", V, 1);
 	s_uViewPlane   = R3DPass::createUniform("g_ViewPlane", V, 1);
@@ -184,7 +183,7 @@ static void ensureShaders(void)
 	s_uShaftTravel = R3DPass::createUniform("g_ShaftTravel", V, 1);
 	s_uShaftTexel  = R3DPass::createUniform("g_ShaftTexel", V, 1);
 	s_uDrift       = R3DPass::createUniform("g_Drift", V, 1);
-	s_lampProg     = R3DPass::loadProgram("shaders\\LampMap.vso", "shaders\\LampMap.pso", D3DFVF_XYZ);
+	s_lampProg     = R3DPass::loadProgram("shaders\\LampMap.vso", "shaders\\LampMap.pso", R3DPass::LAYOUT_XYZ);
 	s_uLampCaster  = R3DPass::createUniform("g_LampCaster", R3DPass::UNIFORM_MAT4, 1);
 	s_uLampCut     = R3DPass::createUniform("g_LampCut", V, 1);
 }
@@ -3105,7 +3104,7 @@ void R3DLocalLights::drawRotorShade(R3DPass::Texture *depthTex, const CameraClas
 	if (!s_rotorTried)
 	{
 		s_rotorTried = TRUE;
-		s_rotorProg = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\RotorShade.pso", D3DFVF_XYZ | D3DFVF_TEX1);
+		s_rotorProg = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\RotorShade.pso", R3DPass::LAYOUT_XYZ_UV);
 	}
 	ensureShaders();		// the shade pass's, with the lights off too
 	if (s_rotorProg == NULL || (!(s_shadeMapFrame == s_fixFrame && shadeSized(frame)) && !runShadePass(depthTex, frame, camera)))

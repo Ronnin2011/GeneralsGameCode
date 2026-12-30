@@ -49,6 +49,7 @@ struct R3DPass::Program
 	IDirect3DVertexShader9	*vs;
 	IDirect3DPixelShader9	*ps;
 	DWORD					fvf;
+	IDirect3DVertexDeclaration9	*decl;	// Ronin @feature 30/12/2026 DX9: for a layout no FVF code names (fvf 0)
 	UniformBinding			bindings[MAX_BINDINGS];
 	Int						bindingCount;
 };
@@ -288,15 +289,71 @@ static void uploadUniforms(void)
 	sendConstants(runStage, runReg, &run[0][0], runCount);
 }
 
-R3DPass::Program *R3DPass::loadProgram(const char *vsFile, const char *psFile, UnsignedInt fvf)
+// Ronin @feature 30/12/2026 DX9: the FVF code of a packed layout: the stock renderer keeps the layout a pass leaves as such a code, and its
+// sorted draws read it back. 0 = none names it.
+static DWORD fvfOf(const R3DPass::LayoutElement *elements, Int count)
+{
+	DWORD fvf = 0;
+	Int offset = 0, coordinates = 0;
+	for (Int i = 0; i < count; ++i)
+	{
+		const R3DPass::LayoutElement &e = elements[i];
+		if (e.stream != 0 || e.offset != offset)
+			return 0;
+		if (i == 0 && e.usage == R3DPass::USAGE_POSITION && e.type == R3DPass::ELEMENT_FLOAT3 && e.index == 0)
+			fvf = D3DFVF_XYZ;
+		else if (i == 1 && e.usage == R3DPass::USAGE_NORMAL && e.type == R3DPass::ELEMENT_FLOAT3 && e.index == 0)
+			fvf |= D3DFVF_NORMAL;
+		else if (i > 0 && e.usage == R3DPass::USAGE_COLOR && e.type == R3DPass::ELEMENT_COLOR && e.index == 0 && coordinates == 0 && (fvf & D3DFVF_DIFFUSE) == 0)
+			fvf |= D3DFVF_DIFFUSE;
+		else if (i > 0 && e.usage == R3DPass::USAGE_TEXCOORD && e.type != R3DPass::ELEMENT_COLOR && e.index == coordinates && coordinates < 8)
+		{
+			const DWORD size = (e.type == R3DPass::ELEMENT_FLOAT2) ? D3DFVF_TEXTUREFORMAT2 :
+				((e.type == R3DPass::ELEMENT_FLOAT3) ? D3DFVF_TEXTUREFORMAT3 : D3DFVF_TEXTUREFORMAT4);
+			fvf |= size << (16 + 2 * coordinates++);
+		}
+		else
+			return 0;
+		offset += (e.type == R3DPass::ELEMENT_COLOR) ? 4 : ((e.type == R3DPass::ELEMENT_FLOAT2) ? 8 : ((e.type == R3DPass::ELEMENT_FLOAT3) ? 12 : 16));
+	}
+	return fvf | ((DWORD)coordinates << D3DFVF_TEXCOUNT_SHIFT);
+}
+
+// Ronin @feature 24/12/2026 DX9: a list as D3D9's declaration, NULL = refused.
+static IDirect3DVertexDeclaration9 *declarationOf(const R3DPass::LayoutElement *elements, Int count)
+{
+	enum { MAX_ELEMENTS = 20 };
+	if (device() == NULL || elements == NULL || count <= 0 || count > MAX_ELEMENTS)
+		return NULL;
+	D3DVERTEXELEMENT9 el[MAX_ELEMENTS + 1];
+	for (Int i = 0; i < count; ++i)
+	{
+		const R3DPass::LayoutElement &e = elements[i];
+		el[i].Stream = (WORD)e.stream;
+		el[i].Offset = (WORD)e.offset;
+		el[i].Type = (BYTE)((e.type == R3DPass::ELEMENT_FLOAT2) ? D3DDECLTYPE_FLOAT2 : ((e.type == R3DPass::ELEMENT_FLOAT3) ? D3DDECLTYPE_FLOAT3 :
+			((e.type == R3DPass::ELEMENT_FLOAT4) ? D3DDECLTYPE_FLOAT4 : D3DDECLTYPE_D3DCOLOR)));
+		el[i].Method = D3DDECLMETHOD_DEFAULT;
+		el[i].Usage = (BYTE)((e.usage == R3DPass::USAGE_POSITION) ? D3DDECLUSAGE_POSITION : ((e.usage == R3DPass::USAGE_COLOR) ? D3DDECLUSAGE_COLOR :
+			((e.usage == R3DPass::USAGE_NORMAL) ? D3DDECLUSAGE_NORMAL : D3DDECLUSAGE_TEXCOORD)));
+		el[i].UsageIndex = (BYTE)e.index;
+	}
+	const D3DVERTEXELEMENT9 last = D3DDECL_END();
+	el[count] = last;
+	IDirect3DVertexDeclaration9 *decl = NULL;
+	return SUCCEEDED(device()->CreateVertexDeclaration(el, &decl)) ? decl : NULL;
+}
+
+R3DPass::Program *R3DPass::loadProgram(const char *vsFile, const char *psFile, const LayoutElement *elements, Int count)
 {
 	IDirect3DDevice9 *dev = device();
-	if (dev == NULL)
+	if (dev == NULL || elements == NULL)
 		return NULL;
 	Program *p = new Program;
 	p->vs = NULL;
 	p->ps = NULL;
-	p->fvf = (DWORD)fvf;
+	p->fvf = fvfOf(elements, count);
+	p->decl = (p->fvf == 0) ? declarationOf(elements, count) : NULL;
 	p->bindingCount = 0;
 	Bool tables = TRUE;
 	DWORD *blob = W3DShaderManager::readShaderFile(vsFile);
@@ -315,12 +372,14 @@ R3DPass::Program *R3DPass::loadProgram(const char *vsFile, const char *psFile, U
 		tables = bindConstants(p, blob, STAGE_PIXEL) && tables;
 		HeapFree(GetProcessHeap(), 0, blob);
 	}
-	if (p->vs == NULL || p->ps == NULL || !tables)	// no table: its uniforms could not reach it
+	if (p->vs == NULL || p->ps == NULL || !tables || (p->fvf == 0 && p->decl == NULL))	// no table: its uniforms could not reach it
 	{
 		if (p->vs != NULL)
 			p->vs->Release();
 		if (p->ps != NULL)
 			p->ps->Release();
+		if (p->decl != NULL)
+			p->decl->Release();
 		delete p;
 		return NULL;
 	}
@@ -363,6 +422,8 @@ void R3DPass::freeProgram(Program *&program)
 		return;
 	program->vs->Release();
 	program->ps->Release();
+	if (program->decl != NULL)
+		program->decl->Release();
 	delete program;
 	program = NULL;
 }
@@ -529,26 +590,8 @@ void R3DPass::projection(float out[16])
 
 R3DPass::Layout *R3DPass::createLayout(const LayoutElement *elements, Int count)
 {
-	enum { MAX_ELEMENTS = 20 };
-	if (device() == NULL || elements == NULL || count <= 0 || count > MAX_ELEMENTS)
-		return NULL;
-	D3DVERTEXELEMENT9 el[MAX_ELEMENTS + 1];
-	for (Int i = 0; i < count; ++i)
-	{
-		const LayoutElement &e = elements[i];
-		el[i].Stream = (WORD)e.stream;
-		el[i].Offset = (WORD)e.offset;
-		el[i].Type = (BYTE)((e.type == ELEMENT_FLOAT2) ? D3DDECLTYPE_FLOAT2 : ((e.type == ELEMENT_FLOAT3) ? D3DDECLTYPE_FLOAT3 :
-			((e.type == ELEMENT_FLOAT4) ? D3DDECLTYPE_FLOAT4 : D3DDECLTYPE_D3DCOLOR)));
-		el[i].Method = D3DDECLMETHOD_DEFAULT;
-		el[i].Usage = (BYTE)((e.usage == USAGE_POSITION) ? D3DDECLUSAGE_POSITION : ((e.usage == USAGE_COLOR) ? D3DDECLUSAGE_COLOR :
-			((e.usage == USAGE_NORMAL) ? D3DDECLUSAGE_NORMAL : D3DDECLUSAGE_TEXCOORD)));
-		el[i].UsageIndex = (BYTE)e.index;
-	}
-	const D3DVERTEXELEMENT9 last = D3DDECL_END();
-	el[count] = last;
-	IDirect3DVertexDeclaration9 *decl = NULL;
-	if (FAILED(device()->CreateVertexDeclaration(el, &decl)) || decl == NULL)
+	IDirect3DVertexDeclaration9 *decl = declarationOf(elements, count);
+	if (decl == NULL)
 		return NULL;
 	Layout *layout = new Layout;
 	layout->decl = decl;
@@ -1561,10 +1604,18 @@ Bool R3DPass::textureSize(Texture *texture, UnsignedInt *width, UnsignedInt *hei
 	return TRUE;
 }
 
+// Ronin @feature 30/12/2026 DX9: the program's own. A code first in either case: the wrapper skips a declaration it takes for bound.
+static void bindOwnLayout(const R3DPass::Program *program)
+{
+	DX8Wrapper::BindLayoutFVF((program->fvf != 0) ? program->fvf : D3DFVF_XYZ, "R3DPass");
+	if (program->decl != NULL)
+		DX8Wrapper::BindLayoutDecl(program->decl, "R3DPass");
+}
+
 // Ronin @feature 23/12/2026 DX9: the layout first - BindLayoutFVF clears the vertex shader.
 void R3DPass::setProgram(const Program *program)
 {
-	DX8Wrapper::BindLayoutFVF(program->fvf, "R3DPass");
+	bindOwnLayout(program);
 	device()->SetVertexShader(program->vs);
 	device()->SetPixelShader(program->ps);
 	s_program = const_cast<Program *>(program);
@@ -1757,7 +1808,7 @@ void R3DPass::setLayout(const Layout *layout)
 	if (layout != NULL)
 		DX8Wrapper::BindLayoutDecl(layout->decl, "R3DPass");
 	else
-		DX8Wrapper::BindLayoutFVF(s_program->fvf, "R3DPass");
+		bindOwnLayout(s_program);
 	device()->SetVertexShader(s_program->vs);
 }
 

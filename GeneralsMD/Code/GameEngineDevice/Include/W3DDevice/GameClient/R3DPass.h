@@ -91,6 +91,20 @@ namespace R3DPass
 		Int				index;
 	};
 
+	// Ronin @feature 30/12/2026 DX9: the vertices most passes draw, packed on stream 0: a place, then what the name says, in its order.
+	const LayoutElement LAYOUT_XYZ[] = { { 0, 0, ELEMENT_FLOAT3, USAGE_POSITION, 0 } };
+	const LayoutElement LAYOUT_XYZ_UV[] = { { 0, 0, ELEMENT_FLOAT3, USAGE_POSITION, 0 }, { 0, 12, ELEMENT_FLOAT2, USAGE_TEXCOORD, 0 } };
+	const LayoutElement LAYOUT_XYZ_COLOR_UV[] = { { 0, 0, ELEMENT_FLOAT3, USAGE_POSITION, 0 }, { 0, 12, ELEMENT_COLOR, USAGE_COLOR, 0 },
+		{ 0, 16, ELEMENT_FLOAT2, USAGE_TEXCOORD, 0 } };
+	const LayoutElement LAYOUT_XYZ_COLOR_UV2[] = { { 0, 0, ELEMENT_FLOAT3, USAGE_POSITION, 0 }, { 0, 12, ELEMENT_COLOR, USAGE_COLOR, 0 },
+		{ 0, 16, ELEMENT_FLOAT2, USAGE_TEXCOORD, 0 }, { 0, 24, ELEMENT_FLOAT2, USAGE_TEXCOORD, 1 } };
+	const LayoutElement LAYOUT_XYZ_NORMAL_UV[] = { { 0, 0, ELEMENT_FLOAT3, USAGE_POSITION, 0 }, { 0, 12, ELEMENT_FLOAT3, USAGE_NORMAL, 0 },
+		{ 0, 24, ELEMENT_FLOAT2, USAGE_TEXCOORD, 0 } };
+	const LayoutElement LAYOUT_XYZ_NORMAL_COLOR_UV[] = { { 0, 0, ELEMENT_FLOAT3, USAGE_POSITION, 0 }, { 0, 12, ELEMENT_FLOAT3, USAGE_NORMAL, 0 },
+		{ 0, 24, ELEMENT_COLOR, USAGE_COLOR, 0 }, { 0, 28, ELEMENT_FLOAT2, USAGE_TEXCOORD, 0 } };
+	const LayoutElement LAYOUT_XYZ_NORMAL_COLOR_UV2[] = { { 0, 0, ELEMENT_FLOAT3, USAGE_POSITION, 0 }, { 0, 12, ELEMENT_FLOAT3, USAGE_NORMAL, 0 },
+		{ 0, 24, ELEMENT_COLOR, USAGE_COLOR, 0 }, { 0, 28, ELEMENT_FLOAT2, USAGE_TEXCOORD, 0 }, { 0, 36, ELEMENT_FLOAT2, USAGE_TEXCOORD, 1 } };
+
 	// Ronin @feature 23/12/2026 DX9: a vertex + pixel program and the vertex layout it reads (the backend's own).
 	struct Program;
 
@@ -122,8 +136,12 @@ namespace R3DPass
 	Uniform	*createUniform(const char *name, UniformType type, Int count);
 
 	// Ronin @feature 23/12/2026 DX9: both programs, or NULL (nothing created). Files through readShaderFile: loose or in
-	// a .big. fvf = its layout.
-	Program	*loadProgram(const char *vsFile, const char *psFile, UnsignedInt fvf);
+	// a .big. Ronin @feature 30/12/2026 DX9: its vertices as a list, one of the LAYOUT_ ones or the pass's own.
+	Program	*loadProgram(const char *vsFile, const char *psFile, const LayoutElement *elements, Int count);
+	template <Int N> Program *loadProgram(const char *vsFile, const char *psFile, const LayoutElement (&elements)[N])
+	{
+		return loadProgram(vsFile, psFile, elements, N);
+	}
 	void	freeProgram(Program *&program);
 
 	// Ronin @feature 24/12/2026 DX9: textures a pass makes on the CPU, outside begin() / end(). Pixels are ARGB, 8 bits each,

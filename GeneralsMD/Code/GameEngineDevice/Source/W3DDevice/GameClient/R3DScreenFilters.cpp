@@ -23,7 +23,7 @@ static const R3DPass::Sampler FRAME_SAMPLER = { R3DPass::FILTER_POINT, R3DPass::
 Bool R3DScreenFilters::acquireResources(void)
 {
 	if (s_gray == NULL)
-		s_gray = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\ScreenGray.pso", D3DFVF_XYZ | D3DFVF_TEX1);
+		s_gray = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\ScreenGray.pso", R3DPass::LAYOUT_XYZ_UV);
 	s_uGray = R3DPass::createUniform("g_Gray", R3DPass::UNIFORM_VEC4, 1);
 	return (s_gray != NULL) ? TRUE : FALSE;
 }

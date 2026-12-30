@@ -9,7 +9,6 @@
 #include "WW3D2/dx8todx9.h"
 #include "WWLib/always.h"
 #include "Lib/BaseType.h"
-#include "WW3D2/dx8wrapper.h"
 #include "WW3D2/camera.h"
 #include "WW3D2/texture.h"
 #include "Common/GlobalData.h"
@@ -140,11 +139,10 @@ static void ensurePrograms(void)
 	if (s_programsTried)
 		return;
 	s_programsTried = TRUE;
-	const UnsignedInt quadFVF = D3DFVF_XYZ | D3DFVF_TEX1;
-	s_rawProg   = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\SsaoRaw.pso", quadFVF);
-	s_blurProg  = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\SsaoBlur.pso", quadFVF);
-	s_showProg  = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\SsaoShow.pso", quadFVF);
-	s_depthProg = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\SceneDepthDebug.pso", quadFVF);
+	s_rawProg   = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\SsaoRaw.pso", R3DPass::LAYOUT_XYZ_UV);
+	s_blurProg  = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\SsaoBlur.pso", R3DPass::LAYOUT_XYZ_UV);
+	s_showProg  = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\SsaoShow.pso", R3DPass::LAYOUT_XYZ_UV);
+	s_depthProg = R3DPass::loadProgram("shaders\\ScreenQuad.vso", "shaders\\SceneDepthDebug.pso", R3DPass::LAYOUT_XYZ_UV);
 	s_uAOParams    = R3DPass::createUniform("g_AOParams", R3DPass::UNIFORM_VEC4, 1);
 	s_uViewPlane   = R3DPass::createUniform("g_ViewPlane", R3DPass::UNIFORM_VEC4, 1);
 	s_uViewport    = R3DPass::createUniform("g_Viewport", R3DPass::UNIFORM_VEC4, 1);
