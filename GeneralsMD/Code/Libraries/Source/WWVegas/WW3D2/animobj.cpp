@@ -194,7 +194,11 @@ void Animatable3DObjClass::Render(RenderInfoClass & rinfo)
 	//
 	// Force the hierarchy to be recalculated for single animations.
 	//
-	const bool isSingleAnim = CurMotionMode == SINGLE_ANIM && ModeAnim.AnimMode != ANIM_MODE_MANUAL;
+	// Ronin @perf 30/12/2026 DX9: only when the animation has moved on since: the shadow maps, SSAO, the water and the view
+	// all draw the same pose, and an animation of one frame or one that has ended stands still.
+	const bool isSingleAnim = CurMotionMode == SINGLE_ANIM && ModeAnim.AnimMode != ANIM_MODE_MANUAL &&
+		ModeAnim.LastSyncTime != (int)WW3D::Get_Logic_Time_Milliseconds() && ModeAnim.Motion->Get_Num_Frames() > 1 &&
+		!(ModeAnim.AnimMode == ANIM_MODE_ONCE && ModeAnim.Frame == ModeAnim.Motion->Get_Num_Frames() - 1);
 
 	if (isSingleAnim || !Is_Hierarchy_Valid() || Are_Sub_Object_Transforms_Dirty()) {
 		Update_Sub_Object_Transforms();
