@@ -2576,14 +2576,14 @@ void R3DLocalLights::beginFrame(void)
 				active = TRUE;
 			else
 			{
-				s_ownsDepth = DX8Wrapper::Begin_Scene_Depth() ? TRUE : FALSE;
+				s_ownsDepth = R3DPass::openSceneDepth();
 				active = s_ownsDepth;
 			}
 		}
 	}
 	// Ronin @feature 26/12/2026 DX9: a rotor's shadow needs the depth too, whatever else is switched off: begun here when nothing else has it.
 	if (!active && ready && rotorsWantDepth() && !R3DSsao::isActive() && !R3DTaa::ownsDepth() && R3DSsao::getPrepassTarget() == 0)
-		s_ownsDepth = DX8Wrapper::Begin_Scene_Depth() ? TRUE : FALSE;
+		s_ownsDepth = R3DPass::openSceneDepth();
 	s_active = active;
 	s_stats.active    = active;
 	s_stats.ownsDepth = s_ownsDepth;
@@ -2664,7 +2664,7 @@ void R3DLocalLights::endFrame(void)
 	if (!s_ownsDepth)
 		return;
 	s_ownsDepth = FALSE;
-	DX8Wrapper::End_Scene_Depth();
+	R3DPass::closeSceneDepth();
 }
 
 // Ronin @feature 09/10/2026 DX9: the screen rectangle of a view-space sphere, in view-plane units at depth 1. Conservative:
@@ -3369,11 +3369,11 @@ void R3DLocalLights::drawShaftDust(void)
 		return;
 	s_dustFrame = s_fixFrame;
 	// a second target bound: not this pass's frame
-	if (!R3DPass::ready() || R3DPass::secondTargetBound() || !DX8Wrapper::Suspend_Scene_Depth())
+	if (!R3DPass::ready() || R3DPass::secondTargetBound() || !R3DPass::suspendSceneDepth())
 		return;
 	drawSunShafts(R3DPass::sceneDepth(), *s_dustCamera, 13);
-	DX8Wrapper::Invalidate_Cached_Render_States();
-	DX8Wrapper::Resume_Scene_Depth();
+	R3DPass::refreshStockStates();
+	R3DPass::resumeSceneDepth();
 }
 
 // Ronin @feature 01/12/2026 DX9: the ground's normals for the lighting's facing (LocalLight_ps groundAt): a texel per height point,
@@ -4351,7 +4351,7 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 		return;
 
 	// Ronin @feature 09/10/2026 DX9: a second render target still bound would force every target to one size - as the SSAO pass.
-	if (R3DPass::secondTargetBound() || !DX8Wrapper::Suspend_Scene_Depth())
+	if (R3DPass::secondTargetBound() || !R3DPass::suspendSceneDepth())
 		return;
 
 	// Ronin @feature 09/10/2026 DX9: the depth must be the frame's size (it is, in both the swap and the prepass), and the
@@ -4381,29 +4381,29 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 	{
 		if (depthOK)
 			drawSunShafts(depthTex, camera, 9);
-		DX8Wrapper::Invalidate_Cached_Render_States();
-		DX8Wrapper::Resume_Scene_Depth();
+		R3DPass::refreshStockStates();
+		R3DPass::resumeSceneDepth();
 		return;
 	}
 	if (count == 0 && s_view != 5 && bounceMap == NULL)		// Ronin @feature 21/10/2026 DX9: the lift was all this frame wanted
 	{
 		if (depthOK && shaftsWanted)
 			drawSunShafts(depthTex, camera, 10);		// Ronin @feature 22/10/2026 DX9: ... or the sun shafts
-		DX8Wrapper::Invalidate_Cached_Render_States();
-		DX8Wrapper::Resume_Scene_Depth();
+		R3DPass::refreshStockStates();
+		R3DPass::resumeSceneDepth();
 		return;
 	}
 	// Ronin @feature 24/12/2026 DX9: through R3DPass from here. The constants are kept: a later draw may still count on them.
 	if (!R3DPass::begin(TRUE))
 	{
-		DX8Wrapper::Resume_Scene_Depth();
+		R3DPass::resumeSceneDepth();
 		return;
 	}
 	// Ronin @bugfix 02/11/2026 DX9: only the lamps read the frame's copy (s1): with none on screen - the ground's bounce alone - none is taken.
 	if (!depthOK || (count > 0 && !R3DPass::copyFrame(s_copy)))
 	{
 		R3DPass::end();
-		DX8Wrapper::Resume_Scene_Depth();
+		R3DPass::resumeSceneDepth();
 		return;
 	}
 
@@ -4656,12 +4656,12 @@ void R3DLocalLights::renderPass(const CameraClass &camera, RTS3DScene *scene)
 		drawSunShafts(depthTex, camera, 10);		// Ronin @feature 22/10/2026 DX9: after the lights - the air is in front of what they lit
 
 	// Ronin @feature 11/10/2026 DX9: the lights are in: the frame's depth goes back before the maps' view, which writes it.
-	DX8Wrapper::Resume_Scene_Depth();
+	R3DPass::resumeSceneDepth();
 	if (s_view == 4 && s_lampDrawn && s_lampColour != NULL && R3DPass::peekTexture(s_lampColour) != NULL)
 		showLampMaps(frame, zNear, zFar, vx0, vy0, vx1, vy1);
 	if (s_view == 5 && R3DSkyCube::peek() != NULL)
 		showSkyCube(frame, zNear, zFar, vx0, vy0, vx1);
-	DX8Wrapper::Invalidate_Cached_Render_States();
+	R3DPass::refreshStockStates();
 }
 
 // Ronin @feature 08/11/2026 DX9Ex: see the header. swapBeamTextures hides the beams again on the next frame.

@@ -3,7 +3,7 @@
 **	DX9 screen-space ambient occlusion.
 */
 
-// Ronin @feature 13/09/2026 DX9: SSAO. The depth swap itself lives in DX8Wrapper (Begin_Scene_Depth), which owns every
+// Ronin @feature 13/09/2026 DX9: SSAO. The depth swap itself is the pass layer's (openSceneDepth), which sees to every
 // device reset; this file gates it on SSAOQuality, runs the AO pass mid-frame and draws the debug views.
 
 #include "WW3D2/dx8todx9.h"
@@ -226,8 +226,8 @@ Int R3DSsao::getQuality(void)
 void R3DSsao::beginFrame(void)
 {
 	s_aoReadyThisFrame = FALSE;
-	// Ronin @feature 06/10/2026 DX9: a prepass frame already holds its depth; Begin_Scene_Depth would mark it unwritten.
-	s_activeThisFrame  = (getQuality() > 0 && (s_prepassThisFrame || DX8Wrapper::Begin_Scene_Depth())) ? TRUE : FALSE;
+	// Ronin @feature 06/10/2026 DX9: a prepass frame already holds its depth; openSceneDepth would mark it unwritten.
+	s_activeThisFrame  = (getQuality() > 0 && (s_prepassThisFrame || R3DPass::openSceneDepth())) ? TRUE : FALSE;
 }
 
 // Ronin @feature 06/10/2026 DX9: SSAO under MSAA (SSAO_Work.md 6). INTZ has no multisampled form, so the solid scene's
@@ -236,9 +236,9 @@ void R3DSsao::updateDepthPrepass(CameraClass *camera, SceneClass *scene)
 {
 	s_prepassThisFrame = FALSE;
 	// Ronin @feature 17/10/2026 DX9: for the local lights too, with SSAO off - under MSAA this is their only scene depth.
-	// Ronin @feature 24/12/2026 DX9: Begin/End_Scene_Depth_Prepass own the target and the colour write.
+	// Ronin @feature 24/12/2026 DX9: beginDepthPrepass / endDepthPrepass own the target and the colour write.
 	if (camera == NULL || scene == NULL || (getQuality() <= 0 && !R3DLocalLights::wantsDepthPrepass()) ||
-		!DX8Wrapper::Begin_Scene_Depth_Prepass())
+		!R3DPass::beginDepthPrepass())
 		return;
 
 	{
@@ -254,19 +254,19 @@ void R3DSsao::updateDepthPrepass(CameraClass *camera, SceneClass *scene)
 		TheTerrainShadowPass.enabled       = receiverWas;
 	}
 
-	DX8Wrapper::End_Scene_Depth_Prepass();
+	R3DPass::endDepthPrepass();
 	s_prepassThisFrame = TRUE;
 }
 
 // Ronin @feature 06/10/2026 DX9: from RTS3DScene::Flush, where the AO pass sits in the main render: depth stops here.
 void R3DSsao::prepassSolidDone(void)
 {
-	DX8Wrapper::Freeze_Scene_Depth_Prepass();
+	R3DPass::freezeDepthPrepass();
 }
 
 Int R3DSsao::getPrepassTarget(void)
 {
-	return s_prepassThisFrame ? DX8Wrapper::Get_Scene_Depth_Prepass_Target() : 0;
+	return s_prepassThisFrame ? R3DPass::depthPrepassTarget() : 0;
 }
 
 // Ronin @feature 13/09/2026 DX9: SSAO step 3a. Everything solid is in the depth buffer and nothing see-through has drawn.
@@ -296,7 +296,7 @@ void R3DSsao::renderPass(const CameraClass &camera, Bool afterTrees)
 	// A second render target still bound would force every target to one size. The trees release theirs before here.
 	if (R3DPass::secondTargetBound())
 		return;
-	if (!DX8Wrapper::Suspend_Scene_Depth())
+	if (!R3DPass::suspendSceneDepth())
 		return;
 
 	R3DPass::Texture *depthTex = R3DPass::sceneDepth();
@@ -309,7 +309,7 @@ void R3DSsao::renderPass(const CameraClass &camera, Bool afterTrees)
 		!ensureTargets((depthW + activeTier().divisor - 1) / activeTier().divisor, (depthH + activeTier().divisor - 1) / activeTier().divisor) ||
 		!R3DPass::begin())
 	{
-		DX8Wrapper::Resume_Scene_Depth();
+		R3DPass::resumeSceneDepth();
 		return;
 	}
 	const Bool haveFrameSize = R3DPass::frameSize(&frameW, &frameH);
@@ -390,17 +390,17 @@ void R3DSsao::renderPass(const CameraClass &camera, Bool afterTrees)
 	}
 
 	R3DPass::end();		// the frame's target and 3D viewport, the states and slots back; the wrapper re-asserts itself
-	DX8Wrapper::Resume_Scene_Depth();
+	R3DPass::resumeSceneDepth();
 }
 
 void R3DSsao::endFrame(void)
 {
-	DX8Wrapper::End_Scene_Depth();
+	R3DPass::closeSceneDepth();
 }
 
 Bool R3DSsao::isSupported(void)
 {
-	return DX8Wrapper::Is_Scene_Depth_Supported() ? TRUE : FALSE;
+	return R3DPass::sceneDepthSupport();
 }
 
 Bool R3DSsao::isActive(void)

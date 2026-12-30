@@ -338,7 +338,7 @@ static void keepSceneFormat(void)
 		else if (wantFloat)
 			s_floatRefused = TRUE;
 	}
-	s_floatReady = (isFloat && DX8Wrapper::Get_Anti_Aliasing_Level() == 0) ? TRUE : FALSE;	// preRender makes it s_floatNow
+	s_floatReady = (isFloat && !R3DPass::multisampling()) ? TRUE : FALSE;	// preRender makes it s_floatNow
 }
 
 static Int sunGainSlot(void)
@@ -559,7 +559,7 @@ void R3DTaa::describeNight(char *out, Int size)
 	nightConstants(c, e, FALSE);
 	const Bool night = (TheGlobalData != NULL && TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT) ? TRUE : FALSE;
 	_snprintf(out, size, "night: %d (%s)  lift %.2f  strength %.2f (full at %.2f)  tint %.2f  lo %.2f  hi %.2f  floor %.2f;  the map's light now %.2f %.2f %.2f (blue %.1f x red) -> the dim's tint %.2f %.2f %.2f",
-			  s_nightOn ? 1 : 0, !night ? "waits for night" : (s_active ? "showing" : ((DX8Wrapper::Get_Anti_Aliasing_Level() != 0) ?
+			  s_nightOn ? 1 : 0, !night ? "waits for night" : (s_active ? "showing" : (R3DPass::multisampling() ?
 			  "showing in its own pass - MSAA: lamps keep their colour by brightness only" : "showing in its own pass (TAA off)")), s_nightLift, c[3], s_nightFull,
 			  s_nightTint, s_nightLo, c[5], s_nightFloor, e[0], e[1], e[2], (e[0] > 0.0001f) ? (e[2] / e[0]) : 0.0f, c[0], c[1], c[2]);
 	out[size - 1] = 0;
@@ -589,7 +589,7 @@ void R3DTaa::describeScene(char *out, Int size)
 	}
 	_snprintf(out, size, "hdr: %d (needs MSAA off)%s  scene target: %s, %u x %u. The scene %s  sun %.2f (this time of day; all four %.2f %.2f %.2f %.2f)  warm %.2f  white %.2f  spill %.2f",
 			  s_floatScene ? 1 : 0, s_floatRefused ? " (REFUSED by the device)" : "", name, w, h,
-			  s_active ? "is drawn into it (TAA runs)." : ((DX8Wrapper::Get_Anti_Aliasing_Level() != 0) ?
+			  s_active ? "is drawn into it (TAA runs)." : (R3DPass::multisampling() ?
 			  "is NOT drawn into it: MSAA is on." : (s_floatReady ? "is drawn into it (TAA off: the tone curve alone brings it back)." :
 			  "is NOT drawn into it: TAA and hdr are off - it goes straight to the frame buffer.")),
 			  s_sunGain[sunGainSlot()], s_sunGain[0], s_sunGain[1], s_sunGain[2], s_sunGain[3], s_sunWarm, s_white, s_spill);
@@ -662,7 +662,7 @@ void R3DTaa::beginFrame(void)
 	}
 	// Ronin @feature 26/09/2026 DX9: never under MSAA - INTZ has no multisampled form, so there would be no reprojection
 	// and no velocity, only jitter. Checked every frame: the options menu can switch MSAA while the game runs.
-	const Bool active = (s_enabled && DX8Wrapper::Get_Anti_Aliasing_Level() == 0) ? TRUE : FALSE;
+	const Bool active = (s_enabled && !R3DPass::multisampling()) ? TRUE : FALSE;
 	if (active && !s_active)
 		s_historyValid = FALSE;		// the history is from before the pause
 	s_active = active;
@@ -684,10 +684,10 @@ void R3DTaa::beginFrame(void)
 
 	// Ronin @feature 20/09/2026 DX9: reprojection needs the INTZ scene depth. SSAO begins it when its quality is above
 	// Off and it runs BEFORE us in W3DDisplay::draw, so its isActive() already answers "did anyone take it". Only start
-	// our own when nobody did — Begin_Scene_Depth refuses a second start, and two owners would fight over the end.
+	// our own when nobody did — openSceneDepth refuses a second start, and two owners would fight over the end.
 	s_ownsDepth = FALSE;
 	if (!R3DSsao::isActive())
-		s_ownsDepth = DX8Wrapper::Begin_Scene_Depth() ? TRUE : FALSE;
+		s_ownsDepth = R3DPass::openSceneDepth();
 }
 
 void R3DTaa::endFrame(void)
@@ -695,7 +695,7 @@ void R3DTaa::endFrame(void)
 	if (!s_ownsDepth)
 		return;					// SSAO started it, SSAO ends it
 	s_ownsDepth = FALSE;
-	DX8Wrapper::End_Scene_Depth();
+	R3DPass::closeSceneDepth();
 }
 
 Bool R3DTaa::isActive(void) { return s_active; }
@@ -2618,7 +2618,7 @@ static void endHdrAlone(void)
 		return;
 	// Ronin @feature 17/10/2026 DX9: as postRender - endRenderToTexture rebound the frame buffer's own depth; suspend and resume
 	// bind the scene depth again for the rest of the frame.
-	const Bool depthSuspended = DX8Wrapper::Suspend_Scene_Depth() ? TRUE : FALSE;
+	const Bool depthSuspended = R3DPass::suspendSceneDepth();
 	Int fbW = 0, fbH = 0, bits = 0;
 	bool windowed = false;
 	WW3D::Get_Render_Target_Resolution(fbW, fbH, bits, windowed);
@@ -2631,7 +2631,7 @@ static void endHdrAlone(void)
 	if (depthSuspended && s_camera != NULL)
 		R3DLocalLights::drawRotorShade(R3DPass::sceneDepth(), *s_camera);	// Ronin @feature 26/12/2026 DX9: the rotors' shadows
 	if (depthSuspended)
-		DX8Wrapper::Resume_Scene_Depth();
+		R3DPass::resumeSceneDepth();
 }
 
 Bool R3DTaa::preRender(const CameraClass &camera)
@@ -2693,10 +2693,10 @@ Bool R3DTaa::preRender(const CameraClass &camera)
 void R3DTaa::finishScene(const CameraClass &camera)
 {
 	// Ronin @feature 26/12/2026 DX9: the rotors' shadows without TAA.
-	if (!W3DShaderManager::isRenderingToTexture() && DX8Wrapper::Suspend_Scene_Depth())
+	if (!W3DShaderManager::isRenderingToTexture() && R3DPass::suspendSceneDepth())
 	{
 		R3DLocalLights::drawRotorShade(R3DPass::sceneDepth(), camera);
-		DX8Wrapper::Resume_Scene_Depth();
+		R3DPass::resumeSceneDepth();
 	}
 	// Ronin @feature 19/10/2026 DX9: or for screen-space reflections without TAA - they read last frame from storeLastFrame.
 	const Bool finish = finishWanted();
@@ -2725,19 +2725,19 @@ void R3DTaa::finishScene(const CameraClass &camera)
 	vp.Height = (UnsignedInt)((vpMax.Y - vpMin.Y) * (float)frame.height + 0.5f);
 	const Bool vpOK = (vp.Width > 0 && vp.Height > 0 && vp.X + vp.Width <= frame.width && vp.Y + vp.Height <= frame.height) ? TRUE : FALSE;
 	// Ronin @feature 19/10/2026 DX9: the frame as the scene left it, before the night look draws over it - as TAA's history.
-	if (store && vpOK && DX8Wrapper::Suspend_Scene_Depth())
+	if (store && vpOK && R3DPass::suspendSceneDepth())
 	{
 		storeLastFrame(NULL, R3DPass::sceneDepth(), &camera, vp);
-		DX8Wrapper::Resume_Scene_Depth();
+		R3DPass::resumeSceneDepth();
 	}
 	if (ready && vpOK)
 	{
 		// Ronin @feature 18/11/2026 DX9: the glow tests its art against the scene depth - readable only while suspended.
-		const Bool glowDepth = (glowWanted() && DX8Wrapper::Suspend_Scene_Depth()) ? TRUE : FALSE;
+		const Bool glowDepth = (glowWanted() && R3DPass::suspendSceneDepth()) ? TRUE : FALSE;
 		drawFinish(R3DPass::peekTexture(s_finishCopy), vp, frame.width, frame.height, FALSE,
 				   glowDepth ? R3DPass::sceneDepth() : NULL);
 		if (glowDepth)
-			DX8Wrapper::Resume_Scene_Depth();
+			R3DPass::resumeSceneDepth();
 	}
 }
 
@@ -3295,9 +3295,9 @@ void R3DTaa::postRender(void)
 		return;
 
 	// Ronin @feature 20/09/2026 DX9: take the INTZ buffer off the device so it can be SAMPLED. This must come AFTER
-	// endRenderToTexture: that call rebinds the frame buffer's own depth, and Peek_Scene_Depth_Texture only hands the
+	// endRenderToTexture: that call rebinds the frame buffer's own depth, and R3DPass::sceneDepth only hands the
 	// texture over while ours is suspended. Resumed at the bottom — the rest of the frame keeps testing against it.
-	const Bool depthSuspended = DX8Wrapper::Suspend_Scene_Depth() ? TRUE : FALSE;
+	const Bool depthSuspended = R3DPass::suspendSceneDepth();
 	R3DPass::Texture *depthTex = depthSuspended ? R3DPass::sceneDepth() : NULL;
 	// Ronin @bugfix 23/09/2026 DX9: build the view-projection from the CAMERA, not off the device. R3DShadowMap
 	// records the hazard at its own capture site: "reading the device cold returned whatever drew last (particles set
@@ -3521,5 +3521,5 @@ void R3DTaa::postRender(void)
 		R3DLocalLights::drawRotorShade(depthTex, *s_camera);		// Ronin @feature 26/12/2026 DX9: after the history, which never sees them
 
 	if (depthSuspended)
-		DX8Wrapper::Resume_Scene_Depth();
+		R3DPass::resumeSceneDepth();
 }

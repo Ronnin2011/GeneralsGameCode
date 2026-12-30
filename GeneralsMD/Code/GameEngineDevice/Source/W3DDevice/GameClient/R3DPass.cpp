@@ -396,6 +396,16 @@ Bool R3DPass::frameInfo(FrameInfo &info)
 	return TRUE;
 }
 
+Bool R3DPass::multisampling(void)
+{
+	return (DX8Wrapper::Get_Anti_Aliasing_Level() != 0) ? TRUE : FALSE;
+}
+
+void R3DPass::refreshStockStates(void)
+{
+	DX8Wrapper::Invalidate_Cached_Render_States();
+}
+
 Bool R3DPass::secondTargetBound(void)
 {
 	IDirect3DSurface9 *rt1 = NULL;
@@ -701,6 +711,17 @@ R3DPass::Texture *R3DPass::sceneDepth(void)
 {
 	return handleOf(DX8Wrapper::Peek_Scene_Depth_Texture());
 }
+
+// Ronin @feature 30/12/2026 DX9: the wrapper owns the depth texture: it lets it go before every device reset.
+Bool R3DPass::sceneDepthSupport(void)	{ return DX8Wrapper::Is_Scene_Depth_Supported() ? TRUE : FALSE; }
+Bool R3DPass::openSceneDepth(void)		{ return DX8Wrapper::Begin_Scene_Depth() ? TRUE : FALSE; }
+void R3DPass::closeSceneDepth(void)		{ DX8Wrapper::End_Scene_Depth(); }
+Bool R3DPass::suspendSceneDepth(void)	{ return DX8Wrapper::Suspend_Scene_Depth() ? TRUE : FALSE; }
+void R3DPass::resumeSceneDepth(void)	{ DX8Wrapper::Resume_Scene_Depth(); }
+Bool R3DPass::beginDepthPrepass(void)	{ return DX8Wrapper::Begin_Scene_Depth_Prepass() ? TRUE : FALSE; }
+void R3DPass::freezeDepthPrepass(void)	{ DX8Wrapper::Freeze_Scene_Depth_Prepass(); }
+void R3DPass::endDepthPrepass(void)		{ DX8Wrapper::End_Scene_Depth_Prepass(); }
+Int R3DPass::depthPrepassTarget(void)	{ return DX8Wrapper::Get_Scene_Depth_Prepass_Target(); }
 
 Bool R3DPass::remakeSceneColour(Bool isFloat)
 {

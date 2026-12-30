@@ -134,6 +134,20 @@ namespace R3DPass
 	// Ronin @feature 29/12/2026 DX9: the picture the scene is redirected into; the scene's depth while no draw tests against it, NULL else.
 	Texture	*sceneColour(void);
 	Texture	*sceneDepth(void);
+	// Ronin @feature 30/12/2026 DX9: the scene's depth a program can read. One owner opens it before the scene draws and closes it after the last
+	// reader. FALSE = the GPU cannot, it is open already, or the frame is multisampled.
+	Bool	sceneDepthSupport(void);
+	Bool	openSceneDepth(void);
+	void	closeSceneDepth(void);
+	// Ronin @feature 30/12/2026 DX9: sceneDepth() has it from suspend to resume, and no draw tests against it. FALSE = none to read: no resume.
+	Bool	suspendSceneDepth(void);
+	void	resumeSceneDepth(void);
+	// Ronin @feature 30/12/2026 DX9: a multisampled frame's: the scene drawn once more between begin and end, for this depth alone; after freeze a
+	// draw leaves it as it is. FALSE = not multisampled, or not possible. The target beside it, for a readout: 0 none, 1 takes no memory, 2 a real one.
+	Bool	beginDepthPrepass(void);
+	void	freezeDepthPrepass(void);
+	void	endDepthPrepass(void);
+	Int		depthPrepassTarget(void);
 	Bool	remakeSceneColour(Bool isFloat);					// in HDR's 16-bit float, or the frame's own format again; FALSE = refused
 	void	showTexture(TextureClass *texture, Texture *shown);	// Ronin @feature 29/12/2026 DX9: a stock texture draws with this one from now on; it takes a reference
 	// Ronin @feature 29/12/2026 DX9: a stock texture's top level as the CPU may read it, in its own format, from open to close.
@@ -167,6 +181,8 @@ namespace R3DPass
 	// Ronin @feature 25/12/2026 DX9: view* = the part of it the draws cover, in pixels.
 	struct FrameInfo { UnsignedInt width, height; Bool multisampled; Bool isFloat; const void *target; UnsignedInt viewX, viewY, viewWidth, viewHeight; };
 	Bool	frameInfo(FrameInfo &info);
+	Bool	multisampling(void);			// Ronin @feature 30/12/2026 DX9: the frames of this device are: the MSAA setting
+	void	refreshStockStates(void);		// Ronin @feature 30/12/2026 DX9: the stock renderer sets all its states again at its next draw
 	Bool	secondTargetBound(void);		// TRUE inside another pass that binds two targets (TAA's masks)
 	Bool	twoTargets(void);				// Ronin @feature 25/12/2026 DX9: the GPU can draw into two targets at once, blending into both
 	Bool	instancing(void);				// Ronin @feature 29/12/2026 DX9: the GPU can draw many copies in one draw (setInstances)
