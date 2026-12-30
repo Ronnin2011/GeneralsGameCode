@@ -149,9 +149,9 @@ public:
 
 	// Ronin @perf 19/08/2026 DX9: §29j.7 static caster bake.
 	static Bool isStaticCaster(RenderObjClass *robj);
-	static void rebuildStaticCasters(SceneClass *scene);
+	static void findStaticCasters(SceneClass *scene, Bool all);
 	static void drawStaticCasters(Int split);
-	static void invalidateStaticCasters(void);
+	static void invalidateStaticCasters(void);		// a static object left the scene: looked at in the next depth pass
 	static void ensureStaticCasters(SceneClass *scene);
 
 private:
