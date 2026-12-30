@@ -8,9 +8,6 @@
 #pragma once
 
 #include <cmath>
-#include <d3d9.h>
-#include "d3dx9math.h"
-#include "WW3D2/dx8wrapper.h"
 #include "Common/GlobalData.h"
 #include "Common/MapObject.h"		// Ronin @bugfix 29/09/2026 DX9: MAP_XY_FACTOR, the height texel size
 #include "GameClient/Water.h"		// Ronin @feature 29/09/2026 DX9: TheWaterTransparency, the map's shore settings

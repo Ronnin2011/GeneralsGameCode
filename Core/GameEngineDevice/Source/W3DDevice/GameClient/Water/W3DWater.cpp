@@ -50,7 +50,6 @@
 #include "WW3D2/scene.h"
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/Renderer.h"
-#include "d3dx9math.h"
 #include "WWLib/simplevec.h"
 #include "WW3D2/mesh.h"
 #include "WW3D2/matinfo.h"
@@ -3176,25 +3175,22 @@ static Bool waterQuadUV(const Vector3 &o, const Vector3 &U, const Vector3 &V, co
 // matrices are the ones WaterSea_Bind draws with.
 static Bool waterCameraFootprint(Real level, Real fx[4], Real fy[4])
 {
-	D3DXMATRIX view, proj, viewProj, inv;
-	DX8Wrapper::_Get_DX8_Transform(D3DTS_VIEW, view);
-	DX8Wrapper::_Get_DX8_Transform(D3DTS_PROJECTION, proj);
-	D3DXMatrixMultiply(&viewProj, &view, &proj);
-	if (D3DXMatrixInverse(&inv, nullptr, &viewProj) == nullptr)
+	Matrix4x4 viewProj, inv;
+	R3DPass::viewProjection((float *)&viewProj);
+	if (Matrix4x4::Inverse(&inv, nullptr, &viewProj) == nullptr)
 		return FALSE;
 	static const float corner[4][2] = { { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f } };
 	for (Int c = 0; c < 4; c++)
 	{
-		const D3DXVECTOR3 n(corner[c][0], corner[c][1], 0.0f), f(corner[c][0], corner[c][1], 1.0f);
-		D3DXVECTOR3 wn, wf;
-		D3DXVec3TransformCoord(&wn, &n, &inv);
-		D3DXVec3TransformCoord(&wf, &f, &inv);
-		const float dz = wf.z - wn.z;
-		float t = (fabsf(dz) > 1.0e-4f) ? (level - wn.z) / dz : 1.0f;
+		Vector4 wn = inv * Vector3(corner[c][0], corner[c][1], 0.0f), wf = inv * Vector3(corner[c][0], corner[c][1], 1.0f);
+		wn /= wn.W;
+		wf /= wf.W;
+		const float dz = wf.Z - wn.Z;
+		float t = (fabsf(dz) > 1.0e-4f) ? (level - wn.Z) / dz : 1.0f;
 		if (!(t >= 0.0f && t <= 1.0f))
 			t = 1.0f;	// the ray leaves the view before the water: its far end
-		fx[c] = wn.x + (wf.x - wn.x) * t;
-		fy[c] = wn.y + (wf.y - wn.y) * t;
+		fx[c] = wn.X + (wf.X - wn.X) * t;
+		fy[c] = wn.Y + (wf.Y - wn.Y) * t;
 	}
 	return TRUE;
 }

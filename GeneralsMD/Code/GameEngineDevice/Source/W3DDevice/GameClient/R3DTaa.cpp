@@ -33,7 +33,6 @@
 #include "WW3D2/matinfo.h"		// Ronin @feature 24/09/2026 DX9: reactive mask - time-variant mappers
 #include "WW3D2/scene.h"		// Ronin @bugfix 26/12/2026 DX9: the sun's casters
 #include <vector>
-#include <d3dx9math.h>		// Ronin @bugfix 20/09/2026 DX9: D3DX matrix maths, to match the shadow map's convention
 #include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "W3DDevice/GameClient/R3DSsao.h"
 #include "W3DDevice/GameClient/R3DPass.h"
@@ -80,7 +79,7 @@ static TextureClass        *s_depthHist[2] = { NULL, NULL };
 static Bool        s_depthStoredNow = FALSE;
 static UnsignedInt s_histFrame[2]   = { 0, 0 };
 static Bool        s_histWhole[2]   = { FALSE, FALSE };
-static D3DXMATRIX  s_histViewProj[2];
+static Matrix4x4   s_histViewProj[2];
 static float       s_histView[2][4] = { { 0.0f } };
 // Ronin @feature 18/10/2026 DX9: the reflections' change mask (`taa reflmark`): a pane marks where its reflection changed. A visible
 // change under LEAST is the history's own drift; from LEAST + 1 / GAIN on it marks fully.
@@ -95,7 +94,7 @@ static TextureClass *s_reflColour     = NULL;
 static TextureClass *s_reflDepth      = NULL;
 static UnsignedInt  s_reflW = 0, s_reflH = 0;
 static UnsignedInt  s_reflFrame       = 0;
-static D3DXMATRIX   s_reflViewProj;
+static Matrix4x4    s_reflViewProj;
 static float        s_reflView[4]     = { 0.0f, 0.0f, 0.0f, 0.0f };
 static float        s_reflFar         = 1000.0f;
 // Frame stamp for the mesh tracking table. Slots untouched for TAA_STALE_FRAMES may be reused.
@@ -256,7 +255,8 @@ static float *s_skinScratch    = NULL;	// interleaved { cur.xyz, prev.xyz } per 
 static Int    s_skinScratchCap = 0;
 // Ronin @feature 24/09/2026 DX9: the clean view and projection CameraClass::Apply sent for the 3D camera, captured
 // inside Apply - the view-projection the velocity pass and the reprojection use.
-static D3DXMATRIX s_appliedView, s_appliedProj;
+static Matrix3D  s_appliedView;
+static Matrix4x4 s_appliedProj;
 static Bool  s_appliedValid = FALSE;
 // Ronin @bugfix 24/09/2026 DX9: the viewport the SCENE drew with, read at the first noteMesh of the frame. s_viewport
 // is taken in preRender, before the scene's Apply sets it: 1600x900 there, 1600x720 here (no command bar).
@@ -997,8 +997,8 @@ Int   R3DTaa::getDisocc(void)      { return s_disocc; }
 // exactly the projection and view it is about to send. The last call before postRender is the scene's.
 void R3DTaa::noteCameraApplied(const Matrix4x4 &d3dProjClean, const Matrix3D &view)
 {
-	s_appliedProj  = D3DXMATRIX(To_D3DMATRIX(d3dProjClean));
-	s_appliedView  = D3DXMATRIX(To_D3DMATRIX(view));
+	s_appliedProj  = d3dProjClean;
+	s_appliedView  = view;
 	s_appliedValid = TRUE;
 }
 
@@ -1339,15 +1339,13 @@ Bool R3DTaa::getVelocity(void)     { return s_velocityOn; }
 
 // Ronin @feature 20/09/2026 DX9: TAA step 2b-ii. This frame's and last frame's UNJITTERED view-projection, for the
 // reprojection.
-// Ronin @bugfix 20/09/2026 DX9: these are D3D-convention matrices read straight off the DEVICE, not built from
-// Matrix4x4. Matrix4x4 is column-vector and D3D is row-vector, so building here and reasoning about HLSL's matrix
-// packing on top gave two chances to get the handedness wrong — and it got it wrong. R3DShadowMap.cpp:1509-1518 is the
-// convention that demonstrably works in this codebase: GetTransform, multiply view*proj, transpose, mul(rowVec, M).
+// Ronin @feature 30/12/2026 DX9: WWMath's: clip = projection * view * position. Its rows are what the programs read (mul(rowVec, M)), so a
+// matrix here goes up as it stands.
 // Both of these are JITTER-FREE. The device's projection carries this frame's subpixel offset; it is stripped before
-// either is built, so a still camera produces an exactly zero reprojection delta. See the note at the D3DXMatrixInverse
+// either is built, so a still camera produces an exactly zero reprojection delta. See the note at the Inverse
 // call for why cancelling the jitter here would destroy the accumulation rather than stabilise it.
-static D3DXMATRIX s_curViewProjClean;	// this frame, jitter removed — also becomes next frame's s_prevViewProj
-static D3DXMATRIX s_prevViewProj;		// last frame's, likewise clean
+static Matrix4x4  s_curViewProjClean;	// this frame, jitter removed — also becomes next frame's s_prevViewProj
+static Matrix4x4  s_prevViewProj;		// last frame's, likewise clean
 static Bool       s_curViewProjValid  = FALSE;
 static Bool       s_prevViewProjValid = FALSE;
 
@@ -1459,9 +1457,7 @@ Bool R3DTaa::getLastFrame(R3DPass::Texture **colour, R3DPass::Texture **depth, f
 		*depth  = R3DPass::peekTexture(s_reflDepth);
 		if (*colour == NULL || *depth == NULL)
 			return FALSE;
-		D3DXMATRIX keptT;
-		D3DXMatrixTranspose(&keptT, &s_reflViewProj);
-		memcpy(c, (const float *)&keptT, sizeof(float) * 16);
+		memcpy(c, (const float *)&s_reflViewProj, sizeof(float) * 16);
 		for (Int k = 0; k < 4; ++k)
 			c[16 + k] = s_reflView[k];
 		c[20] = 1.0f;
@@ -1478,9 +1474,7 @@ Bool R3DTaa::getLastFrame(R3DPass::Texture **colour, R3DPass::Texture **depth, f
 	*depth  = R3DPass::peekTexture(s_depthHist[last]);
 	if (*colour == NULL || *depth == NULL)
 		return FALSE;
-	D3DXMATRIX vpT;
-	D3DXMatrixTranspose(&vpT, &s_histViewProj[last]);
-	memcpy(c, (const float *)&vpT, sizeof(float) * 16);
+	memcpy(c, (const float *)&s_histViewProj[last], sizeof(float) * 16);
 	for (Int k = 0; k < 4; ++k)
 		c[16 + k] = s_histView[last][k];
 	c[20] = 1.0f;
@@ -1496,8 +1490,7 @@ Bool R3DTaa::getLastFrame(R3DPass::Texture **colour, R3DPass::Texture **depth, f
 		*older = R3DPass::peekTexture(s_history[prev]);
 		if (*older != NULL)
 		{
-			D3DXMatrixTranspose(&vpT, &s_histViewProj[prev]);
-			memcpy(cOlder, (const float *)&vpT, sizeof(float) * 16);
+			memcpy(cOlder, (const float *)&s_histViewProj[prev], sizeof(float) * 16);
 			for (Int k = 0; k < 4; ++k)
 				cOlder[16 + k] = s_histView[prev][k];
 			cOlder[21] = 1.0f;		// y: the older picture is there (x is the draw's: the mask is bound)
@@ -1839,15 +1832,15 @@ static void updateFogMask(void)
 			--s_fogAge[i];
 
 	// screen clip -> world (this frame, jitter removed) -> fog texture uv, as the terrain maps it: (world + offset) * scale
-	D3DXMATRIX inv, toWorldUV, toFog, toFogT;
-	if (!litNow || !written || D3DXMatrixInverse(&inv, NULL, &s_curViewProjClean) == NULL)
+	Matrix4x4 inv;
+	if (!litNow || !written || Matrix4x4::Inverse(&inv, NULL, &s_curViewProjClean) == NULL)
 		return;
-	D3DXMatrixIdentity(&toWorldUV);
-	toWorldUV._11 = sx;			toWorldUV._22 = sy;			toWorldUV._33 = 0.0f;
-	toWorldUV._41 = ox * sx;	toWorldUV._42 = oy * sy;
-	D3DXMatrixMultiply(&toFog, &inv, &toWorldUV);
-	D3DXMatrixTranspose(&toFogT, &toFog);
-	memcpy(s_toFogT, &toFogT, sizeof(s_toFogT));
+	const Matrix4x4 toWorldUV(sx, 0.0f, 0.0f, ox * sx,
+							  0.0f, sy, 0.0f, oy * sy,
+							  0.0f, 0.0f, 0.0f, 0.0f,
+							  0.0f, 0.0f, 0.0f, 1.0f);
+	const Matrix4x4 toFog = toWorldUV * inv;
+	memcpy(s_toFogT, (const float *)&toFog, sizeof(s_toFogT));
 	s_fogReady = TRUE;
 }
 
@@ -1973,10 +1966,8 @@ static void renderMoverMask(Bool haveDepth)
 	if (movers == 0 || !ensureMoverTargets())
 		return;
 
-	// Stored TRANSPOSED and ready to upload (R3DShadowMap.cpp, the capture after each split's render); back to row-vector.
-	const Matrix4x4 &sunStored = R3DShadowMap::getLightViewProj(R3DShadowMap::getSplitCount() - 1);
-	D3DXMATRIX sunT((const float *)&sunStored), sun;
-	D3DXMatrixTranspose(&sun, &sunT);
+	// Ready to upload as it is stored (R3DShadowMap.cpp, the capture after each split's render).
+	const Matrix4x4 &sun = R3DShadowMap::getLightViewProj(R3DShadowMap::getSplitCount() - 1);
 
 	if (!R3DPass::begin())
 		return;
@@ -2005,7 +1996,7 @@ static void renderMoverMask(Bool haveDepth)
 				if (vcount <= 0 || pcount <= 0 || vcount > 65535 || polys == NULL)	// 16-bit indices
 					continue;
 				const Vector3 *verts = NULL;
-				D3DXMATRIX m;
+				Matrix4x4 m;
 				if (md.skinCur != NULL)
 				{
 					verts = (pass == 0) ? md.skinCur : md.skinPrev;	// skins are already in world space
@@ -2014,15 +2005,12 @@ static void renderMoverMask(Bool haveDepth)
 				else
 				{
 					verts = mdl->Get_Vertex_Array();
-					D3DXMATRIX w(To_D3DMATRIX((pass == 0) ? md.cur : md.prev));
-					D3DXMatrixMultiply(&m, &w, &sun);
+					m     = sun * ((pass == 0) ? md.cur : md.prev);
 				}
 				if (verts == NULL)
 					continue;
-				D3DXMATRIX mT;
-				D3DXMatrixTranspose(&mT, &m);
-				R3DPass::setUniform(s_uCurWVP, (const float *)&mT, 1);
-				R3DPass::setUniform(s_uPrevWVP, (const float *)&mT, 1);	// TaaVelMesh.vso's second output, unused
+				R3DPass::setUniform(s_uCurWVP, (const float *)&m, 1);
+				R3DPass::setUniform(s_uPrevWVP, (const float *)&m, 1);	// TaaVelMesh.vso's second output, unused
 				R3DPass::drawIndexedUP(R3DPass::PRIM_TRIANGLE_LIST, vcount, pcount, (const UnsignedShort *)polys, verts, sizeof(Vector3));
 				if (pass == 0)
 					++s_moverDraws;
@@ -2032,15 +2020,14 @@ static void renderMoverMask(Bool haveDepth)
 	R3DPass::end();
 
 	// The resolve rebuilds each pixel's position from the scene depth: screen clip -> world -> sun clip, in one matrix.
-	D3DXMATRIX inv, toSun, toSunT;
-	if (s_moverDraws > 0 && D3DXMatrixInverse(&inv, NULL, &s_curViewProjClean) != NULL)
+	Matrix4x4 inv;
+	if (s_moverDraws > 0 && Matrix4x4::Inverse(&inv, NULL, &s_curViewProjClean) != NULL)
 	{
-		D3DXMatrixMultiply(&toSun, &inv, &sun);
-		D3DXMatrixTranspose(&toSunT, &toSun);
-		memcpy(s_moverToSunT, &toSunT, sizeof(s_moverToSunT));
+		const Matrix4x4 toSun = sun * inv;
+		memcpy(s_moverToSunT, (const float *)&toSun, sizeof(s_moverToSunT));
 		// Sun clip units per world unit, across (x) and along the light (z) - ortho, so constant everywhere.
-		const float sx = sqrtf(sun._11 * sun._11 + sun._21 * sun._21 + sun._31 * sun._31);
-		const float sz = sqrtf(sun._13 * sun._13 + sun._23 * sun._23 + sun._33 * sun._33);
+		const float sx = sqrtf(sun[0][0] * sun[0][0] + sun[0][1] * sun[0][1] + sun[0][2] * sun[0][2]);
+		const float sz = sqrtf(sun[2][0] * sun[2][0] + sun[2][1] * sun[2][1] + sun[2][2] * sun[2][2]);
 		s_moverParams[0] = s_moverCap ? 2.0f : 1.0f;	// 2 = also cap the weight where the shadow changed
 		s_moverParams[1] = 0.5f / (float)MOVER_MAP_RES;
 		s_moverParams[2] = MOVER_MARGIN_WORLD * sx * 0.5f;		// clip spans 2 across the map, uv spans 1
@@ -2265,25 +2252,21 @@ static Bool ensureGlowTargets(UnsignedInt srcW, UnsignedInt srcH, UnsignedInt w,
 }
 
 // Ronin @feature 18/11/2026 DX9: the camera's clean view-projection and clip planes (no TAA jitter: the glow does not shimmer).
-static Bool cameraViewProj(D3DXMATRIX &viewProj, float &zNear, float &zFar)
+static Bool cameraViewProj(Matrix4x4 &viewProj, float &zNear, float &zFar)
 {
 	if (s_camera == NULL)
 		return FALSE;
 	CameraClass &cam = const_cast<CameraClass &>(*s_camera);
 	Matrix4x4 projMtx;
 	cam.Get_D3D_Projection_Matrix(&projMtx);
-	const Matrix4x4 viewMtx(cam.Get_View_Matrix());
-	const D3DMATRIX dv = To_D3DMATRIX(viewMtx);
-	const D3DMATRIX dp = To_D3DMATRIX(projMtx);
-	D3DXMATRIX dxView(dv), dxProj(dp);
-	D3DXMatrixMultiply(&viewProj, &dxView, &dxProj);
+	viewProj = projMtx * cam.Get_View_Matrix();
 	cam.Get_Clip_Planes(zNear, zFar);
 	return TRUE;
 }
 
 // Ronin @feature 18/11/2026 DX9: the glow round a lamp, for the screen copy about to draw: the lit art drawn again over `vp` (the 3D
 // view in a texW x texH frame) where `depthTex` holds nothing nearer, then a quarter of it blurred across and down.
-static void buildGlow(R3DPass::Texture *depthTex, UnsignedInt texW, UnsignedInt texH, const R3DPass::View &vp, const D3DXMATRIX &viewProj,
+static void buildGlow(R3DPass::Texture *depthTex, UnsignedInt texW, UnsignedInt texH, const R3DPass::View &vp, const Matrix4x4 &viewProj,
 					  float zNear, float zFar)
 {
 	s_glowReady = FALSE;
@@ -2344,11 +2327,9 @@ static void buildGlow(R3DPass::Texture *depthTex, UnsignedInt texW, UnsignedInt 
 				g.u = uvs[v].U;
 				g.v = uvs[v].V;
 			}
-			D3DXMATRIX world(To_D3DMATRIX(mesh->Get_Transform())), m, mT;
-			D3DXMatrixMultiply(&m, &world, &viewProj);
-			D3DXMatrixTranspose(&mT, &m);
-			R3DPass::setUniform(s_uCurVP, (const float *)&mT, 1);
-			R3DPass::setUniform(s_uPrevVP, (const float *)&mT, 1);	// TaaDecalMark.vso's last-frame output, unused here
+			const Matrix4x4 m = viewProj * mesh->Get_Transform();
+			R3DPass::setUniform(s_uCurVP, (const float *)&m, 1);
+			R3DPass::setUniform(s_uPrevVP, (const float *)&m, 1);	// TaaDecalMark.vso's last-frame output, unused here
 			const float level[4] = { colour[0] * s_glowGain, colour[1] * s_glowGain, colour[2] * s_glowGain, 0.0f };
 			R3DPass::setUniform(s_uGlowColour, level, 1);
 			R3DPass::setTexture(0, R3DPass::peekTexture(tex));
@@ -2493,7 +2474,7 @@ static void drawFinish(R3DPass::Texture *src, const R3DPass::View &vp, UnsignedI
 					   R3DPass::Texture *depthTex)
 {
 	// Ronin @feature 18/11/2026 DX9: the glow round a lamp, from the camera's clean view; `depthTex` NULL = none this frame.
-	D3DXMATRIX glowViewProj;
+	Matrix4x4 glowViewProj;
 	float glowNear = 1.0f, glowFar = 1000.0f;
 	if (!cameraViewProj(glowViewProj, glowNear, glowFar))
 		s_glowReady = FALSE;
@@ -2575,14 +2556,10 @@ static void storeLastFrame(R3DPass::Texture *src, R3DPass::Texture *depthTex, co
 		// Ronin @feature 19/10/2026 DX9: the whole target, texel for texel with the depth
 		const R3DPass::View whole = { 0, 0, w, h };
 		viewQuad(whole, w, h);
-		// Ronin @feature 19/10/2026 DX9: the camera, D3D convention as postRender builds it; no jitter without TAA
+		// Ronin @feature 19/10/2026 DX9: the camera, as postRender builds it; no jitter without TAA
 		Matrix4x4 projMtx;
 		cam.Get_D3D_Projection_Matrix(&projMtx);
-		const Matrix4x4 viewMtx(cam.Get_View_Matrix());
-		const D3DMATRIX dv = To_D3DMATRIX(viewMtx);
-		const D3DMATRIX dp = To_D3DMATRIX(projMtx);
-		D3DXMATRIX dxView(dv), dxProj(dp);
-		D3DXMatrixMultiply(&s_reflViewProj, &dxView, &dxProj);
+		s_reflViewProj = projMtx * cam.Get_View_Matrix();
 		s_reflView[0] = (float)vp.X / (float)w;
 		s_reflView[1] = (float)vp.Y / (float)h;
 		s_reflView[2] = (float)vp.Width / (float)w;
@@ -2749,8 +2726,8 @@ static void drawStreakMarks(const R3DPass::View &vvp)
 	static Vector3 verts[TAA_MAX_STREAKS * 6];
 	Int n = 0;
 	const Vector3 eye = (s_camera != NULL) ? s_camera->Get_Position() : Vector3(0.0f, 0.0f, 0.0f);
-	const D3DXMATRIX &m = s_curViewProjClean;		// its y column's length = the projection's y scale
-	const float scale = sqrtf(m._12 * m._12 + m._22 * m._22 + m._32 * m._32) * (float)vvp.Height;
+	const Vector4 &y = s_curViewProjClean[1];		// its y row's length = the projection's y scale
+	const float scale = sqrtf(y.X * y.X + y.Y * y.Y + y.Z * y.Z) * (float)vvp.Height;
 	const float perPixel = (scale > 0.0f) ? 2.0f / scale : 0.0f;	// a pixel in world units, one unit away
 	for (Int i = 0; i < s_streakCount && s_camera != NULL; ++i)
 	{
@@ -2775,14 +2752,11 @@ static void drawStreakMarks(const R3DPass::View &vvp)
 	if (n == 0)
 		return;
 	static const float kind[4] = { 0.3f, 1.0f, 1.0f, 0.0f }, noFlash[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-	D3DXMATRIX curT, prevT;
-	D3DXMatrixTranspose(&curT, &s_curViewProjClean);
-	D3DXMatrixTranspose(&prevT, &s_prevViewProj);
 	R3DPass::setProgram(s_velMeshProgram);
 	R3DPass::setUniform(s_uMeshFlash, noFlash, 1);
 	R3DPass::setUniform(s_uKind, kind, 1);
-	R3DPass::setUniform(s_uCurWVP, (const float *)&curT, 1);
-	R3DPass::setUniform(s_uPrevWVP, (const float *)&prevT, 1);
+	R3DPass::setUniform(s_uCurWVP, (const float *)&s_curViewProjClean, 1);
+	R3DPass::setUniform(s_uPrevWVP, (const float *)&s_prevViewProj, 1);
 	R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_LIST, n / 3, verts, sizeof(Vector3));
 }
 
@@ -2854,11 +2828,8 @@ static void drawVelocity(R3DPass::Texture *depthTex, UnsignedInt texW, UnsignedI
 		static const float bibC12[4] = { 0.3f, 2.0f, 1.0f, 0.0f };	// GHOST, no depth test, zero velocity
 		static const UnsignedShort bibIdx[6] = { 0, 1, 2, 0, 2, 3 };
 		R3DPass::setUniform(s_uKind, bibC12, 1);
-		D3DXMATRIX bcT, bpT;
-		D3DXMatrixTranspose(&bcT, &s_curViewProjClean);
-		D3DXMatrixTranspose(&bpT, &s_prevViewProj);
-		R3DPass::setUniform(s_uCurWVP, (const float *)&bcT, 1);
-		R3DPass::setUniform(s_uPrevWVP, (const float *)&bpT, 1);
+		R3DPass::setUniform(s_uCurWVP, (const float *)&s_curViewProjClean, 1);
+		R3DPass::setUniform(s_uPrevWVP, (const float *)&s_prevViewProj, 1);
 		R3DPass::drawIndexedUP(R3DPass::PRIM_TRIANGLE_LIST, 4, 2, bibIdx, s_bibCorners, sizeof(Vector3));
 	}
 
@@ -2923,11 +2894,8 @@ static void drawVelocity(R3DPass::Texture *depthTex, UnsignedInt texW, UnsignedI
 			decalMarked = TRUE;
 			R3DPass::setProgram(s_decalMarkProgram);
 			R3DPass::setSampler(0, LINEAR_CLAMP);
-			D3DXMATRIX dcT, dpT;
-			D3DXMatrixTranspose(&dcT, &s_curViewProjClean);
-			D3DXMatrixTranspose(&dpT, &s_prevViewProj);
-			R3DPass::setUniform(s_uCurVP, (const float *)&dcT, 1);
-			R3DPass::setUniform(s_uPrevVP, (const float *)&dpT, 1);
+			R3DPass::setUniform(s_uCurVP, (const float *)&s_curViewProjClean, 1);
+			R3DPass::setUniform(s_uPrevVP, (const float *)&s_prevViewProj, 1);
 		}
 		// 1 = a mover (moved in the last 3 frames); 0.2 = present, still. Both keep the shadow mask off (it takes alpha < 0.1).
 		// Ronin @bugfix 10/11/2026 DX9: 0.2, not a stopped mesh's 0.15: the resolve resets where a still decal was and is gone.
@@ -2951,11 +2919,8 @@ static void drawVelocity(R3DPass::Texture *depthTex, UnsignedInt texW, UnsignedI
 		{
 			static const float treadC12[4] = { 0.3f, 1.0f, 1.0f, 0.0f };
 			R3DPass::setUniform(s_uKind, treadC12, 1);
-			D3DXMATRIX tcT, tpT;
-			D3DXMatrixTranspose(&tcT, &s_curViewProjClean);
-			D3DXMatrixTranspose(&tpT, &s_prevViewProj);
-			R3DPass::setUniform(s_uCurWVP, (const float *)&tcT, 1);
-			R3DPass::setUniform(s_uPrevWVP, (const float *)&tpT, 1);
+			R3DPass::setUniform(s_uCurWVP, (const float *)&s_curViewProjClean, 1);
+			R3DPass::setUniform(s_uPrevWVP, (const float *)&s_prevViewProj, 1);
 			R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_LIST, treadCount / 3, treadVerts, sizeof(Vector3));
 		}
 	}
@@ -2966,11 +2931,8 @@ static void drawVelocity(R3DPass::Texture *depthTex, UnsignedInt texW, UnsignedI
 	{
 		static const float waterC12[4] = { 0.4f, 1.0f, 1.0f, 0.0f };
 		R3DPass::setUniform(s_uKind, waterC12, 1);
-		D3DXMATRIX wcT, wpT;
-		D3DXMatrixTranspose(&wcT, &s_curViewProjClean);
-		D3DXMatrixTranspose(&wpT, &s_prevViewProj);
-		R3DPass::setUniform(s_uCurWVP, (const float *)&wcT, 1);
-		R3DPass::setUniform(s_uPrevWVP, (const float *)&wpT, 1);
+		R3DPass::setUniform(s_uCurWVP, (const float *)&s_curViewProjClean, 1);
+		R3DPass::setUniform(s_uPrevWVP, (const float *)&s_prevViewProj, 1);
 		R3DPass::drawUP(R3DPass::PRIM_TRIANGLE_LIST, s_waterVertCount / 3, s_waterVerts, sizeof(Vector3));
 	}
 
@@ -2982,11 +2944,9 @@ static void drawVelocity(R3DPass::Texture *depthTex, UnsignedInt texW, UnsignedI
 		static const float ghostC12[4] = { 0.45f, 1.0f, 1.0f, 0.0f };
 		static const unsigned short boxIdx[36] = { 0,1,2, 2,1,3,  4,6,5, 5,6,7,  0,4,1, 1,4,5,
 												  2,3,6, 6,3,7,  0,2,4, 4,2,6,  1,5,3, 3,5,7 };
-		D3DXMATRIX vpT;
-		D3DXMatrixTranspose(&vpT, &s_curViewProjClean);
 		R3DPass::setUniform(s_uKind, ghostC12, 1);
-		R3DPass::setUniform(s_uCurWVP, (const float *)&vpT, 1);
-		R3DPass::setUniform(s_uPrevWVP, (const float *)&vpT, 1);
+		R3DPass::setUniform(s_uCurWVP, (const float *)&s_curViewProjClean, 1);
+		R3DPass::setUniform(s_uPrevWVP, (const float *)&s_curViewProjClean, 1);
 		for (Int vb = 0; vb < s_vanishCount; ++vb)
 		{
 			const float *b = s_vanishBox[vb];
@@ -3039,16 +2999,10 @@ static void drawVelocity(R3DPass::Texture *depthTex, UnsignedInt texW, UnsignedI
 		if (verts == NULL || polys == NULL)
 			continue;
 
-		// World in the D3D row-vector form Set_Transform(D3DTS_WORLD) uses, then x view-projection, then
-		// transposed for mul(rowVec, M). The previous one pairs last frame's world with last frame's camera.
-		D3DXMATRIX wCur(To_D3DMATRIX(md.cur)), wPrev(To_D3DMATRIX(md.prev));
-		D3DXMATRIX cWVP, pWVP, cT, pT;
-		D3DXMatrixMultiply(&cWVP, &wCur,  &s_curViewProjClean);
-		D3DXMatrixMultiply(&pWVP, &wPrev, &s_prevViewProj);
-		D3DXMatrixTranspose(&cT, &cWVP);
-		D3DXMatrixTranspose(&pT, &pWVP);
-		R3DPass::setUniform(s_uCurWVP, (const float *)&cT, 1);
-		R3DPass::setUniform(s_uPrevWVP, (const float *)&pT, 1);
+		// The previous one pairs last frame's world with last frame's camera.
+		const Matrix4x4 cWVP = s_curViewProjClean * md.cur, pWVP = s_prevViewProj * md.prev;
+		R3DPass::setUniform(s_uCurWVP, (const float *)&cWVP, 1);
+		R3DPass::setUniform(s_uPrevWVP, (const float *)&pWVP, 1);
 		if (flash)
 			R3DPass::setUniform(s_uMeshFlash, md.flash, 1);
 		R3DPass::drawIndexedUP(R3DPass::PRIM_TRIANGLE_LIST, vcount, pcount, (const UnsignedShort *)polys, verts, sizeof(Vector3));
@@ -3059,11 +3013,8 @@ static void drawVelocity(R3DPass::Texture *depthTex, UnsignedInt texW, UnsignedI
 	if (s_skinDrawCount > 0 && s_velSkinProgram != NULL)
 	{
 		R3DPass::setProgram(s_velSkinProgram);
-		D3DXMATRIX cT, pT;
-		D3DXMatrixTranspose(&cT, &s_curViewProjClean);
-		D3DXMatrixTranspose(&pT, &s_prevViewProj);
-		R3DPass::setUniform(s_uCurVP, (const float *)&cT, 1);
-		R3DPass::setUniform(s_uPrevVP, (const float *)&pT, 1);
+		R3DPass::setUniform(s_uCurVP, (const float *)&s_curViewProjClean, 1);
+		R3DPass::setUniform(s_uPrevVP, (const float *)&s_prevViewProj, 1);
 		for (Int k = 0; k < s_meshDrawCount; ++k)
 		{
 			TaaMeshDraw &md = s_meshDraws[k];
@@ -3281,14 +3232,14 @@ static void storeDepth(R3DPass::Texture *scene, R3DPass::Texture *depthTex, cons
 
 // Ronin @bugfix 30/12/2026 DX9: this frame's clip space to last frame's, ready to upload, worked out in double. In float a still camera's
 // landed up to 0.1 of a pixel beside itself, and the history took that step again every frame. FALSE: no inverse.
-static Bool lookBack(D3DXMATRIX &out, const D3DXMATRIX &now, const D3DXMATRIX &before)
+static Bool lookBack(Matrix4x4 &out, const Matrix4x4 &now, const Matrix4x4 &before)
 {
-	double m[4][8];		// now * out = before, solved for out
+	double m[4][8];		// out * now = before, solved for out, a row here for each column there
 	for (Int r = 0; r < 4; ++r)
 		for (Int c = 0; c < 4; ++c)
 		{
-			m[r][c]     = now(r, c);
-			m[r][c + 4] = before(r, c);
+			m[r][c]     = now[c][r];
+			m[r][c + 4] = before[c][r];
 		}
 	for (Int c = 0; c < 4; ++c)
 	{
@@ -3315,7 +3266,7 @@ static Bool lookBack(D3DXMATRIX &out, const D3DXMATRIX &now, const D3DXMATRIX &b
 	}
 	for (Int r = 0; r < 4; ++r)
 		for (Int c = 0; c < 4; ++c)
-			out(c, r) = (float)(m[r][c + 4] / m[r][r]);
+			out[c][r] = (float)(m[r][c + 4] / m[r][r]);
 	return TRUE;
 }
 
@@ -3354,17 +3305,12 @@ void R3DTaa::postRender(void)
 		CameraClass &cam = const_cast<CameraClass &>(*s_camera);
 		Matrix4x4 projMtx;
 		cam.Get_D3D_Projection_Matrix(&projMtx);
-		const Matrix4x4 viewMtx(cam.Get_View_Matrix());
-
-		const D3DMATRIX dv = To_D3DMATRIX(viewMtx);
-		const D3DMATRIX dp = To_D3DMATRIX(projMtx);
-		D3DXMATRIX dxView(dv), dxProj(dp);
-		D3DXMatrixMultiply(&s_curViewProjClean, &dxView, &dxProj);	// row-vector: clip = pos * (view*proj)
+		s_curViewProjClean = projMtx * cam.Get_View_Matrix();
 		s_curViewProjValid = TRUE;
 
 		// Ronin @feature 24/09/2026 DX9: prefer what Apply actually sent during the scene.
 		if (s_appliedValid)
-			D3DXMatrixMultiply(&s_curViewProjClean, &s_appliedView, &s_appliedProj);
+			s_curViewProjClean = s_appliedProj * s_appliedView;
 	}
 	else
 	{
@@ -3391,7 +3337,7 @@ void R3DTaa::postRender(void)
 
 	// Ronin @feature 20/09/2026 DX9: current clip -> previous clip, in one matrix. A pixel's clip position goes back
 	// through this frame's inverse view-projection to the world, then forward through last frame's, which is where it
-	// sat on screen a frame ago. Transposed on upload, the convention every matrix in this project's shaders uses.
+	// sat on screen a frame ago.
 	// ALWAYS upload the viewport rect. The shader tests the history UV against it to reject pixels that were off
 	// screen last frame, and that test runs whether or not reprojection is on — leaving c5 stale with reprojection
 	// disabled rejected EVERY pixel, so no history was ever used and the jitter came back raw.
@@ -3404,12 +3350,11 @@ void R3DTaa::postRender(void)
 	const float view[4] = { (float)svp.X / (float)fbW, (float)svp.Y / (float)fbH,
 						  (float)svp.Width / (float)fbW, (float)svp.Height / (float)fbH };
 
-	D3DXMATRIX reprojT;
+	Matrix4x4 reproj;
 	const float *reproject = NULL;
 	if (canReproject)
 	{
-		// Row-vector convention throughout: clip = pos * VP, so pos = clip * VP^-1 and prevClip = clip * VP^-1 * prevVP.
-		// Then transpose and consume with mul(rowVec, M), the same pairing RigidInstance_ps uses for g_LightViewProj.
+		// clip = VP * pos, so pos = VP^-1 * clip and prevClip = prevVP * VP^-1 * clip.
 		// BOTH ends use the CLEAN matrix, and that is not a simplification — it is the point. With a still camera the
 		// two matrices are then identical, the delta is exactly zero, and the history is sampled at this very pixel.
 		// Using the jittered matrix for the inverse instead leaves a residual delta of -jitter that changes every
@@ -3417,8 +3362,8 @@ void R3DTaa::postRender(void)
 		// EMA bleeds the error out. You must NOT cancel the jitter when sampling history — the history holds the
 		// resolved colour at each pixel CENTRE, and the current frame's offset sample is the only new information the
 		// frame carries. Averaging those offset samples IS the supersampling.
-		if (lookBack(reprojT, s_curViewProjClean, s_prevViewProj))
-			reproject = (const float *)&reprojT;
+		if (lookBack(reproj, s_curViewProjClean, s_prevViewProj))
+			reproject = (const float *)&reproj;
 	}
 
 	s_lastVelOK = FALSE;
