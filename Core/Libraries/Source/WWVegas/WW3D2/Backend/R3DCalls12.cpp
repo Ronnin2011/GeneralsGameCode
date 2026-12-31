@@ -891,7 +891,11 @@ HRESULT Calls::Reset(D3DPRESENT_PARAMETERS *present)
 
 HRESULT Calls::BeginScene()
 {
-	R3DDevice12::beginFrame();		// a lost device comes back in Reset; until then the calls do nothing
+	// Ronin @bugfix 31/12/2026 DX12: a lost device comes back in Reset alone, which loads the textures again; until then the calls do nothing
+	if (R3DDevice12::running())
+	{
+		R3DDevice12::beginFrame();
+	}
 	return D3D_OK;
 }
 
