@@ -118,6 +118,11 @@ public:
 	void returnFromMapSelect();
 
 private:
+	bool canPickSpot() const;	// Ronin @bugfix 31/12/2026 DX9: the start spots answer the local player
+	bool rowOpen(int slotIndex, bool pick) const;
+	bool m_locked = false;		// a client's own fields, see clientFieldsLocked()
+	int m_lockSeconds = 0;
+
 	Rml::Context *m_context = nullptr;
 	Rml::ElementDocument *m_document = nullptr;
 	SignalConnections m_connections; // LanGameSetupSignals, connected while showing
@@ -145,6 +150,7 @@ private:
 		Rml::String occupantLabel;
 		bool canEdit = false;
 		bool canEditOccupant = false;
+		bool canPick = false;	// Ronin @bugfix 31/12/2026 DX9: the colour and the team: canEdit, but not an observer's
 		Rml::String playerName;
 		int playerTemplate = 0;
 		Rml::String factionLabel;
@@ -220,6 +226,7 @@ private:
 		bool startEnabled = true; // mirrors LANEnableStartButton()/LanGameSetupSignals::startButton
 		Rml::String gameName; // LANGameInfo::getName()
 		bool localAccepted = false; // the local slot's accepted flag, for the client's waiting state
+		Rml::String acceptLabel; // Ronin @feature 31/12/2026 GO: "Accept", with the seconds the fields stay locked
 
 		Rml::Vector<ChatLineModel> chatLines; // append-only while the document is open, see onChatLine()
 		Rml::String chatEntryText;
