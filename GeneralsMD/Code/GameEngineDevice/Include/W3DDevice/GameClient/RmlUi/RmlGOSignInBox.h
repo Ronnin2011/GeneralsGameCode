@@ -16,8 +16,9 @@
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// Ronin @feature 22/11/2026 DX9: Generals Online's sign-in dialog (GOSignInDialog.wnd: the update check, update, download, errors,
-// sign-in) drawn by RmlUi. GO's code runs unchanged: this hides its window, shows what it holds, and presses its buttons.
+// Ronin @feature 22/11/2026 DX9: Generals Online's sign-in dialog (GOSignInDialog.wnd) drawn by RmlUi. GO's code runs
+// unchanged: this hides its window, shows what it holds, and presses its buttons.
+// Ronin @feature 01/01/2027 DX9: all its pages: the saved accounts, the browser and device sign-in, the connection, errors.
 #pragma once
 
 #include <RmlUi/Core/DataModelHandle.h>
@@ -37,38 +38,96 @@ public:
 	void open();
 	void close();
 	bool isVisible() const;
-	void back();			// Escape: the dialog's Cancel (OK on an error) whenever it shows, as signInDialogInput()
+	void back();			// Escape: the dialog's Cancel (Back, OK) whenever it shows, as dialogInput()
 
 private:
 	RmlGOSignInBox() {}
 
+	struct AccountModel
+	{
+		Rml::String name;
+		Rml::String detail;			// last used, signs in at start, its own server
+		bool confirm = false;		// its X was pressed once; the next press removes it
+		int index = 0;				// GO's ButtonAccount<index> / ButtonRemoveAccount<index>
+	};
+	struct ChoiceModel
+	{
+		Rml::String label;
+		bool on = false;
+		int index = 0;				// the place in GO's combo box
+	};
+
 	void load();
 	void read(GameWindow *root);
+	void readAccounts(GameWindow *root);
+	void readConnection(GameWindow *root);
+	void readChoices(GameWindow *combo, Rml::Vector<ChoiceModel> &field, const char *name);
 	void press(const char *buttonName);
+	void choose(const char *comboName, const Rml::VariantList &args);
+	void type(const char *entryName, Rml::String &field, Rml::Event &ev);
 
-	void onCancel(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onUpdate(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
-	void onAnother(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);		// any of GO's plain buttons, by its name
+	void onAccount(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onRemoveAccount(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onServer(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onProxy(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onServerAddress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onProxyAddress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 
 	Rml::ElementDocument *m_document = nullptr;
 	Rml::DataModelHandle m_modelHandle;
+	GameWindow *m_root = nullptr;		// GO's dialog shown: a new one starts with no X pressed
+	int m_confirmId = 0;				// GO's confirmRemoveId, which its file keeps to itself
+	Rml::String m_firstNote;			// the connection page's note as it opened; another text there is an error
 
 	struct Model
 	{
 		Rml::String title;
 		Rml::String status;
 		Rml::String message;
-		bool showMessage = false;
-		bool showProgress = false;
-		Rml::String progressStyle = "0%";
-		Rml::String sizeText;
-		bool showCancel = false;
-		bool cancelIsOk = false;		// the error step's OK goes where the answer goes, far right
-		Rml::String cancelLabel;
-		bool showUpdate = false;
-		Rml::String updateLabel;
+		bool busy = false;				// checking, waiting or signing in: the streak runs
+
+		bool showAccounts = false;
+		Rml::Vector<AccountModel> accounts;
+		bool canAdd = false;
+		Rml::String addLabel;
+
+		bool showBrowser = false;
+		Rml::String browserLabel;
+		bool showDevice = false;
+		Rml::String deviceLabel;
+		bool showCode = false;
+		Rml::String qrText;
+		Rml::String deviceHint;
+		Rml::String userCode;
+		Rml::String address;
+		Rml::String expiry;
+
+		bool showConnectionPage = false;
+		bool showServer = false;
+		Rml::String serverLabel;
+		Rml::Vector<ChoiceModel> servers;
+		Rml::String serverAddress;
+		bool serverCustom = false;
+		Rml::String serverHint;
+		Rml::String proxyLabel;
+		Rml::Vector<ChoiceModel> proxies;
+		Rml::String proxyAddress;
+		bool proxyCustom = false;
+		Rml::String proxyHint;
+		Rml::String note;
+		bool noteIsError = false;
+		Rml::String testLabel;
+		Rml::String saveLabel;
+
+		bool showConnection = false;
+		Rml::String connectionLabel;
 		bool showAnother = false;
 		Rml::String anotherLabel;
-		bool busy = false;				// checking or signing in: the streak runs
+		bool showRetry = false;
+		Rml::String retryLabel;
+		bool showCancel = false;
+		bool cancelIsOk = false;		// an error's lone OK goes where the answer goes, far right
+		Rml::String cancelLabel;
 	} m_model;
 };

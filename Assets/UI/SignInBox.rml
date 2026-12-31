@@ -4,14 +4,57 @@
 	<link type="text/rcss" href="common.rcss"/>
 	<link type="text/rcss" href="ShellCommon.rcss"/>
 	<style>
-		/* Ronin @feature 22/11/2026 DX9: Generals Online's sign-in dialog in the message box's card (RmlGOSignInBox): the update
-		   check, the update prompt and download, errors, and the sign-in. */
+		/* Ronin @feature 22/11/2026 DX9: Generals Online's sign-in dialog in the message box's card (RmlGOSignInBox).
+		   Ronin @feature 01/01/2027 DX9: all its pages: the update check, the saved accounts, the browser and device sign-in,
+		   the connection, errors. */
+		.modal-card.sb-card { width: 720dp; }
 		.sb-logo { display: flex; flex: 0 0 auto; width: 280dp; height: 84dp; margin: 24dp auto 0 auto; }
 		.sb-logo mappedimage { display: block; width: 100%; height: 100%; }
 		.sb-status { display: block; font-family: "Exo 2"; font-size: 24dp; line-height: 32dp; color: #EEF3FF; }
 		.sb-message { display: block; margin-top: 12dp; font-size: 19dp; line-height: 27dp; white-space: pre-wrap; color: #A9B1CF; }
-		.sb-download { display: block; margin-top: 16dp; }
-		.sb-size { display: block; margin-top: 8dp; font-family: "Share Tech Mono"; font-size: 14dp; letter-spacing: 1dp; color: #8FA9D6; }
+		/* Connection: a quiet text button in the title's row; the text lights on hover. */
+		.screen button.sb-link, .screen button.sb-link:hover, .screen button.sb-link:active { flex: 0 0 auto; height: 38dp;
+			line-height: 38dp; padding: 0 0 0 16dp; font-family: "Share Tech Mono"; font-size: 16dp; font-weight: normal;
+			letter-spacing: 2dp; text-transform: uppercase; color: #8FA9D6; background-color: transparent; border-width: 0;
+			decorator: none; }
+		.screen button.sb-link:hover { color: #D8EAFF; font-effect: glow(2dp 10dp 0dp 0dp #4F86FFB0); }
+		/* The saved accounts: the account's plate signs in with it, its X takes it off this PC. */
+		.sb-account { display: flex; flex-direction: row; margin-top: 10dp; }
+		.screen .sb-account button { height: 74dp; line-height: 28dp; letter-spacing: 0; font-weight: normal; }
+		.screen .sb-account button.sb-pick { flex: 1 1 0; min-width: 0; padding: 8dp 18dp; text-align: left; text-transform: none; }
+		.screen .sb-account button.sb-x { flex: 0 0 auto; width: 58dp; padding: 0; margin-left: 8dp; line-height: 70dp;
+			text-align: center; font-size: 28dp; color: #A9B1CF; }
+		.screen .sb-account button.sb-x:hover { color: #D8EAFF; }
+		.sb-name { display: block; font-family: "Exo 2"; font-size: 23dp; line-height: 30dp; white-space: nowrap; overflow: hidden;
+			text-overflow: ellipsis; }
+		.sb-detail { display: block; font-size: 16dp; line-height: 24dp; white-space: nowrap; overflow: hidden;
+			text-overflow: ellipsis; color: #8FA9D6; }
+		.sb-account.confirm .sb-detail, .screen .sb-account.confirm button.sb-x { color: #FF7070; }
+		.screen .sb-account.confirm button.sb-x { border-color: #FF5050; }
+		/* The sign-in in the browser: the two ways on, under GO's text. */
+		.sb-ways { display: flex; flex-direction: row; margin-top: 20dp; }
+		.screen .sb-ways button { flex: 1 1 0; min-width: 0; padding: 0 8dp; font-size: 17dp; letter-spacing: 0.5dp; text-align: center; }
+		.screen .sb-ways button + button { margin-left: 12dp; }
+		/* The sign-in on another device: the code to scan, and the same as text. */
+		.sb-code { display: flex; flex-direction: row; margin-top: 18dp; }
+		.sb-code qrcode { display: block; flex: 0 0 auto; width: 240dp; height: 240dp; }
+		.sb-code-text { display: block; flex: 1 1 0; min-width: 0; margin-left: 16dp; }
+		.sb-hint { display: block; font-size: 18dp; line-height: 26dp; color: #A9B1CF; }
+		.sb-user-code { display: block; margin-top: 14dp; font-family: "Share Tech Mono"; font-size: 40dp; line-height: 48dp;
+			letter-spacing: 3dp; white-space: nowrap; color: #D8EAFF; }
+		.sb-address { display: block; margin-top: 4dp; font-family: "Share Tech Mono"; font-size: 18dp; line-height: 26dp; color: #8FA9D6; }
+		.sb-expiry { display: block; margin-top: 14dp; font-size: 16dp; line-height: 23dp; color: #8FA9D6; }
+		/* The connection: GO's choices as segmented rows, their address, what the choice does. */
+		.sb-fields { display: block; margin-top: 14dp; }
+		.sb-fields .field, .sb-fields .field + .field { margin: 0 0 18dp 0; }	/* the server's field is not always there */
+		.seg.sb-choices { display: flex; margin-top: 6dp; }
+		.screen .seg.sb-choices button.seg-item { flex: 1 1 0; padding: 0 8dp; }
+		.sb-fields .text-input { display: block; width: 100%; margin-top: 8dp; font-size: 19dp; }
+		.screen .sb-fields .text-input[disabled], .screen .sb-fields .text-input[disabled]:hover,
+		.screen .sb-fields .text-input[disabled]:focus { color: #7C8599; border-color: #4F86FF26; background-color: #05070FD2; }
+		.sb-tip { display: block; margin-top: 6dp; font-size: 16dp; line-height: 23dp; color: #8FA9D6; }
+		.sb-note { display: block; margin-top: 18dp; font-size: 18dp; line-height: 26dp; color: #A9B1CF; }
+		.sb-note.error { color: #FF7070; }
 		/* While it checks or signs in: a streak runs along a hairline. */
 		/* clip: always - an absolutely placed child is not cut by overflow alone, and the streak ran past the card. */
 		.sb-sweep { display: block; position: relative; height: 15dp; margin-top: 18dp; overflow: hidden; clip: always; border-bottom: 1dp #4F86FF40; }
@@ -21,28 +64,70 @@
 	</style>
 </head>
 <body class="screen modal" data-model="signinbox">
-	<div class="modal-card">
+	<div class="modal-card sb-card">
 		<div class="sb-logo"><mappedimage name="GeneralsLogo"/></div>
 		<div class="modal-head">
 			<div class="modal-heading">
 				<div class="modal-title">{{title}}</div>
 			</div>
+			<button class="sb-link" data-if="show_connection" data-event-click="press('Connection')">{{connection_label}}</button>
 		</div>
 		<div class="modal-body">
 			<div class="sb-status" data-if="status != ''">{{status}}</div>
-			<div class="sb-message" data-if="show_message &amp;&amp; message != ''">{{message}}</div>
-			<div class="sb-download" data-if="show_progress">
-				<div class="progress"><div class="progress-fill" data-style-width="progress_style"></div></div>
-				<div class="sb-size">{{size_text}}</div>
+			<div class="sb-message" data-if="message != ''">{{message}}</div>
+			<div data-if="show_accounts">
+				<div class="sb-account" data-for="a : accounts" data-class-confirm="a.confirm">
+					<button class="sb-pick" data-event-click="account(a.index)">
+						<div class="sb-name">{{a.name}}</div>
+						<div class="sb-detail">{{a.detail}}</div>
+					</button>
+					<button class="sb-x" data-event-click="remove_account(a.index)">&#215;</button>
+				</div>
+			</div>
+			<div class="sb-code" data-if="show_code">
+				<qrcode data-attr-text="qr_text"></qrcode>
+				<div class="sb-code-text">
+					<div class="sb-hint">{{device_hint}}</div>
+					<div class="sb-user-code">{{user_code}}</div>
+					<div class="sb-address">{{address}}</div>
+					<div class="sb-expiry">{{expiry}}</div>
+				</div>
+			</div>
+			<div class="sb-fields" data-if="show_connection_page">
+				<div class="field" data-if="show_server">
+					<div class="overline">{{server_label}}</div>
+					<div class="seg sb-choices">
+						<button class="seg-item" data-for="s : servers" data-class-on="s.on" data-event-click="server(s.index)">{{s.label}}</button>
+					</div>
+					<input type="text" class="text-input" maxlength="128" data-attrif-disabled="!server_custom" data-value="server_address" data-event-change="server_address_changed"/>
+					<div class="sb-tip">{{server_hint}}</div>
+				</div>
+				<div class="field">
+					<div class="overline">{{proxy_label}}</div>
+					<div class="seg sb-choices">
+						<button class="seg-item" data-for="p : proxies" data-class-on="p.on" data-event-click="proxy(p.index)">{{p.label}}</button>
+					</div>
+					<input type="text" class="text-input" maxlength="128" data-attrif-disabled="!proxy_custom" data-value="proxy_address" data-event-change="proxy_address_changed"/>
+					<div class="sb-tip">{{proxy_hint}}</div>
+				</div>
+				<div class="sb-note" data-class-error="note_is_error">{{note}}</div>
+			</div>
+			<div class="sb-ways" data-if="show_browser &amp;&amp; show_device">
+				<button data-event-click="press('SignInDevice')">{{device_label}}</button>
+				<button data-event-click="press('SignInBrowser')">{{browser_label}}</button>
 			</div>
 			<div class="sb-sweep" data-if="busy"><div class="sb-streak"></div></div>
 		</div>
 		<div class="modal-actions">
-			<button class="btn-back" data-if="show_cancel &amp;&amp; !cancel_is_ok" data-event-click="cancel"><span class="chevron">&#8249;</span><span>{{cancel_label}}</span></button>
+			<button class="btn-back" data-if="show_cancel &amp;&amp; !cancel_is_ok" data-event-click="press('Cancel')"><span class="chevron">&#8249;</span><span>{{cancel_label}}</span></button>
 			<div class="spacer"></div>
-			<button data-if="show_another" data-event-click="another">{{another_label}}</button>
-			<button class="btn-cta" data-if="show_update" data-event-click="update">{{update_label}}</button>
-			<button class="btn-cta" data-if="show_cancel &amp;&amp; cancel_is_ok" data-event-click="cancel">{{cancel_label}}</button>
+			<button data-if="show_browser &amp;&amp; !show_device" data-event-click="press('SignInBrowser')">{{browser_label}}</button>
+			<button data-if="show_accounts" data-attrif-disabled="!can_add" data-event-click="press('AddAccount')">{{add_label}}</button>
+			<button data-if="show_another" data-event-click="press('UseAnotherAccount')">{{another_label}}</button>
+			<button data-if="show_connection_page" data-event-click="press('TestConnection')">{{test_label}}</button>
+			<button class="btn-cta" data-if="show_connection_page" data-event-click="press('SaveConnection')">{{save_label}}</button>
+			<button class="btn-cta" data-if="show_retry" data-event-click="press('Retry')">{{retry_label}}</button>
+			<button class="btn-cta" data-if="show_cancel &amp;&amp; cancel_is_ok" data-event-click="press('Cancel')">{{cancel_label}}</button>
 		</div>
 	</div>
 </body>
