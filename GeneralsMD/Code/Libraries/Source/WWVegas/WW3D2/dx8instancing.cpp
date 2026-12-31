@@ -83,6 +83,10 @@ void DX8InstanceManagerClass::Extract_Instance_Lighting(LightEnvironmentClass* l
 	}
 
 	inst.ambient[3] = (float)n; // numLights
+#if defined(GENONLINE)
+	// Ronin @feature 31/12/2026 GO: a fogged object's own light dims with its lights; it rides light 1's spare w (RigidInstance VS, 0 = undimmed)
+	inst.lightDir1[3] = 1.0f - lightEnv->Get_Emissive_Scale();
+#endif
 }
 
 

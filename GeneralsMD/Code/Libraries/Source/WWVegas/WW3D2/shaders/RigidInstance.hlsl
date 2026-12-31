@@ -109,7 +109,8 @@ VS_OUTPUT main(VS_INPUT input)
         diffuseAccum += NdotL3 * input.instLightDiffuse3.rgb;
     }
 
-    float3 litColor = effectiveEmissive + ambientTerm + diffuseAccum * effectiveDiffuse.rgb;
+    // Ronin @feature 31/12/2026 GO: a fogged object's own light dims with its lights: light 1's spare w (0 on every other draw)
+    float3 litColor = effectiveEmissive * (1.0f - input.instLightDir1.w) + ambientTerm + diffuseAccum * effectiveDiffuse.rgb;
     litColor = saturate(litColor);
     float litAlpha = effectiveDiffuse.a;
 
