@@ -643,14 +643,42 @@ body.wc-hub
 .wc-motd-intro
 {
 	display: block;
+}
+
+/* Ronin @feature 01/01/2027 DX9: only text at the left keeps the reading width; centre and right are the panel's. */
+.wc-motd-intro .wc-motd-line.wc-left
+{
 	max-width: 960dp;
 }
 
-/* Ronin @feature 02/12/2026 DX9: a MOTD image ([img=id], GO's cached copy), at its own size within 480 by 320. */
+/* Ronin @feature 02/12/2026 DX9: a MOTD image ([img=id], GO's cached copy), at its own size within 480 by 320.
+   Ronin @feature 01/01/2027 DX9: inline, so its row's text-align puts it left, centred or right. */
 .wc-motd-image
 {
-	display: block;
+	display: inline-block;
+	vertical-align: top;
 	margin: 8dp 0;
+}
+
+/* Ronin @feature 01/01/2027 DX9: a MOTD line that opens a web address: line blue, ice with a glow under the mouse. */
+.wc-motd .go-span[url]
+{
+	color: #4F86FF;
+}
+
+.wc-motd-link
+{
+	cursor: pointer;
+}
+
+.wc-motd-link:hover
+{
+	font-effect: glow(2dp 10dp 0dp 0dp #4F86FFB0);
+}
+
+.wc-motd-link:hover .go-span[url]
+{
+	color: #D8EAFF;
 }
 
 .wc-motd-line

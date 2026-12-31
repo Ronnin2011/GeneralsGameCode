@@ -60,6 +60,12 @@ namespace
 		{ "invisible", "GUI:GOPresenceInvisible", L"Invisible", "Others see you offline" },
 	};
 	const int kStatusCount = (int)(sizeof(kStatuses) / sizeof(kStatuses[0]));
+
+	bool isUndercover()
+	{
+		GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
+		return social != nullptr && social->IsUndercover();
+	}
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -105,6 +111,10 @@ void RmlGOPresenceMenu::load()
 		}
 		constructor.RegisterArray<Rml::Vector<StatusModel>>();
 		constructor.Bind("statuses", &m_model.statuses);
+		constructor.Bind("undercover", &m_model.undercover);
+		constructor.Bind("undercover_label", &m_model.undercoverLabel);
+		constructor.Bind("undercover_state", &m_model.undercoverState);
+		constructor.BindEventCallback("toggle_undercover", &RmlGOPresenceMenu::onUndercover, this);
 		constructor.BindEventCallback("pick", &RmlGOPresenceMenu::onPick, this);
 		constructor.BindEventCallback("inside", &RmlGOPresenceMenu::onInside, this);
 		constructor.BindEventCallback("outside", &RmlGOPresenceMenu::onOutside, this);
@@ -129,6 +139,29 @@ void RmlGOPresenceMenu::fill()
 	}
 	if (m_modelHandle)
 		m_modelHandle.DirtyVariable("statuses");
+	fillUndercover();
+}
+
+// Ronin @feature 01/01/2027 DX9: GO's Undercover row (GenOnlineUserSection.cpp's panel): its label left, On or Off right.
+void RmlGOPresenceMenu::fillUndercover()
+{
+	m_model.undercover = isUndercover();
+	m_model.undercoverLabel = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOUndercover", L"Undercover"));
+	m_model.undercoverState = unicodeToUtf8(m_model.undercover ? TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOUndercoverOn", L"On")
+		: TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOUndercoverOff", L"Off"));
+	if (m_modelHandle)
+	{
+		m_modelHandle.DirtyVariable("undercover");
+		m_modelHandle.DirtyVariable("undercover_label");
+		m_modelHandle.DirtyVariable("undercover_state");
+	}
+}
+
+void RmlGOPresenceMenu::tick()
+{
+	RmlGOPresenceMenu &menu = instance();
+	if (menu.isVisible() && isUndercover() != menu.m_model.undercover)
+		menu.fillUndercover();
 }
 
 // Under the pill, right edges together: the pill sits at the screen's right, the menu opens leftwards from there.
@@ -182,6 +215,14 @@ void RmlGOPresenceMenu::onPick(Rml::DataModelHandle, Rml::Event &, const Rml::Va
 	if (social != nullptr && index >= 0 && index < kStatusCount && RmlOnlinePresence() != kStatuses[index].value)
 		social->SetLocalPresenceStatus(kStatuses[index].value);
 	RmlUiScreenRegistry::close(AsciiString(kPresenceMenuKey));
+}
+
+// Ronin @feature 01/01/2027 DX9: the panel's ACTION_UNDERCOVER: the service keeps the choice; tick() shows its answer.
+void RmlGOPresenceMenu::onUndercover(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	GenOnlineSocialInterface *social = GenOnlineServicesManager::GetInterface<GenOnlineSocialInterface>();
+	if (social != nullptr)
+		social->SetUndercover(!social->IsUndercover());
 }
 
 void RmlGOPresenceMenu::onInside(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)

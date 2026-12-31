@@ -18,6 +18,11 @@
 		.pm-label { display: block; font-family: "Exo 2"; font-size: 17dp; line-height: 22dp; letter-spacing: 3dp; text-transform: uppercase; color: #EEF3FF; }
 		.pm-item:hover .pm-label { color: #D8EAFF; font-effect: glow(2dp 10dp 0dp 0dp #4F86FFB0); }
 		.pm-hint { display: block; margin-top: 2dp; font-size: 13dp; line-height: 17dp; color: #8FA9D6; }
+		/* Ronin @feature 01/01/2027 DX9: Undercover, an on and off row under the statuses, their dot's place kept. */
+		.pm-rule { display: block; height: 1dp; margin: 6dp 0; background-color: #4F86FF30; }
+		.pm-item .hq-dot.pm-nodot { visibility: hidden; }
+		.pm-state { flex: 0 0 auto; margin-left: 12dp; font-family: "Share Tech Mono"; font-size: 16dp; letter-spacing: 1dp; color: #8FA9D6; }
+		.pm-item.current .pm-state { color: #D8EAFF; }
 	</style>
 </head>
 <body class="screen pm-layer" data-model="presencemenu" data-event-mousedown="outside">
@@ -27,6 +32,12 @@
 			<span class="hq-dot" data-class-idle="s.value == 'idle'" data-class-dnd="s.value == 'do_not_disturb'" data-class-invisible="s.value == 'invisible'"></span>
 			<div class="pm-text"><span class="pm-label">{{s.label}}</span><span class="pm-hint">{{s.hint}}</span></div>
 		</div></div>
+		<div class="pm-rule"></div>
+		<div class="pm-item" data-class-current="undercover" data-event-click="toggle_undercover">
+			<span class="hq-dot pm-nodot"></span>
+			<div class="pm-text"><span class="pm-label">{{undercover_label}}</span><span class="pm-hint">Hides your clan tag and role badges</span></div>
+			<span class="pm-state">{{undercover_state}}</span>
+		</div>
 	</div>
 </body>
 </rml>

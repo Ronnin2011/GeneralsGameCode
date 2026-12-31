@@ -72,6 +72,8 @@
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 
+#include <shellapi.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <set>
@@ -136,10 +138,22 @@ namespace
 		Rml::String colorHex;
 		bool section = false;
 		int length = 0;				// its plain text's characters
+		const char *align = "left";
+		Rml::String link;
 		Rml::String image;			// a mapped image name, empty for text
 		Rml::String imageWidth = "0dp";
 		Rml::String imageHeight = "0dp";
 	};
+
+	// Ronin @feature 01/01/2027 DX9: a MOTD line's RML, GO's violet link colour marked for the page's own (.go-span[url]).
+	Rml::String motdRml(const UnicodeString &text)
+	{
+		Rml::String rml = RmlGOChatRml(text);
+		const Rml::String goColor = " style=\"color: " + colorHex(GOUIColor(GOUICOLOR_TOOLTIP_BORDER, GameMakeColor(98, 109, 250, 255))) + ";\"";
+		for (size_t at = rml.find(goColor); at != Rml::String::npos; at = rml.find(goColor, at))
+			rml.replace(at, goColor.size(), " url=\"1\"");
+		return rml;
+	}
 
 	// Rough rows a line takes in a column, to balance the two.
 	int motdWeight(const std::vector<MotdLine> &lines)
@@ -243,6 +257,8 @@ void RmlOnlineWelcomeScreen::load(Rml::Context *context)
 			motdHandle.RegisterMember("image_width", &MotdLineModel::imageWidth);
 			motdHandle.RegisterMember("image_height", &MotdLineModel::imageHeight);
 			motdHandle.RegisterMember("color_hex", &MotdLineModel::colorHex);
+			motdHandle.RegisterMember("align", &MotdLineModel::align);
+			motdHandle.RegisterMember("link", &MotdLineModel::link);
 			motdHandle.RegisterMember("is_heading", &MotdLineModel::isHeading);
 			motdHandle.RegisterMember("is_section", &MotdLineModel::isSection);
 			motdHandle.RegisterMember("used", &MotdLineModel::used);
@@ -361,6 +377,7 @@ void RmlOnlineWelcomeScreen::load(Rml::Context *context)
 
 		constructor.BindEventCallback("back", &RmlOnlineWelcomeScreen::onBackPressed, this);
 		constructor.BindEventCallback("home", &RmlOnlineWelcomeScreen::onHome, this);
+		constructor.BindEventCallback("motd_link", &RmlOnlineWelcomeScreen::onMotdLink, this);
 		constructor.BindEventCallback("quick_match", &RmlOnlineWelcomeScreen::onQuickMatch, this);
 		constructor.BindEventCallback("my_info", &RmlOnlineWelcomeScreen::onMyInfo, this);
 		constructor.BindEventCallback("custom_match", &RmlOnlineWelcomeScreen::onCustomMatch, this);
@@ -650,11 +667,26 @@ void RmlOnlineWelcomeScreen::fillMotd()
 	GenOnlineServicesManager *services = GenOnlineServicesManager::GetInstance();
 	GenOnlineMotdRows(services == nullptr ? AsciiString() : AsciiString(services->GetMOTD().c_str()), GameSpyColor[GSCOLOR_MOTD], rows);
 
+	const auto fillRow = [](MotdLineModel &row, const MotdLine &line)
+	{
+		row.rml = line.rml;
+		row.colorHex = line.colorHex;
+		row.align = line.align;
+		row.link = line.link;
+		row.isSection = line.section;
+		row.image = line.image;
+		row.imageWidth = line.imageWidth;
+		row.imageHeight = line.imageHeight;
+	};
+
 	std::vector<std::string> imageIds;
 	std::vector<std::vector<MotdLine> > sections;
 	for (const GenOnlineMotdRow &motdRow : rows)
 	{
 		MotdLine line;
+		// Ronin @feature 01/01/2027 DX9: GO's side (text left, an image centred, unless its line names one) and web address.
+		line.align = motdRow.align < 0 ? "left" : motdRow.align > 0 ? "right" : "center";
+		line.link = motdRow.linkUrl.str();
 		if (!motdRow.imageId.isEmpty())
 		{
 			imageIds.push_back(motdRow.imageId.str());
@@ -670,7 +702,7 @@ void RmlOnlineWelcomeScreen::fillMotd()
 			plain.trim();
 			if (plain.isEmpty())
 				continue;
-			line.rml = RmlGOChatRml(motdRow.text);
+			line.rml = motdRml(motdRow.text);
 			line.colorHex = colorHex(motdRow.color);
 			line.length = plain.getLength();
 			std::string title;
@@ -685,14 +717,7 @@ void RmlOnlineWelcomeScreen::fillMotd()
 			}
 		}
 		if (sections.empty())
-		{
-			MotdLineModel &row = m_motdIntroRows.next();
-			row.rml = line.rml;
-			row.colorHex = line.colorHex;
-			row.image = line.image;
-			row.imageWidth = line.imageWidth;
-			row.imageHeight = line.imageHeight;
-		}
+			fillRow(m_motdIntroRows.next(), line);
 		else
 			sections.back().push_back(line);
 	}
@@ -709,15 +734,7 @@ void RmlOnlineWelcomeScreen::fillMotd()
 		RmlGrowOnlyList<MotdLineModel> &column = left ? m_motdLeftRows : m_motdRightRows;
 		(left ? leftRows : rightRows) += motdWeight(sections[s]);
 		for (size_t l = 0; l < sections[s].size(); ++l)
-		{
-			MotdLineModel &row = column.next();
-			row.rml = sections[s][l].rml;
-			row.colorHex = sections[s][l].colorHex;
-			row.isSection = sections[s][l].section;
-			row.image = sections[s][l].image;
-			row.imageWidth = sections[s][l].imageWidth;
-			row.imageHeight = sections[s][l].imageHeight;
-		}
+			fillRow(column.next(), sections[s][l]);
 	}
 	m_motdLeftRows.endUpdate();
 	m_motdRightRows.endUpdate();
@@ -750,6 +767,16 @@ void RmlOnlineWelcomeScreen::fillMotd()
 				screen.m_motdDirty = true;
 			});
 	}
+}
+
+// Ronin @feature 01/01/2027 DX9: GO's click on a MOTD row: its web address in the browser, once for a double click.
+void RmlOnlineWelcomeScreen::onMotdLink(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	const Rml::String url = args.empty() ? Rml::String() : args[0].Get<Rml::String>();
+	if (!GenOnlineMotdLinkUrl(utf8ToUnicode(url)) || ::GetTickCount() - m_motdLinkOpenedAt <= ::GetDoubleClickTime())
+		return;
+	m_motdLinkOpenedAt = ::GetTickCount();
+	::ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 // The 12 medallions before the stats reply: each army's name, its rate unknown.

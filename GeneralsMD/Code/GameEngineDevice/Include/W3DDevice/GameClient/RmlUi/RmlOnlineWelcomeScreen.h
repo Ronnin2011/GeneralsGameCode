@@ -151,6 +151,8 @@ private:
 	void closeNameEdit();
 	void submitName(const Rml::String &text);
 	bool m_nameFocusPending = false;	// the field is made by its data-if on the next update: focus it then
+	void onMotdLink(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);	// Ronin @feature 01/01/2027 DX9: a MOTD link
+	unsigned m_motdLinkOpenedAt = 0;
 	void onHome(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onQuickMatch(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onMyInfo(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
@@ -208,6 +210,8 @@ private:
 		Rml::String imageWidth = "0dp";
 		Rml::String imageHeight = "0dp";
 		Rml::String colorHex;
+		Rml::String align = "left";	// Ronin @feature 01/01/2027 DX9: GO's side for the row: left, center or right
+		Rml::String link;			// the web address its text opens, empty without one
 		bool isHeading = false;
 		bool isSection = false;
 		bool used = true;	// grow-only storage, see RmlGrowOnlyList.h; hidden via data-if when false

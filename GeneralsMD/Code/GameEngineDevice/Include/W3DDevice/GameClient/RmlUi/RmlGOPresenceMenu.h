@@ -38,14 +38,17 @@ public:
 	void open();
 	void close();
 	bool isVisible() const;
+	static void tick();	// Ronin @feature 01/01/2027 DX9: the Undercover row follows the service's answer while the menu is open
 
 private:
 	RmlGOPresenceMenu() {}
 
 	void load();
 	void fill();
+	void fillUndercover();
 
 	void onPick(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onUndercover(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onInside(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onOutside(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 
@@ -67,5 +70,8 @@ private:
 	struct Model
 	{
 		Rml::Vector<StatusModel> statuses;
+		bool undercover = false;	// Ronin @feature 01/01/2027 DX9: GO's switch that hides the clan tag and the role badges
+		Rml::String undercoverLabel;
+		Rml::String undercoverState;
 	} m_model;
 };

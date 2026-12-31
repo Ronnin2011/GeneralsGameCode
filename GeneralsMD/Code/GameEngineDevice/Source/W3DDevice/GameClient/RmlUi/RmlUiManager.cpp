@@ -876,6 +876,7 @@ void RmlUiManager::update()
 	RmlGOGamePopup::tick();			// Ronin @feature 30/11/2026 DX9: and its Create Game and password popups
 	RmlGOCommunicator::tick();		// and GO's Communicator over the hub
 	RmlGOContextMenu::tick();		// and its right-click menus
+	RmlGOPresenceMenu::tick();		// Ronin @feature 01/01/2027 DX9: and the Undercover answer in the status menu
 	RmlGOToast::tick();				// and GO's buddy notification card
 	RmlGOPlayerCard::tick();		// Ronin @feature 04/12/2026 DX9: and its hover card beside the mouse
 	RmlGOSanctionBox::tick();		// Ronin @feature 04/12/2026 DX9: and its staff sanction dialog, over the menu it came from

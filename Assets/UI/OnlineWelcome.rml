@@ -237,14 +237,14 @@
 					<div class="overline"><gametext key="GUI:MOTD"/></div>
 					<div class="scroll-container wc-motd">
 						<div class="wc-motd-intro">
-							<div data-for="line : motd_intro"><div data-if="line.used"><div class="wc-motd-line" data-if="line.image == ''" data-class-heading="line.is_heading" data-style-color="line.color_hex == '' ? '#D7DCF0' : line.color_hex" data-rml="line.rml"></div><mappedimage class="wc-motd-image" data-if="line.image != ''" data-attr-name="line.image" data-style-width="line.image_width" data-style-height="line.image_height"/></div></div>
+							<div data-for="line : motd_intro"><div data-if="line.used" data-style-text-align="line.align"><div class="wc-motd-line" data-if="line.image == ''" data-class-wc-left="line.align == 'left'" data-class-heading="line.is_heading" data-style-color="line.color_hex == '' ? '#D7DCF0' : line.color_hex"><span data-class-wc-motd-link="line.link != ''" data-event-click="motd_link(line.link)" data-rml="line.rml"></span></div><mappedimage class="wc-motd-image" data-if="line.image != ''" data-attr-name="line.image" data-style-width="line.image_width" data-style-height="line.image_height"/></div></div>
 						</div>
 						<div class="wc-motd-cols">
 							<div class="wc-motd-col">
-								<div data-for="line : motd_left"><div data-if="line.used"><div class="wc-motd-line" data-if="line.image == ''" data-class-section="line.is_section" data-style-color="line.color_hex == '' ? '#D7DCF0' : line.color_hex" data-rml="line.rml"></div><mappedimage class="wc-motd-image" data-if="line.image != ''" data-attr-name="line.image" data-style-width="line.image_width" data-style-height="line.image_height"/></div></div>
+								<div data-for="line : motd_left"><div data-if="line.used" data-style-text-align="line.align"><div class="wc-motd-line" data-if="line.image == ''" data-class-section="line.is_section" data-style-color="line.color_hex == '' ? '#D7DCF0' : line.color_hex"><span data-class-wc-motd-link="line.link != ''" data-event-click="motd_link(line.link)" data-rml="line.rml"></span></div><mappedimage class="wc-motd-image" data-if="line.image != ''" data-attr-name="line.image" data-style-width="line.image_width" data-style-height="line.image_height"/></div></div>
 							</div>
 							<div class="wc-motd-col">
-								<div data-for="line : motd_right"><div data-if="line.used"><div class="wc-motd-line" data-if="line.image == ''" data-class-section="line.is_section" data-style-color="line.color_hex == '' ? '#D7DCF0' : line.color_hex" data-rml="line.rml"></div><mappedimage class="wc-motd-image" data-if="line.image != ''" data-attr-name="line.image" data-style-width="line.image_width" data-style-height="line.image_height"/></div></div>
+								<div data-for="line : motd_right"><div data-if="line.used" data-style-text-align="line.align"><div class="wc-motd-line" data-if="line.image == ''" data-class-section="line.is_section" data-style-color="line.color_hex == '' ? '#D7DCF0' : line.color_hex"><span data-class-wc-motd-link="line.link != ''" data-event-click="motd_link(line.link)" data-rml="line.rml"></span></div><mappedimage class="wc-motd-image" data-if="line.image != ''" data-attr-name="line.image" data-style-width="line.image_width" data-style-height="line.image_height"/></div></div>
 							</div>
 						</div>
 					</div>
