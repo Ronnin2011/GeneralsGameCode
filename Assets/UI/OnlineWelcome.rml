@@ -31,7 +31,7 @@
 				<div class="wc-count"><div class="wc-count-value">{{count_matches_today}}</div><div class="wc-count-label">Matches today</div></div>
 			</div>
 			<div class="hq-pill hq-live wc-dot-pill" data-if="logged_in" data-event-click="presence_menu" data-tooltip-text="Your status"><span class="hq-dot" data-class-idle="presence == 'idle'" data-class-dnd="presence == 'do_not_disturb'" data-class-invisible="presence == 'invisible'"></span></div>
-			<div class="hq-pill hq-off" data-if="!logged_in"><span class="hq-dot"></span>Offline</div>
+			<div class="hq-pill hq-off" data-if="!logged_in"><span class="hq-dot"></span><span>Offline</span></div>
 			<div class="hq-clock" data-if="clock_text != ''">{{clock_text}}</div>
 		</div>
 	</div></div>

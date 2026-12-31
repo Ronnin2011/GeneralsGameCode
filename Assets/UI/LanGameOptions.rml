@@ -13,7 +13,7 @@
 			<div class="hq-heading"><div class="hq-crumb"><gametext key="GUI:LANLobby"/><span class="crumb-sep">&#8250;</span></div><div class="hq-title ns-title">{{game_name}}</div></div>
 			<div class="hq-status">
 				<div class="hq-pill hq-live" data-if="logged_in" data-event-click="presence_menu" data-tooltip-text="Your status"><span class="hq-dot" data-class-idle="presence == 'idle'" data-class-dnd="presence == 'do_not_disturb'" data-class-invisible="presence == 'invisible'"></span><span class="hq-count" data-if="online_count_text != ''">{{online_count_text}}</span><span class="hq-sep" data-if="online_count_text != '' &amp;&amp; player_name != ''"></span><span class="hq-name" data-if="player_name != ''">{{player_name}}</span></div>
-				<div class="hq-pill hq-off" data-if="!logged_in"><span class="hq-dot"></span>Offline</div>
+				<div class="hq-pill hq-off" data-if="!logged_in"><span class="hq-dot"></span><span>Offline</span></div>
 				<div class="hq-clock" data-if="clock_text != ''">{{clock_text}}</div>
 			</div>
 	</div></div>
@@ -26,7 +26,7 @@
 			<!-- 01 Map: the preview with its start spots (left click takes one, right click clears it). -->
 			<div class="col su-map-col">
 				<div class="hq-card su-hero">
-					<div class="hq-section">Map</div>
+					<div class="hq-section"><span>Map</span></div>
 					<div class="map-frame">
 						<mappreview class="map-image" fit="width" sites="16" data-attr-map="map_name" data-if="map_found">
 							<div data-for="marker : start_markers">
@@ -70,7 +70,7 @@
 								<span data-if="row.group_team &lt; 0">No team</span>
 							</div>
 							<div class="su-fold" data-if="row.fold_head" data-event-click="show_unused = !show_unused">
-								<span class="su-fold-mark">{{show_unused ? '&#8722;' : '+'}}</span>Unused on this map<span class="su-fold-count">({{unused_count}})</span>
+								<span class="su-fold-mark">{{show_unused ? '&#8722;' : '+'}}</span><span>Unused on this map</span><span class="su-fold-count">({{unused_count}})</span>
 							</div>
 
 							<div class="prow net" data-if="!row.unused || show_unused" data-class-empty="!row.is_occupied" data-class-unused="row.unused" data-class-human="row.is_human_occupant"
@@ -150,7 +150,7 @@
 			<!-- 03 Rules (the host's to set), and the chat under them. -->
 			<div class="col col-side su-side">
 				<div class="surface su-rules">
-					<div class="hq-section">Rules</div>
+					<div class="hq-section"><span>Rules</span></div>
 					<div class="opt-label"><gametext key="GUI:StartingMoney"/></div>
 					<div class="seg cash-seg" data-if="starting_cash_options.size &lt;= 4" data-tooltip="TOOLTIP:StartingMoney">
 						<button class="seg-item" data-for="opt : starting_cash_options" data-class-on="opt.value == starting_cash"
