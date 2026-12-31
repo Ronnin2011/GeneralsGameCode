@@ -117,7 +117,8 @@ GameSetupData GameSetupData::build( GameInfo *game, Bool allowObservers )
 	options.m_superweaponsRestricted = game->getSuperweaponRestriction() != 0;
 
 	options.m_startPositionMarkers = computeStartPositionMarkers( game->getMap() );
-
+	for( Int i = rowCount; i < MAX_SLOTS; ++i )	// Ronin @bugfix 31/12/2026 GO: no more start spots than the game offers slots
+		options.m_startPositionMarkers[i].m_used = FALSE;
 	const MapMetaData *md = TheMapCache ? TheMapCache->findMap( game->getMap() ) : nullptr;
 
 	// Same rule as updateMapStartSpots(): a spot shows the slot starting there, observers excepted,
