@@ -8,7 +8,7 @@
 	menu, so the whole page sits on a scrim that dims whatever is behind it, and it makes room
 	for the expanded social dock like the online screens (dock-host).
 
-	Disabled rows (restricted: in a game or logged in online; detail_controls_disabled: a named
+	Disabled rows (restricted: in a game; detail_controls_disabled: a named
 	preset that can't be changed there) dim their text; the controls disable themselves.
 */
 

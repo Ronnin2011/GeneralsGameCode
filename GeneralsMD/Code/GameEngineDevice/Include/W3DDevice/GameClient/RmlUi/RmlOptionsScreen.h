@@ -32,8 +32,6 @@
 
 class OptionPreferences;
 namespace Rml { class Event; }
-struct ServiceConnectionSettings;						// Ronin @feature 21/11/2026 DX9: Generals Online's
-namespace ServiceConnection { struct ProxyResolution; }
 
 class RmlOptionsScreen : public RmlScreen
 {
@@ -56,18 +54,15 @@ private:
 	void readCurrent();
 	void fillChoices();						// the resolution and IP lists
 	void fillResolutions();					// Ronin @feature 19/12/2026 DX9: the modes of the chosen shape, and the chosen one
+	void fillAntiAliasing();				// Ronin @feature 31/12/2026 DX9: the levels the card takes in the chosen display mode
 	void accept();
 	void finish();							// as the .wnd's Accept and Back leave: the overlay or the shell's layout goes
 	void showDetail(const OptionsValues::DetailPresetValues &values);
 	OptionsValues::DetailPresetValues shownDetail() const;
 	void act(const Rml::String &what, const Rml::String &arg);	// what his document's events ask for
 
-	// Ronin @feature 21/11/2026 DX9: Generals Online's connection rows, in its build (GenOnlineOptionsMenu.cpp's steps)
+	// Ronin @feature 21/11/2026 DX9: Generals Online's rows, in its build (GenOnlineOptionsMenu.cpp's steps)
 	void loadOnlineRows();
-	void showOnline(const ServiceConnectionSettings &settings);
-	void startOnlineLookup();
-	bool readOnline(ServiceConnectionSettings &settings, std::string &error) const;
-	bool acceptOnline();					// false keeps Options open: an address to fix, or GO's test dialog is up
 	void readGOSettings();					// Ronin @feature 04/12/2026 DX9: optionValuesInit()'s GO settings
 	void acceptGOSettings();				// optionSettingsAccept(): together, saved once
 	void defaultGOSettings();				// optionDefaults()' GO settings
@@ -83,15 +78,13 @@ private:
 	RmlHqStatus m_hq;	// the header's pill and clock
 
 	bool m_onlineRows = false;			// Ronin @feature 21/11/2026 DX9: the GO build put its rows in
-	bool m_onlineTesting = false, m_onlineTested = false, m_onlineDiscard = false;	// GO's Accept test: up, passed, discarded
-	std::shared_ptr<ServiceConnection::ProxyResolution> m_systemProxy;	// the Windows proxy lookup Automatic shows
 
 	struct Model
 	{
 		Rml::String tab = "video";			// his pages: video, graphics, audio, controls, network; ours: interface
 		Rml::String graphicsView = "legacy";	// Graphics' switch: legacy (the 2003 detail) or enhanced (the DX9 renderer)
 		int textLanguage = 0, interfaceWidth = 0;	// Generals Online's rows: kept, off until that merge
-		bool restricted = false;			// in a match or online: no resolution, preset or network changes
+		bool restricted = false;			// in a match (main: online too): no resolution, preset or network changes
 		bool detailLocked = false;			// restricted and not Custom: the switches cannot change
 
 		int resolution = 0;
@@ -132,14 +125,10 @@ private:
 		int lanIP = 0, onlineIP = 0;
 		Rml::String firewallPort;
 
-		// Ronin @feature 21/11/2026 DX9: Generals Online's connection (OptionsOnline.rml), its combos' positions
-		int proxyMode = 0, serverMode = 0;			// Automatic, Disabled, Custom / Automatic, Custom
-		Rml::String proxyAddress, serverAddress;	// what is typed for Custom
-		Rml::String proxySystem, serverHost;		// what Automatic resolves to
-
 		// Ronin @feature 04/12/2026 DX9: Generals Online's settings (settings.client.json) on the pages rc.5 puts them
 		int fpsLimit = 60;						// RenderFpsPreset's values; UncappedFpsValue for none
 		bool adaptiveQuality = true;
+		bool unlitPlayerColors = false;			// Ronin @feature 31/12/2026 GO: house colours without the map's light
 		bool vsync = true;						// Ronin @feature 19/12/2026 DX9: Graphics_VSync
 		int aspectRatio = 0;					// 4:3, 16:9, 16:10: filters the resolutions, not saved
 		int renderer = 0;						// Ronin @feature 29/12/2026 DX12: a GenOnlineRenderBackend, as saved
@@ -157,5 +146,6 @@ private:
 	int m_transitionShown = 10;		// Ronin @feature 04/12/2026 DX9: the slider's first place: a saved speed past 5.0 stays unless moved
 	int m_displayModeShown = 0;		// Ronin @feature 05/12/2026 DX9: the mode running on opening
 	int m_aspectShown = 0;			// Ronin @feature 19/12/2026 DX9: the shape the resolution list holds
+	int m_aaModeShown = 0;			// Ronin @feature 31/12/2026 DX9: the display mode the antialiasing list is for
 	int m_rendererShown = 0;		// Ronin @feature 29/12/2026 DX12: the saved renderer on opening
 };

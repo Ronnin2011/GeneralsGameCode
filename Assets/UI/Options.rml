@@ -210,13 +210,8 @@
 					<div class="opt-row">
 						<div class="opt-text"><div class="opt-label"><gametext key="GUI:AntiAliasing"/></div><div class="opt-desc">TAA smooths edges and shimmer and runs with every effect. MSAA turns TAA and HDR off.</div></div>
 						<div class="opt-control">
-							<select data-value="anti_aliasing">
-								<option value="0"><gametext key="GUI:AntiAliasing0"/></option>
-								<option value="1">TAA</option>
-								<option value="2">2x MSAA</option>
-								<option value="3">4x MSAA</option>
-								<option value="4">8x MSAA</option>
-							</select>
+							<!-- Ronin @feature 31/12/2026 DX9: filled in C++, with the levels the card takes -->
+							<select id="select_anti_aliasing" data-value="anti_aliasing"></select>
 						</div>
 					</div>
 					<div class="opt-row" data-if="anti_aliasing == 1">
@@ -263,6 +258,7 @@
 						<div class="opt-text"><div class="opt-label">Lamps and Effect Lights</div><div class="opt-desc">Ray-marched beams, per pixel lights with shadow maps on lamps, fires and weapons.</div></div>
 						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="light_effects" data-attrif-disabled="!lighting"/></div>
 					</label>
+					<div id="go_enhanced_rows"></div>
 					<label class="check opt-row opt-check-row" data-class-disabled="anti_aliasing &gt;= 2">
 						<div class="opt-text"><div class="opt-label">HDR</div><div class="opt-desc">A brighter sun and a softer roll-off into white. Needs MSAA off.</div></div>
 						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="hdr"/></div>
@@ -383,13 +379,14 @@
 						<div class="opt-text"><div class="opt-label">Move Scroll Anchor</div></div>
 						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="move_anchor"/></div>
 					</label>
-					<label class="check opt-row opt-check-row">
-						<div class="opt-text"><div class="opt-label">Edge Scrolling in a Window</div></div>
-						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="edge_windowed"/></div>
+					<!-- Ronin @feature 31/12/2026 DX9: the game scrolls at the edge only while the pointer is kept in the window -->
+					<label class="check opt-row opt-check-row" data-class-disabled="!capture_windowed_game">
+						<div class="opt-text"><div class="opt-label">Edge Scrolling in a Window</div><div class="opt-desc">Needs Keep the Pointer In: Match, Window.</div></div>
+						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="edge_windowed" data-attrif-disabled="!capture_windowed_game"/></div>
 					</label>
-					<label class="check opt-row opt-check-row">
-						<div class="opt-text"><div class="opt-label">Edge Scrolling Full Screen</div></div>
-						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="edge_fullscreen"/></div>
+					<label class="check opt-row opt-check-row" data-class-disabled="!capture_fullscreen_game">
+						<div class="opt-text"><div class="opt-label">Edge Scrolling Full Screen</div><div class="opt-desc">Needs Keep the Pointer In: Match, Full Screen.</div></div>
+						<div class="opt-control"><input class="checkbox" type="checkbox" data-checked="edge_fullscreen" data-attrif-disabled="!capture_fullscreen_game"/></div>
 					</label>
 					<label class="check opt-row opt-check-row">
 						<div class="opt-text"><div class="opt-label">Keep the Pointer In: Match, Window</div></div>
@@ -469,8 +466,8 @@
 
 				<!-- Network: IP choices filled in C++ like the detail preset. -->
 				<div class="opt-page scroll-container" data-if="tab == 'network'">
-					<!-- Ronin @feature 21/11/2026 DX9: Generals Online's build puts its connection rows (OptionsOnline.rml) here and
-					     hides the rows with ids, which its own layout drops. -->
+					<!-- Ronin @feature 21/11/2026 DX9: Generals Online's build puts its row (OptionsOnline.rml) here and hides the rows
+					     with ids, which its own layout drops. -->
 					<div id="online_rows"></div>
 					<div class="opt-head"><gametext key="GUI:Network"/></div>
 					<div class="opt-row" data-class-disabled="restricted">
