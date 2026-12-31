@@ -79,3 +79,50 @@ private:
 		Rml::String cancelLabel;
 	} m_model;
 };
+
+// Ronin @feature 01/01/2027 DX9: GO's appeal of a ban (GenOnlineAppealDialog.wnd), the same way: what GO's dialog says about
+// the ban, the text while the ban can be appealed, and its buttons.
+class RmlGOAppealBox
+{
+public:
+	static RmlGOAppealBox &instance();
+	static void tick();		// RmlUiManager::update(), as the feedback box
+	void releaseRml() { m_document = nullptr; m_modelHandle = Rml::DataModelHandle(); }
+
+	void open();
+	void close();
+	bool isVisible() const;
+	void back();			// Escape: the dialog's Close, as its dialogInput()
+
+private:
+	RmlGOAppealBox() {}
+
+	void load();
+	void read(GameWindow *root);
+	void press(const char *buttonName);
+
+	void onTextChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onSend(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onWebPage(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onClose(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+
+	Rml::ElementDocument *m_document = nullptr;
+	Rml::DataModelHandle m_modelHandle;
+	GameWindow *m_root = nullptr;		// GO's dialog shown: a new one starts with an empty text
+	bool m_focusText = false;			// the text just appeared: it takes the focus, as GO's entry does
+
+	struct Model
+	{
+		Rml::String title;
+		Rml::String info;			// GO's word on the ban: why to write, or why it cannot be appealed
+		bool canAppeal = false;		// GO shows its entry and Send only then
+		Rml::String text;			// typed here, written into GO's text entry
+		Rml::String hint;			// GO's hint while the text is empty
+		Rml::String message;		// GO's line: what is missing, Sending..., a refusal
+		Rml::String sendLabel;
+		bool sendEnabled = true;	// off while the appeal is on its way
+		bool showWebPage = false;
+		Rml::String webPageLabel;
+		Rml::String closeLabel;
+	} m_model;
+};

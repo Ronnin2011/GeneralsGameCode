@@ -1,0 +1,44 @@
+<rml>
+<head>
+	<title>AppealBox</title>
+	<link type="text/rcss" href="common.rcss"/>
+	<link type="text/rcss" href="ShellCommon.rcss"/>
+	<style>
+		/* Ronin @feature 01/01/2027 DX9: GO's appeal of a ban in the message box's card (RmlGOAppealBox): what GO says about the
+		   ban, the text while it can be appealed (Enter is a new line), GO's line, its buttons. */
+		.modal-card.ap-card { width: 680dp; }
+		.ap-info { display: block; font-size: 19dp; line-height: 27dp; white-space: pre-wrap; color: #D7DCF0; }
+		.ap-text-wrap { display: block; position: relative; margin-top: 16dp; }
+		.screen textarea.ap-text { display: block; box-sizing: border-box; width: 100%; height: 196dp; padding: 10dp 15dp;
+			font-size: 18dp; line-height: 26dp; white-space: pre-wrap; overflow-y: auto; color: #FFFFFF;
+			background-color: #05070FD2; border: 1dp #4F86FF73; transition: border-color 0.12s cubic-out; }
+		.screen textarea.ap-text:hover { border-color: #8FA9D6; }
+		.screen textarea.ap-text:focus { border-color: #D8EAFF; background-color: #040A1CE6; }
+		.ap-hint { position: absolute; left: 16dp; top: 11dp; right: 16dp; font-size: 18dp; line-height: 26dp; color: #56627F;
+			pointer-events: none; }
+		.ap-message { display: block; min-height: 26dp; margin-top: 16dp; font-size: 18dp; line-height: 26dp; white-space: pre-wrap;
+			color: #A9B1CF; }
+	</style>
+</head>
+<body class="screen modal" data-model="appealbox">
+	<div class="modal-card ap-card">
+		<div class="modal-head">
+			<div class="modal-heading"><div class="modal-title">{{title}}</div></div>
+		</div>
+		<div class="modal-body">
+			<div class="ap-info">{{info}}</div>
+			<div class="ap-text-wrap" data-if="can_appeal">
+				<textarea id="ap_text" class="ap-text" maxlength="1000" data-value="text" data-event-change="text_changed"></textarea>
+				<div class="ap-hint" data-if="text == ''">{{hint}}</div>
+			</div>
+			<div class="ap-message" data-if="can_appeal || message != ''">{{message}}</div>
+		</div>
+		<div class="modal-actions">
+			<button class="btn-back" data-event-click="close"><span class="chevron">&#8249;</span><span>{{close_label}}</span></button>
+			<div class="spacer"></div>
+			<button data-if="show_web_page" data-event-click="web_page">{{web_page_label}}</button>
+			<button class="btn-cta" data-if="can_appeal" data-event-click="send" data-attrif-disabled="!send_enabled">{{send_label}}</button>
+		</div>
+	</div>
+</body>
+</rml>

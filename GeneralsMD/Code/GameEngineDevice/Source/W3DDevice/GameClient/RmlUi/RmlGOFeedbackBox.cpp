@@ -284,3 +284,174 @@ void RmlGOFeedbackBox::onCancel(Rml::DataModelHandle, Rml::Event &, const Rml::V
 {
 	press("FeedbackDialog.wnd:ButtonCancel");
 }
+
+//-------------------------------------------------------------------------------------------------
+// Ronin @feature 01/01/2027 DX9: GO's appeal of a ban. GenOnlineAppealDialog.cpp keeps asking the service about the ban and
+// sending the appeal with the banned session's own token; this hides its window and drives its gadgets.
+namespace
+{
+	const char *const kAppealBoxKey = "RmlUi/GOAppealBox";
+	const char *const kAppealRootName = "AppealDialog.wnd:AppealDialogRoot";
+}
+
+RmlGOAppealBox &RmlGOAppealBox::instance()
+{
+	static RmlGOAppealBox s_box;
+	return s_box;
+}
+
+// GenOnlineOpenAppealDialog() makes the root; its finish() takes it. Only with the RmlUi shell (ModernUI) up.
+void RmlGOAppealBox::tick()
+{
+	RmlGOAppealBox &box = instance();
+	GameWindow *root = nullptr;
+	if (TheWindowManager != nullptr && RmlUiScreenRegistry::isRegistered(AsciiString("Menus/MainMenu.wnd")))
+		root = child(nullptr, kAppealRootName);
+
+	if (root == nullptr)
+	{
+		if (box.isVisible())
+			RmlUiScreenRegistry::close(AsciiString(kAppealBoxKey));
+		box.m_root = nullptr;
+		return;
+	}
+
+	if (root != box.m_root)
+	{
+		box.m_root = root;
+		box.m_focusText = false;
+		set(box.m_modelHandle, "text", box.m_model.text, Rml::String());
+		set(box.m_modelHandle, "can_appeal", box.m_model.canAppeal, false);
+	}
+	if (!box.isVisible())
+		RmlUiScreenRegistry::open(AsciiString(kAppealBoxKey));
+	if (!box.isVisible())
+		return;	// no box (its document did not load): GO's own window stays up
+	if (!root->winIsHidden())
+		root->winHide(TRUE);
+	// GO focuses its entry when the ban can be appealed; the IME manager follows it and takes every WM_CHAR ahead of RmlUi.
+	if (inside(TheWindowManager->winGetFocus(), root))
+		TheWindowManager->winSetFocus(nullptr);
+	if (TheIMEManager != nullptr && inside(TheIMEManager->getWindow(), root))
+		TheIMEManager->attach(nullptr);
+	box.read(root);
+}
+
+void RmlGOAppealBox::load()
+{
+	if (m_document || !TheRmlUiManager || !TheRmlUiManager->getContext())
+		return;
+
+	Rml::DataModelConstructor constructor = TheRmlUiManager->getContext()->CreateDataModel("appealbox");
+	if (constructor)
+	{
+		constructor.Bind("title", &m_model.title);
+		constructor.Bind("info", &m_model.info);
+		constructor.Bind("can_appeal", &m_model.canAppeal);
+		constructor.Bind("text", &m_model.text);
+		constructor.Bind("hint", &m_model.hint);
+		constructor.Bind("message", &m_model.message);
+		constructor.Bind("send_label", &m_model.sendLabel);
+		constructor.Bind("send_enabled", &m_model.sendEnabled);
+		constructor.Bind("show_web_page", &m_model.showWebPage);
+		constructor.Bind("web_page_label", &m_model.webPageLabel);
+		constructor.Bind("close_label", &m_model.closeLabel);
+
+		constructor.BindEventCallback("text_changed", &RmlGOAppealBox::onTextChanged, this);
+		constructor.BindEventCallback("send", &RmlGOAppealBox::onSend, this);
+		constructor.BindEventCallback("web_page", &RmlGOAppealBox::onWebPage, this);
+		constructor.BindEventCallback("close", &RmlGOAppealBox::onClose, this);
+		m_modelHandle = constructor.GetModelHandle();
+	}
+	// GenOnlineOpenAppealDialog()'s hint, drawn by its drawText() and kept in GO's file
+	m_model.hint = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOAppealHint", L"Why should the ban be lifted or shortened?"));
+	m_document = TheRmlUiManager->loadScreen("Data/UI/AppealBox.rml");
+}
+
+void RmlGOAppealBox::open()
+{
+	load();
+	if (!m_document)
+		return;
+	if (!m_document->IsVisible())
+		m_document->Show(Rml::ModalFlag::Modal);
+	m_document->PullToFront();
+}
+
+void RmlGOAppealBox::close()
+{
+	if (m_document && m_document->IsVisible())
+		m_document->Hide();
+}
+
+bool RmlGOAppealBox::isVisible() const
+{
+	return m_document && m_document->IsVisible();
+}
+
+void RmlGOAppealBox::back()
+{
+	press("AppealDialog.wnd:ButtonClose");
+}
+
+// GO's setInfo(), setMessage(), showEntry() and send() write these gadgets; the text is this box's own, written the other way.
+void RmlGOAppealBox::read(GameWindow *root)
+{
+	GameWindow *entry = child(root, "AppealDialog.wnd:TextEntryAppeal");
+	GameWindow *sendButton = child(root, "AppealDialog.wnd:ButtonSend");
+	GameWindow *webPage = child(root, "AppealDialog.wnd:ButtonWebPage");
+	GameWindow *closeButton = child(root, "AppealDialog.wnd:ButtonClose");
+	if (m_focusText)
+	{
+		m_focusText = false;	// a tick later: the text's element is laid out by now
+		if (Rml::Element *text = m_document->GetElementById("ap_text"))
+			text->Focus();
+	}
+	const bool canAppeal = entry != nullptr && !entry->winIsHidden();
+	if (canAppeal && !m_model.canAppeal)
+		m_focusText = true;
+	set(m_modelHandle, "title", m_model.title, staticText(child(root, "AppealDialog.wnd:StaticTextTitle")));
+	set(m_modelHandle, "info", m_model.info, staticText(child(root, "AppealDialog.wnd:StaticTextInfo")));
+	set(m_modelHandle, "can_appeal", m_model.canAppeal, canAppeal);
+	set(m_modelHandle, "message", m_model.message, staticText(child(root, "AppealDialog.wnd:StaticTextMessage")));
+	set(m_modelHandle, "send_label", m_model.sendLabel, sendButton != nullptr ? unicodeToUtf8(sendButton->winGetText()) : Rml::String());
+	set(m_modelHandle, "send_enabled", m_model.sendEnabled, sendButton != nullptr && sendButton->winGetEnabled() != FALSE);
+	set(m_modelHandle, "show_web_page", m_model.showWebPage, webPage != nullptr && !webPage->winIsHidden());
+	set(m_modelHandle, "web_page_label", m_model.webPageLabel, webPage != nullptr ? unicodeToUtf8(webPage->winGetText()) : Rml::String());
+	set(m_modelHandle, "close_label", m_model.closeLabel, closeButton != nullptr ? unicodeToUtf8(closeButton->winGetText()) : Rml::String());
+}
+
+// The press the .wnd's button would have made: GBM_SELECTED to the root's dialogSystem(). It may close the dialog.
+void RmlGOAppealBox::press(const char *buttonName)
+{
+	GameWindow *root = TheWindowManager ? child(nullptr, kAppealRootName) : nullptr;
+	GameWindow *button = root ? child(root, buttonName) : nullptr;
+	if (button == nullptr || button->winIsHidden())
+		return;
+	TheWindowManager->winSendSystemMsg(root, GBM_SELECTED, (WindowMsgData)button, button->winGetWindowId());
+}
+
+// Each change goes into GO's entry, which its send() reads. Enter is a new line; an appeal goes out only from Send.
+void RmlGOAppealBox::onTextChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	m_model.text = ev.GetParameter<Rml::String>("value", m_model.text);
+	GameWindow *root = TheWindowManager ? child(nullptr, kAppealRootName) : nullptr;
+	if (GameWindow *entry = root ? child(root, "AppealDialog.wnd:TextEntryAppeal") : nullptr)
+		GadgetTextEntrySetText(entry, utf8ToUnicode(m_model.text));
+}
+
+void RmlGOAppealBox::onSend(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	if (m_model.sendEnabled)
+		press("AppealDialog.wnd:ButtonSend");
+}
+
+void RmlGOAppealBox::onWebPage(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	press("AppealDialog.wnd:ButtonWebPage");
+}
+
+void RmlGOAppealBox::onClose(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	press("AppealDialog.wnd:ButtonClose");
+}
