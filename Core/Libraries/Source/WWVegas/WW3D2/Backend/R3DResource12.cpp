@@ -114,6 +114,7 @@ namespace
 	}
 
 	// Ronin @feature 28/12/2026 DX12: the slots of one heap. A shader's view may still be read by the card when its texture goes, so it rests until then.
+	// Ronin @perf 31/12/2026 DX12: a target's rests too: it is read when the second thread makes the call
 	struct Heap
 	{
 		ID3D12DescriptorHeap	*heap;
@@ -176,19 +177,11 @@ namespace
 			R3DDevice12::say("[RENDER] d3d12: all %u descriptors of a heap are taken", size);
 			return NO_SLOT;
 		}
-		void give(unsigned slot, bool later)
+		void give(unsigned slot)
 		{
-			if (slot == NO_SLOT || heap == nullptr)
-			{
-				return;
-			}
-			if (later)
+			if (slot != NO_SLOT && heap != nullptr)
 			{
 				resting.push_back({ slot, R3DDevice12::recording() });
-			}
-			else
-			{
-				unused.push_back(slot);
 			}
 		}
 		D3D12_CPU_DESCRIPTOR_HANDLE at(unsigned slot) const
@@ -975,7 +968,7 @@ void R3DResource12::freeImage(Image *image)
 	{
 		unlink(Images, image);
 		Sums.imageCard -= cardBytes(image);
-		Views.give(image->view, true);
+		Views.give(image->view);
 		if (image->resource != nullptr && !image->borrowed && isPlain(image) && Spares.size() < SPARE_COUNT && imageBytes(image) <= SPARE_SIZE && R3DDevice12::running())
 		{
 			Spares.push_back({ image->resource, image->state, image->format->resource, image->width, image->height, image->levels, image->faces,
@@ -1396,7 +1389,7 @@ void R3DSurface12::forgetTarget()
 {
 	if (Target != NO_SLOT && TargetStart == R3DDevice12::starts())
 	{
-		(Picture->format->depth ? Depths : Targets).give(Target, false);
+		(Picture->format->depth ? Depths : Targets).give(Target);
 	}
 	Target = NO_SLOT;
 }

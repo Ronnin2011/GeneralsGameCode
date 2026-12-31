@@ -590,11 +590,8 @@ Calls::~Calls()
 	}
 	std::vector<NamedLayout>().swap(Layouts);
 	closeFrame();
+	R3DDevice12::submit(true);
 	dropCopy();
-	if (R3DDevice12::running())
-	{
-		R3DDevice12::submit(true);
-	}
 	dropClock();
 	R3DDraw12::stop();
 	R3DResource12::stop();
@@ -1353,7 +1350,7 @@ bool Calls::drawCopy(Image *source, UINT level, const RECT &from, R3DSurface12 *
 	}
 	use(source, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 	use(image, D3D12_RESOURCE_STATE_RENDER_TARGET);
-	ID3D12GraphicsCommandList *list = R3DDevice12::list();
+	R3DList12 *list = R3DDevice12::list();
 	const float width = static_cast<float>(levelWidth(source, level)), height = static_cast<float>(levelHeight(source, level));
 	const float constants[6] = { (from.right - from.left) / width, (from.bottom - from.top) / height, from.left / width, from.top / height,
 		static_cast<float>(level), smooth ? 1.0f : 0.0f };
@@ -1543,7 +1540,7 @@ HRESULT Calls::Clear(DWORD count, const D3DRECT *rects, DWORD flags, D3DCOLOR co
 		return D3D_OK;
 	}
 	++Count.clears;
-	ID3D12GraphicsCommandList *list = R3DDevice12::list();
+	R3DList12 *list = R3DDevice12::list();
 	if ((flags & D3DCLEAR_TARGET) != 0)
 	{
 		for (R3DSurface12 *target : State.target)
