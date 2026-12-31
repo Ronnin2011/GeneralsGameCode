@@ -660,6 +660,13 @@ body.wc-hub
 	margin: 8dp 0;
 }
 
+/* Ronin @feature 01/01/2027 DX9: GO's bold text and headings. NotoSans-Bold.ttf has a family name of its own, so the pages
+   that say bold on Noto Sans keep the weight they were drawn for. */
+.wc-motd-line:not(.section) .go-span.b
+{
+	font-family: "Noto Sans Bold";
+}
+
 /* Ronin @feature 01/01/2027 DX9: a MOTD line that opens a web address: line blue, ice with a glow under the mouse. */
 .wc-motd .go-span[url]
 {

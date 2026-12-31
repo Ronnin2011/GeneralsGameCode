@@ -1,6 +1,7 @@
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
-Noto Sans, https://github.com/notofonts/latin-greek-cyrillic (hinted NotoSans-Regular.ttf)
-NotoSans-Regular.ttf is subset to Latin, Greek and Cyrillic; the design of the glyphs is unchanged.
+Noto Sans, https://github.com/notofonts/latin-greek-cyrillic (hinted NotoSans-Regular.ttf, NotoSans-Bold.ttf)
+Both are subset to Latin, Greek and Cyrillic; the design of the glyphs is unchanged. NotoSans-Bold.ttf names its family
+"Noto Sans Bold", so only a page that asks for that name is drawn with it.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
