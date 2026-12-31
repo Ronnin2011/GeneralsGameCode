@@ -402,6 +402,12 @@ private:
 	Bool												m_everSeenByPlayer[MAX_PLAYER_COUNT];		///<whether this object has ever been seen by a given player.
 	const PartitionCell					*m_lastCell;							///< The last cell I thought my center was in.
 
+	// Ronin @perf 31/12/2026 DX9: for the contact list's search, not saved.
+	friend class PartitionContactList;
+	UnsignedInt									m_contactStep;						///< the step m_firstContact counts in
+	UnsignedInt									m_contactPass;						///< the last search that found this module
+	Int													m_firstContact;						///< this module's newest pair in the contact list, -1 if none
+
 	/**
 		Given a shape's geometry and size parameters, calculate the maximum number of COIs
 		that the object could possibly occupy.

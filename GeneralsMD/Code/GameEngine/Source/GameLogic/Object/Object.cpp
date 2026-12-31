@@ -480,6 +480,13 @@ Object::Object( const ThingTemplate *tt, const ObjectStatusMaskType &objectStatu
 	const Player* controller = getControllingPlayer();
 	m_experienceTracker->setVeterancyLevel( controller->getProductionVeterancyLevel( getTemplate()->getName() ) );
 
+	// Ronin @perf 31/12/2026 DX9: the few modules that handle a collision are looked up once, not at every touch.
+	for (BehaviorModule** b = m_behaviors; *b; ++b)
+	{
+		if (CollideModuleInterface* collide = (*b)->getCollide())
+			m_collideModules.push_back(collide);
+	}
+
 	/// allow for inter-Module resolution
 	for (BehaviorModule** b = m_behaviors; *b; ++b)
 	{
@@ -2513,11 +2520,9 @@ void Object::updateTriggerAreaFlags()
 //-------------------------------------------------------------------------------------------------
 void Object::onCollide( Object *other, const Coord3D *loc, const Coord3D *normal )
 {
-	for (BehaviorModule** m = m_behaviors; *m; ++m)
+	for (size_t i = 0; i < m_collideModules.size(); ++i)
 	{
-		CollideModuleInterface* collide = (*m)->getCollide();
-		if (!collide)
-			continue;
+		CollideModuleInterface* collide = m_collideModules[i];
 
 		// check each time thru the loop, in case a collide module sets it
 		if( getStatusBits().test( OBJECT_STATUS_NO_COLLISIONS ) )

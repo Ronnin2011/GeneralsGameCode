@@ -753,6 +753,7 @@ private:
 
 	// modules
 	BehaviorModule**							m_behaviors;	// BehaviorModule, not BehaviorModuleInterface
+	std::vector<CollideModuleInterface*>	m_collideModules;	///< the ones of m_behaviors that handle a collision, in the same order
 
 	// cache these, for convenience
 	ContainModuleInterface*				m_contain;

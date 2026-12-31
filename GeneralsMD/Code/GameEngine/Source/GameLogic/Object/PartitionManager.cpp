@@ -958,19 +958,15 @@ PartitionManager *ThePartitionManager = nullptr;  ///< the object manager single
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
 
-class PartitionContactListNode : public MemoryPoolObject
+// Ronin @perf 31/12/2026 DX9: the pairs lie in one array and each is linked to its two modules, so noting one takes no lock and no
+// search. 150 stinger sites on one spot make 168,000 pairs a step.
+struct PartitionContact
 {
-	MEMORY_POOL_GLUE_WITH_USERLOOKUP_CREATE(PartitionContactListNode, "PartitionContactListNode" )
-
-public:
-	PartitionContactListNode*			m_nextHash;	///< next node with same hash value
-	PartitionContactListNode*			m_next;			///< next node
-	PartitionData*								m_obj;			///< one object that is possibly colliding
-	PartitionData*								m_other;		///< the other object (or null for collisions with the terrain)
-	Int														m_hashValue;///< index into hash table
+	PartitionData*								m_obj;					///< one object that is possibly colliding
+	PartitionData*								m_other;				///< the other object
+	Int														m_nextOfObj;		///< the pair m_obj got before this one, -1 = none
+	Int														m_nextOfOther;	///< the pair m_other got before this one, -1 = none
 };
-
-inline PartitionContactListNode::~PartitionContactListNode() { }
 
 //-----------------------------------------------------------------------------
 
@@ -978,38 +974,27 @@ class PartitionContactList
 {
 private:
 
-	/*
-		socketcount should be prime (and "not too close to a power of 2) for best results.
-
-		if this one isn't large enough, try this website:
-		http://www.utm.edu/research/primes/lists/small/1000.txt
-
-		So how is this chosen? Eh, pretty much based on experimentation.
-	*/
-	enum { PartitionContactList_SOCKET_COUNT = 5381 };
-
-
-	PartitionContactListNode* m_contactHash[PartitionContactList_SOCKET_COUNT];
-	PartitionContactListNode* m_contactList;
+	static std::vector<PartitionContact> s_contacts;	///< oldest first, keeps its memory between steps
+	static UnsignedInt s_step;												///< a module's m_firstContact counts in its own step only
+	static UnsignedInt s_pass;												///< one for each module that looks for its pairs
 
 public:
 
 	PartitionContactList()
 	{
-		memset(m_contactHash, 0, sizeof(m_contactHash));
-		m_contactList = nullptr;
-	}
-
-	~PartitionContactList()
-	{
-		resetContactList();
+		s_contacts.clear();
+		++s_step;
 	}
 
 	/**
-		add a pair of objects to the contact list. If the pair is already
-		present (in either this order or reverse order), nothing is done.
-		Note that it is OK for other==null (this indicates a collisions with
-		the ground) but it is not OK for obj==null.
+		marks 'obj' and everything it is already paired with, so that
+		its search skips them. returns the mark.
+	*/
+	UnsignedInt beginPass(PartitionData *obj);
+
+	/**
+		add a pair of objects to the contact list. the caller makes sure
+		that the pair is new (see beginPass).
 	*/
 	void addToContactList(PartitionData *obj, PartitionData *other);
 
@@ -1019,11 +1004,6 @@ public:
 		actions for each object in the pair.
 	*/
 	void processContactList();
-
-	/**
-		discard the contents of the contact list.
-	*/
-	void resetContactList();
 
 	/**
 		remove any contacts that refer to the given data.
@@ -1535,6 +1515,9 @@ PartitionData::PartitionData()
 	m_slot = -1;
 	m_dirtyStatus = NOT_DIRTY;
 	m_lastCell = nullptr;
+	m_contactStep = 0;
+	m_contactPass = 0;
+	m_firstContact = -1;
 	for (int i = 0; i < MAX_PLAYER_COUNT; ++i)
 	{
 		m_everSeenByPlayer[i] = false;
@@ -1999,6 +1982,7 @@ void PartitionData::addPossibleCollisions(PartitionContactList *ctList)
 
 	//DEBUG_LOG(("adding possible collision for %s",getObject()->getTemplate()->getName().str()));
 
+	const UnsignedInt pass = ctList->beginPass(this);
 	CellAndObjectIntersection *myCoi = m_coiArray;
 	for (Int i = m_coiInUseCount; i > 0; --i, ++myCoi)
 	{
@@ -2009,8 +1993,9 @@ void PartitionData::addPossibleCollisions(PartitionContactList *ctList)
 		for (CellAndObjectIntersection *coi = cell->getFirstCoiInCell(); coi; coi = coi->getNextCoi())
 		{
 			PartitionData *that = coi->getModule();
-			if (this != that)
+			if (that->m_contactPass != pass)
 			{
+				that->m_contactPass = pass;
 				ctList->addToContactList(this, that);
 			}
 		}
@@ -2420,148 +2405,78 @@ void PartitionData::detachFromGhostObject()
 }
 
 //-----------------------------------------------------------------------------
-inline UnsignedInt hash2ints(Int a, Int b)
+std::vector<PartitionContact> PartitionContactList::s_contacts;
+UnsignedInt PartitionContactList::s_step = 0;
+UnsignedInt PartitionContactList::s_pass = 0;
+
+//-----------------------------------------------------------------------------
+UnsignedInt PartitionContactList::beginPass(PartitionData *obj)
 {
-	// do it this way so that [a,b] always hashes to the same value as [b,a].
-	// this is unsophisticated but reasonable, since all ObjectIDs will
-	// quite likely be well below 65536...
-	if (a < b)
+	if (++s_pass == 0)
+		s_pass = 1;		// 0 = never marked
+
+	obj->m_contactPass = s_pass;
+	if (obj->m_contactStep != s_step)
 	{
-		return (a<<16)+b;
+		obj->m_contactStep = s_step;
+		obj->m_firstContact = -1;
 	}
-	else
+
+	for (Int i = obj->m_firstContact; i >= 0; )
 	{
-		return (b<<16)+a;
+		const PartitionContact &cd = s_contacts[i];
+		const Bool isObj = (cd.m_obj == obj);
+		PartitionData *partner = isObj ? cd.m_other : cd.m_obj;
+		if (partner != nullptr)
+			partner->m_contactPass = s_pass;
+		i = isObj ? cd.m_nextOfObj : cd.m_nextOfOther;
 	}
+	return s_pass;
 }
-
-
-//-----------------------------------------------------------------------------
-//-----------------------------------------------------------------------------
-//-----------------------------------------------------------------------------
 
 //-----------------------------------------------------------------------------
 void PartitionContactList::addToContactList( PartitionData *obj, PartitionData *other )
 {
-	if (obj == other || obj == nullptr || other == nullptr)
+	if (obj->getObject() == nullptr || other->getObject() == nullptr)
 		return;
 
-	Object* obj_obj = obj->getObject();
-	Object* other_obj = other->getObject();
-	if (obj_obj == nullptr || other_obj == nullptr)
-		return;
-
-	// compute hash index based on object's ids.
-	UnsignedInt hashValue = hash2ints(obj_obj->getID(), other_obj->getID());
-	hashValue %= PartitionContactList_SOCKET_COUNT;
-
-	// make sure given hit has not already been recorded
-	for (PartitionContactListNode* cd = m_contactHash[ hashValue ]; cd; cd = cd->m_nextHash )
+	if (other->m_contactStep != s_step)
 	{
-		if ((cd->m_obj == obj && cd->m_other == other) ||
-				(cd->m_obj == other && cd->m_other == obj))
-		{
-			// already noted
-			return;
-		}
+		other->m_contactStep = s_step;
+		other->m_firstContact = -1;
 	}
 
-	// new hit
-	PartitionContactListNode *ncd = newInstance(PartitionContactListNode);
-	ncd->m_obj = obj;
-	ncd->m_other = other;
-	ncd->m_hashValue = hashValue;
-
-	// add to hash table
-	ncd->m_nextHash = m_contactHash[ hashValue ];
-	m_contactHash[ hashValue ] = ncd;
-
-	// add to list of contacts for this frame
-	ncd->m_next = m_contactList;
-	m_contactList = ncd;
-
-
-#if 0
-
-Int depth = 0;
-for (PartitionContactListNode *cd2 = m_contactHash[ hashValue ]; cd2; cd2 = cd2->m_nextHash )
-{
-	depth++;
-}
-if (depth > 3)
-{
-	DEBUG_LOG(("depth is %d for %s %08lx (%d) - %s %08lx (%d)",
-		depth,obj_obj->getTemplate()->getName().str(),obj_obj,obj_obj->getID(),
-		other_obj->getTemplate()->getName().str(),other_obj,other_obj->getID()
-		));
-
-	for (cd2 = m_contactHash[ hashValue ]; cd2; cd2 = cd2->m_nextHash )
-	{
-		UnsignedInt rawhash = djb2hash2ints(cd2->m_obj->getObject()->getID(), cd2->m_other->getObject()->getID());
-		//hashValue %= PartitionContactList_SOCKET_COUNT;
-
-
-		DEBUG_LOG(("ENTRY: %s %08lx (%d) - %s %08lx (%d) [rawhash %d]",
-			cd2->m_obj->getObject()->getTemplate()->getName().str(),cd2->m_obj->getObject(),cd2->m_obj->getObject()->getID(),
-			cd2->m_other->getObject()->getTemplate()->getName().str(),cd2->m_other->getObject(),cd2->m_other->getObject()->getID(),
-			rawhash));
-	}
-}
-
-static Real aggtotal = 0;
-static Real aggfull = 0;
-static Real aggcount = 0;
-for (int ii = 0; ii < PartitionContactList_SOCKET_COUNT; ++ii)
-{
-	if (m_contactHash[ii])
-		aggfull += 1.0f;
-
-	for (cd2 = m_contactHash[ ii ]; cd2; cd2 = cd2->m_nextHash )
-	{
-		aggtotal += 1.0f;
-	}
-}
-aggcount += 1.0f;
-DEBUG_ASSERTLOG(((Int)aggcount)%1000!=0,("avg hash depth at %f is %f, fullness %f%%",
-aggcount,aggtotal/(aggcount*PartitionContactList_SOCKET_COUNT),(aggfull*100)/(aggcount*PartitionContactList_SOCKET_COUNT)));
-#endif
-
-
+	PartitionContact cd;
+	cd.m_obj = obj;
+	cd.m_other = other;
+	cd.m_nextOfObj = obj->m_firstContact;
+	cd.m_nextOfOther = other->m_firstContact;
+	obj->m_firstContact = other->m_firstContact = (Int)s_contacts.size();
+	s_contacts.push_back(cd);
 }
 
 //-----------------------------------------------------------------------------
 void PartitionContactList::removeSpecificPartitionData(PartitionData* data)
 {
-	for (PartitionContactListNode* cd = m_contactList; cd; cd = cd->m_next)
+	// only this side is cleared: the other object still follows its list through the pair
+	for (size_t i = 0; i < s_contacts.size(); ++i)
 	{
-		if (cd->m_obj == data || cd->m_other == data)
-		{
+		PartitionContact *cd = &s_contacts[i];
+		if (cd->m_obj == data)
 			cd->m_obj = nullptr;
+		else if (cd->m_other == data)
 			cd->m_other = nullptr;
-		}
 	}
-}
-
-//-----------------------------------------------------------------------------
-void PartitionContactList::resetContactList()
-{
-	// remove items from hash table
-	PartitionContactListNode* cdnext;
-	for (PartitionContactListNode* cd = m_contactList; cd; cd = cdnext)
-	{
-		cdnext = cd->m_next;
-		deleteInstance(cd);
-	}
-
-	memset(m_contactHash, 0, sizeof(m_contactHash));
-	m_contactList = nullptr;
+	data->m_firstContact = -1;
 }
 
 //-----------------------------------------------------------------------------
 void PartitionContactList::processContactList()
 {
-	for (PartitionContactListNode* cd = m_contactList; cd; cd = cd->m_next)
+	// newest first, as in 2003; nothing is added while this runs
+	for (size_t i = s_contacts.size(); i > 0; --i)
 	{
+		PartitionContact *cd = &s_contacts[i - 1];
 		if (cd->m_obj == nullptr || cd->m_other == nullptr)
 			continue;
 
