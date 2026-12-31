@@ -711,7 +711,7 @@ namespace
 	// A fresh list knows nothing of the last one.
 	bool bindAll()
 	{
-		ID3D12GraphicsCommandList *list = R3DDevice12::list();
+		R3DList12 *list = R3DDevice12::list();
 		memset(&Now, 0, sizeof(Now));
 		Now.binds = R3DDevice12::binds();
 		Now.depth = NO_SLOT;
@@ -1186,7 +1186,7 @@ void R3DDraw12::draw(R3DState12 &s, const Call &call)
 		Now.aroundKnown = true;
 	}
 
-	ID3D12GraphicsCommandList *list = R3DDevice12::list();
+	R3DList12 *list = R3DDevice12::list();
 	if (key.stencil && Now.stencil != (s.render[D3DRS_STENCILREF] & 0xff))
 	{
 		Now.stencil = s.render[D3DRS_STENCILREF] & 0xff;

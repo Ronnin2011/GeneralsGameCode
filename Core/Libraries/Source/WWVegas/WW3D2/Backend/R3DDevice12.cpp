@@ -22,6 +22,7 @@
 #include <d3d12sdklayers.h>
 #include <dxgi1_6.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -77,10 +78,11 @@ namespace
 	IDXGIFactory4				*Factory;
 	ID3D12Device				*Device;
 	ID3D12CommandQueue			*Queue;
-	ID3D12GraphicsCommandList	*Commands;
+	ID3D12GraphicsCommandList	*Commands;			// the second thread's; all others write into Recorder
+	R3DList12					Recorder;
 	ID3D12Fence					*Fence;
 	HANDLE						FenceEvent;
-	UINT64						FenceValue;			// the last one signalled
+	UINT64						FenceValue;			// the last one written for the second thread to signal
 	UINT64						ShownWork;			// the last frame handed to the window
 	unsigned					ListCount;
 	unsigned					BindCount;
@@ -242,10 +244,13 @@ namespace
 	// the card notes these numbers as it comes by: `begun` when it reads the list there, `done` once all before it is through
 	void mark(size_t begun, size_t done)
 	{
-		const D3D12_GPU_VIRTUAL_ADDRESS at = Path.buffer->GetGPUVirtualAddress() + Path.now * 2 * sizeof(UINT);
-		const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER what[] = { { at, static_cast<UINT>(begun) }, { at + sizeof(UINT), static_cast<UINT>(done) } };
-		const D3D12_WRITEBUFFERIMMEDIATE_MODE how[] = { D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN, D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT };
-		Path.list->WriteBufferImmediate(_countof(what), what, how);
+		Recorder.put([now = Path.now, begun = static_cast<UINT>(begun), done = static_cast<UINT>(done)](ID3D12GraphicsCommandList *)
+		{
+			const D3D12_GPU_VIRTUAL_ADDRESS at = Path.buffer->GetGPUVirtualAddress() + now * 2 * sizeof(UINT);
+			const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER what[] = { { at, begun }, { at + sizeof(UINT), done } };
+			const D3D12_WRITEBUFFERIMMEDIATE_MODE how[] = { D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN, D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT };
+			Path.list->WriteBufferImmediate(_countof(what), what, how);
+		});
 	}
 
 	void nextTrail()
@@ -376,6 +381,193 @@ namespace
 		Checker->ClearStoredMessages();
 	}
 
+	// ---- the second thread
+
+	// Ronin @perf 31/12/2026 DX12: it makes the calls R3DList12 holds on the real list and hands the work and the frames to the driver, in the order
+	// they were written. It logs nothing, frees nothing and waits for the card alone: all else is the game's thread's.
+	const unsigned RING = 4 * 1024 * 1024;	// bytes of calls written and not yet made
+	const unsigned PART = 32 * 1024;		// it gets them in such parts
+	const int SPINS = 1000;					// it looks so often for the next part before it sleeps
+	unsigned char				*Ring;				// stays for the session
+	bool						Working;			// the ring is in use
+	HANDLE						Second;				// nullptr = no thread: the game's own makes the calls
+	HANDLE						Wake;
+	HANDLE						Passed;				// the fence's event for this thread
+	bool						Over;
+	alignas(64) std::atomic<unsigned>	Written;		// bytes in the ring, counted on and on
+	alignas(64) std::atomic<unsigned>	Made;			// and those it is through with
+	alignas(64) std::atomic<bool>		Asleep;
+	std::atomic<bool>			Broken;				// a call failed after which nothing more can go to the card
+	std::atomic<bool>			Failed;				// a call failed, and hear() has not told it
+	HRESULT						FailedResult;
+	const char					*FailedCall;
+
+	void play(unsigned from, unsigned to)
+	{
+		while (from != to)
+		{
+			const R3DList12::Head *head = reinterpret_cast<const R3DList12::Head *>(Ring + from % RING);
+			if (head->play != nullptr && (head->always || !Broken.load(std::memory_order_relaxed)))
+			{
+				head->play(Commands, head + 1);
+			}
+			from += head->size;
+		}
+	}
+
+	DWORD WINAPI workOf12(void *)
+	{
+		for (unsigned made = 0; !Over; )
+		{
+			unsigned written = Written.load(std::memory_order_acquire);
+			for (int i = 0; written == made && i < SPINS; ++i)
+			{
+				YieldProcessor();
+				written = Written.load(std::memory_order_acquire);
+			}
+			if (written != made)
+			{
+				play(made, written);
+				made = written;
+				Made.store(made, std::memory_order_release);
+				continue;
+			}
+			Asleep.store(true);
+			if (Written.load() == made)
+			{
+				::WaitForSingleObject(Wake, INFINITE);
+			}
+			Asleep.store(false);
+		}
+		return 0;
+	}
+
+	// The second thread may be in a call that asks this one's window something: every two seconds it gets its answer.
+	void answer()
+	{
+		MSG message;
+		::PeekMessageA(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+	}
+
+	void waitMade(unsigned bytes)
+	{
+		DWORD since = ::GetTickCount();
+		for (unsigned i = 0; static_cast<int>(Made.load(std::memory_order_acquire) - bytes) < 0; ++i)
+		{
+			if (i < 200)
+			{
+				YieldProcessor();
+				continue;
+			}
+			::Sleep(i < 400 ? 0 : 1);
+			if (::GetTickCount() - since > 2000)
+			{
+				since = ::GetTickCount();
+				answer();
+			}
+		}
+	}
+
+	// All calls written so far are made; nothing they name is in use but by the card.
+	void drain()
+	{
+		if (Working)
+		{
+			Recorder.send();
+			waitMade(Written.load(std::memory_order_relaxed));
+		}
+	}
+
+	// on the second thread
+	void failed(HRESULT hr, const char *call, bool broken)
+	{
+		if (!Failed.load(std::memory_order_acquire))
+		{
+			FailedResult = hr;
+			FailedCall = call;
+			Failed.store(true, std::memory_order_release);
+		}
+		if (broken)
+		{
+			Broken.store(true);
+		}
+	}
+
+	// What went wrong there is told here: the log and the lost device are the game's thread's.
+	void hear()
+	{
+		if (Failed.load(std::memory_order_acquire))
+		{
+			const HRESULT hr = FailedResult;
+			const char *call = FailedCall;
+			Failed.store(false, std::memory_order_release);
+			went(hr, call);
+		}
+		if (Broken.load() && !Lost)
+		{
+			markLost();
+		}
+	}
+
+	void signalDone()
+	{
+		const UINT64 value = ++FenceValue;
+		Recorder.put([value](ID3D12GraphicsCommandList *)
+		{
+			const HRESULT hr = Queue->Signal(Fence, value);
+			if (FAILED(hr))
+			{
+				failed(hr, "Signal", true);
+				Fence->Signal(value);		// so that nobody waits for it in vain
+			}
+		}, true);
+	}
+
+	bool startSecond()
+	{
+		if (Ring == nullptr)
+		{
+			Ring = static_cast<unsigned char *>(::VirtualAlloc(nullptr, RING, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+		}
+		Wake = ::CreateEventA(nullptr, FALSE, FALSE, nullptr);
+		Passed = ::CreateEventA(nullptr, FALSE, FALSE, nullptr);
+		Recorder = R3DList12();
+		Written = Made = 0;
+		Over = false;
+		Asleep = Broken = Failed = false;
+		Working = Ring != nullptr && Wake != nullptr && Passed != nullptr;
+		if (!Working)
+		{
+			say("[RENDER] d3d12: no memory for the second thread");
+			return false;
+		}
+		Second = ::CreateThread(nullptr, 1024 * 1024, workOf12, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+		return true;
+	}
+
+	void stopSecond()
+	{
+		if (Working)
+		{
+			signalDone();
+			Recorder.put([](ID3D12GraphicsCommandList *) { Over = true; }, true);
+			Recorder.send();
+			while (Second != nullptr && ::WaitForSingleObject(Second, 2000) == WAIT_TIMEOUT)
+			{
+				answer();
+			}
+			Working = Broken = Failed = false;
+		}
+		for (HANDLE *handle : { &Second, &Wake, &Passed })
+		{
+			if (*handle != nullptr)
+			{
+				::CloseHandle(*handle);
+				*handle = nullptr;
+			}
+		}
+	}
+
 	// The card's own progress: waits until it has passed `value`; a lost card has passed them all.
 	void waitFor(UINT64 value)
 	{
@@ -384,15 +576,8 @@ namespace
 			while (::WaitForSingleObject(FenceEvent, 2000) == WAIT_TIMEOUT && SUCCEEDED(Device->GetDeviceRemovedReason()))
 			{
 				say("[RENDER] d3d12: still waiting for the graphics card");
+				answer();
 			}
-		}
-	}
-
-	void signalDone()
-	{
-		if (went(Queue->Signal(Fence, FenceValue + 1), "Signal"))
-		{
-			++FenceValue;
 		}
 	}
 
@@ -414,7 +599,7 @@ namespace
 		change.Transition.StateBefore = from;
 		change.Transition.StateAfter = to;
 		R3DDevice12::step(R3DDevice12::STEP_CHANGE, from, to);
-		Commands->ResourceBarrier(1, &change);
+		Recorder.ResourceBarrier(1, &change);
 	}
 
 	D3D12_CPU_DESCRIPTOR_HANDLE target(unsigned index)
@@ -424,17 +609,33 @@ namespace
 		return handle;
 	}
 
+	// Ronin @perf 31/12/2026 DX12: which of the window's buffers is next is known once the last frame is shown, so the second thread asks
+	void windowBarrier(D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to)
+	{
+		R3DDevice12::step(R3DDevice12::STEP_CHANGE, from, to);
+		Recorder.put([from, to](ID3D12GraphicsCommandList *list)
+		{
+			D3D12_RESOURCE_BARRIER change = {};
+			change.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+			change.Transition.pResource = Buffers[Chain->GetCurrentBackBufferIndex()];
+			change.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+			change.Transition.StateBefore = from;
+			change.Transition.StateAfter = to;
+			list->ResourceBarrier(1, &change);
+		});
+	}
+
 	void bindPicture()
 	{
 		++ListCount;
 		++BindCount;
 		const D3D12_CPU_DESCRIPTOR_HANDLE color = target(WINDOW_BUFFERS);
 		const D3D12_CPU_DESCRIPTOR_HANDLE depth = DepthHeap->GetCPUDescriptorHandleForHeapStart();
-		Commands->OMSetRenderTargets(1, &color, FALSE, &depth);
+		Recorder.OMSetRenderTargets(1, &color, FALSE, &depth);
 		const D3D12_VIEWPORT view = { 0.0f, 0.0f, static_cast<float>(Wanted.width), static_cast<float>(Wanted.height), 0.0f, 1.0f };
 		const D3D12_RECT all = { 0, 0, static_cast<LONG>(Wanted.width), static_cast<LONG>(Wanted.height) };
-		Commands->RSSetViewports(1, &view);
-		Commands->RSSetScissorRects(1, &all);
+		Recorder.RSSetViewports(1, &view);
+		Recorder.RSSetScissorRects(1, &all);
 	}
 
 	ID3D12Resource *makeTarget(DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE &clear)
@@ -682,6 +883,10 @@ namespace
 			return false;
 		}
 		startTrail();
+		if (!startSecond())
+		{
+			return false;
+		}
 		TargetStep = Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 		return makeHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, WINDOW_BUFFERS + 1, false, TargetHeap)
 			&& makeHeap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1, false, DepthHeap)
@@ -692,11 +897,8 @@ namespace
 
 	void destroy()
 	{
-		if (Queue != nullptr && Fence != nullptr && !Lost)
-		{
-			signalDone();
-			waitFor(FenceValue);
-		}
+		stopSecond();
+		waitFor(FenceValue);
 		readChecker();
 		dropFrame();
 		if (ChainReady != nullptr)
@@ -746,6 +948,7 @@ namespace
 		LastTry = ::GetTickCount();
 		if (Device != nullptr)
 		{
+			drain();
 			if (Wanted.owners != nullptr)
 			{
 				Wanted.owners(true);
@@ -769,25 +972,92 @@ namespace
 		return true;
 	}
 
-	// Closes the list and hands it to the card. false = the card is lost.
-	bool execute()
+	// Closes the list and hands it to the card.
+	void execute()
 	{
 		if (Path.on)
 		{
 			mark(Path.kept[Path.now].size() + 1, Path.kept[Path.now].size());
 		}
-		if (!went(Commands->Close(), "Close"))
+		Recorder.put([shown = ShownWork](ID3D12GraphicsCommandList *list)
 		{
-			return false;
-		}
-		// Ronin @bugfix 28/12/2026 DX12: no work is queued behind a shown frame the card is still busy with; at
-		// hundreds of frames a second the driver stopped the card there (0x887A0006), most often on the stats page
-		waitFor(ShownWork);
-		ID3D12CommandList *lists[] = { Commands };
-		Queue->ExecuteCommandLists(1, lists);
+			const HRESULT hr = list->Close();
+			if (FAILED(hr))
+			{
+				failed(hr, "Close", true);
+				return;
+			}
+			// Ronin @bugfix 28/12/2026 DX12: no work is queued behind a shown frame the card is still busy with; at
+			// hundreds of frames a second the driver stopped the card there (0x887A0006), most often on the stats page
+			if (Fence->GetCompletedValue() < shown && SUCCEEDED(Fence->SetEventOnCompletion(shown, Passed)))
+			{
+				while (::WaitForSingleObject(Passed, 2000) == WAIT_TIMEOUT && SUCCEEDED(Device->GetDeviceRemovedReason()))
+				{
+				}
+			}
+			ID3D12CommandList *lists[] = { list };
+			Queue->ExecuteCommandLists(1, lists);
+		});
 		nextTrail();
-		return true;
 	}
+
+	// Opens it again. `fresh` = the card is done with all the allocator holds.
+	void reopen(ID3D12CommandAllocator *allocator, bool fresh)
+	{
+		Recorder.put([allocator, fresh](ID3D12GraphicsCommandList *list)
+		{
+			const HRESULT first = fresh ? allocator->Reset() : S_OK;
+			const HRESULT hr = SUCCEEDED(first) ? list->Reset(allocator, nullptr) : first;
+			if (FAILED(hr))
+			{
+				failed(hr, FAILED(first) ? "the allocator's Reset" : "the list's Reset", true);
+			}
+		});
+	}
+}
+
+// ---- the list
+
+// Ronin @perf 31/12/2026 DX12: the store is a locked one, which also brings what this thread wrote into the card's upload memory there
+void R3DList12::send()
+{
+	const unsigned from = Written.load(std::memory_order_relaxed), to = End - Left;
+	if (from == to)
+	{
+		return;
+	}
+	Written.store(to);
+	if (Second == nullptr)
+	{
+		play(from, to);
+		Made.store(to);
+	}
+	else if (Asleep.exchange(false))
+	{
+		::SetEvent(Wake);
+	}
+}
+
+// The next part of the ring, once the second thread is through with what lies there.
+void R3DList12::more(unsigned size)
+{
+	send();
+	unsigned start = End - Left;
+	const unsigned rest = RING - start % RING;
+	if (rest < size)
+	{
+		waitMade(start + rest - RING);
+		Head *head = reinterpret_cast<Head *>(Ring + start % RING);
+		head->play = nullptr;
+		head->size = rest;
+		head->always = 0;
+		start += rest;
+	}
+	const unsigned part = std::min(PART, RING - start % RING);
+	waitMade(start + part - RING);
+	Next = Ring + start % RING;
+	Left = part;
+	End = start + part;
 }
 
 bool R3DDevice12::findCard(char *text, size_t size)
@@ -883,14 +1153,17 @@ bool R3DDevice12::resize(unsigned width, unsigned height)
 		return true;
 	}
 	// the list stays closed while its targets change: it may not name one that is gone
-	if (execute())
+	execute();
+	signalDone();
+	drain();
+	waitFor(FenceValue);
+	hear();
+	if (!Lost)
 	{
-		signalDone();
-		waitFor(FenceValue);
 		dropFrame();
-		if (went(Chain->ResizeBuffers(WINDOW_BUFFERS, width, height, COLOR_FORMAT, ChainFlags), "ResizeBuffers")
-			&& went(Commands->Reset(Slots[Current].allocator, nullptr), "the list's Reset"))
+		if (went(Chain->ResizeBuffers(WINDOW_BUFFERS, width, height, COLOR_FORMAT, ChainFlags), "ResizeBuffers"))
 		{
+			reopen(Slots[Current].allocator, false);
 			if (makePicture() && makeBuffers())
 			{
 				return true;
@@ -954,13 +1227,13 @@ void R3DDevice12::clear(bool color, const float rgba[4], bool depth, float z, bo
 	}
 	if (color)
 	{
-		Commands->ClearRenderTargetView(target(WINDOW_BUFFERS), rgba, 0, nullptr);
+		Recorder.ClearRenderTargetView(target(WINDOW_BUFFERS), rgba, 0, nullptr);
 	}
 	if (depth || stencil)
 	{
 		const D3D12_CLEAR_FLAGS which = (depth ? D3D12_CLEAR_FLAG_DEPTH : static_cast<D3D12_CLEAR_FLAGS>(0))
 			| (stencil ? D3D12_CLEAR_FLAG_STENCIL : static_cast<D3D12_CLEAR_FLAGS>(0));
-		Commands->ClearDepthStencilView(DepthHeap->GetCPUDescriptorHandleForHeapStart(), which, z, static_cast<UINT8>(value), 0, nullptr);
+		Recorder.ClearDepthStencilView(DepthHeap->GetCPUDescriptorHandleForHeapStart(), which, z, static_cast<UINT8>(value), 0, nullptr);
 	}
 }
 
@@ -973,77 +1246,83 @@ void R3DDevice12::endFrame()
 	const bool show = Wanted.vsync || windowHasRoom();
 	if (show)
 	{
-		const UINT shown = Chain->GetCurrentBackBufferIndex();
 		barrier(Picture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-		barrier(Buffers[shown], D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
-		const D3D12_CPU_DESCRIPTOR_HANDLE window = target(shown);
-		Commands->OMSetRenderTargets(1, &window, FALSE, nullptr);
+		windowBarrier(D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
+		Recorder.put([](ID3D12GraphicsCommandList *list)
+		{
+			const D3D12_CPU_DESCRIPTOR_HANDLE window = target(Chain->GetCurrentBackBufferIndex());
+			list->OMSetRenderTargets(1, &window, FALSE, nullptr);
+		});
 		const D3D12_VIEWPORT view = { 0.0f, 0.0f, static_cast<float>(Wanted.width), static_cast<float>(Wanted.height), 0.0f, 1.0f };
 		const D3D12_RECT all = { 0, 0, static_cast<LONG>(Wanted.width), static_cast<LONG>(Wanted.height) };
-		Commands->RSSetViewports(1, &view);
-		Commands->RSSetScissorRects(1, &all);
-		Commands->SetDescriptorHeaps(1, &PictureHeap);
-		Commands->SetGraphicsRootSignature(PresentRoot);
-		Commands->SetPipelineState(PresentState);
-		Commands->SetGraphicsRoot32BitConstants(0, _countof(Brightness), Brightness, 0);
-		Commands->SetGraphicsRootDescriptorTable(1, PictureHeap->GetGPUDescriptorHandleForHeapStart());
-		Commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-		step(STEP_PASS, Wanted.width, Wanted.height, shown);
-		Commands->DrawInstanced(3, 1, 0, 0);
-		barrier(Buffers[shown], D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
+		Recorder.RSSetViewports(1, &view);
+		Recorder.RSSetScissorRects(1, &all);
+		Recorder.SetDescriptorHeaps(1, &PictureHeap);
+		Recorder.SetGraphicsRootSignature(PresentRoot);
+		Recorder.SetPipelineState(PresentState);
+		Recorder.SetGraphicsRoot32BitConstants(0, _countof(Brightness), Brightness, 0);
+		Recorder.SetGraphicsRootDescriptorTable(1, PictureHeap->GetGPUDescriptorHandleForHeapStart());
+		Recorder.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		step(STEP_PASS, Wanted.width, Wanted.height);
+		Recorder.DrawInstanced(3, 1, 0, 0);
+		windowBarrier(D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
 		barrier(Picture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
 	}
 
 	InFrame = false;
-	if (!execute())
-	{
-		return;
-	}
+	execute();
 	if (show)
 	{
-		went(Chain->Present(Wanted.vsync ? 1 : 0, !Wanted.vsync && Tearing ? DXGI_PRESENT_ALLOW_TEARING : 0), "Present");
+		Recorder.put([wait = Wanted.vsync ? 1u : 0u, flags = !Wanted.vsync && Tearing ? DXGI_PRESENT_ALLOW_TEARING : 0u](ID3D12GraphicsCommandList *)
+		{
+			const HRESULT hr = Chain->Present(wait, flags);
+			if (FAILED(hr))
+			{
+				failed(hr, "Present", false);
+			}
+		});
 	}
-	if (!Lost)
+	const UINT64 shownBefore = ShownWork;
+	signalDone();
+	ShownWork = show ? FenceValue : ShownWork;
+	Recorder.send();
+
+	// The next slot, once the card is done with it. And the game is not further ahead of the screen than without the second thread.
+	Slots[Current].fence = FenceValue;
+	Current = (Current + 1) % SLOTS;
+	Slot &slot = Slots[Current];
+	waitFor(std::max(slot.fence, shownBefore));
+	hear();
+	if (Checker != nullptr)
 	{
-		signalDone();
-		ShownWork = show ? FenceValue : ShownWork;
+		drain();		// none of its messages slips through
+		readChecker();
 	}
-	readChecker();
 	if (Lost)
 	{
 		return;
 	}
-
-	// the next slot, once the card is done with it
-	Slots[Current].fence = FenceValue;
-	Current = (Current + 1) % SLOTS;
-	Slot &slot = Slots[Current];
-	waitFor(slot.fence);
 	buryDead(slot);
-	if (went(slot.allocator->Reset(), "the allocator's Reset") && went(Commands->Reset(slot.allocator, nullptr), "the list's Reset"))
-	{
-		bindPicture();
-	}
-	else if (!Lost)
-	{
-		markLost();
-	}
+	reopen(slot.allocator, true);
+	bindPicture();
 }
 
 void R3DDevice12::submit(bool wait)
 {
-	if (!running() || !execute())
+	if (!running())
 	{
+		drain();
 		return;
 	}
+	execute();
 	signalDone();
+	reopen(Slots[Current].allocator, false);
+	bindPicture();
+	Recorder.send();
 	if (wait)
 	{
 		waitFor(FenceValue);
-	}
-	if (went(Commands->Reset(Slots[Current].allocator, nullptr), "the list's Reset"))
-	{
-		bindPicture();
+		hear();
 	}
 }
 
@@ -1081,7 +1360,7 @@ bool R3DDevice12::readFrame(void *bgra, unsigned pitch)
 	from.pResource = Picture;
 	from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 	barrier(Picture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
-	Commands->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+	Recorder.CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
 	barrier(Picture, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
 	submit(true);
 
@@ -1107,9 +1386,9 @@ ID3D12Device *R3DDevice12::device()
 	return Device;
 }
 
-ID3D12GraphicsCommandList *R3DDevice12::list()
+R3DList12 *R3DDevice12::list()
 {
-	return Commands;
+	return &Recorder;
 }
 
 void R3DDevice12::releaseLater(IUnknown *object)
@@ -1124,6 +1403,7 @@ void R3DDevice12::releaseLater(IUnknown *object)
 	}
 	else
 	{
+		drain();
 		object->Release();
 	}
 }
