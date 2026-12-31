@@ -97,6 +97,22 @@ static Rml::String lanPlayerTooltipFor(LANPlayer *player)
 	return unicodeToUtf8(tooltip);
 }
 
+// Ronin @bugfix 31/12/2026 DX9: UpdateSlotList()'s rule for a client's own fields: locked while ready, or without a map the
+// host cannot send. seconds: GO's 3 second lock, go-merge's only.
+static bool clientFieldsLocked(LANGameInfo *game, int &seconds)
+{
+	seconds = 0;
+	const Int local = game ? game->getLocalSlotNum() : -1;
+	if (local < 0 || game->amIHost())
+		return false;
+	if (game->getConstSlot(local)->isAccepted())
+		return true;
+	if (game->getConstSlot(local)->hasMap() || !TheMapCache)
+		return false;
+	const MapMetaData *map = TheMapCache->findMap(game->getMap());
+	return !(map ? !map->m_isOfficial : WouldMapTransfer(game->getMap()));
+}
+
 //-------------------------------------------------------------------------------------------------
 RmlLanGameSetupScreen &RmlLanGameSetupScreen::instance()
 {
@@ -138,6 +154,7 @@ void RmlLanGameSetupScreen::load(Rml::Context *context)
 			rowHandle.RegisterMember("occupant_label", &SlotRowModel::occupantLabel);
 			rowHandle.RegisterMember("can_edit", &SlotRowModel::canEdit);
 			rowHandle.RegisterMember("can_edit_occupant", &SlotRowModel::canEditOccupant);
+			rowHandle.RegisterMember("can_pick", &SlotRowModel::canPick);	// Ronin @bugfix 31/12/2026 DX9
 			rowHandle.RegisterMember("player_name", &SlotRowModel::playerName);
 			rowHandle.RegisterMember("player_template", &SlotRowModel::playerTemplate);
 			rowHandle.RegisterMember("faction_label", &SlotRowModel::factionLabel);
@@ -204,6 +221,8 @@ void RmlLanGameSetupScreen::load(Rml::Context *context)
 		constructor.Bind("start_enabled", &m_model.startEnabled);
 		constructor.Bind("game_name", &m_model.gameName);
 		constructor.Bind("local_accepted", &m_model.localAccepted);
+		constructor.Bind("local_locked", &m_locked);	// Ronin @feature 31/12/2026 DX9
+		constructor.Bind("accept_label", &m_model.acceptLabel);
 		constructor.Bind("chat_lines", &m_model.chatLines);
 		constructor.Bind("chat_entry_text", &m_model.chatEntryText);
 
@@ -252,6 +271,11 @@ void RmlLanGameSetupScreen::refreshFromGameState()
 	m_model.isHost = data.m_isHost == TRUE;
 	m_model.gameName = game ? unicodeToUtf8(game->getName()) : Rml::String();
 	m_model.localAccepted = false;
+	m_locked = clientFieldsLocked(game, m_lockSeconds);	// Ronin @feature 31/12/2026 DX9
+	UnicodeString accept = TheGameText->fetch("GUI:Accept");
+	if (m_lockSeconds > 0)
+		accept.format(L"%ls (%d)", TheGameText->fetch("GUI:Accept").str(), m_lockSeconds);
+	m_model.acceptLabel = unicodeToUtf8(accept);
 
 	Rml::Vector<SlotRowModel> rows;
 	std::vector<GameSetupSlotRow> bases;
@@ -267,7 +291,8 @@ void RmlLanGameSetupScreen::refreshFromGameState()
 		row.isOccupied = base.m_state != SLOT_OPEN && base.m_state != SLOT_CLOSED;
 		row.isHumanOccupant = base.m_state == SLOT_PLAYER;
 		row.occupantLabel = unicodeToUtf8(base.m_name);
-		row.canEdit = base.m_canEdit == TRUE;
+		row.canEdit = base.m_canEdit == TRUE && !(base.m_isLocalSlot && m_locked);
+		row.canPick = row.canEdit && base.m_playerTemplate != PLAYERTEMPLATE_OBSERVER;	// Ronin @bugfix 31/12/2026 DX9: an observer has neither
 		row.canEditOccupant = base.m_canEditOccupant == TRUE;
 		row.playerName = unicodeToUtf8(base.m_name);
 		row.playerTemplate = base.m_playerTemplate;
@@ -392,6 +417,8 @@ void RmlLanGameSetupScreen::refreshFromGameState()
 		m_modelHandle.DirtyVariable("is_host");
 		m_modelHandle.DirtyVariable("game_name");
 		m_modelHandle.DirtyVariable("local_accepted");
+		m_modelHandle.DirtyVariable("local_locked");
+		m_modelHandle.DirtyVariable("accept_label");
 		m_modelHandle.DirtyVariable("map_num_players");
 		m_modelHandle.DirtyVariable("team_mode");
 		m_modelHandle.DirtyVariable("unused_count");
@@ -494,6 +521,31 @@ bool RmlLanGameSetupScreen::isVisible() const
 void RmlLanGameSetupScreen::update()
 {
 	m_hq.refresh(m_modelHandle);
+	int seconds = 0;	// Ronin @bugfix 31/12/2026 DX9: the fields as they lock and unlock
+	if (clientFieldsLocked(TheLAN ? TheLAN->GetMyGame() : nullptr, seconds) != m_locked)
+		refreshFromGameState();
+}
+
+// Ronin @bugfix 31/12/2026 DX9: EnableAcceptControls(): the start spots answer neither a locked player nor one who only watches
+bool RmlLanGameSetupScreen::canPickSpot() const
+{
+	LANGameInfo *game = TheLAN ? TheLAN->GetMyGame() : nullptr;
+	const Int local = game ? game->getLocalSlotNum() : -1;
+	if (local < 0 || m_locked)
+		return false;
+	bool can = game->getConstSlot(local)->getPlayerTemplate() != PLAYERTEMPLATE_OBSERVER;
+	for (Int i = 0; i < MAX_SLOTS && !can && game->amIHost(); ++i)
+		can = game->getConstSlot(i) && game->getConstSlot(i)->isAI();
+	return can && game->getConstSlot(local)->hasMap();
+}
+
+// Ronin @bugfix 31/12/2026 DX9: a greyed button still sends its click, so the handlers ask the row (pick: the colour, the team)
+bool RmlLanGameSetupScreen::rowOpen(int slotIndex, bool pick) const
+{
+	for (const SlotRowModel &row : m_model.slots)
+		if (row.slotIndex == slotIndex)
+			return pick ? row.canPick : row.canEdit;
+	return false;
 }
 
 void RmlLanGameSetupScreen::onBack()
@@ -555,7 +607,7 @@ void RmlLanGameSetupScreen::onSlotOccupantPicked(Rml::DataModelHandle, Rml::Even
 
 void RmlLanGameSetupScreen::onSlotColorPicked(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
 {
-	if (args.size() < 2 || !TheLAN)
+	if (args.size() < 2 || !TheLAN || !rowOpen(args[0].Get<int>(), true))
 		return;
 	LanGameSetupActions::selectColor(TheLAN->GetMyGame(), args[0].Get<int>(), args[1].Get<int>(), FALSE);
 	refreshFromGameState();
@@ -563,7 +615,7 @@ void RmlLanGameSetupScreen::onSlotColorPicked(Rml::DataModelHandle, Rml::Event &
 
 void RmlLanGameSetupScreen::onSlotTeamPicked(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
 {
-	if (args.size() < 2 || !TheLAN)
+	if (args.size() < 2 || !TheLAN || !rowOpen(args[0].Get<int>(), true))
 		return;
 	LanGameSetupActions::selectTeam(TheLAN->GetMyGame(), args[0].Get<int>(), args[1].Get<int>(), FALSE);
 	refreshFromGameState();
@@ -591,7 +643,7 @@ void RmlLanGameSetupScreen::onStartingCashSelected(Rml::DataModelHandle handle, 
 
 void RmlLanGameSetupScreen::onSlotFactionChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
 {
-	if (args.empty() || !TheLAN)
+	if (args.empty() || !TheLAN || !rowOpen(args[0].Get<int>(), false))
 		return;
 	Int slotIndex = args[0].Get<int>();
 	Int playerTemplate = atoi(ev.GetParameter<Rml::String>("value", "0").c_str());
@@ -602,7 +654,7 @@ void RmlLanGameSetupScreen::onSlotFactionChanged(Rml::DataModelHandle, Rml::Even
 
 void RmlLanGameSetupScreen::onSlotColorChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
 {
-	if (args.empty() || !TheLAN)
+	if (args.empty() || !TheLAN || !rowOpen(args[0].Get<int>(), true))
 		return;
 	Int slotIndex = args[0].Get<int>();
 	Int color = atoi(ev.GetParameter<Rml::String>("value", "-1").c_str());
@@ -612,7 +664,7 @@ void RmlLanGameSetupScreen::onSlotColorChanged(Rml::DataModelHandle, Rml::Event 
 
 void RmlLanGameSetupScreen::onSlotTeamChanged(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &args)
 {
-	if (args.empty() || !TheLAN)
+	if (args.empty() || !TheLAN || !rowOpen(args[0].Get<int>(), true))
 		return;
 	Int slotIndex = args[0].Get<int>();
 	Int team = atoi(ev.GetParameter<Rml::String>("value", "-1").c_str());
@@ -622,7 +674,7 @@ void RmlLanGameSetupScreen::onSlotTeamChanged(Rml::DataModelHandle, Rml::Event &
 
 void RmlLanGameSetupScreen::onStartPositionMarkerClick(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
 {
-	if (args.empty() || !TheLAN)
+	if (args.empty() || !TheLAN || !canPickSpot())	// Ronin @bugfix 31/12/2026 DX9
 		return;
 	Int position = args[0].Get<int>();
 	LanGameSetupActions::handleStartPositionMarkerClick(TheLAN->GetMyGame(), position);
@@ -633,7 +685,7 @@ void RmlLanGameSetupScreen::onStartPositionMarkerMouseDown(Rml::DataModelHandle,
 {
 	// GBM_SELECTED_RIGHT equivalent: RmlUi only synthesizes "click" for the left button,
 	// so the right-click marker clear has to be caught on the raw mousedown (button 1).
-	if (args.empty() || !TheLAN || ev.GetParameter<int>("button", 0) != 1)
+	if (args.empty() || !TheLAN || ev.GetParameter<int>("button", 0) != 1 || !canPickSpot())
 		return;
 	Int position = args[0].Get<int>();
 	LanGameSetupActions::handleStartPositionMarkerRightClick(TheLAN->GetMyGame(), position);
@@ -685,12 +737,12 @@ void RmlLanGameSetupScreen::onStart(Rml::DataModelHandle, Rml::Event &, const Rm
 		}
 		// else: validateStart() already sent whatever chat notice/RequestAccept() applies.
 	}
-	else
+	else if (!m_model.localAccepted && !m_locked)
 	{
+		// Ronin @bugfix 31/12/2026 DX9: Accept once, as EnableAcceptControls() does; only a change by the host takes it back
 		LanGameSetupActions::requestAccept(game);
-		m_model.startEnabled = false;
-		if (m_modelHandle)
-			m_modelHandle.DirtyVariable("start_enabled");
+		m_model.colorPopoverSlot = -1;
+		m_modelHandle.DirtyVariable("color_popover_slot");
 	}
 	refreshFromGameState();
 }

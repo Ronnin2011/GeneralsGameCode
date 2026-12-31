@@ -37,10 +37,18 @@
 #include "Common/QuotedPrintable.h"
 #include "GameClient/GameText.h"
 #include "GameClient/MapUtil.h"
+#include "GameClient/RmlUiScreenRegistry.h"
 #include "GameNetwork/GUIUtil.h"
 #include "GameNetwork/LANAPICallbacks.h"
 
 #include <set>
+
+// Ronin @bugfix 31/12/2026 DX9: the .wnd page's gadgets switch the sending on; our page has none, and a client's picks
+// never reached the host.
+static Bool sendsClientPicks()
+{
+	return AreSlotListUpdatesEnabled() || RmlUiScreenRegistry::isOpen( "Menus/LanGameOptionsMenu.wnd" );
+}
 
 Int LanGameSetupActions::getNextSelectablePlayer( LANGameInfo *game, Int start )
 {
@@ -150,7 +158,7 @@ Bool LanGameSetupActions::selectColor( LANGameInfo *game, Int slotIndex, Int col
 	}
 	else
 	{
-		if( !slot->isLocalPlayer() || !AreSlotListUpdatesEnabled() )
+		if( !slot->isLocalPlayer() || !sendsClientPicks() )
 			return FALSE;
 
 		AsciiString options;
@@ -196,7 +204,7 @@ Bool LanGameSetupActions::selectPlayerTemplate( LANGameInfo *game, Int slotIndex
 			lanUpdateSlotList();
 		}
 	}
-	else if( AreSlotListUpdatesEnabled() )
+	else if( sendsClientPicks() )
 	{
 		AsciiString options;
 		options.format( "PlayerTemplate=%d", playerTemplate );
@@ -225,7 +233,7 @@ Bool LanGameSetupActions::selectTeam( LANGameInfo *game, Int slotIndex, Int team
 			lanUpdateSlotList();
 		}
 	}
-	else if( AreSlotListUpdatesEnabled() )
+	else if( sendsClientPicks() )
 	{
 		AsciiString options;
 		options.format( "Team=%d", team );
@@ -262,7 +270,7 @@ Bool LanGameSetupActions::selectStartPosition( LANGameInfo *game, Int slotIndex,
 			lanUpdateSlotList();
 		}
 	}
-	else if( AreSlotListUpdatesEnabled() )
+	else if( sendsClientPicks() )
 	{
 		AsciiString options;
 		options.format( "StartPos=%d", slot->getStartPos() );
