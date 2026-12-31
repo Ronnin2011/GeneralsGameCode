@@ -32,7 +32,7 @@
 		<mappedimage name="GeneralsLogo" class="hq-logo"/>
 		<div class="hq-status">
 			<div class="hq-pill" data-if="logged_in"><span class="hq-dot"></span><span class="hq-count" data-if="online_count_text != ''">{{online_count_text}}</span><span class="hq-sep" data-if="online_count_text != '' &amp;&amp; player_name != ''"></span><span class="hq-name" data-if="player_name != ''">{{player_name}}</span></div>
-			<div class="hq-pill hq-off" data-if="!logged_in"><span class="hq-dot"></span>Offline</div>
+			<div class="hq-pill hq-off" data-if="!logged_in"><span class="hq-dot"></span><span>Offline</span></div>
 			<div class="hq-clock" data-if="clock_text != ''">{{clock_text}}</div>
 		</div>
 	</div></div>
@@ -201,7 +201,7 @@
 	     back by its own width (its left, a share of the shrink-to-fit track), so the text enters on
 	     the right and leaves on the left whatever its length. -->
 	<div class="hq-band hq-ticker"><div class="hq-band-in">
-		<div class="hq-tag" data-if="has_news"><span class="hq-dot"></span>Generals Online</div>
+		<div class="hq-tag" data-if="has_news"><span class="hq-dot"></span><span>Generals Online</span></div>
 		<div class="hq-tk-view" data-if="has_news">
 			<div class="hq-tk-slide"><div class="hq-tk-track"><div class="hq-tk-run"><span data-for="line : news_lines"><span class="hq-tk-item" data-if="line != ' ' &amp;&amp; line != ''">{{line}}</span></span></div></div></div>
 			<div class="hq-tk-fade"></div>
