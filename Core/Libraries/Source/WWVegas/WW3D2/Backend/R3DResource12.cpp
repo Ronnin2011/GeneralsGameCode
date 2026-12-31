@@ -245,6 +245,10 @@ namespace
 
 	ID3D12Resource *makeBuffer(D3D12_HEAP_TYPE type, size_t bytes)
 	{
+		if (!R3DDevice12::running())
+		{
+			return nullptr;
+		}
 		D3D12_HEAP_PROPERTIES heap = {};
 		heap.Type = type;
 		D3D12_RESOURCE_DESC desc = {};
@@ -355,9 +359,15 @@ namespace
 	bool putOnCard(Image *image)
 	{
 		const Format &format = *image->format;
-		if (format.resource == NONE || !R3DDevice12::running())
+		if (format.resource == NONE)
 		{
 			return format.game == FORMAT_NULL;
+		}
+		// Ronin @bugfix 31/12/2026 DX12: made while the device is lost, it comes to the card with the others in restored(). The match clock makes
+		// a texture a second, and the game does not expect to get none.
+		if (!R3DDevice12::running())
+		{
+			return true;
 		}
 		if (isPlain(image) && takeSpare(image))
 		{
@@ -390,6 +400,10 @@ namespace
 		if (!R3DDevice12::went(R3DDevice12::device()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, image->state, target ? &clear : nullptr,
 			IID_PPV_ARGS(&image->resource)), "a texture"))
 		{
+			if (!R3DDevice12::running())
+			{
+				return true;		// lost at this moment
+			}
 			R3DDevice12::say("[RENDER] d3d12: the texture was %ux%u, %u levels, format %u, usage 0x%lx, %u samples", image->width, image->height, image->levels,
 				static_cast<unsigned>(image->gameFormat), static_cast<unsigned long>(image->usage), image->samples);
 			return false;
@@ -660,6 +674,22 @@ namespace
 		data->address = piece.address;
 		Sums.bufferCard += data->bytes;
 		return true;
+	}
+
+	// Ronin @bugfix 31/12/2026 DX12: a lost device still gives memory for a lock, as in Direct3D 9; what is written there goes nowhere
+	void *lockLost(R3DResource12::Data *data, UINT offset)
+	{
+		if (data->memory == nullptr && !R3DDevice12::running())
+		{
+			data->memory = static_cast<unsigned char *>(::_aligned_malloc(data->bytes, 16));
+			Sums.bufferMemory += data->memory != nullptr ? data->bytes : 0;
+		}
+		if (data->memory == nullptr)
+		{
+			--data->locks;
+			return nullptr;
+		}
+		return data->memory + offset;
 	}
 
 	void dropPieces(R3DResource12::Data *data, bool later)
@@ -1153,7 +1183,7 @@ R3DResource12::Data *R3DResource12::makeData(UINT bytes, DWORD usage, D3DPOOL po
 	data->block = NO_SLOT;
 	if (isDynamic(data))
 	{
-		if (!nextPiece(data))
+		if (!nextPiece(data) && R3DDevice12::running())
 		{
 			delete data;
 			return nullptr;
@@ -1215,18 +1245,16 @@ void *R3DResource12::lockData(R3DResource12::Data *data, UINT offset, UINT bytes
 		}
 		return data->memory + offset;
 	}
-	if (data->pieces.empty() && !nextPiece(data))
+	if (!R3DDevice12::running() || (data->pieces.empty() && !nextPiece(data)))
 	{
-		--data->locks;
-		return nullptr;
+		return lockLost(data, offset);
 	}
 	if ((flags & (D3DLOCK_NOOVERWRITE | D3DLOCK_READONLY)) == 0 && !R3DDevice12::finished(data->pieces.back().work))
 	{
 		const unsigned char *old = data->pieces.back().memory;
 		if (!nextPiece(data))
 		{
-			--data->locks;
-			return nullptr;
+			return lockLost(data, offset);
 		}
 		if ((flags & D3DLOCK_DISCARD) == 0)
 		{
@@ -1445,9 +1473,9 @@ HRESULT R3DSurface12::LockRect(D3DLOCKED_RECT *locked, const RECT *rect, DWORD f
 	unsigned char *memory = Picture->memory + levelOffset(Picture, Face, Level);
 	// what a draw wrote is only on the card; so is what was there before the first lock
 	const bool drawn = (Picture->usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0 || Picture->borrowed;
-	if (onCard && (fresh || drawn) && (flags & D3DLOCK_DISCARD) == 0 && !readFromCard(Picture, Face, Level, memory, pitch))
+	if (onCard && (fresh || drawn) && (flags & D3DLOCK_DISCARD) == 0 && !readFromCard(Picture, Face, Level, memory, pitch) && R3DDevice12::running())
 	{
-		return R3DDevice12::running() ? D3DERR_INVALIDCALL : D3DERR_DEVICELOST;
+		return D3DERR_INVALIDCALL;
 	}
 	Locked = true;
 	LockedFlags = flags;
