@@ -502,6 +502,7 @@ public:
 	// Ronin @feature 10/03/2026 DX9: Bind existing GUI AntiAliasing option to DX9 multisampling.
 	static void Set_Anti_Aliasing_Level(int level);
 	static int Get_Anti_Aliasing_Level() { return AntiAliasingLevel; }
+	static unsigned int Get_Max_MSAA(bool windowed);	// Ronin @feature 31/12/2026 DX9: the most samples the card takes, 0 for none
 
 	// Ronin @bugfix 19/02/2026 DX9: Dirty VB/IB change flags without clearing the tracked pointers.
 	// Used after instanced drawing so Apply_Render_State_Changes re-binds the container's buffers.

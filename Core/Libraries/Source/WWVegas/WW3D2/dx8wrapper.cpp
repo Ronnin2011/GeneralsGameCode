@@ -887,6 +887,23 @@ static void Configure_Multisampling(D3DPRESENT_PARAMETERS& pp, IDirect3D9* d3d, 
 **
 ***********************************************************************************/
 
+// Ronin @feature 31/12/2026 DX9: go-merge's Get_GenOnline_Max_MSAA(), for the Options' antialiasing list
+unsigned int DX8Wrapper::Get_Max_MSAA(bool windowed)
+{
+	unsigned int level = 0;
+	if (D3DInterface == nullptr)
+		return level;
+	for (unsigned int samples = 2; samples <= 8; samples *= 2)
+	{
+		const D3DMULTISAMPLE_TYPE type = static_cast<D3DMULTISAMPLE_TYPE>(samples);
+		if (FAILED(D3DInterface->CheckDeviceMultiSampleType(CurRenderDevice, D3DDEVTYPE_HAL, _PresentParameters.BackBufferFormat, windowed, type, nullptr))
+			|| FAILED(D3DInterface->CheckDeviceMultiSampleType(CurRenderDevice, D3DDEVTYPE_HAL, _PresentParameters.AutoDepthStencilFormat, windowed, type, nullptr)))
+			break;
+		level = samples;
+	}
+	return level;
+}
+
 // Ronin @bugfix 09/01/2026 DX9: Force stream0 binding with explicit stride (keeps wrapper tracking coherent)
 void DX8Wrapper::Force_Stream0(IDirect3DVertexBuffer9* vb, UINT offset, UINT stride)
 {

@@ -51,6 +51,7 @@ private:
 	void readCurrent();
 	void fillChoices();						// the resolution and IP lists
 	void fillResolutions();					// Ronin @feature 29/12/2026 DX9: the modes of the chosen shape, and the chosen one
+	void fillAntiAliasing();				// Ronin @feature 31/12/2026 DX9: the levels the card takes in the chosen display mode
 	void accept();
 	void finish();							// as the .wnd's Accept and Back leave: the overlay or the shell's layout goes
 	void showDetail(const OptionsValues::DetailPresetValues &values);
@@ -124,6 +125,7 @@ private:
 	OptionsValues::InterfaceValues m_interfaceLoaded;	// Options.ini's interface values on opening
 	int m_transitionShown = 10;		// Ronin @feature 04/12/2026 DX9: the slider's first place: a saved speed past 5.0 stays unless moved
 	int m_aspectShown = 0;			// Ronin @feature 29/12/2026 DX9: the shape the resolution list holds
+	int m_aaModeShown = 0;			// Ronin @feature 31/12/2026 DX9: the display mode the antialiasing list is for
 	int m_displayModeShown = 0;		// Ronin @feature 05/12/2026 DX9: the mode running on opening
 	int m_rendererShown = 0;		// Ronin @feature 29/12/2026 DX12: the saved renderer on opening
 };

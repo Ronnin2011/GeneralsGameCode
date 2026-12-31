@@ -486,6 +486,23 @@ void RmlOptionsScreen::fillResolutions()
 	m.resolution = want;
 }
 
+// Ronin @feature 31/12/2026 DX9: only the MSAA levels the card takes in the chosen display mode
+void RmlOptionsScreen::fillAntiAliasing()
+{
+	static const char *const names[] = { "<gametext key=\"GUI:AntiAliasing0\"/>", "TAA", "2x MSAA", "4x MSAA", "8x MSAA" };
+	const int want = m.antiAliasing;	// read first, as fillResolutions()
+	m_aaModeShown = m.displayMode;
+	Rml::ElementFormControlSelect *list = emptySelect(m_document, "select_anti_aliasing");
+	if (!list)
+		return;
+	const int most = (int)DX8Wrapper::Get_Max_MSAA(m.displayMode == 2);
+	int entries = 0;
+	for (int i = 0; i < 5 && (i < 2 || (1 << (i - 1)) <= most); ++i, ++entries)
+		list->Add(names[i], std::to_string(i));
+	m.antiAliasing = want < entries ? want : entries - 1;
+	list->SetSelection(m.antiAliasing);
+}
+
 // Ronin @bugfix 30/10/2026 DX9: each list selects the model's entry as it is filled. Emptied, a list of a hidden document
 // falls to its first entry at the next update and writes it into the model: Options reopened at Low and 800 x 600.
 void RmlOptionsScreen::fillChoices()
@@ -512,6 +529,8 @@ void RmlOptionsScreen::fillChoices()
 
 	char text[64], value[16];
 	fillResolutions();
+	fillAntiAliasing();
+	const int wantAA = m.antiAliasing;
 	if (Rml::ElementFormControlSelect *desktop = emptySelect(m_document, "select_desktop_size"))	// Ronin @feature 05/12/2026 DX9: Borderless's
 	{
 		Int w, h;
@@ -576,6 +595,7 @@ void RmlOptionsScreen::fillChoices()
 	m.detailLevel = wantDetail;
 	m.resolution = wantResolution;
 	m.aspectRatio = wantAspect;
+	m.antiAliasing = wantAA;
 	m.lanIP = wantLan;
 	m.onlineIP = wantOnline;
 	m.fpsSize = wantSizes[0];
@@ -679,6 +699,11 @@ void RmlOptionsScreen::update()
 		m.resolution = modeOfAspect(m.aspectRatio);
 		fillResolutions();
 		m_model.DirtyVariable("resolution_index");
+	}
+	if (m.displayMode != m_aaModeShown)	// Ronin @feature 31/12/2026 DX9
+	{
+		fillAntiAliasing();
+		m_model.DirtyVariable("anti_aliasing");
 	}
 	const int custom = GetDetailCustomLevel();
 	// The new lighting keeps cloud shadows and ground lighting on (R3DLocalLights): shown on, and not an edit of the preset.
