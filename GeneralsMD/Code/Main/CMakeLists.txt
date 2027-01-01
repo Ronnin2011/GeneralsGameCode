@@ -253,6 +253,13 @@ if(MSVC)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/RotorShade.pso"
             "${ZEROHOUR_INSTALL_PATH}/shaders/RotorShade.pso"
+        # Ronin @build 01/01/2027 The dust under a landing helicopter (R3DDust). Missing = the game's own flat ring.
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/RotorDust.vso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/RotorDust.vso"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SHADER_SOURCE_DIR}/RotorDust.pso"
+            "${ZEROHOUR_INSTALL_PATH}/shaders/RotorDust.pso"
         # Ronin @build 27/12/2026 The sun shadow map's still casters (R3DShadowMap). Missing = they are drawn one by one.
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SHADER_SOURCE_DIR}/DepthOnly.vso"
