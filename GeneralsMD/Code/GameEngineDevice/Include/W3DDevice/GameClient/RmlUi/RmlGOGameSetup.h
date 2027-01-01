@@ -85,6 +85,7 @@ private:
 	void onStart(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onBackPressed(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onChatCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onChatKey(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);		// Ronin @feature 01/01/2027 DX9: GO's name completion
 	void onSend(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onChatPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onChatActivate(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);	// Ronin @feature 18/12/2026 DX9: GO's double click
@@ -234,6 +235,7 @@ private:
 
 		Rml::Vector<LineModel> chatLines;
 		Rml::String chatText;
+		Rml::String chatHint;		// Ronin @feature 01/01/2027 DX9: the grey rest of a name behind it
 	} m_model;
 
 	RmlGrowOnlyList<LineModel> m_chatRows;

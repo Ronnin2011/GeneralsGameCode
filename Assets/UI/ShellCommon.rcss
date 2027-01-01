@@ -1999,6 +1999,42 @@ label.check:hover
 	border-right-width: 0;
 }
 
+/* Ronin @feature 01/01/2027 DX9: the online chats' name completion: the grey rest of a name over the field. The typed text is laid
+   out before it, unseen, so the rest starts where the text ends; its place and line follow .chat-input's border and padding. */
+.chat-field
+{
+	display: flex;
+	flex: 1 1 auto;
+	min-width: 0;
+	position: relative;
+}
+
+.chat-field .chat-hint
+{
+	display: flex;
+	flex-direction: row;
+	position: absolute;
+	left: 16dp;
+	right: 15dp;
+	top: 1dp;
+	overflow: hidden;
+	line-height: 48dp;
+	color: #7C8599;
+	pointer-events: none;
+}
+
+.chat-hint span
+{
+	display: block;
+	flex: 0 0 auto;
+	white-space: pre;
+}
+
+.chat-hint .hint-typed
+{
+	visibility: hidden;
+}
+
 .screen .send-row button.chat-send
 {
 	display: flex;

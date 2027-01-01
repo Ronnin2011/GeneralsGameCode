@@ -65,6 +65,7 @@
 #include "GameNetwork/GameSpy/PeerDefs.h"
 #include "GameNetwork/GameSpyOverlay.h"
 #include "W3DDevice/GameClient/RmlUi/RmlChatInput.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOChatCompletion.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOChatSpans.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOCommunicator.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
@@ -89,6 +90,7 @@ namespace
 	const char *const kSetupLayout12 = "Menus/GenOnlineGameOptionsMenu12.wnd";
 	const char *const kSetupRoot = "GameSpyGameOptionsMenu.wnd:GameSpyGameOptionsMenuParent";
 	const char *const kChatList = "GameSpyGameOptionsMenu.wnd:ListboxChatWindowGameSpyGameSetup";
+	const char *const kChatEntry = "GameSpyGameOptionsMenu.wnd:TextEntryChat";
 	const char *const kNoColorHex = "transparent";
 
 	GameWindow *child(GameWindow *root, const char *name)
@@ -408,6 +410,7 @@ void RmlGOGameSetup::load()
 		constructor.Bind("countdown", &m_model.countdown);
 		constructor.Bind("chat_lines", &m_model.chatLines);
 		constructor.Bind("chat_text", &m_model.chatText);
+		constructor.Bind("chat_hint", &m_model.chatHint);	// Ronin @feature 01/01/2027 DX9
 
 		constructor.BindEventCallback("occupant_changed", &RmlGOGameSetup::onOccupantChanged, this);
 		constructor.BindEventCallback("occupant_picked", &RmlGOGameSetup::onOccupantPicked, this);
@@ -436,6 +439,7 @@ void RmlGOGameSetup::load()
 		constructor.BindEventCallback("start", &RmlGOGameSetup::onStart, this);
 		constructor.BindEventCallback("back", &RmlGOGameSetup::onBackPressed, this);
 		constructor.BindEventCallback("chat_committed", &RmlGOGameSetup::onChatCommitted, this);
+		constructor.BindEventCallback("chat_key", &RmlGOGameSetup::onChatKey, this);	// Ronin @feature 01/01/2027 DX9
 		constructor.BindEventCallback("send", &RmlGOGameSetup::onSend, this);
 		constructor.BindEventCallback("chat_press", &RmlGOGameSetup::onChatPress, this);
 		constructor.BindEventCallback("chat_activate", &RmlGOGameSetup::onChatActivate, this);	// Ronin @feature 18/12/2026 DX9
@@ -481,6 +485,15 @@ void RmlGOGameSetup::read(GameWindow *root)
 {
 	readChat(child(root, kChatList));
 	readInfo(child(root, "GameSpyGameOptionsMenu.wnd:ListboxInfo"));
+
+	// Ronin @feature 01/01/2027 DX9: the rest of the name or command being typed
+	const Rml::String hint = RmlGOChatHint(child(root, kChatEntry), m_document);
+	if (hint != m_model.chatHint)
+	{
+		m_model.chatHint = hint;
+		if (m_modelHandle)
+			m_modelHandle.DirtyVariable("chat_hint");
+	}
 
 	StatsLobbyScreen screen;
 	if (!GenOnlineGameSetupMenuStatsLobby(screen) || screen.game == nullptr)
@@ -928,7 +941,7 @@ bool RmlGOGameSetup::selectComboData(GameWindow *combo, int data)
 // The line to GO's chat entry, then its GEM_EDIT_DONE: GO's slash commands, or the line to the lobby.
 void RmlGOGameSetup::sendLine(Rml::Event &ev)
 {
-	GameWindow *entry = m_root != nullptr ? child(m_root, "GameSpyGameOptionsMenu.wnd:TextEntryChat") : nullptr;
+	GameWindow *entry = m_root != nullptr ? child(m_root, kChatEntry) : nullptr;
 	if (entry != nullptr && !m_model.chatText.empty())
 	{
 		GadgetTextEntrySetText(entry, utf8ToUnicode(m_model.chatText));
@@ -1216,12 +1229,23 @@ void RmlGOGameSetup::onBackPressed(Rml::DataModelHandle, Rml::Event &, const Rml
 }
 
 // Enter in the entry (the change event's linebreak), as the lobby chat.
+// Ronin @feature 01/01/2027 DX9: any other change of the text is typing, which GO's name completion follows
 void RmlGOGameSetup::onChatCommitted(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
 {
+	const Rml::String text = ev.GetParameter<Rml::String>("value", m_model.chatText);
 	if (!ev.GetParameter<bool>("linebreak", false))
+	{
+		RmlGOChatTyped(m_root != nullptr ? child(m_root, kChatEntry) : nullptr, text);
 		return;
-	m_model.chatText = ev.GetParameter<Rml::String>("value", m_model.chatText);
+	}
+	m_model.chatText = text;
 	sendLine(ev);
+}
+
+// Ronin @feature 01/01/2027 DX9: Tab completes the name or command
+void RmlGOGameSetup::onChatKey(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	RmlGOChatKey(m_root != nullptr ? child(m_root, kChatEntry) : nullptr, ev);
 }
 
 void RmlGOGameSetup::onSend(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)

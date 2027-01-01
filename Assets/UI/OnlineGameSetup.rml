@@ -231,7 +231,10 @@
 						<div data-for="line : chat_lines"><div class="chat-line" data-if="line.used" data-style-color="line.color == '' ? '#D7DCF0' : line.color" data-event-mousedown="chat_press(line.index)" data-event-dblclick="chat_activate(line.index)" data-event-mouseover="chat_hover(line.index)" data-rml="line.rml"></div></div>
 					</scrolllog>
 					<div class="chat-entry send-row">
-						<input type="text" class="chat-input" data-value="chat_text" data-event-change="chat_committed"/>
+						<div class="chat-field">
+							<input type="text" class="chat-input" data-value="chat_text" data-event-change="chat_committed" data-event-keydown="chat_key"/>
+							<div class="chat-hint" data-if="chat_hint != ''"><span class="hint-typed">{{chat_text}}</span><span>{{chat_hint}}</span></div>
+						</div>
 						<button class="chat-send" data-event-click="send"><span class="send-arrow"></span></button>
 					</div>
 				</div>

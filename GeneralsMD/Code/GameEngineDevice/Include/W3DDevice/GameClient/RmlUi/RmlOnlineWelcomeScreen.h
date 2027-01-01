@@ -97,6 +97,7 @@ private:
 	void onLobbyFilterClear(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLobbyRoomChanged(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLobbyChatCommitted(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onLobbyChatKey(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);		// Ronin @feature 01/01/2027 DX9: GO's name completion
 	void onLobbySend(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLobbyChatPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
 	void onLobbyChatHover(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);	// Ronin @feature 18/12/2026 DX9
@@ -421,6 +422,7 @@ private:
 		Rml::Vector<LobbyMemberModel> lobbyMembers;
 		Rml::Vector<LobbyLineModel> lobbyChat;
 		Rml::String lobbyChatText;
+		Rml::String lobbyChatHint;		// Ronin @feature 01/01/2027 DX9: the grey rest of a name behind it
 		Rml::Vector<LobbyPlayerModel> lobbyPlayers;
 		int lobbyPlayerCount = 0;
 	} m_model;

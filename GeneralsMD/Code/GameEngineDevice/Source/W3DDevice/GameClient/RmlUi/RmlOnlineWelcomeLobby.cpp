@@ -53,6 +53,7 @@
 #include "GameNetwork/GameSpy/PeerDefs.h"
 #include "GameNetwork/GameSpyOverlay.h"
 #include "W3DDevice/GameClient/RmlUi/RmlChatInput.h"
+#include "W3DDevice/GameClient/RmlUi/RmlGOChatCompletion.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOChatSpans.h"
 #include "W3DDevice/GameClient/RmlUi/RmlGOPlayerCard.h"
 
@@ -74,6 +75,7 @@ namespace
 	const char *const kLobbyRoot = "WOLCustomLobby.wnd:WOLLobbyMenuParent";
 	const char *const kListboxChat = "WOLCustomLobby.wnd:ListboxChat";
 	const char *const kListboxPlayers = "WOLCustomLobby.wnd:ListboxPlayers";
+	const char *const kChatEntry = "WOLCustomLobby.wnd:TextEntryChat";
 
 	// LobbyUtils.cpp's game list columns.
 	// Ronin @bugfix 02/12/2026 DX9: GO's 01/12 list adds the host's game logo as column 0; the lobby id stays in column 0's data.
@@ -325,6 +327,7 @@ void RmlOnlineWelcomeScreen::lobbyBind(Rml::DataModelConstructor &constructor)
 	constructor.Bind("lobby_members", &m_model.lobbyMembers);
 	constructor.Bind("lobby_chat", &m_model.lobbyChat);
 	constructor.Bind("lobby_chat_text", &m_model.lobbyChatText);
+	constructor.Bind("lobby_chat_hint", &m_model.lobbyChatHint);	// Ronin @feature 01/01/2027 DX9
 	constructor.Bind("lobby_players", &m_model.lobbyPlayers);
 	constructor.Bind("lobby_player_count", &m_model.lobbyPlayerCount);
 
@@ -342,6 +345,7 @@ void RmlOnlineWelcomeScreen::lobbyBind(Rml::DataModelConstructor &constructor)
 	constructor.BindEventCallback("lobby_filter_clear", &RmlOnlineWelcomeScreen::onLobbyFilterClear, this);
 	constructor.BindEventCallback("lobby_room_changed", &RmlOnlineWelcomeScreen::onLobbyRoomChanged, this);
 	constructor.BindEventCallback("lobby_chat_committed", &RmlOnlineWelcomeScreen::onLobbyChatCommitted, this);
+	constructor.BindEventCallback("lobby_chat_key", &RmlOnlineWelcomeScreen::onLobbyChatKey, this);	// Ronin @feature 01/01/2027 DX9
 	constructor.BindEventCallback("lobby_send", &RmlOnlineWelcomeScreen::onLobbySend, this);
 	constructor.BindEventCallback("lobby_chat_press", &RmlOnlineWelcomeScreen::onLobbyChatPress, this);
 	constructor.BindEventCallback("lobby_chat_hover", &RmlOnlineWelcomeScreen::onLobbyChatHover, this);	// Ronin @feature 18/12/2026 DX9
@@ -446,6 +450,15 @@ void RmlOnlineWelcomeScreen::lobbyRead(GameWindow *root)
 	lobbyReadCombo(lobbyChild(root, "WOLCustomLobby.wnd:ComboBoxGroupRooms"), true);
 	lobbyReadChat(lobbyChild(root, kListboxChat));
 	lobbyReadPlayers(lobbyChild(root, kListboxPlayers));
+
+	// Ronin @feature 01/01/2027 DX9: the rest of the name or command being typed
+	const Rml::String hint = RmlGOChatHint(lobbyChild(root, kChatEntry), m_document);
+	if (hint != m_model.lobbyChatHint)
+	{
+		m_model.lobbyChatHint = hint;
+		if (m_modelHandle)
+			m_modelHandle.DirtyVariable("lobby_chat_hint");
+	}
 
 	// GO enables Join for a listed game (its GLM_SELECTED).
 	GameWindow *join = lobbyChild(root, "WOLCustomLobby.wnd:ButtonJoin");
@@ -794,7 +807,7 @@ void RmlOnlineWelcomeScreen::lobbyExit(const char *tab)
 void RmlOnlineWelcomeScreen::lobbySendLine(Rml::Event &ev)
 {
 	GameWindow *root = lobbyRoot();
-	GameWindow *entry = root != nullptr ? lobbyChild(root, "WOLCustomLobby.wnd:TextEntryChat") : nullptr;
+	GameWindow *entry = root != nullptr ? lobbyChild(root, kChatEntry) : nullptr;
 	Rml::String kept;
 	if (entry != nullptr && !m_model.lobbyBusy && !m_model.lobbyChatText.empty())
 	{
@@ -802,7 +815,9 @@ void RmlOnlineWelcomeScreen::lobbySendLine(Rml::Event &ev)
 		TheWindowManager->winSendSystemMsg(entry->winGetOwner(), GEM_EDIT_DONE, (WindowMsgData)entry, 0);
 		kept = unicodeToUtf8(GadgetTextEntryGetText(entry));
 	}
-	RmlClearChatInput(ev);
+	// Ronin @bugfix 01/01/2027 DX9: only a sent line: the clear repeats a frame later and took the kept one with it
+	if (kept.empty())
+		RmlClearChatInput(ev);
 	m_model.lobbyChatText = kept;
 	if (m_modelHandle)
 		m_modelHandle.DirtyVariable("lobby_chat_text");
@@ -990,12 +1005,25 @@ void RmlOnlineWelcomeScreen::onLobbyRoomChanged(Rml::DataModelHandle, Rml::Event
 }
 
 // Enter in the entry (the change event's linebreak), as the Communicator's.
+// Ronin @feature 01/01/2027 DX9: any other change of the text is typing, which GO's name completion follows
 void RmlOnlineWelcomeScreen::onLobbyChatCommitted(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
 {
+	const Rml::String text = ev.GetParameter<Rml::String>("value", m_model.lobbyChatText);
 	if (!ev.GetParameter<bool>("linebreak", false))
+	{
+		GameWindow *root = lobbyRoot();
+		RmlGOChatTyped(root != nullptr ? lobbyChild(root, kChatEntry) : nullptr, text);
 		return;
-	m_model.lobbyChatText = ev.GetParameter<Rml::String>("value", m_model.lobbyChatText);
+	}
+	m_model.lobbyChatText = text;
 	lobbySendLine(ev);
+}
+
+// Ronin @feature 01/01/2027 DX9: Tab completes the name or command
+void RmlOnlineWelcomeScreen::onLobbyChatKey(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	GameWindow *root = lobbyRoot();
+	RmlGOChatKey(root != nullptr ? lobbyChild(root, kChatEntry) : nullptr, ev);
 }
 
 void RmlOnlineWelcomeScreen::onLobbySend(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)

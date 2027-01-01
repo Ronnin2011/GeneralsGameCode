@@ -1676,6 +1676,12 @@ body.wc-hub
 	font-size: 18dp;
 }
 
+.screen .lb-panel .chat-hint
+{
+	line-height: 38dp;
+	font-size: 18dp;
+}
+
 .roster
 {
 	display: flex;
