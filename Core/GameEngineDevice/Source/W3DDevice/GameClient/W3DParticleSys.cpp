@@ -448,9 +448,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			if (useShaderPipeline && needsWaterWakeCompensation(sys))
 			{
 				sizeArray[pointCount] *= WATER_WAKE_SIZE_BOOST;
-				RGBAArray[pointCount].X = MIN(1.0f, RGBAArray[pointCount].X * WATER_WAKE_COLOR_BOOST);
-				RGBAArray[pointCount].Y = MIN(1.0f, RGBAArray[pointCount].Y * WATER_WAKE_COLOR_BOOST);
-				RGBAArray[pointCount].Z = MIN(1.0f, RGBAArray[pointCount].Z * WATER_WAKE_COLOR_BOOST);
+				RGBAArray[pointCount].X = std::min(RGBAArray[pointCount].X * WATER_WAKE_COLOR_BOOST, 1.0f);
+				RGBAArray[pointCount].Y = std::min(RGBAArray[pointCount].Y * WATER_WAKE_COLOR_BOOST, 1.0f);
+				RGBAArray[pointCount].Z = std::min(RGBAArray[pointCount].Z * WATER_WAKE_COLOR_BOOST, 1.0f);
 			}
 
 			if (useShaderPipeline && !useSharedBlendMode && shaderType == ParticleSystemInfo::ADDITIVE)

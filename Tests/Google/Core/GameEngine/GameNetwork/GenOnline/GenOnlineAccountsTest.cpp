@@ -157,6 +157,77 @@ TEST(GenOnlineAccounts, ChangingTheServerDropsTheLoginButKeepsTheAccount)
 	EXPECT_EQ(DefaultAccount(read)->server, Custom("https://server.example"));
 }
 
+TEST(GenOnlineAccounts, ARejectedLoginKeepsTheAccountAndItsServer)
+{
+	AccountList list;
+	SavedAccount account = Account(1, "One", 100, "t1");
+	account.permissionTicket = "ticket";
+	account.server = Custom("https://server.example");
+	const int id = Upsert(list, account, 0);
+	const int other = Upsert(list, Account(2, "Two", 200, "t2"), 0);
+	SetDefault(list, id);
+	DropLogin(list, id);
+	DropLogin(list, 99);
+
+	const AccountList read = FromJson(ToJson(list));
+	ASSERT_NE(DefaultAccount(read), nullptr);
+	EXPECT_EQ(DefaultAccount(read)->id, id);
+	EXPECT_EQ(DefaultAccount(read)->server, Custom("https://server.example"));
+	EXPECT_TRUE(DefaultAccount(read)->refreshToken.empty());
+	EXPECT_TRUE(DefaultAccount(read)->permissionTicket.empty());
+	EXPECT_EQ(Find(read, other)->refreshToken, "t2");
+}
+
+TEST(GenOnlineAccounts, ACarriedOverLoginSurvivesAChangeOfServerBeforeItsFirstSignIn)
+{
+	AccountList list;
+	const int id = Upsert(list, Account(0, "", 100, "t1"), 0);
+	SetDefault(list, id);
+	ASSERT_TRUE(ChangeServer(list, id, Custom("https://server.example")));
+
+	const AccountList read = FromJson(ToJson(list));
+	ASSERT_NE(DefaultAccount(read), nullptr);
+	EXPECT_EQ(DefaultAccount(read)->server, Custom("https://server.example"));
+}
+
+TEST(GenOnlineAccounts, TheHighestIdLeavesRoomForAnotherAccount)
+{
+	AccountList list = FromJson(R"({"default":0,"accounts":[{"id":2147483647,"user_id":1,"refresh_token":"t","server_mode":"automatic"},)"
+		R"({"id":0,"user_id":2,"refresh_token":"t","server_mode":"automatic"}]})");
+	ASSERT_EQ(list.accounts.size(), 2u);
+	EXPECT_EQ(list.accounts[1].id, 1);
+	EXPECT_EQ(Upsert(list, Account(3, "Three", 300, "t3"), 0), 2);
+}
+
+TEST(GenOnlineAccounts, ALateTokenReplacesOnlyTheTokenItWasIssuedFor)
+{
+	AccountList list;
+	const int a = Upsert(list, Account(1, "One", 100, "t1"), 0);
+	const int b = Upsert(list, Account(2, "Two", 200, ""), 0);
+	EXPECT_TRUE(ReplaceRefreshToken(list, "t1", "t1b"));
+	EXPECT_EQ(Find(list, a)->refreshToken, "t1b");
+	EXPECT_FALSE(ReplaceRefreshToken(list, "t1", "t1c"));
+	EXPECT_FALSE(ReplaceRefreshToken(list, "", "x"));
+	EXPECT_TRUE(Find(list, b)->refreshToken.empty());
+}
+
+TEST(GenOnlineAccounts, DaysCountByLocalMidnight)
+{
+	const auto at = [](int year, int month, int day, int hour)
+	{
+		std::tm time = {};
+		time.tm_year = year - 1900;
+		time.tm_mon = month - 1;
+		time.tm_mday = day;
+		time.tm_hour = hour;
+		return time;
+	};
+	EXPECT_EQ(CalendarDaysBetween(at(2026, 12, 30, 23), at(2026, 12, 31, 1)), 1);
+	EXPECT_EQ(CalendarDaysBetween(at(2026, 12, 31, 1), at(2026, 12, 31, 23)), 0);
+	EXPECT_EQ(CalendarDaysBetween(at(2026, 12, 31, 12), at(2027, 1, 2, 1)), 2);
+	EXPECT_LT(CalendarDaysBetween(at(2027, 1, 1, 1), at(2026, 12, 31, 23)), 0);
+}
+
 TEST(GenOnlineAccounts, AnAutomaticAccountKeepsNoServerAddress)
 {
 	SavedAccount account = Account(1, "One", 100, "t1");

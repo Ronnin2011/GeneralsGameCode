@@ -19,6 +19,8 @@
 #pragma once
 
 #include "Common/FrameRateLimit.h"
+#include <Utility/algorithm_adapter.h>
+#include <Utility/algorithm_adapter.h>
 
 
 // TheSuperHackers @todo Use unsigned integers for fps values
@@ -141,6 +143,6 @@ extern FramePacer* TheFramePacer;
 // Returns the logic time still owed after a lock step drawn frame ran its one logic frame, bounded by the catch-up frames so a slow machine does not spiral.
 inline Real getLockStepLogicBacklog(Real backlog, Real drawnFrameSeconds, Real logicFrameSeconds, Int catchUpFrames)
 {
-	return clamp(-logicFrameSeconds, backlog + drawnFrameSeconds - logicFrameSeconds, logicFrameSeconds * catchUpFrames);
+	return clampLowFirst(backlog + drawnFrameSeconds - logicFrameSeconds, -logicFrameSeconds, logicFrameSeconds * catchUpFrames);
 }
 #endif

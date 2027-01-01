@@ -814,7 +814,7 @@ Bool ConnectionManager::acceptsRunAhead(Int runAhead) const {
 
 Int ConnectionManager::computeStartRunAhead(Real roundTripMs, Bool oneWay) const {
 	const Int runAhead = (Int)ceilf(estimateRunAheadMs(roundTripMs, m_networkSettings.send, m_networkSettings.input_delay, oneWay) * (Real)LOGICFRAMES_PER_SECOND / 1000.0f);
-	return clamp<Int>(getRunAheadFloor(), runAhead, getRunAheadCap());
+	return clampLowFirst<Int>(runAhead, getRunAheadFloor(), getRunAheadCap());
 }
 
 void ConnectionManager::applyStartRunAhead(Int oldRunAhead, Int newRunAhead) {
@@ -3097,9 +3097,9 @@ void ConnectionManager::updateRunAhead(Int oldRunAhead, Int frameRate, Bool didS
 #endif
 #if defined(GENONLINE)
 #if defined(GENONLINE)
-			newRunAhead = clamp<Int>(minRunAheadForClamp, newRunAhead, runAheadCap(m_networkSettings));
+			newRunAhead = clampLowFirst<Int>(newRunAhead, minRunAheadForClamp, runAheadCap(m_networkSettings));
 #else
-			newRunAhead = clamp<Int>(minRunAheadForClamp, newRunAhead, MAX_FRAMES_AHEAD / 2);
+			newRunAhead = clampLowFirst<Int>(newRunAhead, minRunAheadForClamp, MAX_FRAMES_AHEAD / 2);
 #endif
 
 #if defined(GENONLINE)
@@ -3643,7 +3643,7 @@ Int ConnectionManager::decideControllerRunAhead(Int oldRunAhead, Int formulaRunA
 		m_ctlLastSpikeSizeMs = d.spikeSizeMs;
 		m_ctlLastInSpike = d.inSpike;
 	}
-	newRunAhead = clamp<Int>(floorRunAhead, newRunAhead, runAheadCap(m_networkSettings));
+	newRunAhead = clampLowFirst<Int>(newRunAhead, floorRunAhead, runAheadCap(m_networkSettings));
 	newRunAhead = std::max<Int>(floorRunAhead, RunAheadStepToCeiling(oldRunAhead, newRunAhead, cap));
 	m_ctlLastReason = reasonCode;
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "[CONTROLLER] R %d->%d reason=%s need=%d minS=%d pair=%d-%d late=%d stallms=%d",

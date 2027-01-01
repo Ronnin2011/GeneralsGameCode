@@ -345,7 +345,7 @@ void EMPUpdate::doDisableAttack()
 							sys->attachToObject(curVictim);
 							sys->setPosition( &offs );
 							#if defined(GENONLINE)
-							sys->setSystemLifetime(MAX(0, ConvertFramesToBaseFrames(data->m_disabledDuration) - 30));
+							sys->setSystemLifetime(std::max(ConvertFramesToBaseFrames(data->m_disabledDuration) - 30, 0));
 							sys->setInitialDelay(GameClientRandomValue(1,100));
 							#else
 							// TheSuperHackers @todo The unsigned compare never clamps to zero, so a duration below 30 frames wraps around.

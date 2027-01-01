@@ -3404,7 +3404,7 @@ Object *PartitionManager::getClosestObjects(
 		m_radiusVec[curRadius] contains a list of the cells (foo) that could
 		contain objects that are <= (curRadius * cellSize) distance away from cell (0,0).
 	*/
-	// TheSuperHackers @performance arcticdolphin 13/10/2026 Walk row spans clamped to the map and per-cell entry arrays, in the same order as before.
+	// GenOnline @performance arcticdolphin 13/10/2026 Walk row spans clamped to the map and per-cell entry arrays, in the same order as before.
   for (Int curRadius = 0; curRadius <= maxRadiusLimit; ++curRadius)
   {
     const SpanVec& spans = m_radiusVec[curRadius];

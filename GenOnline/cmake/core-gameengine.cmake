@@ -186,6 +186,9 @@ list(APPEND GAMEENGINE_SRC
     Include/GameNetwork/GenOnline/GenOnlineReplayGenerations.h
     Include/GameNetwork/GenOnline/GenOnlineInit.h
     Include/GameNetwork/GenOnline/GenOnlineCRuntimeFailureHandlers.h
+    Include/GameNetwork/GenOnline/GenOnlineCrashReports.h
+    Include/GameNetwork/GenOnline/GenOnlineCrashReportsSentry.h
+    Include/GameNetwork/GenOnline/GenOnlineCharacterLocale.h
     Include/GameNetwork/GenOnline/GenOnlineLobbyInterface.h
     Include/GameNetwork/GenOnline/GenOnlineMainMenuUtils.h
     Include/GameNetwork/GenOnline/GenOnlineChatFilter.h
@@ -333,10 +336,33 @@ genonline_platform_sources(GenOnlineCRuntimeFailureHandlers GAMEENGINE_SRC
     ADAPTER Null Source/GameNetwork/GenOnline/GenOnlineCRuntimeFailureHandlersNull.cpp
 )
 
+genonline_platform_sources(GenOnlineCharacterLocale GAMEENGINE_SRC
+    ADAPTER Utf8 Source/GameNetwork/GenOnline/GenOnlineCharacterLocaleUtf8.cpp
+    ADAPTER Null Source/GameNetwork/GenOnline/GenOnlineCharacterLocaleNull.cpp
+)
+
 genonline_platform_sources(GenOnlineStaticDetailLevel GAMEENGINE_SRC
     ADAPTER VideoChip Source/Common/GenOnlineStaticDetailLevelVideoChip.cpp
     ADAPTER Null Source/Common/GenOnlineStaticDetailLevelNull.cpp
 )
+
+genonline_platform_sources(GenOnlineCrashReports GAMEENGINE_SRC
+    ADAPTER Win32 Source/GameNetwork/GenOnline/GenOnlineCrashReportsWin32.cpp
+    ADAPTER Signal Source/GameNetwork/GenOnline/GenOnlineCrashReportsSignal.cpp
+    ADAPTER Null Source/GameNetwork/GenOnline/GenOnlineCrashReportsNull.cpp
+)
+
+# Sets out_var to the Sentry crash daemon that vcpkg built, empty when the crash report adapter of the build runs none.
+# The game ships it beside itself as CrashReportHandler.
+function(genonline_crash_daemon out_var)
+    genonline_platform_adapter(GenOnlineCrashReports adapter)
+    set(daemon "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/sentry-native/sentry-crash${CMAKE_EXECUTABLE_SUFFIX}")
+    if(adapter STREQUAL "Null" OR NOT EXISTS "${daemon}")
+        set(daemon "")
+    endif()
+
+    set(${out_var} "${daemon}" PARENT_SCOPE)
+endfunction()
 
 macro(genonline_core_gameengine_targets)
     target_include_directories(corei_gameengine_public INTERFACE

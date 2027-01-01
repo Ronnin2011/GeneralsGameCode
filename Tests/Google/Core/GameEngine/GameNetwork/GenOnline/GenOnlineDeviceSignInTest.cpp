@@ -79,6 +79,24 @@ TEST(GenOnlineDeviceSignIn, TheIntervalDefaultsToFiveSeconds)
 	EXPECT_TRUE(authorization.verification_uri_complete.empty());
 }
 
+TEST(GenOnlineDeviceSignIn, TheIntervalOfTheServerIsNeverShortened)
+{
+	DeviceAuthorization authorization;
+	std::string error;
+	ASSERT_TRUE(ParseDeviceAuthorization(Authorization(R"(,"interval":90)"), LIVE_ORIGIN, authorization, error)) << error;
+	EXPECT_EQ(authorization.interval, 90);
+	ASSERT_TRUE(ParseDeviceAuthorization(Authorization(R"(,"interval":5.5)"), LIVE_ORIGIN, authorization, error)) << error;
+	EXPECT_EQ(authorization.interval, 6);
+	EXPECT_FALSE(ParseDeviceAuthorization(Authorization(R"(,"interval":1e12)"), LIVE_ORIGIN, authorization, error));
+}
+
+TEST(GenOnlineDeviceSignIn, TheLogHidesDeviceCodesAndTokens)
+{
+	EXPECT_TRUE(ServiceConnection::HoldsCredential(Authorization("")));
+	EXPECT_TRUE(ServiceConnection::HoldsCredential(R"({"Access_Token":"a"})"));
+	EXPECT_FALSE(ServiceConnection::HoldsCredential(R"({"display_name":"One"})"));
+}
+
 TEST(GenOnlineDeviceSignIn, ACompleteAddressOnAnotherOriginIsDropped)
 {
 	DeviceAuthorization authorization;
@@ -113,12 +131,12 @@ TEST(GenOnlineDeviceSignIn, PendingAndSlowDownKeepPolling)
 	EXPECT_EQ(DecideDevicePoll(true, 429, "").action, DevicePollAction::SlowDown);
 	EXPECT_EQ(NextDeviceInterval(5, DevicePollAction::SlowDown), 10);
 	EXPECT_EQ(NextDeviceInterval(5, DevicePollAction::Wait), 5);
-	EXPECT_EQ(NextDeviceInterval(58, DevicePollAction::SlowDown), DEVICE_MAX_INTERVAL_SECONDS);
+	EXPECT_EQ(NextDeviceInterval(60, DevicePollAction::SlowDown), 65);
 }
 
 TEST(GenOnlineDeviceSignIn, AMissingAnswerKeepsPolling)
 {
-	EXPECT_EQ(DecideDevicePoll(false, 0, "").action, DevicePollAction::Wait);
+	EXPECT_EQ(DecideDevicePoll(false, 0, "").action, DevicePollAction::SlowDown);
 	EXPECT_EQ(DecideDevicePoll(true, 503, "").action, DevicePollAction::Wait);
 }
 
@@ -138,4 +156,12 @@ TEST(GenOnlineDeviceSignIn, TheTokensEndThePoll)
 	EXPECT_EQ(result.tokens.access_token, "a");
 	EXPECT_EQ(result.tokens.refresh_token, "r");
 	EXPECT_EQ(DecideDevicePoll(true, 200, R"({"access_token":"a","token_type":"Bearer","expires_in":900,"scope":"openid"})").action, DevicePollAction::Failed);
+}
+
+TEST(GenOnlineDeviceSignIn, OnlyAFailedServerIsDiscoveredAgain)
+{
+	EXPECT_TRUE(ShouldDiscoverAgain(false, 0));
+	EXPECT_TRUE(ShouldDiscoverAgain(true, 502));
+	EXPECT_FALSE(ShouldDiscoverAgain(true, 200));
+	EXPECT_FALSE(ShouldDiscoverAgain(true, 400));
 }

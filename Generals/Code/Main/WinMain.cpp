@@ -1183,7 +1183,7 @@ Int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
                       LPSTR lpCmdLine, Int nCmdShow )
 {
 #if defined(GENONLINE)
-	// First statement so the allocations that follow get randomized addresses.
+	// GenOnline @bugfix arcticdolphin 19/12/2026 First statement so the allocations that follow get randomized addresses.
 	EnforceBottomUpAslr();
 #endif
 	Int exitcode = 1;

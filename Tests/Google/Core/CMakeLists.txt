@@ -31,9 +31,7 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/GameLogic/GenOnlineLogicRateTest.cpp
     GameEngine/GameLogic/GenOnlineQuickPathRuleTest.cpp
     GameEngine/GameLogic/PathfindHierarchyTest.cpp
-    GameEngine/GameLogic/PathfindOpenHeapTest.cpp
     GameEngine/GameLogic/PathfindTieBreakingTest.cpp
-    GameEngine/GameLogic/PathfindZoneRelabelTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineSlotValidationTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineLocalApiPipeTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineFailureTextTest.cpp
@@ -47,9 +45,6 @@ set(COREI_GOOGLETEST_SRC
     GameEngine/GameNetwork/GenOnline/GenOnlineMatchDataProxyTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineFeedbackTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineSignInDiscoveryTest.cpp
-    GameEngine/GameNetwork/GenOnline/GenOnlineDeviceSignInTest.cpp
-    GameEngine/GameNetwork/GenOnline/GenOnlineAccountsTest.cpp
-    GameEngine/GameNetwork/GenOnline/GenOnlineQRCodeTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMatchKeysTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineMatchmakingTextTest.cpp
     GameEngine/GameNetwork/GenOnline/GenOnlineRealtimeTimeoutTest.cpp
@@ -157,6 +152,8 @@ if(GGC_BUILD_RENDERING_TESTS)
         Rendering/RenderingTestFixture.h
     )
 endif()
+
+include(${CMAKE_SOURCE_DIR}/GenOnline/cmake/core-googletest.cmake)
 
 add_library(corei_googletest INTERFACE)
 

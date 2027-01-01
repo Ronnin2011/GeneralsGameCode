@@ -68,7 +68,7 @@ const Real MAX_FRICTION = 0.99f;
 // GenOnline @bugfix arcticdolphin 09/12/2026 The friction sources add up linearly per logic frame, so the retail clamp applies to the base frame sum and the decay compounds to it.
 static Real convertFrictionToLogicFrame(Real frictionPerFrame, Real minFrictionPerFrame)
 {
-	const Real f = clamp(minFrictionPerFrame * (Real)LOGICFRAMES_PER_BASEFRAME, frictionPerFrame * (Real)LOGICFRAMES_PER_BASEFRAME, MAX_FRICTION);
+	const Real f = clampLowFirst(frictionPerFrame * (Real)LOGICFRAMES_PER_BASEFRAME, minFrictionPerFrame * (Real)LOGICFRAMES_PER_BASEFRAME, MAX_FRICTION);
 	return 1.0f - ConvertBaseFrameFactorToFrameFactor(1.0f - f);
 }
 #endif

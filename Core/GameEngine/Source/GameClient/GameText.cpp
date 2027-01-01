@@ -110,13 +110,26 @@ typedef std::set<AsciiString, rts::less_than_nocase<AsciiString> > LabelSet;
 // Name order, .str before .csf of the same name.
 struct StringFileOrder
 {
+	// Both path separators count as the same character, because platforms spell the paths of the string files differently.
+	static Int comparePaths( const char *a, const char *b, Int length )
+	{
+		for ( Int i = 0; i < length; i++ )
+		{
+			const Int charA = a[i] == '/' ? '\\' : tolower( (unsigned char)a[i] );
+			const Int charB = b[i] == '/' ? '\\' : tolower( (unsigned char)b[i] );
+			if ( charA != charB )
+				return charA - charB;
+		}
+		return 0;
+	}
+
 	Bool operator()( const AsciiString& a, const AsciiString& b ) const
 	{
 		const char *extA = a.reverseFind( '.' );
 		const char *extB = b.reverseFind( '.' );
 		const Int lenA = extA ? (Int)(extA - a.str()) : a.getLength();
 		const Int lenB = extB ? (Int)(extB - b.str()) : b.getLength();
-		const Int cmp = _strnicmp( a.str(), b.str(), lenA < lenB ? lenA : lenB );
+		const Int cmp = comparePaths( a.str(), b.str(), lenA < lenB ? lenA : lenB );
 		if ( cmp != 0 )
 			return cmp < 0;
 		if ( lenA != lenB )
@@ -333,6 +346,8 @@ void GameTextManager::init()
 	StringInfoVec merged;
 	LabelSet labels;
 
+#if defined(GENONLINE)
+	// GenOnline @feature arcticdolphin 27/09/2026 Load every *.str and *.csf in data\<Language>\ and data\ before the string file. The first file to define a label wins.
 	AsciiString languageDir;
 	languageDir.format( "data\\%s\\", GetRegistryLanguage().str() );
 	StringFileList languageFiles, neutralFiles;
@@ -350,6 +365,7 @@ void GameTextManager::init()
 	{
 		mergeStringFile( *it, merged, labels, TRUE );
 	}
+#endif
 
 	// Generals.str replaces generals.csf if it loads.
 	if ( !m_useStringFile || !mergeStringFile( AsciiString( g_strFile ), merged, labels ) )
@@ -1108,7 +1124,11 @@ Bool GameTextManager::parseCSF( const Char *filename, StringInfoVec& out, Bool s
 			num++;
 		}
 
-		out.push_back( info );
+		// A label without a string in an extra file must not hide the string of the game.
+		if ( num_strings > 0 || !strictCounts )
+		{
+			out.push_back( info );
+		}
 		listCount++;
 		stringCount += num_strings;
 	}

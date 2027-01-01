@@ -38,17 +38,6 @@ template <typename Type, size_t Size> char (*ArraySizeHelper(Type(&)[Size]))[Siz
 //#define abs(x) (((x) < 0) ? -(x) : (x))
 //#endif
 
-#if defined(GENONLINE)
-// Ronin @build 27/12/2026 DX9: Generals Online's own lines still call MIN, MAX and clamp; these go when it takes TSH #3803 and #3771.
-#ifndef MIN
-#define MIN(x,y) (((x)<(y)) ? (x) : (y))
-#endif
-
-#ifndef MAX
-#define MAX(x,y) (((x)>(y)) ? (x) : (y))
-#endif
-#endif
-
 #ifndef TRUE
 #define TRUE 1
 #endif

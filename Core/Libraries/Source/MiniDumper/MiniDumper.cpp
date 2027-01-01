@@ -347,7 +347,7 @@ DWORD WINAPI MiniDumper::MiniDumpThreadProc(LPVOID lpParam)
 }
 
 #if defined(GENONLINE)
-// Keeps the data segment of the game only, so the minimal dump shows its globals such as the device pointer without the data of every DLL.
+// GenOnline @tweak arcticdolphin 20/12/2026 Keeps the data segment of the game only, so the minimal dump shows its globals such as the device pointer without the data of every DLL.
 static BOOL CALLBACK KeepGameDataSegmentOnly(PVOID, PMINIDUMP_CALLBACK_INPUT input, PMINIDUMP_CALLBACK_OUTPUT output)
 {
 	if (input != nullptr && output != nullptr && input->CallbackType == ModuleCallback

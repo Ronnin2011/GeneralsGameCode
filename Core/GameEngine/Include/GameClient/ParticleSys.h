@@ -822,7 +822,7 @@ protected:
 	Bool							m_isSaveable;													///< true if this system should be saved/loaded
 	Bool							m_skipParentXfrm;											///< true if this system is already in world space.
 #if defined(GENONLINE)
-	Bool m_emittedHalfStep; ///< the half step emitted the first half of the next burst
+	Int m_halfStepBurstLeft; ///< particles the next step still emits of the burst the half step began, or -1 without one
 	Bool m_isShroudedAtStep; ///< shroud state of the last particle step, which the half step reuses
 #endif
 
@@ -935,6 +935,7 @@ protected:
 
 	void completeLogicFrameDrawUpdate(); ///< render update for the rest of the current logic frame
 	void drawSystems( Real timeScale ); ///< render update for all particle systems
+	void drawUpToPhase( Real logicFramePhase ); ///< integrate the part of the logic frame that is not drawn yet
 
 	Particle *m_allParticlesHead[ NUM_PARTICLE_PRIORITIES ];
 	Particle *m_allParticlesTail[ NUM_PARTICLE_PRIORITIES ];

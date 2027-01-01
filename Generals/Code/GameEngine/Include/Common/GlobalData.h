@@ -620,7 +620,7 @@ public:
 
 	// the trailing '\' is included!
 	AsciiString getPath_UserData() const;
-	static AsciiString getDefaultUserDataPath() { return BuildUserDataPath("Command and Conquer Generals Data"); }
+	static AsciiString getDefaultUserDataPath();
 
 private:
 
@@ -636,6 +636,8 @@ private:
 	// to look at it directly; they must go thru getPath_UserData(). (srj)
 	AsciiString m_userDataLeafName;
 	AsciiString BuildUserDataPath();
+	AsciiString BuildUserDataPathFromINI() const;
+	static AsciiString BuildUserDataPathFromRegistry();
 	static AsciiString BuildUserDataPath(const char* leafName);
 
 	static GlobalData *m_theOriginal;		///< the original global data instance (no overrides)

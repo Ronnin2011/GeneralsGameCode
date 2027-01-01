@@ -2164,7 +2164,7 @@ void Locomotor::moveTowardsPositionThrust(Object* obj, PhysicsBehavior *physics,
 		}
 #if defined(GENONLINE)
 		// GenOnline @bugfix arcticdolphin 09/12/2026 The damping and the thrust compound over one base frame to the retail values and keep the same top speed.
-		const Real damping = 1.0f - ConvertBaseFrameFactorToFrameFactor(1.0f - clamp(0.0f, maxAccel / maxForwardSpeed * (Real)LOGICFRAMES_PER_BASEFRAME, 1.0f));
+		const Real damping = 1.0f - ConvertBaseFrameFactorToFrameFactor(1.0f - clampLowFirst(maxAccel / maxForwardSpeed * (Real)LOGICFRAMES_PER_BASEFRAME, 0.0f, 1.0f));
 		const Real thrustAccel = damping * maxForwardSpeed;
 		Vector3 curVel(physics->getVelocity()->x, physics->getVelocity()->y, physics->getVelocity()->z);
 

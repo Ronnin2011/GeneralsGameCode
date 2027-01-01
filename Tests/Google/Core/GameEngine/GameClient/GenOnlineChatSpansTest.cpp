@@ -237,3 +237,14 @@ TEST(GenOnlineChatLine, PlayerTextCannotEndWithTheTranslatedMark)
 	EXPECT_TRUE(GenOnlineHasTranslatedLineMark(translated));
 	EXPECT_FALSE(GenOnlineHasTranslatedLineMark(UnicodeString(L"\u00A0")));
 }
+
+TEST(GenOnlineChatLine, BreakingALongWordKeepsTheTranslatedMarkWhole)
+{
+	const auto measure = [](const UnicodeString &text) { return text.getLength(); };
+	const std::wstring mark = GenOnlineTranslatedLineMark().str();
+	const auto broken = [&](const std::wstring &text) { return std::wstring(GenOnlineBreakLongWords(UnicodeString((text + mark).c_str()), 10, measure).str()); };
+	EXPECT_EQ(broken(L"hi abcdef"), L"hi abcdef" + mark);
+	EXPECT_EQ(broken(L"hi abcdefgh"), L"hi abcdefgh " + mark);
+	EXPECT_EQ(broken(L"abcdefghijklm"), L"abcdefghij klm" + mark);
+	EXPECT_EQ(broken(L"hi "), L"hi " + mark);
+}

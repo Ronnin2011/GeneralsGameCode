@@ -111,11 +111,13 @@ void BIGFileSystem::init() {
 				}
 			}
 			else
+			{
 #if defined(GENONLINE)
-				loadArchiveFile(*it, ARCHIVE_PRIORITY_MOD);
+				loadArchiveFile(*it, getNextModPriority());
 #else
 				loadArchiveFile(*it);
 #endif
+			}
 		}
 	}
 
@@ -394,7 +396,7 @@ Bool BIGFileSystem::loadArchiveFilesFromDirectory(AsciiString dir, AsciiString f
 			continue;
 		}
 
-		// An archive that is already loaded is not opened again, which would replace and leak the loaded one.
+		// A mod in the game folder keeps its mod priority and does not count as an archive of the game folder.
 		if (m_archiveFileMap.find(*it) != m_archiveFileMap.end()) {
 			it++;
 			continue;
@@ -405,8 +407,8 @@ Bool BIGFileSystem::loadArchiveFilesFromDirectory(AsciiString dir, AsciiString f
 #else
 		const Bool zeroHour = FALSE;
 #endif
-		// The retail archives are the bottom of the lookup
-		const Int priority = mod ? ARCHIVE_PRIORITY_MOD : getGameFolderArchivePriority((*it), dir.isNotEmpty(), zeroHour);
+		// The first scan is the game folder, the second one the Generals install: the retail archives are the bottom of the lookup
+		const Int priority = mod ? getNextModPriority() : getGameFolderArchivePriority((*it), dir.isNotEmpty(), zeroHour);
 		if (priority == ARCHIVE_PRIORITY_EXCLUDED) {
 			++excludedCount;
 			it++;
@@ -451,8 +453,8 @@ void BIGFileSystem::loadMods()
 	// The excludes take effect here and not at settings load, so the reads before loadMods, like GameData.ini, see the game folder and the retail archives in full.
 	applyDataExcludes(settings.Data_ExcludePaths());
 
-	// Order, highest first: loose files of the game folder, the GO menu layouts of the genonline_ data packs, -mod and -modDir, the BIGs of the game folders that are not retail (data.exclude removes some),
-	// the data packs of data.include or the baseline pack, the retail archives. The BIGs of the game folders were mounted by init().
+	// Order, highest first: loose files of the game folder, the GO menu layouts of the genonline_ data packs, -mod, the BIGs of the game folders that are not retail (data.exclude removes some),
+	// the data packs of data.include or the baseline pack, the retail archives. The BIGs of the game folders were mounted by init(), and so were the -mod archives.
 	for (const std::string& line : GenOnlineGameFolder::SelectionLog())
 		NetworkLog(ELogVerbosity::LOG_RELEASE, "%s", line.c_str());
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Generals data: %s", m_generalsBaseSource.isEmpty() ? "none" : m_generalsBaseSource.str());

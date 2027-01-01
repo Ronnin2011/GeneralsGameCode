@@ -2169,7 +2169,7 @@ if (pMapObj->isSelected()) {
 
 				if (addedLines) {
 					linesToRender = true;
-					// TheSuperHackers @fix arcticdolphin 20/12/2026 Restore the marker state, since adding lines can flush the line renderer.
+					// GenOnline @fix arcticdolphin 20/12/2026 Restore the marker state, since adding lines can flush the line renderer.
 					Renderer::Set_Material(m_vertexMaterialClass);
 					Renderer::Set_Shader(m_shaderClass);
 					Renderer::Set_Texture(0, nullptr);

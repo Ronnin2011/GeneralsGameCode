@@ -471,33 +471,12 @@ static Bool isMessageUsable(CommandUsableInType usableIn)
 	return false;
 }
 
-#if defined(GENONLINE)
-extern void GenOnlineClickPingWheel();
-static Bool s_pingWheelClickHeld = FALSE;
-#endif
-
 //-------------------------------------------------------------------------------------------------
 GameMessageDisposition MetaEventTranslator::translateGameMessage(const GameMessage *msg)
 {
 	GameMessageDisposition disp = KEEP_MESSAGE;
 	const GameMessage::Type t = msg->getType();
 
-#if defined(GENONLINE)
-	// GenOnline @feature arcticdolphin 20/12/2026 A left click on the shown ping wheel belongs to the wheel and gives no order, up to its release.
-	if ((t == GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_DOWN || t == GameMessage::MSG_RAW_MOUSE_LEFT_DOUBLE_CLICK)
-		&& TheInGameUI != nullptr && TheInGameUI->isPingWheelVisible())
-	{
-		GenOnlineClickPingWheel();
-		s_pingWheelClickHeld = TRUE;
-		return DESTROY_MESSAGE;
-	}
-	if (s_pingWheelClickHeld && (t == GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_UP || t == GameMessage::MSG_RAW_MOUSE_LEFT_DRAG))
-	{
-		if (t == GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_UP)
-			s_pingWheelClickHeld = FALSE;
-		return DESTROY_MESSAGE;
-	}
-#endif
 
 	if (t == GameMessage::MSG_RAW_KEY_DOWN || t == GameMessage::MSG_RAW_KEY_UP)
 	{
@@ -669,7 +648,13 @@ void MetaEventTranslator::onKeyPressed(GameMessageDisposition &disp, KeyState sy
 		if (!isMessageUsable(map->m_usableIn))
 			continue;
 
+#if defined(GENONLINE)
+		// GenOnline @bugfix arcticdolphin 01/01/2027 A modifier pressed while the ping wheel is held must not hide the release that closes the wheel.
+		const Bool isMatchingModState = map->m_modState == keyModState || map->m_meta == GameMessage::MSG_META_END_PING_WHEEL;
+		const Bool isMatchingKeyCombo = map->m_key == keyType && isMatchingModState;
+#else
 		const Bool isMatchingKeyCombo = map->m_key == keyType && map->m_modState == keyModState;
+#endif
 		const Bool isMatchingTransitionUp = map->m_transition == UP && (systemKeyState & KEY_STATE_UP) != 0;
 		const Bool isMatchingTransitionDown = map->m_transition == DOWN && (systemKeyState & KEY_STATE_DOWN) != 0;
 		//const Bool isMatchingTransitionDoubleDown = map->m_transition == DOUBLEDOWN && (systemKeyState & KEY_STATE_DOWN) && m_lastKeyDown == key;

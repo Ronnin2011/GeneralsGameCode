@@ -88,8 +88,7 @@ void PartitionSolver::solve()
 	// we want to attempt to place the largest things first. This allows us to throw
 	// out whole classes of solutions
 
-	// Ronin @bugfix 27/12/2026 DX9: the old order for Generals Online until its own client has TSH #3825, or online matches go out of sync.
-#if RETAIL_COMPATIBLE_CRC || defined(GENONLINE)
+#if RETAIL_COMPATIBLE_CRC
 	std::sort(m_data.begin(), m_data.end(), greater_than);
 
 	// Also make the largest partition first.

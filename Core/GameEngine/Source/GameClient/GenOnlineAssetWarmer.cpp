@@ -35,6 +35,16 @@ struct DiskRead
 	UnsignedInt size;
 };
 
+// Archives can be larger than 2 GB, which the offset of fseek cannot reach on Windows.
+bool seekTo(FILE *file, UnsignedInt offset)
+{
+#if defined(_WIN32)
+	return _fseeki64(file, offset, SEEK_SET) == 0;
+#else
+	return fseeko(file, offset, SEEK_SET) == 0;
+#endif
+}
+
 // Reading the bytes leaves them in the cache of the operating system, so the parse on the main thread does not wait for the disk.
 class DiskReader
 {
@@ -115,7 +125,7 @@ private:
 				file = fopen(read.path.c_str(), "rb");
 				openPath = read.path;
 			}
-			if (file != nullptr && _fseeki64(file, read.offset, SEEK_SET) == 0)
+			if (file != nullptr && seekTo(file, read.offset))
 			{
 				size_t remaining = read.size;
 				while (remaining > 0)

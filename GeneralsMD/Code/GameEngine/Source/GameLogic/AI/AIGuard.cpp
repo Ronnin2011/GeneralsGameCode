@@ -245,7 +245,7 @@ Bool AIGuardMachine::lookForInnerTarget()
 	PartitionFilter *filters[16];
 	Int count = 0;
 
-	// TheSuperHackers @performance arcticdolphin 13/10/2026 Test the area first, it is cheap and rejects nearly everything.
+	// GenOnline @performance arcticdolphin 13/10/2026 Test the area first, it is cheap and rejects nearly everything.
 	if (area)
 	{
 		filters[count++] = &f3;

@@ -1481,16 +1481,43 @@ static Bool isValidUserDataLeafName(const AsciiString& name)
 AsciiString GlobalData::BuildUserDataPath()
 {
 	// INI first, then registry, then the default
-	AsciiString leafName = m_userDataLeafName;
-	if (!isValidUserDataLeafName(leafName))
+	AsciiString path = BuildUserDataPathFromINI();
+	if (path.isEmpty())
 	{
-		if (!GetStringFromRegistry("", "UserDataLeafName", leafName) || !isValidUserDataLeafName(leafName))
-		{
-			leafName = "Command and Conquer Generals Data";
-		}
+		path = BuildUserDataPathFromRegistry();
+	}
+	if (path.isEmpty())
+	{
+		path = getDefaultUserDataPath();
+	}
+
+	return path;
+}
+
+AsciiString GlobalData::BuildUserDataPathFromINI() const
+{
+	if (!isValidUserDataLeafName(m_userDataLeafName))
+	{
+		return AsciiString::TheEmptyString;
+	}
+
+	return BuildUserDataPath(m_userDataLeafName.str());
+}
+
+AsciiString GlobalData::BuildUserDataPathFromRegistry()
+{
+	AsciiString leafName;
+	if (!GetStringFromRegistry("", "UserDataLeafName", leafName) || !isValidUserDataLeafName(leafName))
+	{
+		return AsciiString::TheEmptyString;
 	}
 
 	return BuildUserDataPath(leafName.str());
+}
+
+AsciiString GlobalData::getDefaultUserDataPath()
+{
+	return BuildUserDataPath("Command and Conquer Generals Data");
 }
 
 AsciiString GlobalData::BuildUserDataPath(const char* leafName)
