@@ -206,6 +206,8 @@ protected:
 public:
 	static void				_Init();
 	static void				_Shutdown();
+	// Ronin @perf 01/01/2027 DX9: a sprite's four corners at one of its 256 turns, for a size of 1 (R3DSprites).
+	static const Vector3 *	Get_Quad_Corners(unsigned char turn) { return _QuadVertexLocationOrientationTable[turn]; }
 
 private:
 	static Vector3 _TriVertexLocationOrientationTable[256][3];

@@ -48,6 +48,7 @@
 #include "texture.h"
 #include "statistics.h"
 #include "dx8instancing.h"	// Ronin @perf 07/11/2026 DX9: Flush_Additive_Parts
+#include "R3DSprites.h"	// Ronin @perf 01/01/2027 DX9: the camera-facing particles, and the order the pool draws in
 #include <WWDebug/wwprofile.h>
 #include <Utility/cmath_adapter.h>
 #include <algorithm>
@@ -227,96 +228,6 @@ void SortingRendererClass::SetMinVertexBufferSize( unsigned val )
 	DEFAULT_SORTING_POLY_COUNT = val/2;	//typically have 2:1 vertex:triangle ratio.
 }
 
-struct ShortVectorIStruct
-{
-	unsigned short i;
-	unsigned short j;
-	unsigned short k;
-};
-
-struct TempIndexStruct
-{
-	ShortVectorIStruct tri;
-	unsigned short idx;
-	float z;
-	float key;	// Ronin @feature 14/11/2026 DX9: the depth it sorts by while TheSortedMeshWhole is on - its mesh's mean for a lit mesh
-};
-
-bool operator <(const TempIndexStruct &l, const TempIndexStruct &r) { return l.z < r.z; }
-bool operator <=(const TempIndexStruct &l, const TempIndexStruct &r) { return l.z <= r.z; }
-bool operator >(const TempIndexStruct &l, const TempIndexStruct &r) { return l.z > r.z; }
-bool operator >=(const TempIndexStruct &l, const TempIndexStruct &r) { return l.z >= r.z; }
-bool operator ==(const TempIndexStruct &l, const TempIndexStruct &r) { return l.z == r.z; }
-// ----------------------------------------------------------------------------
-static
-void InsertionSort(TempIndexStruct *begin, TempIndexStruct *end)
-{
-	for (TempIndexStruct *iter = begin + 1; iter < end; ++iter) {
-		TempIndexStruct val = iter[0];
-		TempIndexStruct *insert = iter;
-		while (insert != begin && insert[-1] > val) {
-			insert[0] = insert[-1];
-			insert -= 1;
-		}
-		insert[0] = val;
-	}
-}
-
-// ----------------------------------------------------------------------------
-static
-void Sort(TempIndexStruct *begin, TempIndexStruct *end)
-{
-	const int diff = end - begin;
-	if (diff <= 16) {
-		// Insertion sort has less overhead for small arrays
-		InsertionSort(begin, end);
-	} else {
-		// Choose the median of begin, mid, and (end - 1) as the partitioning element.
-		// Rearrange so that *(begin + 1) <= *begin <= *(end - 1).  These will be guard
-		// elements.
-		TempIndexStruct *mid = begin + diff/2;
-		std::swap(mid[0], begin[1]);
-		if (begin[1] > end[-1]) {
-			std::swap(begin[1], end[-1]);
-		}
-		if (begin[0] > end[-1]) {
-			std::swap(begin[0], end[-1]);
-		}
-		if (begin[1] > begin[0]) {
-			std::swap(begin[1], begin[0]);
-		}
-
-		// *begin is now the partitioning element
-		TempIndexStruct *begin1 = begin + 1;	// TODO: Temp fix until I find out who is passing me NaN
-		TempIndexStruct *end1 = end - 1;			// TODO: Temp fix until I find out who is passing me NaN
-		TempIndexStruct *left = begin + 1;
-		TempIndexStruct *right = end - 1;
-		for (;;) {
-#if 0		// TODO: Temp fix until I find out who is passing me NaN.
-			do ++left; while (left[0] < begin[0]);		// Scan up to find element >= than partition
-			do --right; while (right[0] > begin[0]);	// Scan down to find element <= than partition
-#else
-			do ++left; while (left < end1 && left[0] < begin[0]);		// Scan up to find element >= than partition
-			do --right; while (right > begin1 && right[0] > begin[0]);	// Scan down to find element <= than partition
-#endif
-			if (right < left) break;									// Pointers crossed.  Partitioning completed.
-			std::swap(left[0], right[0]);							// Exchange elements.
-		}
-		std::swap(begin[0], right[0]);							// Insert partition element
-
-		// Sort the smaller subarray first then the larger
-		if (right - begin > end - (right + 1)) {
-			Sort(right + 1, end);
-			Sort(begin, right);
-		} else {
-			Sort(begin, right);
-			Sort(right + 1, end);
-		}
-	}
-}
-
-// ----------------------------------------------------------------------------
-
 class SortingNodeStruct
 {
 	W3DMPO_CODE(SortingNodeStruct)
@@ -330,6 +241,9 @@ public:
 	unsigned short min_vertex_index;		// First index used in the vb
 	unsigned short vertex_count;			// Number of vertices used in vb
 	float fade_opacity;					// Ronin @feature 13/11/2026 DX9: a faded mesh's opacity, 1 = unfaded (Set_Insert_Opacity)
+	bool sprites;						// Ronin @perf 01/01/2027 DX9: particles of R3DSprites, not triangles of a buffer
+	unsigned sprite_group;				// ... which of its groups
+	unsigned first_sprite;				// ... and from which one on
 };
 
 typedef std::list<SortingNodeStruct*> SortingNodeStructList;
@@ -407,6 +321,7 @@ void SortingRendererClass::Insert_Triangles(
 	state->min_vertex_index=min_vertex_index;
 	state->vertex_count=vertex_count;
 	state->fade_opacity = s_insertOpacity;	// Ronin @feature 13/11/2026 DX9: a faded mesh's opacity (Set_Insert_Opacity)
+	state->sprites = false;
 
 	if (bounding_sphere.Is_Valid())
 	{
@@ -461,6 +376,25 @@ void SortingRendererClass::Insert_Triangles(
 	unsigned short vertex_count)
 {
 	Insert_Triangles(SphereClass(),start_index,polygon_count,min_vertex_index,vertex_count);
+}
+
+// Ronin @perf 01/01/2027 DX9: some of R3DSprites' particles, with the state set now. They have no buffer yet: Flush_Sorting_Pool writes them.
+void SortingRendererClass::Insert_Sprites(unsigned group, unsigned first, unsigned count)
+{
+	DX8_RECORD_SORTING_RENDER(count*2,count*4);
+
+	SortingNodeStruct* state=Get_Sorting_Struct();
+	DX8Wrapper::Get_Render_State(state->sorting_state);
+	state->start_index=0;
+	state->polygon_count=count*2;
+	state->min_vertex_index=0;
+	state->vertex_count=count*4;
+	state->fade_opacity=1.0f;
+	state->sprites=true;
+	state->sprite_group=group;
+	state->first_sprite=first;
+	state->transformed_center=Vector3(0.0f, 0.0f, 0.0f);
+	unsorted_list.push_back(state);
 }
 
 // ----------------------------------------------------------------------------
@@ -663,13 +597,7 @@ static const bool BATCH_ADDITIVE_SORTED_DRAWS = true;
 // Which pooled nodes are additive (commutative)? Rebuilt every flush. File-scope so the 4KB stays off
 // the stack, matching how overlapping_nodes[] is held.
 static bool node_is_additive[MAX_OVERLAPPING_NODES];
-
-// Group an additive run by node. stable_sort keeps each node's triangles in their existing relative
-// depth order, which costs nothing and keeps the result deterministic frame to frame.
-static bool Additive_Node_Less(const TempIndexStruct& a, const TempIndexStruct& b)
-{
-	return a.idx < b.idx;
-}
+static unsigned node_first_vertex[MAX_OVERLAPPING_NODES];	// Ronin @perf 01/01/2027 DX9: each node's place in the pool's vertex buffer
 
 void SortingRendererClass::Flush_Sorting_Pool()
 {
@@ -716,6 +644,7 @@ void SortingRendererClass::Flush_Sorting_Pool()
 
 	// Fill dynamic index buffer with sorting index buffer vertices
 	TempIndexStruct* tis=Get_Temp_Index_Array(overlapping_polygon_count);
+	R3DPoolOrder::begin(overlapping_polygon_count);	// Ronin @perf 01/01/2027 DX9: its depth sort
 
 	unsigned vertexAllocCount = overlapping_vertex_count;
 	if (DynamicVBAccessClass::Get_Default_Vertex_Count() < DEFAULT_SORTING_VERTEX_COUNT)
@@ -732,6 +661,14 @@ void SortingRendererClass::Flush_Sorting_Pool()
 		unsigned vertex_array_offset=0;
 		for (unsigned node_id=0;node_id<overlapping_node_count;++node_id) {
 			SortingNodeStruct* state=overlapping_nodes[node_id];
+			node_first_vertex[node_id]=vertex_array_offset;
+			if (state->sprites) {
+				R3DPoolOrder::addSprites(node_id, state->sprite_group, state->first_sprite, state->vertex_count/4, dest_verts, vertex_array_offset);
+				dest_verts+=state->vertex_count;
+				vertex_array_offset+=state->vertex_count;
+				continue;
+			}
+
 			VertexFormatXYZNDUV2* src_verts=nullptr;
 			SortingVertexBufferClass* vertex_buffer=static_cast<SortingVertexBufferClass*>(state->sorting_state.vertex_buffers[0]);
 			WWASSERT(vertex_buffer);
@@ -815,44 +752,18 @@ void SortingRendererClass::Flush_Sorting_Pool()
 				}
 			}
 
+			// Ronin @feature 14/11/2026 DX9: a lit mesh (a rotor disc) takes one place in the depth order - its triangles' mean depth - and draws
+			// as one run, its own triangles still back to front, so the particles either side merge again; 2003 sorts each triangle alone.
+			const bool whole=TheSortedMeshWhole && state->sorting_state.material!=nullptr && state->sorting_state.material->Get_Lighting();
+			R3DPoolOrder::addTriangles(node_id, tis+polygon_array_offset, state->polygon_count, whole);
+
 			polygon_array_offset+=state->polygon_count;
 			vertex_array_offset+=state->vertex_count;
 		}
 	}
 
 	Sort_Lap(TheSortingStats.ms[SortingRendererStats::MS_BUILD], step);	// Ronin @diagnostic 06/11/2026 DX9: [SORT] vertex copy and depths
-	// Ronin @feature 14/11/2026 DX9: a lit mesh (a rotor disc) takes one place in the depth order - its triangles' mean depth - and draws
-	// as one run, its own triangles still back to front, so the particles either side merge again; 2003 sorts each triangle alone.
-	bool wholeMeshes = false;
-	if (TheSortedMeshWhole) {
-		unsigned first = 0;
-		for (unsigned node_id = 0; node_id < overlapping_node_count; ++node_id) {
-			const SortingNodeStruct* node = overlapping_nodes[node_id];
-			const unsigned count = node->polygon_count;
-			const bool whole = node->sorting_state.material != nullptr && node->sorting_state.material->Get_Lighting();
-			float mean = 0.0f;
-			for (unsigned k = 0; whole && k < count; ++k)
-				mean += tis[first + k].z;
-			mean = (count > 0) ? mean / (float)count : 0.0f;
-			for (unsigned k = 0; k < count; ++k) {
-				TempIndexStruct& t = tis[first + k];
-				if (!(t.z > -1.0e30f && t.z < 1.0e30f))
-					t.z = 0.0f;	// NaN or infinite: std::sort needs a strict order
-				t.key = (whole && mean > -1.0e30f && mean < 1.0e30f) ? mean : t.z;
-			}
-			wholeMeshes = wholeMeshes || whole;
-			first += count;
-		}
-	}
-	if (wholeMeshes) {
-		std::sort(tis, tis + overlapping_polygon_count, [](const TempIndexStruct& a, const TempIndexStruct& b) {
-			if (a.key != b.key) return a.key < b.key;
-			if (a.idx != b.idx) return a.idx < b.idx;
-			return a.z < b.z;
-		});
-	} else {
-		Sort(tis, tis + overlapping_polygon_count);
-	}
+	R3DPoolOrder::sort();
 	Sort_Lap(TheSortingStats.ms[SortingRendererStats::MS_SORT], step);
 
 	// Ronin @perf 09/08/2026 §19b.1 DX9: additive blending (ONE/ONE, SRC_ALPHA/ONE) is COMMUTATIVE, so
@@ -867,27 +778,16 @@ void SortingRendererClass::Flush_Sorting_Pool()
 			node_is_additive[n] = Sorted_Node_Is_Order_Independent(overlapping_nodes[n]->sorting_state.shader);
 		}
 
-		unsigned run_start = 0;
-		while (run_start < overlapping_polygon_count) {
-			if (!node_is_additive[tis[run_start].idx]) {
-				++run_start;
-				continue;
-			}
-			unsigned run_end = run_start + 1;
-			while (run_end < overlapping_polygon_count && node_is_additive[tis[run_end].idx]) {
-				++run_end;
-			}
-			if (run_end - run_start > 1) {
-				std::stable_sort(tis + run_start, tis + run_end, Additive_Node_Less);
-			}
-			run_start = run_end;
-		}
+		R3DPoolOrder::regroup(node_is_additive);
 	}
 	Sort_Lap(TheSortingStats.ms[SortingRendererStats::MS_REGROUP], step);	// Ronin @diagnostic 06/11/2026 DX9: [SORT] the additive regroup
 
 	// TheSuperHackers @fix stephanmeesters 10/06/2026
 	// Split rendering into chunks to prevent a crash when exceeding the 16-bit index buffer limit.
 	constexpr const unsigned MAX_INDEX_CHUNK = 65535;
+	// Ronin @perf 01/01/2027 DX9: the triangles in their final order, and where the node changes.
+	const ShortVectorIStruct* const order = R3DPoolOrder::triangles();
+	const R3DPoolOrder::Run* run = R3DPoolOrder::runs();
 	unsigned chunkOffset = 0;
 	while (chunkOffset < overlapping_polygon_count)
 	{
@@ -900,11 +800,7 @@ void SortingRendererClass::Flush_Sorting_Pool()
 		DynamicIBAccessClass dyn_ib_access(BUFFER_TYPE_DYNAMIC_DX8,chunkCount*3);
 		{
 			DynamicIBAccessClass::WriteLockClass lock(&dyn_ib_access);
-			ShortVectorIStruct* sorted_polygon_index_array=(ShortVectorIStruct*)lock.Get_Index_Array();
-
-			for (unsigned a=0;a<chunkCount;++a) {
-				sorted_polygon_index_array[a]=tis[chunkOffset + a].tri;
-			}
+			memcpy(lock.Get_Index_Array(), order + chunkOffset, chunkCount*sizeof(ShortVectorIStruct));
 		}
 
 		// Set index buffer and render!
@@ -939,22 +835,22 @@ void SortingRendererClass::Flush_Sorting_Pool()
 
 		// TheSuperHackers @performance stephanmeesters 18/10/2026 Draw polygons that in the same call when they share the same render state.
 		for (unsigned start=chunkOffset;start<chunkEnd;) {
-			SortingNodeStruct* state=overlapping_nodes[tis[start].idx];
-			unsigned min_vertex=state->min_vertex_index;
+			SortingNodeStruct* state=overlapping_nodes[run->node];
+			unsigned min_vertex=node_first_vertex[run->node];
 			unsigned end_vertex=min_vertex + state->vertex_count;
-			unsigned end=start + 1;
-			for (;end<chunkEnd;++end) {
-				SortingNodeStruct* node=overlapping_nodes[tis[end].idx];
-				if (node!=state && !Same_Render_State(state->sorting_state, node->sorting_state))
+			for (;run->end<chunkEnd;++run) {
+				const unsigned next=run[1].node;
+				if (!Same_Render_State(state->sorting_state, overlapping_nodes[next]->sorting_state))
 					break;
-				min_vertex=std::min<unsigned>(min_vertex, node->min_vertex_index);
-				end_vertex=std::max<unsigned>(end_vertex, node->min_vertex_index + node->vertex_count);
+				min_vertex=std::min(min_vertex, node_first_vertex[next]);
+				end_vertex=std::max<unsigned>(end_vertex, node_first_vertex[next] + overlapping_nodes[next]->vertex_count);
 			}
+			const unsigned end=std::min(run->end, chunkEnd);	// a run that the chunk cuts goes on in the next one
 			// Ronin @diagnostic 14/11/2026 DX9: [SORT] this run, and what ended it (Classify_Run_Break); a chunk's end is not counted.
 			if (TheSortingStats.enabled) {
 				++TheSortingStats.draws;
 				if (end < chunkEnd)
-					++TheSortingStats.breaks[Classify_Run_Break(state->sorting_state, overlapping_nodes[tis[end].idx]->sorting_state)];
+					++TheSortingStats.breaks[Classify_Run_Break(state->sorting_state, overlapping_nodes[run[1].node]->sorting_state)];
 			}
 
 			Apply_Render_State(state->sorting_state);
@@ -964,6 +860,8 @@ void SortingRendererClass::Flush_Sorting_Pool()
 			Debug_Statistics::Set_Draw_Subsystem(Classify_Sorted_Draw(state->sorting_state.shader));
 
 			DX8Wrapper::Draw_Triangles((start - chunkOffset)*3, end - start, min_vertex, end_vertex - min_vertex);
+			if (run->end==end)
+				++run;
 			start=end;
 		}
 
@@ -1028,8 +926,12 @@ void SortingRendererClass::Flush()
 		SortingNodeStruct* state = sorted_list.front();
 		sorted_list.pop_front();
 
-		if ((state->sorting_state.index_buffer_type==BUFFER_TYPE_SORTING || state->sorting_state.index_buffer_type==BUFFER_TYPE_DYNAMIC_SORTING) &&
-			(state->sorting_state.vertex_buffer_types[0]==BUFFER_TYPE_SORTING || state->sorting_state.vertex_buffer_types[0]==BUFFER_TYPE_DYNAMIC_SORTING)) {
+		if (state->sprites || ((state->sorting_state.index_buffer_type==BUFFER_TYPE_SORTING || state->sorting_state.index_buffer_type==BUFFER_TYPE_DYNAMIC_SORTING) &&
+			(state->sorting_state.vertex_buffer_types[0]==BUFFER_TYPE_SORTING || state->sorting_state.vertex_buffer_types[0]==BUFFER_TYPE_DYNAMIC_SORTING))) {
+			// Ronin @perf 01/01/2027 DX9: the pool's vertices are counted in 16 bits: what no longer fits starts a pool of its own.
+			if (overlapping_vertex_count + state->vertex_count > 65535) {
+				Flush_Sorting_Pool();
+			}
 			Insert_To_Sorting_Pool(state);
 		}
 		else {
@@ -1098,6 +1000,7 @@ void SortingRendererClass::Flush()
 	bool old_enable=DX8Wrapper::_Is_Triangle_Draw_Enabled();
 	DX8Wrapper::_Enable_Triangle_Draw(_EnableTriangleDraw);
 	Flush_Sorting_Pool();
+	R3DSprites::clear();	// Ronin @perf 01/01/2027 DX9: drawn
 	DX8Wrapper::_Enable_Triangle_Draw(old_enable);
 
 	// Cleanup
@@ -1150,4 +1053,5 @@ void SortingRendererClass::Deinit()
 	delete[] temp_index_array;
 	temp_index_array=nullptr;
 	temp_index_array_count=0;
+	R3DSprites::clear();
 }

@@ -153,6 +153,8 @@ set(WW3D2_SRC
     proto.cpp
     proto.h
     proxy.h
+    R3DSprites.cpp
+    R3DSprites.h
     rddesc.h
     #render2d.cpp
     #render2d.h
