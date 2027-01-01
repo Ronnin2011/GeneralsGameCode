@@ -810,11 +810,13 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 
 			// Ronin @feature 22/10/2026 DX9: a tint's darkening scales each channel of the lights, -0.5 to TINT_LIGHT_LEFT, instead of
 			// subtracting - every tint, its fades too. What it brightens is added as in 2003, with the selection's flash.
+			// Ronin @bugfix 01/01/2027 DX9: an effect (the EMP blast) still subtracts: scaled, its blue came out whitish at first.
+			const Bool isEffect = draw->isKindOf(KINDOF_NO_COLLIDE) && !draw->isKindOf(KINDOF_SELECTABLE);
 			Vector3 keep(1.0f, 1.0f, 1.0f);
 			for (Int ch = 0; tintColor != nullptr && ch < 3; ++ch)
 			{
 				const Real t = (*tintColor)[ch];
-				if (t < 0.0f)
+				if (t < 0.0f && !isEffect)
 				{
 					keep[ch] = 1.0f + (1.0f - TINT_LIGHT_LEFT) * (t / 0.5f);
 					keep[ch] = (keep[ch] < 0.0f) ? 0.0f : keep[ch];
