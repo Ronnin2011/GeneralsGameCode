@@ -126,3 +126,45 @@ private:
 		Rml::String closeLabel;
 	} m_model;
 };
+
+// Ronin @feature 01/01/2027 DX9: GO's list of the reports the player sent and what became of them
+// (GenOnlineMyReportsDialog.wnd), the same way.
+class RmlGOReportsBox
+{
+public:
+	static RmlGOReportsBox &instance();
+	static void tick();		// RmlUiManager::update(), as the feedback box
+	void releaseRml() { m_document = nullptr; m_modelHandle = Rml::DataModelHandle(); }
+
+	void open();
+	void close();
+	bool isVisible() const;
+	void back();			// Escape: the dialog's Close, as its dialogInput()
+
+private:
+	RmlGOReportsBox() {}
+
+	void load();
+	void read(GameWindow *root);
+
+	void onClose(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+
+	Rml::ElementDocument *m_document = nullptr;
+	Rml::DataModelHandle m_modelHandle;
+
+	struct ReportModel
+	{
+		Rml::String date;
+		Rml::String category;
+		Rml::String outcome;
+		bool waiting = false;		// no moderator decided yet: GO's muted colour
+	};
+
+	struct Model
+	{
+		Rml::String title;
+		Rml::Vector<ReportModel> reports;	// newest first, as GO's list
+		Rml::String message;		// GO's line: loading, none, how long they stay, a failure
+		Rml::String closeLabel;
+	} m_model;
+};

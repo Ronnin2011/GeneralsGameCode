@@ -644,6 +644,14 @@ void RmlUiManager::registerScreens()
 	appealBox.back = [] { RmlGOAppealBox::instance().back(); };
 	RmlUiScreenRegistry::registerScreen("RmlUi/GOAppealBox", appealBox);
 
+	// Ronin @feature 01/01/2027 DX9: GO's list of the player's own reports, as the appeal box; modal, Escape is its Close.
+	RmlUiScreenHooks reportsBox;
+	reportsBox.open = [] { RmlGOReportsBox::instance().open(); };
+	reportsBox.close = [] { RmlGOReportsBox::instance().close(); };
+	reportsBox.isVisible = [] { return RmlGOReportsBox::instance().isVisible(); };
+	reportsBox.back = [] { RmlGOReportsBox::instance().back(); };
+	RmlUiScreenRegistry::registerScreen("RmlUi/GOReportsBox", reportsBox);
+
 	// Ronin @feature 22/11/2026 DX9: GO's Communicator over the hub, opened by RmlGOCommunicator::tick() while GO's buddy overlay is.
 	RmlUiScreenHooks communicator;
 	communicator.open = [] { RmlGOCommunicator::instance().open(); };
@@ -829,6 +837,7 @@ void RmlUiManager::shutdown()
 	RmlGOSanctionBox::instance().releaseRml();
 	RmlGOFeedbackBox::instance().releaseRml();
 	RmlGOAppealBox::instance().releaseRml();
+	RmlGOReportsBox::instance().releaseRml();
 	RmlGOInGamePanel::instance().releaseRml();	// Ronin @feature 18/12/2026 DX9
 	RmlInGameChat::instance().releaseRml();		// Ronin @feature 20/12/2026 DX9
 	RmlDiplomacy::instance().releaseRml();		// Ronin @feature 20/12/2026 DX9
@@ -900,6 +909,7 @@ void RmlUiManager::update()
 	RmlGOSanctionBox::tick();		// Ronin @feature 04/12/2026 DX9: and its staff sanction dialog, over the menu it came from
 	RmlGOFeedbackBox::tick();		// Ronin @feature 18/12/2026 DX9: and its feedback screen, over the page or match it came from
 	RmlGOAppealBox::tick();			// Ronin @feature 01/01/2027 DX9: and its appeal of a ban
+	RmlGOReportsBox::tick();		// Ronin @feature 01/01/2027 DX9: and its list of the player's own reports
 	RmlGOProxyBox::tick();			// Ronin @feature 01/01/2027 DX9: and its connection test and proxy login
 	RmlGOInGamePanel::tick();		// Ronin @feature 18/12/2026 DX9: and its in-game panel (Insert)
 	RmlInGameChat::tick();			// Ronin @feature 20/12/2026 DX9: the in-game chat line (Enter)

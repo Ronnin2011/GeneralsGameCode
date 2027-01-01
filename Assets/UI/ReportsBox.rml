@@ -1,0 +1,50 @@
+<rml>
+<head>
+	<title>ReportsBox</title>
+	<link type="text/rcss" href="common.rcss"/>
+	<link type="text/rcss" href="ShellCommon.rcss"/>
+	<style>
+		/* Ronin @feature 01/01/2027 DX9: GO's list of the player's own reports in the message box's card (RmlGOReportsBox): the day,
+		   what it was about, what became of it. */
+		.modal-card.rp-card { width: 760dp; }
+		.rp-list { display: block; box-sizing: border-box; height: 338dp; overflow-y: auto; background-color: #05070FD2;
+			border: 1dp #4F86FF3A; }
+		.rp-list > div { display: block; }
+		.rp-row { display: flex; flex-direction: row; align-items: center; box-sizing: border-box; height: 42dp; padding: 0 18dp;
+			border-bottom: 1dp #4F86FF1E; }
+		.rp-date { display: block; flex: 0 0 auto; width: 150dp; font-family: "Share Tech Mono"; font-size: 18dp; color: #8FA9D6; }
+		.rp-category { display: block; flex: 1 1 0; min-width: 0; font-size: 19dp; white-space: nowrap; overflow: hidden;
+			text-overflow: ellipsis; color: #D7DCF0; }
+		.rp-outcome { display: block; flex: 0 0 auto; width: 300dp; margin-left: 16dp; font-size: 19dp; white-space: nowrap;
+			overflow: hidden; text-overflow: ellipsis; color: #D8EAFF; }
+		.rp-outcome.waiting { color: #8FA9D6; }
+		.rp-none { display: block; padding: 148dp 30dp 0 30dp; text-align: center; font-size: 19dp; line-height: 27dp; white-space: pre-wrap;
+			color: #A9B1CF; }
+		.rp-message { display: block; height: 26dp; margin-top: 14dp; font-size: 18dp; line-height: 26dp; color: #8FA9D6; }
+	</style>
+</head>
+<body class="screen modal" data-model="reportsbox">
+	<div class="modal-card rp-card">
+		<div class="modal-head">
+			<div class="modal-heading"><div class="modal-title">{{title}}</div></div>
+		</div>
+		<div class="modal-body">
+			<div class="scroll-container rp-list">
+				<div data-for="r : reports">
+					<div class="rp-row">
+						<div class="rp-date">{{r.date}}</div>
+						<div class="rp-category">{{r.category}}</div>
+						<div class="rp-outcome" data-class-waiting="r.waiting">{{r.outcome}}</div>
+					</div>
+				</div>
+				<div class="rp-none" data-if="reports.size == 0">{{message}}</div>
+			</div>
+			<div class="rp-message"><span data-if="reports.size &gt; 0">{{message}}</span></div>
+		</div>
+		<div class="modal-actions">
+			<button class="btn-back" data-event-click="close"><span class="chevron">&#8249;</span><span>{{close_label}}</span></button>
+			<div class="spacer"></div>
+		</div>
+	</div>
+</body>
+</rml>

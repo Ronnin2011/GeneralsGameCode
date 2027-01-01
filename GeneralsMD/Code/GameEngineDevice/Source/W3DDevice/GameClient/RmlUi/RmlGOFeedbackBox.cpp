@@ -20,10 +20,12 @@
 // GenOnlineFeedbackDialog.cpp keeps reading the match, checking and sending; this hides its window and drives its gadgets.
 #include "W3DDevice/GameClient/RmlUi/RmlGOFeedbackBox.h"
 
+#include "Common/GOUIColors.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/UnicodeString.h"
 #include "Common/UnicodeUtf8.h"
 #include "GameClient/Gadget.h"
+#include "GameClient/GadgetListBox.h"
 #include "GameClient/GadgetPushButton.h"
 #include "GameClient/GadgetStaticText.h"
 #include "GameClient/GadgetTextEntry.h"
@@ -454,4 +456,139 @@ void RmlGOAppealBox::onWebPage(Rml::DataModelHandle, Rml::Event &, const Rml::Va
 void RmlGOAppealBox::onClose(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
 {
 	press("AppealDialog.wnd:ButtonClose");
+}
+
+//-------------------------------------------------------------------------------------------------
+// Ronin @feature 01/01/2027 DX9: GO's list of the player's own reports. GenOnlineMyReportsDialog.cpp keeps asking the service
+// and filling its list box; this hides its window and shows what the list holds.
+namespace
+{
+	const char *const kReportsBoxKey = "RmlUi/GOReportsBox";
+	const char *const kReportsRootName = "MyReportsDialog.wnd:MyReportsDialogRoot";
+}
+
+RmlGOReportsBox &RmlGOReportsBox::instance()
+{
+	static RmlGOReportsBox s_box;
+	return s_box;
+}
+
+// GenOnlineOpenMyReportsDialog() makes the root; its finish() takes it. Only with the RmlUi shell (ModernUI) up.
+void RmlGOReportsBox::tick()
+{
+	RmlGOReportsBox &box = instance();
+	GameWindow *root = nullptr;
+	if (TheWindowManager != nullptr && RmlUiScreenRegistry::isRegistered(AsciiString("Menus/MainMenu.wnd")))
+		root = child(nullptr, kReportsRootName);
+
+	if (root == nullptr)
+	{
+		if (box.isVisible())
+			RmlUiScreenRegistry::close(AsciiString(kReportsBoxKey));
+		return;
+	}
+
+	if (!box.isVisible())
+		RmlUiScreenRegistry::open(AsciiString(kReportsBoxKey));
+	if (!box.isVisible())
+		return;	// no box (its document did not load): GO's own window stays up
+	if (!root->winIsHidden())
+		root->winHide(TRUE);
+	if (inside(TheWindowManager->winGetFocus(), root))
+		TheWindowManager->winSetFocus(nullptr);	// GO's root takes the focus for its Escape; back() is ours
+	box.read(root);
+}
+
+void RmlGOReportsBox::load()
+{
+	if (m_document || !TheRmlUiManager || !TheRmlUiManager->getContext())
+		return;
+
+	Rml::DataModelConstructor constructor = TheRmlUiManager->getContext()->CreateDataModel("reportsbox");
+	if (constructor)
+	{
+		if (Rml::StructHandle<ReportModel> report = constructor.RegisterStruct<ReportModel>())
+		{
+			report.RegisterMember("date", &ReportModel::date);
+			report.RegisterMember("category", &ReportModel::category);
+			report.RegisterMember("outcome", &ReportModel::outcome);
+			report.RegisterMember("waiting", &ReportModel::waiting);
+		}
+		constructor.RegisterArray<Rml::Vector<ReportModel>>();
+		constructor.Bind("title", &m_model.title);
+		constructor.Bind("reports", &m_model.reports);
+		constructor.Bind("message", &m_model.message);
+		constructor.Bind("close_label", &m_model.closeLabel);
+		constructor.BindEventCallback("close", &RmlGOReportsBox::onClose, this);
+		m_modelHandle = constructor.GetModelHandle();
+	}
+	m_document = TheRmlUiManager->loadScreen("Data/UI/ReportsBox.rml");
+}
+
+void RmlGOReportsBox::open()
+{
+	load();
+	if (!m_document)
+		return;
+	if (!m_document->IsVisible())
+		m_document->Show(Rml::ModalFlag::Modal);
+	m_document->PullToFront();
+}
+
+void RmlGOReportsBox::close()
+{
+	if (m_document && m_document->IsVisible())
+		m_document->Hide();
+}
+
+bool RmlGOReportsBox::isVisible() const
+{
+	return m_document && m_document->IsVisible();
+}
+
+// GBM_SELECTED of GO's Close to the root's dialogSystem(), which takes the dialog down.
+void RmlGOReportsBox::back()
+{
+	GameWindow *root = TheWindowManager ? child(nullptr, kReportsRootName) : nullptr;
+	GameWindow *button = root ? child(root, "MyReportsDialog.wnd:ButtonClose") : nullptr;
+	if (button != nullptr)
+		TheWindowManager->winSendSystemMsg(root, GBM_SELECTED, (WindowMsgData)button, button->winGetWindowId());
+}
+
+// GO's showReports() fills its list box: the date, what it was about, what became of it.
+void RmlGOReportsBox::read(GameWindow *root)
+{
+	GameWindow *list = child(root, "MyReportsDialog.wnd:ListboxReports");
+	GameWindow *closeButton = child(root, "MyReportsDialog.wnd:ButtonClose");
+	const Color muted = GOUIColor(GOUICOLOR_MUTED, GameMakeColor(154, 163, 199, 255));
+	Rml::Vector<ReportModel> reports;
+	const Int count = list != nullptr ? GadgetListBoxGetNumEntries(list) : 0;
+	for (Int i = 0; i < count; ++i)
+	{
+		ReportModel report;
+		Color color = 0;
+		report.date = unicodeToUtf8(GadgetListBoxGetText(list, i, 0));
+		report.category = unicodeToUtf8(GadgetListBoxGetText(list, i, 1));
+		report.outcome = unicodeToUtf8(GadgetListBoxGetTextAndColor(list, &color, i, 2));
+		report.waiting = color == muted;
+		reports.push_back(report);
+	}
+	bool same = reports.size() == m_model.reports.size();
+	for (size_t i = 0; same && i < reports.size(); ++i)
+		same = reports[i].date == m_model.reports[i].date && reports[i].category == m_model.reports[i].category
+			&& reports[i].outcome == m_model.reports[i].outcome && reports[i].waiting == m_model.reports[i].waiting;
+	if (!same)
+	{
+		m_model.reports.swap(reports);
+		if (m_modelHandle)
+			m_modelHandle.DirtyVariable("reports");
+	}
+	set(m_modelHandle, "title", m_model.title, staticText(child(root, "MyReportsDialog.wnd:StaticTextTitle")));
+	set(m_modelHandle, "message", m_model.message, staticText(child(root, "MyReportsDialog.wnd:StaticTextMessage")));
+	set(m_modelHandle, "close_label", m_model.closeLabel, closeButton != nullptr ? unicodeToUtf8(closeButton->winGetText()) : Rml::String());
+}
+
+void RmlGOReportsBox::onClose(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &)
+{
+	back();
 }
