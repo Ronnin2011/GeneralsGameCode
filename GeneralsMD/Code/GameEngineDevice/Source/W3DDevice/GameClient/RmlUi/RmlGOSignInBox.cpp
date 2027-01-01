@@ -30,6 +30,7 @@
 #include "Common/UnicodeString.h"
 #include "Common/UnicodeUtf8.h"
 #include "GameClient/Gadget.h"
+#include "GameClient/GadgetCheckBox.h"
 #include "GameClient/GadgetComboBox.h"
 #include "GameClient/GadgetListBox.h"
 #include "GameClient/GadgetStaticText.h"
@@ -39,6 +40,7 @@
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/IMEManager.h"
 #include "GameClient/RmlUiScreenRegistry.h"
+#include "W3DDevice/GameClient/RmlUi/RmlMessageBox.h"
 #include "W3DDevice/GameClient/RmlUi/RmlUiManager.h"
 
 #include <RmlUi/Core/ComputedValues.h>
@@ -611,4 +613,262 @@ void RmlGOSignInBox::onServerAddress(Rml::DataModelHandle, Rml::Event &ev, const
 void RmlGOSignInBox::onProxyAddress(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
 {
 	type("GOSignInDialog.wnd:TextEntryProxyAddress", m_model.proxyAddress, ev);
+}
+
+//-------------------------------------------------------------------------------------------------
+// Ronin @feature 01/01/2027 DX9: GO's connection test and proxy login. ProxyLogin.cpp keeps testing, checking and storing the
+// login; this hides its window and drives its gadgets.
+namespace
+{
+	const char *const kProxyBoxKey = "RmlUi/GOProxyBox";
+	const char *const kProxyRootName = "ProxyLogin.wnd:ProxyLoginRoot";
+
+	bool usable(GameWindow *window)
+	{
+		return shown(window) && window->winGetEnabled() != FALSE;
+	}
+
+	Rml::String entryText(GameWindow *entry)
+	{
+		return entry != nullptr ? unicodeToUtf8(GadgetTextEntryGetText(entry)) : Rml::String();
+	}
+}
+
+RmlGOProxyBox &RmlGOProxyBox::instance()
+{
+	static RmlGOProxyBox s_box;
+	return s_box;
+}
+
+// GO's openDialog() makes the root; its finishDialog() takes it. Only with the RmlUi shell (ModernUI) up.
+void RmlGOProxyBox::tick()
+{
+	RmlGOProxyBox &box = instance();
+	GameWindow *root = nullptr;
+	if (TheWindowManager != nullptr && RmlUiScreenRegistry::isRegistered(AsciiString("Menus/MainMenu.wnd")))
+		root = child(nullptr, kProxyRootName);
+
+	if (root != box.m_root)
+	{
+		box.m_root = root;
+		box.m_focus = false;
+	}
+	if (root == nullptr)
+	{
+		if (box.isVisible())
+			RmlUiScreenRegistry::close(AsciiString(kProxyBoxKey));
+		return;
+	}
+
+	if (!box.isVisible())
+		RmlUiScreenRegistry::open(AsciiString(kProxyBoxKey));
+	if (!box.isVisible())
+		return;	// no box (its document did not load): GO's own window stays up
+	if (!root->winIsHidden())
+		root->winHide(TRUE);
+	// GO focuses its entries; the IME manager follows that and takes every WM_CHAR ahead of RmlUi's fields.
+	const bool focused = inside(TheWindowManager->winGetFocus(), root);
+	if (focused)
+		TheWindowManager->winSetFocus(nullptr);
+	if (TheIMEManager != nullptr && inside(TheIMEManager->getWindow(), root))
+		TheIMEManager->attach(nullptr);
+	box.read(root);
+	if (focused)
+		box.m_focus = true;	// for the next tick: by then a form that just appeared is laid out
+}
+
+void RmlGOProxyBox::load()
+{
+	if (m_document || !TheRmlUiManager || !TheRmlUiManager->getContext())
+		return;
+
+	Rml::DataModelConstructor constructor = TheRmlUiManager->getContext()->CreateDataModel("proxybox");
+	if (constructor)
+	{
+		constructor.Bind("title", &m_model.title);
+		constructor.Bind("message", &m_model.message);
+		constructor.Bind("message_is_error", &m_model.messageIsError);
+		constructor.Bind("busy", &m_model.busy);
+		constructor.Bind("show_form", &m_model.showForm);
+		constructor.Bind("proxy_label", &m_model.proxyLabel);
+		constructor.Bind("proxy", &m_model.proxy);
+		constructor.Bind("windows_label", &m_model.windowsLabel);
+		constructor.Bind("windows_tip", &m_model.windowsTip);
+		constructor.Bind("windows_on", &m_model.windowsOn);
+		constructor.Bind("windows_enabled", &m_model.windowsEnabled);
+		constructor.Bind("typed_enabled", &m_model.typedEnabled);
+		constructor.Bind("user_label", &m_model.userLabel);
+		constructor.Bind("user_name", &m_model.userName);
+		constructor.Bind("user_tip", &m_model.userTip);
+		constructor.Bind("password_label", &m_model.passwordLabel);
+		constructor.Bind("password", &m_model.password);
+		constructor.Bind("password_tip", &m_model.passwordTip);
+		constructor.Bind("remember_label", &m_model.rememberLabel);
+		constructor.Bind("remember_tip", &m_model.rememberTip);
+		constructor.Bind("remember_on", &m_model.rememberOn);
+		constructor.Bind("can_ok", &m_model.canOk);
+		constructor.Bind("ok_label", &m_model.okLabel);
+		constructor.Bind("show_save", &m_model.showSave);
+		constructor.Bind("save_label", &m_model.saveLabel);
+		constructor.Bind("can_cancel", &m_model.canCancel);
+		constructor.Bind("cancel_label", &m_model.cancelLabel);
+
+		constructor.BindEventCallback("press", &RmlGOProxyBox::onPress, this);
+		constructor.BindEventCallback("windows_changed", &RmlGOProxyBox::onWindows, this);
+		constructor.BindEventCallback("remember_changed", &RmlGOProxyBox::onRemember, this);
+		constructor.BindEventCallback("user_name_changed", &RmlGOProxyBox::onUserName, this);
+		constructor.BindEventCallback("password_changed", &RmlGOProxyBox::onPassword, this);
+		m_modelHandle = constructor.GetModelHandle();
+	}
+	m_document = TheRmlUiManager->loadScreen("Data/UI/ProxyBox.rml");
+}
+
+// GO's hideMessageBoxes() and showMessageBoxes(): the update check's box waits, hidden, while this is up.
+void RmlGOProxyBox::open()
+{
+	load();
+	if (!m_document)
+		return;
+	if (!m_document->IsVisible())
+	{
+		CoverRmlMessageBox(true);
+		m_document->Show(Rml::ModalFlag::Modal);
+	}
+	m_document->PullToFront();
+}
+
+void RmlGOProxyBox::close()
+{
+	if (!m_document || !m_document->IsVisible())
+		return;
+	m_document->Hide();
+	CoverRmlMessageBox(false);
+	set(m_modelHandle, "password", m_model.password, Rml::String());
+}
+
+bool RmlGOProxyBox::isVisible() const
+{
+	return m_document && m_document->IsVisible();
+}
+
+void RmlGOProxyBox::back()
+{
+	press(m_model.canCancel ? "ProxyLogin.wnd:ButtonCancel" : "ProxyLogin.wnd:ButtonOk");
+}
+
+// GO's setState() shows its form or hides it, and its OK waits while it tests or checks: the two tell its four states.
+void RmlGOProxyBox::read(GameWindow *root)
+{
+	GameWindow *user = child(root, "ProxyLogin.wnd:TextEntryUserName");
+	GameWindow *password = child(root, "ProxyLogin.wnd:TextEntryPassword");
+	GameWindow *windows = child(root, "ProxyLogin.wnd:CheckBoxWindowsLogin");
+	GameWindow *remember = child(root, "ProxyLogin.wnd:CheckBoxRemember");
+	GameWindow *ok = child(root, "ProxyLogin.wnd:ButtonOk");
+	GameWindow *save = child(root, "ProxyLogin.wnd:ButtonSave");
+	GameWindow *cancel = child(root, "ProxyLogin.wnd:ButtonCancel");
+	if (m_focus)
+	{
+		m_focus = false;
+		Rml::Element *field = m_document->GetElementById(m_model.userName.empty() ? "px_user" : "px_password");
+		if (field != nullptr && m_model.typedEnabled)
+			field->Focus();
+	}
+	const bool canOk = usable(ok);
+	set(m_modelHandle, "title", m_model.title, staticText(child(root, "ProxyLogin.wnd:StaticTextTitle")));
+	set(m_modelHandle, "message", m_model.message, staticText(child(root, "ProxyLogin.wnd:StaticTextMessage")));
+	set(m_modelHandle, "message_is_error", m_model.messageIsError, canOk && shown(user));	// the form's line only ever says what went wrong
+	set(m_modelHandle, "busy", m_model.busy, !canOk);
+	set(m_modelHandle, "show_form", m_model.showForm, shown(user));
+	set(m_modelHandle, "proxy_label", m_model.proxyLabel, staticText(child(root, "ProxyLogin.wnd:StaticTextProxy")));
+	set(m_modelHandle, "proxy", m_model.proxy, entryText(child(root, "ProxyLogin.wnd:TextEntryProxy")));
+	set(m_modelHandle, "windows_label", m_model.windowsLabel, label(windows));
+	set(m_modelHandle, "windows_tip", m_model.windowsTip, tooltip(windows));
+	set(m_modelHandle, "windows_on", m_model.windowsOn, windows != nullptr && GadgetCheckBoxIsChecked(windows) != FALSE);
+	set(m_modelHandle, "windows_enabled", m_model.windowsEnabled, usable(windows));
+	set(m_modelHandle, "typed_enabled", m_model.typedEnabled, usable(user));
+	set(m_modelHandle, "user_label", m_model.userLabel, staticText(child(root, "ProxyLogin.wnd:StaticTextUserName")));
+	set(m_modelHandle, "user_name", m_model.userName, entryText(user));
+	set(m_modelHandle, "user_tip", m_model.userTip, tooltip(user));
+	set(m_modelHandle, "password_label", m_model.passwordLabel, staticText(child(root, "ProxyLogin.wnd:StaticTextPassword")));
+	set(m_modelHandle, "password", m_model.password, entryText(password));	// GO empties it once it is used
+	set(m_modelHandle, "password_tip", m_model.passwordTip, tooltip(password));
+	set(m_modelHandle, "remember_label", m_model.rememberLabel, label(remember));
+	set(m_modelHandle, "remember_tip", m_model.rememberTip, tooltip(remember));
+	set(m_modelHandle, "remember_on", m_model.rememberOn, remember != nullptr && GadgetCheckBoxIsChecked(remember) != FALSE);
+	set(m_modelHandle, "can_ok", m_model.canOk, canOk);
+	set(m_modelHandle, "ok_label", m_model.okLabel, label(ok));
+	set(m_modelHandle, "show_save", m_model.showSave, shown(save));
+	set(m_modelHandle, "save_label", m_model.saveLabel, label(save));
+	set(m_modelHandle, "can_cancel", m_model.canCancel, usable(cancel));
+	set(m_modelHandle, "cancel_label", m_model.cancelLabel, label(cancel));
+}
+
+// The press the .wnd's button would have made: GBM_SELECTED to the root's dialogSystem(). It may close the dialog.
+void RmlGOProxyBox::press(const char *buttonName)
+{
+	GameWindow *root = TheWindowManager ? child(nullptr, kProxyRootName) : nullptr;
+	GameWindow *button = root ? child(root, buttonName) : nullptr;
+	if (usable(button))
+		TheWindowManager->winSendSystemMsg(root, GBM_SELECTED, (WindowMsgData)button, button->winGetWindowId());
+}
+
+// Typing goes into GO's entry, which its acceptForm() reads. The .wnd's entries take ASCII only, so the rest is left out here;
+// read() shows what GO kept.
+void RmlGOProxyBox::type(const char *entryName, Rml::String &field, Rml::Event &ev)
+{
+	GameWindow *root = TheWindowManager ? child(nullptr, kProxyRootName) : nullptr;
+	GameWindow *entry = root ? child(root, entryName) : nullptr;
+	if (!usable(entry))
+		return;
+	field = ev.GetParameter<Rml::String>("value", field);
+	const UnicodeString typed = utf8ToUnicode(field);
+	UnicodeString kept;
+	for (Int i = 0; i < typed.getLength(); ++i)
+		if (typed.getCharAt(i) >= L' ' && typed.getCharAt(i) < 127)
+			kept.concat(typed.getCharAt(i));
+	GadgetTextEntrySetText(entry, kept);
+}
+
+// "change" also comes when the page copies GO's state: only a state GO's box lacks is set. GO then greys the typed login.
+void RmlGOProxyBox::check(const char *boxName, const char *variable, Rml::Event &ev)
+{
+	GameWindow *root = TheWindowManager ? child(nullptr, kProxyRootName) : nullptr;
+	GameWindow *box = root ? child(root, boxName) : nullptr;
+	const bool checked = ev.GetParameter<bool>("checked", false);
+	if (usable(box) && (GadgetCheckBoxIsChecked(box) != FALSE) != checked)
+		GadgetCheckBoxSetChecked(box, checked ? TRUE : FALSE);
+	if (m_modelHandle)
+		m_modelHandle.DirtyVariable(variable);
+}
+
+void RmlGOProxyBox::onPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &args)
+{
+	if (!args.empty())
+		press(("ProxyLogin.wnd:Button" + args[0].Get<Rml::String>()).c_str());
+}
+
+void RmlGOProxyBox::onWindows(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	check("ProxyLogin.wnd:CheckBoxWindowsLogin", "windows_on", ev);
+}
+
+void RmlGOProxyBox::onRemember(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	check("ProxyLogin.wnd:CheckBoxRemember", "remember_on", ev);
+}
+
+// Enter goes on to the password, and from there it logs in, as GO's GEM_EDIT_DONE.
+void RmlGOProxyBox::onUserName(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	type("ProxyLogin.wnd:TextEntryUserName", m_model.userName, ev);
+	Rml::Element *password = ev.GetParameter<bool>("linebreak", false) ? m_document->GetElementById("px_password") : nullptr;
+	if (password != nullptr)
+		password->Focus();
+}
+
+void RmlGOProxyBox::onPassword(Rml::DataModelHandle, Rml::Event &ev, const Rml::VariantList &)
+{
+	type("ProxyLogin.wnd:TextEntryPassword", m_model.password, ev);
+	if (ev.GetParameter<bool>("linebreak", false))
+		press("ProxyLogin.wnd:ButtonOk");
 }

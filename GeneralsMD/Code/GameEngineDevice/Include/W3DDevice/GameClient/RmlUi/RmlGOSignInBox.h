@@ -131,3 +131,69 @@ private:
 		Rml::String cancelLabel;
 	} m_model;
 };
+
+// Ronin @feature 01/01/2027 DX9: GO's connection test and proxy login (ProxyLogin.wnd), the same way. Its own document: GO also
+// asks for a proxy's login without the sign-in dialog.
+class RmlGOProxyBox
+{
+public:
+	static RmlGOProxyBox &instance();
+	static void tick();		// RmlUiManager::update(), as the sign-in box
+	void releaseRml() { m_document = nullptr; m_modelHandle = Rml::DataModelHandle(); }
+
+	void open();
+	void close();
+	bool isVisible() const;
+	void back();			// Escape: the dialog's Cancel, as its dialogInput()
+
+private:
+	RmlGOProxyBox() {}
+
+	void load();
+	void read(GameWindow *root);
+	void press(const char *buttonName);
+	void type(const char *entryName, Rml::String &field, Rml::Event &ev);
+	void check(const char *boxName, const char *variable, Rml::Event &ev);
+
+	void onPress(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);		// Ok, Save or Cancel, by its name
+	void onWindows(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onRemember(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onUserName(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+	void onPassword(Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &);
+
+	Rml::ElementDocument *m_document = nullptr;
+	Rml::DataModelHandle m_modelHandle;
+	GameWindow *m_root = nullptr;	// GO's dialog shown
+	bool m_focus = false;			// GO just focused its form: the field to fill in takes the focus here, as its showForm() does
+
+	struct Model
+	{
+		Rml::String title;
+		Rml::String message;		// GO's line: connecting, the test's result, why a login was refused
+		bool messageIsError = false;
+		bool busy = false;			// it tests, or checks the login
+		bool showForm = false;
+		Rml::String proxyLabel;
+		Rml::String proxy;
+		Rml::String windowsLabel;
+		Rml::String windowsTip;
+		bool windowsOn = false;
+		bool windowsEnabled = false;	// off where the proxy cannot use the Windows login
+		bool typedEnabled = false;		// the name and password count: no Windows login, nothing being checked
+		Rml::String userLabel;
+		Rml::String userName;
+		Rml::String userTip;
+		Rml::String passwordLabel;
+		Rml::String password;
+		Rml::String passwordTip;
+		Rml::String rememberLabel;
+		Rml::String rememberTip;
+		bool rememberOn = false;
+		bool canOk = false;
+		Rml::String okLabel;
+		bool showSave = false;		// a failed test: Back, Cancel or save all the same
+		Rml::String saveLabel;
+		bool canCancel = false;
+		Rml::String cancelLabel;
+	} m_model;
+};

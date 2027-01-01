@@ -42,3 +42,6 @@ void UnregisterRmlMessageBoxHook();                    ///< RmlUiManager::shutdo
 // letting it fall through and cancel whatever it is stacked over (matches the .wnd version, whose
 // MessageBoxSystem/QuitMessageBoxSystem never handle Escape at all: no button, no dismissal).
 bool AnyRmlMessageBoxOpen();
+
+// Ronin @feature 01/01/2027 GO: hides the open box while GO's proxy login is up (true), then shows it again if it is still there.
+void CoverRmlMessageBox(bool covered);

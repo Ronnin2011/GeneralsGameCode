@@ -610,6 +610,14 @@ void RmlUiManager::registerScreens()
 	signInBox.back = [] { RmlGOSignInBox::instance().back(); };
 	RmlUiScreenRegistry::registerScreen("RmlUi/GOSignInBox", signInBox);
 
+	// Ronin @feature 01/01/2027 DX9: GO's connection test and proxy login, as the sign-in box and over it; modal, Escape is its Cancel.
+	RmlUiScreenHooks proxyBox;
+	proxyBox.open = [] { RmlGOProxyBox::instance().open(); };
+	proxyBox.close = [] { RmlGOProxyBox::instance().close(); };
+	proxyBox.isVisible = [] { return RmlGOProxyBox::instance().isVisible(); };
+	proxyBox.back = [] { RmlGOProxyBox::instance().back(); };
+	RmlUiScreenRegistry::registerScreen("RmlUi/GOProxyBox", proxyBox);
+
 	// Ronin @feature 04/12/2026 DX9: GO's staff sanction dialog, as the sign-in box: opened by RmlGOSanctionBox::tick() when GO's
 	// window appears, which it keeps driving; modal, Escape is its Cancel.
 	RmlUiScreenHooks sanctionBox;
@@ -809,6 +817,7 @@ void RmlUiManager::shutdown()
 	RmlLanMapSelectScreen::instance().releaseRml();
 	RmlOnlineWelcomeScreen::instance().releaseRml();	// Ronin @feature 21/11/2026 DX9: the Generals Online screens, likewise
 	RmlGOSignInBox::instance().releaseRml();
+	RmlGOProxyBox::instance().releaseRml();
 	RmlGOGamePopup::instance().releaseRml();
 	RmlGOGameSetup::instance().releaseRml();
 	RmlGOMapSelect::instance().releaseRml();
@@ -891,6 +900,7 @@ void RmlUiManager::update()
 	RmlGOSanctionBox::tick();		// Ronin @feature 04/12/2026 DX9: and its staff sanction dialog, over the menu it came from
 	RmlGOFeedbackBox::tick();		// Ronin @feature 18/12/2026 DX9: and its feedback screen, over the page or match it came from
 	RmlGOAppealBox::tick();			// Ronin @feature 01/01/2027 DX9: and its appeal of a ban
+	RmlGOProxyBox::tick();			// Ronin @feature 01/01/2027 DX9: and its connection test and proxy login
 	RmlGOInGamePanel::tick();		// Ronin @feature 18/12/2026 DX9: and its in-game panel (Insert)
 	RmlInGameChat::tick();			// Ronin @feature 20/12/2026 DX9: the in-game chat line (Enter)
 	RmlDiplomacy::tick();			// Ronin @feature 20/12/2026 DX9: the Diplomacy popup

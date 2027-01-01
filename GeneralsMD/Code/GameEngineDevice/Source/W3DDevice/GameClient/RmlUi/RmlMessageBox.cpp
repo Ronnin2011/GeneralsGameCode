@@ -186,7 +186,7 @@ namespace
 
 	void raiseBox()
 	{
-		if (!s_document || !s_context)
+		if (!s_document || !s_context || !s_document->IsVisible())
 			return;
 		const int count = s_context->GetNumDocuments();
 		if (count > 0 && s_context->GetDocument(count - 1) != s_document)
@@ -196,7 +196,17 @@ namespace
 
 bool AnyRmlMessageBoxOpen()
 {
-	return s_document != nullptr;
+	return s_document != nullptr && s_document->IsVisible();
+}
+
+void CoverRmlMessageBox(bool covered)
+{
+	if (!s_document || s_document->IsVisible() != covered)
+		return;
+	if (covered)
+		s_document->Hide();
+	else
+		s_document->Show(Rml::ModalFlag::Modal);
 }
 
 void RegisterRmlMessageBoxHook(Rml::Context *context)

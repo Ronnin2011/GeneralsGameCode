@@ -1,0 +1,71 @@
+<rml>
+<head>
+	<title>ProxyBox</title>
+	<link type="text/rcss" href="common.rcss"/>
+	<link type="text/rcss" href="ShellCommon.rcss"/>
+	<style>
+		/* Ronin @feature 01/01/2027 DX9: GO's connection test and the login of a proxy in the message box's card (RmlGOProxyBox):
+		   what it tests and how it went, or the login with its Windows login, GO's line, its buttons. */
+		.modal-card.px-card { width: 680dp; }
+		.px-proxy { display: block; margin-bottom: 18dp; font-family: "Share Tech Mono"; font-size: 21dp; line-height: 28dp;
+			white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #D8EAFF; }
+		.px-row { display: flex; flex-direction: row; margin-top: 16dp; }
+		.px-row .field { flex: 1 1 0; min-width: 0; }
+		.px-row .field + .field { margin-top: 0; margin-left: 16dp; }
+		.screen .px-row .text-input { font-size: 19dp; }
+		.screen .px-row .text-input[disabled], .screen .px-row .text-input[disabled]:hover,
+		.screen .px-row .text-input[disabled]:focus { color: #7C8599; border-color: #4F86FF26; background-color: #05070FD2; }
+		label.check.px-check { display: flex; height: 40dp; }
+		label.check.px-check.off, label.check.px-check.off:hover, .px-row.off .overline { color: #56627F; }
+		.px-remember { display: block; margin-top: 14dp; }
+		.px-message { display: block; min-height: 27dp; font-size: 19dp; line-height: 27dp; white-space: pre-wrap; color: #D7DCF0; }
+		.px-form + .px-message { margin-top: 14dp; }
+		.px-message.error { color: #FF7070; }
+		/* While it tests or checks: the sign-in box's streak along a hairline. */
+		.px-sweep { display: block; position: relative; height: 15dp; margin-top: 12dp; overflow: hidden; clip: always; border-bottom: 1dp #4F86FF00; }
+		.px-sweep.busy { border-bottom-color: #4F86FF40; }
+		.px-streak { display: block; position: absolute; left: -40%; bottom: -7dp; width: 40%; height: 15dp; decorator: image(Art/Streak.png);
+			animation: 1.6s sine-in-out infinite px-run; }
+		@keyframes px-run { from { left: -40%; } to { left: 100%; } }
+	</style>
+</head>
+<body class="screen modal" data-model="proxybox">
+	<div class="modal-card px-card">
+		<div class="modal-head">
+			<div class="modal-heading"><div class="modal-title">{{title}}</div></div>
+		</div>
+		<div class="modal-body">
+			<div class="px-form" data-if="show_form">
+				<div class="overline">{{proxy_label}}</div>
+				<div class="px-proxy">{{proxy}}</div>
+				<label class="check px-check" data-class-off="!windows_enabled" data-attr-data-tooltip-text="windows_tip">
+					<input type="checkbox" class="checkbox" data-attrif-checked="windows_on" data-attrif-disabled="!windows_enabled" data-event-change="windows_changed"/><span>{{windows_label}}</span>
+				</label>
+				<div class="px-row" data-class-off="!typed_enabled">
+					<div class="field" data-attr-data-tooltip-text="user_tip">
+						<div class="overline">{{user_label}}</div>
+						<input type="text" id="px_user" class="text-input" maxlength="128" data-attrif-disabled="!typed_enabled" data-value="user_name" data-event-change="user_name_changed"/>
+					</div>
+					<div class="field" data-attr-data-tooltip-text="password_tip">
+						<div class="overline">{{password_label}}</div>
+						<input type="password" id="px_password" class="text-input" maxlength="128" data-attrif-disabled="!typed_enabled" data-value="password" data-event-change="password_changed"/>
+					</div>
+				</div>
+				<div class="px-remember"><label class="check px-check" data-class-off="!typed_enabled" data-attr-data-tooltip-text="remember_tip">
+					<input type="checkbox" class="checkbox" data-attrif-checked="remember_on" data-attrif-disabled="!typed_enabled" data-event-change="remember_changed"/><span>{{remember_label}}</span>
+				</label></div>
+			</div>
+			<div class="px-message" data-class-error="message_is_error">{{message}}</div>
+			<div class="px-sweep" data-if="busy || show_form" data-class-busy="busy"><div class="px-streak" data-if="busy"></div></div>
+		</div>
+		<div class="modal-actions">
+			<button class="btn-back" data-if="show_save" data-event-click="press('Ok')"><span class="chevron">&#8249;</span><span>{{ok_label}}</span></button>
+			<button class="btn-back" data-if="!show_save &amp;&amp; can_cancel" data-event-click="press('Cancel')"><span class="chevron">&#8249;</span><span>{{cancel_label}}</span></button>
+			<div class="spacer"></div>
+			<button data-if="show_save" data-event-click="press('Cancel')">{{cancel_label}}</button>
+			<button data-if="show_save" data-event-click="press('Save')">{{save_label}}</button>
+			<button class="btn-cta" data-if="!show_save &amp;&amp; (show_form || can_ok)" data-attrif-disabled="!can_ok" data-event-click="press('Ok')">{{ok_label}}</button>
+		</div>
+	</div>
+</body>
+</rml>
