@@ -1,6 +1,6 @@
 /*
 **	Command & Conquer Generals Zero Hour(tm)
-**	Copyright 2026 TheSuperHackers
+**	Copyright 2026 The Generals Online Team
 **
 **	This program is free software: you can redistribute it and/or modify
 **	it under the terms of the GNU General Public License as published by
@@ -15,6 +15,9 @@
 **	You should have received a copy of the GNU General Public License
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
+
+// FILE: R3DResource12.h
+// Author: Ronin, December 2026
 
 // Ronin @feature 28/12/2026 DX12: textures, surfaces and buffers on Direct3D 12 that answer the Direct3D 9 calls the game makes on them.
 // No engine headers here either. D3DPOOL_SYSTEMMEM lives in memory alone; a lockable one on the card keeps a copy in memory.
