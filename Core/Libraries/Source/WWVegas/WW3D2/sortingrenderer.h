@@ -64,6 +64,7 @@ public:
 		unsigned short polygon_count,
 		unsigned short min_vertex_index,
 		unsigned short vertex_count);
+	static void Insert_Sprites(unsigned group, unsigned first, unsigned count);	// Ronin @perf 01/01/2027 DX9: from R3DSprites::submit
 
 	static void Flush();
 	static void Deinit();

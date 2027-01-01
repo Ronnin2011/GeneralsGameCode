@@ -38,6 +38,8 @@
 #include "W3DDevice/GameClient/R3DDust.h"		// Ronin @feature 01/01/2027 DX9: the dust under a landing helicopter
 #include "W3DDevice/GameClient/R3DWaterFloat.h"	// Ronin @feature 03/10/2026 DX9: phase 5 - R3DWater_OwnsWake
 #include "WW3D2/camera.h"
+#include "WW3D2/Renderer.h"
+#include "WW3D2/R3DSprites.h"	// Ronin @perf 01/01/2027 DX9: the camera-facing particles go straight to the sorting pool
 #include "WW3D2/textureatlas.h"
 #include <Utility/algorithm_adapter.h>
 
@@ -153,6 +155,60 @@ static Vector4 getVertexColor(const RGBColor& color, Real alpha, ParticleSystemI
 	return Vector4(color.red, color.green, color.blue, alpha);
 }
 
+// Ronin @perf 01/01/2027 DX9: outside the box round everything the camera can see: past the edge of the screen or of the terrain.
+static Bool isOutOfView(Particle& particle, const AABoxClass& box)
+{
+	const Coord3D* pos = particle.getPosition();
+	const Real size = particle.getSize();
+	const Real dx = pos->x - box.Center.X, dy = pos->y - box.Center.Y, dz = pos->z - box.Center.Z;
+	const Real ex = box.Extent.X + size, ey = box.Extent.Y + size, ez = box.Extent.Z + size;
+	return dx > ex || dx < -ex || dy > ey || dy < -ey || dz > ez || dz < -ez;
+}
+
+// Ronin @perf 01/01/2027 DX9: getVertexColor and DX8Wrapper::Convert_Color_Clamp in one step, for gatherSprites.
+static unsigned packSpriteColor(const RGBColor& color, Real alpha, ParticleSystemInfo::ParticleShaderType shaderType, Bool sharedBlendMode)
+{
+	Real red = std::clamp(color.red, 0.0f, 1.0f), green = std::clamp(color.green, 0.0f, 1.0f), blue = std::clamp(color.blue, 0.0f, 1.0f);
+	alpha = std::clamp(alpha, 0.0f, 1.0f);
+	if (sharedBlendMode && shaderType == ParticleSystemInfo::ADDITIVE)
+	{
+		alpha = 0.0f;
+	}
+	else if (sharedBlendMode)
+	{
+		red *= alpha;
+		green *= alpha;
+		blue *= alpha;
+	}
+	return ((unsigned)(int)(alpha * 255.0f) << 24) | ((unsigned)(int)(red * 255.0f) << 16) | ((unsigned)(int)(green * 255.0f) << 8) |
+		(unsigned)(int)(blue * 255.0f);
+}
+
+// Ronin @perf 01/01/2027 DX9: a system's particles that face the camera, from `first` on: culled, moved to view space and coloured in one pass,
+// as records of the sorting pool. Returns how many are in view.
+static UnsignedInt gatherSprites(Particle* first, const AABoxClass& box, const Matrix4x4& view, ParticleSystemInfo::ParticleShaderType shaderType,
+	Bool sharedBlendMode, UnsignedInt place, R3DSprite* sprites, UnsignedInt room)
+{
+	UnsignedInt count = 0;
+	for (Particle* p = first; p != nullptr && count < room; p = p->m_systemNext)
+	{
+		const Bool culled = isOutOfView(*p, box);
+		p->setIsCulled(culled);
+		if (culled)
+			continue;
+
+		const Coord3D pos = *p->getPosition();
+		R3DSprite& sprite = sprites[count++];
+		sprite.x = view[0][0] * pos.x + view[0][1] * pos.y + view[0][2] * pos.z + view[0][3];
+		sprite.y = view[1][0] * pos.x + view[1][1] * pos.y + view[1][2] * pos.z + view[1][3];
+		sprite.z = view[2][0] * pos.x + view[2][1] * pos.y + view[2][2] * pos.z + view[2][3];
+		sprite.size = p->getSize();
+		sprite.colour = packSpriteColor(*p->getColor(), p->getAlpha(), shaderType, sharedBlendMode);
+		sprite.place = place | (uint8)(int)(p->getAngle() * 255.0f / (2.0f * PI));
+	}
+	return count;
+}
+
 W3DParticleSystemManager::W3DParticleSystemManager()
 {
 	m_batchParticleAlignment = ParticleSystemInfo::PARTICLE_ALIGNMENT_BILLBOARD;
@@ -251,14 +307,6 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
  	TheTerrainRenderObject->getMaximumVisibleBox(frustum, &bbox, TRUE);
 	m_currentBoundingBox = bbox;
 
-	//@todo lorenzen sez: put these in registers for sure
-	Real bcX = bbox.Center.X;
-	Real bcY = bbox.Center.Y;
-	Real bcZ = bbox.Center.Z;
-	Real beX = bbox.Extent.X;
-	Real beY = bbox.Extent.Y;
-	Real beZ = bbox.Extent.Z;
-
 	unsigned int personalities[MAX_POINTS_PER_GROUP];
 
 
@@ -273,6 +321,9 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 	// Number of particles/points being rendered.
 	UnsignedInt pointCount = 0;
+
+	Matrix4x4 view;	// Ronin @perf 01/01/2027 DX9: for gatherSprites
+	Renderer::Get_Transform(RenderTransform_View, view);
 
 	ParticleSystemManager::ParticleSystemList &particleSysList = TheParticleSystemManager->getAllParticleSystems();
 	for( ParticleSystemManager::ParticleSystemListIt it = particleSysList.begin(); it != particleSysList.end(); ++it)
@@ -295,28 +346,23 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 			continue;
 
 		// TheSuperHackers @performance Mauller 16/08/2026 Skip processing particle system if no particles are in view.
-		UnsignedInt particleCount = 0;
-		for (Particle* vp = sys->getFirstParticle(); vp; vp = vp->m_systemNext)
-		{
-			const Coord3D* pos = vp->getPosition();
-			const Real psize = vp->getSize();
-
-			//Test if particle is at the screen or terrain edges.
-			if (WWMath::Fabsf_Legacy(pos->x - bcX) > (beX + psize) ||
-				WWMath::Fabsf_Legacy(pos->y - bcY) > (beY + psize) ||
-				WWMath::Fabsf_Legacy(pos->z - bcZ) > (beZ + psize))
-			{
-				vp->setIsCulled(true);
-				continue;
-			}
-
-			vp->setIsCulled(false);
-			particleCount++;
-		}
-
-		// Particle system has no particles on screen
-		if (particleCount == 0)
+		// Ronin @perf 01/01/2027 DX9: this looks no further than the first one in view.
+		Particle* first = sys->getFirstParticle();
+		for (; first != nullptr && isOutOfView(*first, bbox); first = first->m_systemNext)
+			first->setIsCulled(true);
+		if (first == nullptr)
 			continue;
+
+		// Ronin @perf 01/01/2027 DX9: a plain blended system that faces the camera needs no batch: gatherSprites below takes it whole.
+		const Bool plain = sys->isUsingParticles() ||
+			(sys->isUsingVolumeParticles() && sys->getVolumeParticleDepth() <= DEFAULT_VOLUME_PARTICLE_DEPTH);
+		const Bool straightToPool = plain && sys->getParticleAlignment() == ParticleSystemInfo::PARTICLE_ALIGNMENT_BILLBOARD &&
+			R3DSprites::sorts(getParticleShader(sys->getShaderType(), FALSE));
+		if (!straightToPool)
+		{
+			for (Particle* vp = first; vp; vp = vp->m_systemNext)
+				vp->setIsCulled(isOutOfView(*vp, bbox));
+		}
 
 		// Handle smudge type particles
 		if (sys->isUsingSmudge())
@@ -376,10 +422,22 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		const Bool useSharedBlendMode = usesSharedBlendMode(shaderType, useTextureAtlas);
 		const ShaderClass shader = getParticleShader(shaderType, useSharedBlendMode);
 
+		if (straightToPool)
+		{
+			unsigned place = 0;
+			const UnsignedInt room = sys->getParticleCount();
+			R3DSprite* const sprites = R3DSprites::open(texture.Peek(), shader, uvRect, room, place);
+			const UnsignedInt count = gatherSprites(first, bbox, view, shaderType, useSharedBlendMode, place, sprites, room);
+			R3DSprites::close(count);
+			m_onScreenParticleCount += count;
+			if (sys->getPriority() == AREA_EFFECT && sys->isFieldParticle())
+				m_fieldParticleCount += count;
+			continue;
+		}
+
 		// Ronin @bugfix 24/10/2026 DX9: a volume system at depth 1 is a plain one - it took no branch below, and its points were left
 		// in the buffer with no texture set.
-		const Bool canBatch = sys->isUsingParticles() ||
-			(sys->isUsingVolumeParticles() && sys->getVolumeParticleDepth() <= DEFAULT_VOLUME_PARTICLE_DEPTH);
+		const Bool canBatch = plain;
 		const Bool batchDone = finishedBatch(*sys, texture, shader);
 		if (!canBatch || batchDone)
 		{
@@ -547,6 +605,7 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 	// TheSuperHackers @info Flush the last batch if one is pending.
 	flushParticleBatch(rinfo, pointCount);
+	R3DSprites::submit();	// Ronin @perf 01/01/2027 DX9: what gatherSprites took
 	clearTextureLookups();	// Ronin @perf 07/11/2026 DX9: the call's lookups end with it
 	FrameCost_Add(FrameCostStats::MS_PARTICLE_RENDER, renderStart);	// Ronin @diagnostic 07/11/2026 DX9: [CPU] snow and smudges not included
 
