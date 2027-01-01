@@ -123,13 +123,19 @@ namespace
 	Rml::String accountDetail(const GenOnlineAccounts::SavedAccount &account, int defaultId)
 	{
 		Rml::String detail;
-		const int64_t days = account.lastUsed > 0 ? ((int64_t)time(nullptr) - account.lastUsed) / (24 * 60 * 60) : -1;
+		// Ronin @feature 01/01/2027 GO: lastUsedText() counts the days by the calendar, so a sign-in late yesterday is not "today".
+		const time_t used = (time_t)account.lastUsed;
+		const time_t now = time(nullptr);
+		tm usedLocal = {};
+		tm nowLocal = {};
+		const bool known = account.lastUsed > 0 && localtime_s(&usedLocal, &used) == 0 && localtime_s(&nowLocal, &now) == 0;
+		const int days = known ? GenOnlineAccounts::CalendarDaysBetween(usedLocal, nowLocal) : -1;
 		if (days == 0)
 			detail = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOSignInLastUsedToday", L"Last used today"));
 		else if (days == 1)
 			detail = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOSignInLastUsedYesterday", L"Last used yesterday"));
 		else if (days > 1)
-			detail = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE_FORMAT("GUI:GOSignInLastUsedDays", L"Last used %d days ago", (Int)days));
+			detail = unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE_FORMAT("GUI:GOSignInLastUsedDays", L"Last used %d days ago", days));
 		if (account.id == defaultId)
 			detail += (detail.empty() ? "" : ", ") + unicodeToUtf8(TheGameText->FETCH_OR_SUBSTITUTE("GUI:GOSignInDefaultAccount", L"signs in at start"));
 		if (account.server.mode == "custom")

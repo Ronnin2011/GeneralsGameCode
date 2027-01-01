@@ -161,7 +161,6 @@ namespace
 
 		const bool globalGeneral = BitIsSet(bits, BATTLE_HONOR_GLOBAL_GENERAL);
 		add("GlobalGen", globalGeneral, globalGeneral ? "TOOLTIP:BattleHonorGlobalGeneral" : "TOOLTIP:BattleHonorGlobalGeneralDisabled");
-		add("OfficersClub", true, "TOOLTIP:BattleHonorOfficersClub");	// GO grants it to everyone (TODO_NGMP_STATS)
 	}
 }
 
