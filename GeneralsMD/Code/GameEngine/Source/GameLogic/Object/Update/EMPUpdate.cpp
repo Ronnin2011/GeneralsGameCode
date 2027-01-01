@@ -156,7 +156,8 @@ UpdateSleepTime EMPUpdate::update()
 	{
 		RGBColor end = data->m_endColor;
 		saturateRGB( end, 5 );
-		dr->colorFlash( &end, 0, m_tintEnvFadeFrames, ~0u );
+		// Ronin @bugfix 30/12/2026 GO: the flash counts 30 Hz base frames, this is in logic frames: at 60 Hz it was half faded when the blast ended.
+		dr->colorFlash( &end, 0, ConvertFramesToBaseFrames( m_tintEnvFadeFrames ), ~0u );
 		doDisableAttack();
 	}
 
