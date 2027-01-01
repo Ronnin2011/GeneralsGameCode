@@ -23,6 +23,7 @@
 #include "Common/GlobalData.h"
 #include "GameLogic/TerrainLogic.h"	// Ronin @feature 11/10/2026 DX9: how high a point light is over the ground
 #include "W3DDevice/GameClient/R3DLocalLights.h"
+#include "W3DDevice/GameClient/R3DDust.h"		// Ronin @feature 01/01/2027 DX9: the dust under a landing helicopter
 #include "W3DDevice/GameClient/R3DPass.h"		// Ronin @feature 24/12/2026 DX9: the pass layer
 #include "W3DDevice/GameClient/R3DSkyCube.h"	// Ronin @feature 12/10/2026 DX9: the sky cube: kept current each frame, shown by view 5
 #include "W3DDevice/GameClient/W3DDynamicLight.h"
@@ -3060,9 +3061,10 @@ void R3DLocalLights::releaseRotorTargets(void)
 }
 
 // Ronin @feature 26/12/2026 DX9: the sun's map comes first in a frame, so this is known before the scene draws: rotors in it, or a shade still fading.
+// Ronin @feature 01/01/2027 DX9: and the dust under a landing helicopter, which fades out where it meets the scene.
 static Bool rotorsWantDepth(void)
 {
-	return (s_rotorDrawn || s_rotorKnown) ? TRUE : FALSE;
+	return (s_rotorDrawn || s_rotorKnown || R3DDust::wantsDepth()) ? TRUE : FALSE;
 }
 
 void R3DLocalLights::drawRotorMap(const float sunViewProj[16])
@@ -4693,6 +4695,7 @@ void R3DLocalLights::shutdown(void)
 	releaseRotorTargets();		// Ronin @feature 26/12/2026 DX9: the rotors' shadows
 	R3DPass::freeProgram(s_rotorProg);
 	s_rotorTried = FALSE;
+	R3DDust::shutdown();		// Ronin @feature 01/01/2027 DX9: its program and picture
 	s_beamsOn = FALSE;
 	s_collect = FALSE;
 	for (Int i = 0; i < s_beamTexCount; ++i)

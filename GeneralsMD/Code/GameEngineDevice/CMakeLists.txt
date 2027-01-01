@@ -65,6 +65,7 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/W3DShadow.h
     Include/W3DDevice/GameClient/W3DShroud.h
     Include/W3DDevice/GameClient/R3DDecals.h
+    Include/W3DDevice/GameClient/R3DDust.h
     Include/W3DDevice/GameClient/R3DHeat.h
     Include/W3DDevice/GameClient/R3DPass.h
     Include/W3DDevice/GameClient/R3DRoads.h
@@ -220,6 +221,7 @@ set(GAMEENGINEDEVICE_SRC
 #    Source/W3DDevice/GameClient/W3DShaderManager.cpp
     Source/W3DDevice/GameClient/W3DShroud.cpp
     Source/W3DDevice/GameClient/R3DDecals.cpp
+    Source/W3DDevice/GameClient/R3DDust.cpp
     Source/W3DDevice/GameClient/R3DHeat.cpp
     Source/W3DDevice/GameClient/R3DPass.cpp
     Source/W3DDevice/GameClient/R3DRoads.cpp

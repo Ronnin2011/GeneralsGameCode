@@ -35,6 +35,7 @@
 #include "W3DDevice/GameClient/W3DSmudge.h"
 #include "W3DDevice/GameClient/W3DSnow.h"
 #include "W3DDevice/GameClient/W3DTerrainParticles.h"
+#include "W3DDevice/GameClient/R3DDust.h"		// Ronin @feature 01/01/2027 DX9: the dust under a landing helicopter
 #include "W3DDevice/GameClient/R3DWaterFloat.h"	// Ronin @feature 03/10/2026 DX9: phase 5 - R3DWater_OwnsWake
 #include "WW3D2/camera.h"
 #include "WW3D2/textureatlas.h"
@@ -289,6 +290,10 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		if (sys->isFieldParticle() && R3DWater_OwnsWake((unsigned int)sys->getAttachedDrawable()))
 			continue;
 
+		// Ronin @feature 01/01/2027 DX9: the Helix's landing ring: R3DDust draws its dust instead.
+		if (R3DDust::takes(sys))
+			continue;
+
 		// TheSuperHackers @performance Mauller 16/08/2026 Skip processing particle system if no particles are in view.
 		UnsignedInt particleCount = 0;
 		for (Particle* vp = sys->getFirstParticle(); vp; vp = vp->m_systemNext)
@@ -537,6 +542,8 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 
 	}
+
+	R3DDust::draw(rinfo.Camera);	// Ronin @feature 01/01/2027 DX9: on the ground, so before the smoke in the air
 
 	// TheSuperHackers @info Flush the last batch if one is pending.
 	flushParticleBatch(rinfo, pointCount);
