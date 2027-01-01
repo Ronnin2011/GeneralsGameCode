@@ -1,6 +1,6 @@
 /*
 **	Command & Conquer Generals Zero Hour(tm)
-**	Copyright 2026 TheSuperHackers
+**	Copyright 2026 The Generals Online Team
 **
 **	This program is free software: you can redistribute it and/or modify
 **	it under the terms of the GNU General Public License as published by
@@ -15,6 +15,9 @@
 **	You should have received a copy of the GNU General Public License
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
+
+// FILE: R3DDraw12.h
+// Author: Ronin, December 2026
 
 // Ronin @feature 28/12/2026 DX12: a Direct3D 9 draw on Direct3D 12: the state it is drawn with becomes a pipeline, and what changed since the
 // last draw is bound again. Draws without shaders go through Fixed12.hlsl.

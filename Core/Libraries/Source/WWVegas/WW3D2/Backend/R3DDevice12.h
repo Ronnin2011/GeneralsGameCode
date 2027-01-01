@@ -1,6 +1,6 @@
 /*
 **	Command & Conquer Generals Zero Hour(tm)
-**	Copyright 2026 TheSuperHackers
+**	Copyright 2026 The Generals Online Team
 **
 **	This program is free software: you can redistribute it and/or modify
 **	it under the terms of the GNU General Public License as published by
@@ -15,6 +15,9 @@
 **	You should have received a copy of the GNU General Public License
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
+
+// FILE: R3DDevice12.h
+// Author: Ronin, December 2026
 
 // Ronin @feature 28/12/2026 DX12: the Direct3D 12 device: the card, the window's buffers, the frame, and a new start after the
 // driver stopped. No engine headers here: a small test program runs this file alone.

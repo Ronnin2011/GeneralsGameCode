@@ -1,6 +1,6 @@
 /*
 **	Command & Conquer Generals Zero Hour(tm)
-**	Copyright 2026 TheSuperHackers
+**	Copyright 2026 The Generals Online Team
 **
 **	This program is free software: you can redistribute it and/or modify
 **	it under the terms of the GNU General Public License as published by
@@ -15,6 +15,9 @@
 **	You should have received a copy of the GNU General Public License
 **	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
+
+// FILE: R3DCalls12.h
+// Author: Ronin, December 2026
 
 // Ronin @feature 28/12/2026 DX12: the Direct3D 9 device the game draws through, answered on Direct3D 12. DX8Wrapper, the passes and
 // the resets stay as they are; the capabilities and display modes come from the real Direct3D 9 beside it, which makes no device.
