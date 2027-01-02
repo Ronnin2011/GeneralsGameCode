@@ -684,11 +684,33 @@ static Bool hasArchiveExtension(const std::string& path)
 	return path.size() > 4 && (_stricmp(path.c_str() + path.size() - 4, ".big") == 0 || _stricmp(path.c_str() + path.size() - 4, ".gpk") == 0);
 }
 
+// Ronin @bugfix 02/01/2027 GO: our own pack next to the exe goes before GO's. The launcher writes the pack of GO's release
+// into data.include, and its older menus lack windows our code needs: the sign-in fell back to the message boxes.
+static std::vector<std::string> preferOwnDataPack(std::vector<std::string> entries, const std::string& executableFolder)
+{
+#if RTS_ZEROHOUR
+	const std::string prefix = "genonline_zerohour@";
+#else
+	const std::string prefix = "genonline_generals@";
+#endif
+	const std::string own = executableFolder + "data\\" + prefix + "dx9.gpk";
+	if (TheLocalFileSystem == nullptr || !TheLocalFileSystem->doesFileExist(own.c_str()))
+		return entries;
+
+	entries.erase(std::remove_if(entries.begin(), entries.end(), [&prefix](const std::string& entry)
+	{
+		const std::string name = entry.substr(entry.find_last_of("\\/") + 1);
+		return _strnicmp(name.c_str(), prefix.c_str(), prefix.size()) == 0;
+	}), entries.end());
+	entries.insert(entries.begin(), own);
+	return entries;
+}
+
 void ArchiveFileSystem::mountDataPacks(const std::vector<std::string>* include)
 {
 	const std::vector<std::string> baseline(1, getBaselineDataPackPath());
-	const std::vector<std::string>& entries = include != nullptr ? *include : baseline;
 	const std::string executableFolder = getExecutableFolder();
+	const std::vector<std::string> entries = preferOwnDataPack(include != nullptr ? *include : baseline, executableFolder);
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "Data packs: %d entries%s", static_cast<int>(entries.size()), include != nullptr ? "" : ", the baseline");
 
 	std::vector<AsciiString> genOnlineArchives;
